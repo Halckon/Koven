@@ -15,6 +15,10 @@ mod branch_exit;
 mod branch_forward_scope;
 #[cfg(test)]
 mod c1_raw_join_probe;
+#[cfg(any(test, feature = "loan-observation-test-support"))]
+mod private_lexical_1498;
+#[cfg(feature = "loan-observation-test-support")]
+pub use private_lexical_1498::with_1498_private_lexical_facts;
 mod call_loan_end;
 pub(in crate::ownership_checking::compilation_unit) mod callback_prefix_cleanup;
 mod cb_retained_map_planner;

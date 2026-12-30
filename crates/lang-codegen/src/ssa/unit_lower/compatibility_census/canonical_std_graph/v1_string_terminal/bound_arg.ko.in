@@ -1,0 +1,11 @@
+import koven.system.exitProcess
+
+fun fail(text: String, other: String): Nothing {
+    println(text + other)
+    exitProcess(2)
+}
+
+fun main() {
+    val choice = if (true) "a" else "b"
+    fail("x", choice)
+}

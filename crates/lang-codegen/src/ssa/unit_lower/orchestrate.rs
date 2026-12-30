@@ -12,30 +12,10 @@ use crate::ssa::{refine::CallableRoute, unit_plan::ResolvedUnitCallInstance};
 #[cfg(all(test, feature = "loan-observation-test-support"))]
 pub(in crate::ssa) use pr120_verifier_diagnostics::observe_final_verifier;
 
-/// 共享 lowering 只读取本轮事实；调用方必须先验证完整分析身份链。
-pub(in crate::ssa) fn lower_unit_from_facts(
-    sources: &SourceMap,
-    inputs: &[SourceUnitInput<'_>],
-    names: &ValidatedCompilationUnitNames,
-    typed: &CompilationUnitTypes,
-    owned: &dyn UnitLoweringFacts,
-    constant_owned: Option<&ConstEnabledOwnedUnit>,
-    entry: DeclarationId,
-) -> Result<(Program, FunctionId), LoweringError> {
-    lower_unit_impl(
-        (sources, inputs),
-        names,
-        typed,
-        owned,
-        constant_owned,
-        entry,
-        #[cfg(test)]
-        None,
-    )
-}
-
 #[cfg(test)]
 mod conditional_break_intake;
+#[cfg(test)]
+pub(super) mod direct_field;
 #[cfg(test)]
 mod finite_owned_route;
 
@@ -51,14 +31,17 @@ mod root_set;
 pub(super) use root_set::lower_process_display;
 #[cfg(test)]
 pub(in crate::ssa) use root_set::lower_roots;
+pub(in crate::ssa) use root_set::lower_unit_from_facts;
+#[cfg(test)]
 use root_set::lower_unit_impl;
-
 pub(crate) fn lower_prepared_resource_unit(
     view: &lang_frontend::ownership_checking::PreparedResourceRefineView<'_, '_>,
     entry: DeclarationId,
     test: bool,
     display: Option<&ResolvedUnitCallInstance>,
 ) -> Result<(Program, FunctionId, Option<FunctionId>), LoweringError> {
+    #[cfg(feature = "e2-two-source-test-support")]
+    root_set::require_live_factory_scope(view)?;
     // A sealed Unit-wide when proof needs one concrete lowering consumer,
     // even when the selected entry never calls it. Only entry is launched.
     // Keep the existing caller-root supplementation for tests.
@@ -86,6 +69,8 @@ pub(crate) fn lower_prepared_resource_unit(
         #[cfg(test)]
         None,
         None,
+        #[cfg(test)]
+        None,
     )?;
     let id = roots.get(&entry).copied().ok_or(LoweringError {
         kind: LoweringErrorKind::MissingFact,
@@ -93,7 +78,6 @@ pub(crate) fn lower_prepared_resource_unit(
     })?;
     Ok((program, id, formatter))
 }
-
 pub(crate) fn lower_prepared_loop_resource_unit(
     view: &lang_frontend::ownership_checking::PreparedLoopResourceRefineView<'_, '_>,
     entry: DeclarationId,
@@ -118,7 +102,6 @@ pub(crate) fn lower_prepared_loop_resource_unit(
     })?;
     Ok((program, id))
 }
-
 pub(crate) fn lower_prepared_mixed_loop_unit(
     source_inputs: (&SourceMap, &[SourceUnitInput<'_>]),
     names: &ValidatedCompilationUnitNames,
@@ -153,7 +136,6 @@ pub(crate) fn lower_prepared_mixed_loop_unit(
     )?;
     Ok((program, *roots.get(&entry).ok_or_else(invalid)?))
 }
-
 enum EitherCallerSet<'a, 'v, 'p: 'v> {
     Return(&'a lang_frontend::ownership_checking::PreparedResourceRefineView<'v, 'p>),
     Loop(&'a lang_frontend::ownership_checking::PreparedLoopResourceRefineView<'v, 'p>),
@@ -239,10 +221,11 @@ fn lower_unit_roots_with_partial(
         #[cfg(test)]
         capture,
         None,
+        #[cfg(test)]
+        None,
     )?;
     Ok((program, entries))
 }
-
 type LoweredRoots = (
     Program,
     BTreeMap<DeclarationId, FunctionId>,
@@ -270,6 +253,7 @@ fn lower_unit_roots_with_display(
     )>,
     #[cfg(test)] capture: Option<&mut pr120_verifier_diagnostics::Capture>,
     identity: Option<crate::ssa::unit_plan::ordinary_identity_candidate::WorklistRequest>,
+    #[cfg(test)] direct_field: Option<crate::ssa::unit_plan::UnitInstancePlan>,
 ) -> Result<LoweredRoots, LoweringError> {
     // The shared driver accepts a sealed query trait, which is implemented by
     // the raw ownership product as well as read-only adapters. Never route a
@@ -387,6 +371,21 @@ fn lower_unit_roots_with_display(
         )?)
     };
     let plan_ordinary = || {
+        #[cfg(test)]
+        if let Some(plan) = direct_field {
+            return direct_field::accept_plan(
+                plan,
+                entries,
+                top_level_only,
+                identity.is_some()
+                    || partial_resource.is_some()
+                    || loop_resource.is_some()
+                    || constant_owned.is_some()
+                    || mixed_experiment
+                    || indexed.is_some()
+                    || display.is_some(),
+            );
+        }
         if let Some(request) = identity {
             return ordinary_identity::plan(
                 (&parsed_by_source, names, typed, owned),
@@ -420,6 +419,8 @@ fn lower_unit_roots_with_display(
                 top_level_only,
                 display,
                 indexed_preparation,
+                None,
+                #[cfg(test)]
                 None,
             );
         }
@@ -872,6 +873,8 @@ pub(super) fn emit_thunk(
         .parameters
         .clone();
     let inputs = crate::ssa::refine::RefineInputs {
+        #[cfg(test)]
+        direct_field_view: None,
         indexed_borrow_preparation: None,
         direct_capture_worker: None,
         direct_capture_calls: None,

@@ -1,6 +1,7 @@
 //! Source-aware oracle for the two real nested complementary owner joins.
 //! The generic linear SSA verifier is deliberately not used as a substitute
 //! for source polarity or same-type owner identity checks.
+pub(super) mod factory;
 pub(super) mod third;
 use crate::ssa::{
     borrow_memory_test_support::borrowed_cleanup_carrier::{incoming, result},

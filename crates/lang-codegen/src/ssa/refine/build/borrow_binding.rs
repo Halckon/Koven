@@ -759,6 +759,8 @@ impl Builder<'_, '_> {
                     self.push(ROp::BorrowEnd { loan: source }, Vec::new(), span)?;
                 }
             }
+            #[cfg(test)]
+            super::v1_1501_observation::end(self, point, fact.binding());
         }
         Ok(())
     }

@@ -90,6 +90,8 @@ pub(super) struct LatePeerClose {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedPartialResource {
     pub(super) guarded: Option<PreparedGuardedComplementaryResource>,
+    #[cfg(any(test, feature = "e2-two-source-test-support"))]
+    pub(super) pending_factory: Option<factory::PendingFactoryAcquisition>,
     pub(super) callable: UnitItemId,
     pub(super) control: UnitExpressionId,
     pub(super) marker: UnitOwnershipDeferredFact,
@@ -115,6 +117,8 @@ pub struct PreparedPartialResource {
     pub(super) ordinary: Vec<UnitDropFact>,
 }
 
+#[cfg(any(test, feature = "e2-two-source-test-support"))]
+pub(super) mod factory;
 mod guarded;
 pub use guarded::{PreparedGuardedComplementaryResource, PreparedGuardedThirdSibling};
 

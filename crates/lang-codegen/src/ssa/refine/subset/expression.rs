@@ -6,6 +6,7 @@ use lang_frontend::{
 };
 
 mod constructor_long_display;
+mod factory_long_display;
 mod interpolation;
 
 impl Checker<'_, '_> {
@@ -177,7 +178,10 @@ impl Checker<'_, '_> {
             } else if builtin == BuiltinType::Long {
                 match self.constructor_long_display(expression, operand) {
                     Some(accepted) => accepted,
-                    None => self.expression(operand),
+                    None => match self.factory_long_display(expression, operand) {
+                        Some(accepted) => accepted,
+                        None => self.expression(operand),
+                    },
                 }
             } else {
                 self.expression(operand)

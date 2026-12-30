@@ -156,6 +156,9 @@ mod prepared_loop_resource;
 pub use prepared_loop_resource::PreparedLoopResource;
 mod prepared_partial_resource;
 use prepared_partial_resource::PreparedResourceReinit;
+#[cfg(feature = "e2-two-source-test-support")]
+#[doc(hidden)]
+pub use prepared_partial_resource::factory::with_private_factory_pair;
 #[doc(hidden)]
 pub use prepared_partial_resource::{
     PreparedGuardedComplementaryResource, PreparedGuardedThirdSibling, PreparedPartialResource,
@@ -684,8 +687,11 @@ pub use nested_range_binding::NestedRangeBinding;
 pub(super) mod loan_observation_test_support;
 #[cfg(feature = "loan-observation-test-support")]
 pub use dataflow::borrow_binding::indexed_lexical_probe::{
-    Brx04PrivateProjection, with_brx04_private_projection,
+    Brx04PrivateProjection, with_brx04_private_lowering_facts, with_brx04_private_projection,
 };
+
+#[cfg(feature = "loan-observation-test-support")]
+pub use dataflow::drop_planner::with_1498_private_lexical_facts;
 
 pub use dataflow::conditional_break::ConditionalBreakInputs;
 

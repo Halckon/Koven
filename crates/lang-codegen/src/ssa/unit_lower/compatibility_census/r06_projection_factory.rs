@@ -1,5 +1,6 @@
 //! D10-R06: actual route diagnosis of two still-retained exact neighbors.
 //! Exact old neighbors with their newly authenticated ordinary Refine routes.
+mod nonempty_prefix;
 mod r06_projection_paths;
 use super::{UnitSource, observe};
 use crate::ssa::{

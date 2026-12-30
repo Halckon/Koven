@@ -6,6 +6,7 @@ use super::super::super::{
     partial_resource::{factory::checked_factory_source, observe_normal_resource_move},
 };
 use super::*;
+use crate::ownership_checking::compilation_unit::prepared_partial_resource::factory::FactoryPlans;
 use crate::{ownership_checking::OwnershipDeferredReason, type_checking::UnitCallableTarget};
 
 const CLI: &str = include_str!(concat!(
@@ -218,75 +219,84 @@ fn cf_x03_factory_actual_private_paired_receipt() {
     let resource = typed.symbol_type(first).unwrap();
     let constructors = collect_construction_descriptors(typed.constructions(), 2).unwrap();
     let parts = fixture.prepublication_parts();
-    let witness = with_fixture_checker_options(&fixture, &parts, false, true, true, |checker| {
-        let witness = checked_factory_source(
-            checker,
-            id("makeFirst()"),
-            sibling_unit,
-            resource,
-            &constructors,
-        )
-        .expect("exact authenticated actual factory");
+    let (witness, receipt) =
+        with_fixture_checker_options(&fixture, &parts, false, true, true, |checker| {
+            let witness = checked_factory_source(
+                checker,
+                id("makeFirst()"),
+                sibling_unit,
+                resource,
+                &constructors,
+            )
+            .expect("exact authenticated actual factory");
 
-        let analyzed = checker.run().unwrap();
-        assert!(checker.diagnostics.is_empty());
-        assert_eq!(analyzed.prepared_partial_resources.len(), 1);
-        let proof = analyzed
-            .prepared_partial_resources
-            .get(&control)
-            .expect("actual private paired receipt");
-        assert_eq!(
-            (
-                proof.root(),
-                proof.resource(),
-                proof.absent_arm(),
-                proof.call()
-            ),
-            (first, resource, 0, id("sinkFirst(first)"))
-        );
-        let column = proof
-            .additional_column()
-            .expect("actual second complementary column");
-        assert_eq!(
-            (
-                column.root(),
-                column.resource(),
-                column.call(),
-                column.consumes_on_opposite_arm()
-            ),
-            (second, resource, id("sinkSecond(second)"), true)
-        );
-        for (sink_call, recorded) in [
-            (proof.call(), proof.callee()),
-            (column.call(), column.callee()),
-        ] {
-            let crate::type_checking::UnitCallTarget::Declaration(expected) =
-                typed.call(sink_call).unwrap().target()
-            else {
-                panic!("actual typed direct sibling sink");
-            };
-            assert_eq!(recorded, UnitCallableTarget::Declaration(expected));
+            let analyzed = checker.run().unwrap();
+            assert!(checker.diagnostics.is_empty());
+            assert_eq!(analyzed.prepared_partial_resources.len(), 1);
+            let proof = analyzed
+                .prepared_partial_resources
+                .get(&control)
+                .expect("actual private paired receipt");
             assert_eq!(
-                checker.names.index().declarations()[expected.index()].source_unit(),
-                sibling_unit
+                (
+                    proof.root(),
+                    proof.resource(),
+                    proof.absent_arm(),
+                    proof.call()
+                ),
+                (first, resource, 0, id("sinkFirst(first)"))
             );
-            assert_ne!(expected, witness.declaration);
-        }
-        assert_ne!(proof.callee(), column.callee());
-        let peer = proof.ordinary().expect("actual sole sentinel cleanup");
-        assert_eq!(
-            peer.target(),
-            crate::ownership_checking::UnitDropTarget::Named(sentinel)
-        );
-        assert_eq!(
-            peer.point(),
-            crate::ownership_checking::UnitDropPoint::ControlTransfer(proof.returned())
-        );
-        assert!(!peer.is_conditional_temporary());
-        assert!(analyzed.drops.contains(&peer));
-        println!("CF-X03 private actual pair proof={proof:?}");
-        witness
-    });
+            let column = proof
+                .additional_column()
+                .expect("actual second complementary column");
+            assert_eq!(
+                (
+                    column.root(),
+                    column.resource(),
+                    column.call(),
+                    column.consumes_on_opposite_arm()
+                ),
+                (second, resource, id("sinkSecond(second)"), true)
+            );
+            for (sink_call, recorded) in [
+                (proof.call(), proof.callee()),
+                (column.call(), column.callee()),
+            ] {
+                let crate::type_checking::UnitCallTarget::Declaration(expected) =
+                    typed.call(sink_call).unwrap().target()
+                else {
+                    panic!("actual typed direct sibling sink");
+                };
+                assert_eq!(recorded, UnitCallableTarget::Declaration(expected));
+                assert_eq!(
+                    checker.names.index().declarations()[expected.index()].source_unit(),
+                    sibling_unit
+                );
+                assert_ne!(expected, witness.declaration);
+            }
+            assert_ne!(proof.callee(), column.callee());
+            let peer = proof.ordinary().expect("actual sole sentinel cleanup");
+            assert_eq!(
+                peer.target(),
+                crate::ownership_checking::UnitDropTarget::Named(sentinel)
+            );
+            assert_eq!(
+                peer.point(),
+                crate::ownership_checking::UnitDropPoint::ControlTransfer(proof.returned())
+            );
+            assert!(!peer.is_conditional_temporary());
+            assert!(analyzed.drops.contains(&peer));
+            let pending = proof
+                .pending_factory
+                .expect("exact private factory identity");
+            assert_eq!((pending.source, pending.root), (witness, first));
+            assert!(
+                proof.has_unconsumed_factory(),
+                "unconsumed private receipt must not publish"
+            );
+            println!("CF-X03 private actual pair proof={proof:?}");
+            (witness, proof.clone())
+        });
     // No opt-in Checker state is installed on the real whole-Unit path.
     // The ordinary factory combination must still refuse until the sealed
     // factory-proof handoff and its consumer are connected together.
@@ -308,6 +318,97 @@ fn cf_x03_factory_actual_private_paired_receipt() {
         panic!("actual sibling constructor after full Unit traversal");
     };
     assert!(witness.authenticates_construction_plan(plan));
+
+    // Complete only against the unique actual whole-Unit plan. Missing or
+    // duplicate entries and a mismatched receipt binding/source fail closed.
+    let plans = FactoryPlans::new(&ordinary.construction_plans);
+    assert_eq!(
+        receipt.checked_pending_factory(typed, &plans),
+        Some(witness)
+    );
+    let missing = FactoryPlans::new(
+        ordinary
+            .construction_plans
+            .iter()
+            .filter(|row| row.construction() != witness.construction),
+    );
+    assert!(receipt.checked_pending_factory(typed, &missing).is_none());
+    let duplicated = FactoryPlans::new(ordinary.construction_plans.iter().chain([plan]));
+    assert!(
+        receipt
+            .checked_pending_factory(typed, &duplicated)
+            .is_none()
+    );
+
+    let mut wrong_root = receipt.clone();
+    wrong_root.pending_factory.as_mut().unwrap().root = sentinel;
+    assert!(wrong_root.checked_pending_factory(typed, &plans).is_none());
+    let mut wrong_source = receipt.clone();
+    wrong_source.pending_factory.as_mut().unwrap().source.call = id("sinkFirst(first)");
+    assert!(
+        wrong_source
+            .checked_pending_factory(typed, &plans)
+            .is_none()
+    );
+    // Completed source proof alone still grants no ordinary lowering authority.
+    assert!(receipt.has_unconsumed_factory());
+
+    // Independent admission mutation: preserve the actual published Unit
+    // and its actual deferred markers, inject the complete private receipt
+    // only after normal publication, and exercise the nonempty checker.
+    let normal = fixture.shared();
+    assert!(normal.prepared_partial_resources.is_empty());
+    let mut forged = normal.clone();
+    assert!(
+        forged
+            .prepared_partial_resources
+            .insert(control, receipt.clone())
+            .is_none()
+    );
+    assert_eq!(forged.prepared_partial_resources.len(), 1);
+    assert_eq!(
+        forged.prepared_partial_resources.get(&control),
+        Some(&receipt)
+    );
+    assert_eq!(forged.deferred(), normal.deferred());
+    assert!(
+        forged
+            .deferred()
+            .iter()
+            .any(|row| row.expression() == control
+                && row.reason() == OwnershipDeferredReason::ResourceLifetime)
+    );
+    assert!(
+        forged
+            .checked_partial_resource_callers(&fixture.typed)
+            .is_none()
+    );
+
+    // Mutation control: present the actual completed private receipt to
+    // normal product publication without clearing any real deferred markers.
+    // This is forbidden even if the private source/plan check succeeded.
+    let mut publication_input = ordinary;
+    assert!(
+        publication_input
+            .prepared_partial_resources
+            .insert(control, receipt)
+            .is_none()
+    );
+    let published = fixture.publish(parts, publication_input);
+    assert!(published.prepared_partial_resources.is_empty());
+    assert!(
+        published
+            .deferred()
+            .iter()
+            .any(|row| row.expression() == control
+                && row.reason() == OwnershipDeferredReason::ResourceLifetime)
+    );
+    assert!(
+        published
+            .checked_partial_resource_callers(&fixture.typed)
+            .is_none()
+    );
+    assert!(published.validate().is_err());
 }
 
 // A legal adjacent source with a second ordinary sibling factory is not the

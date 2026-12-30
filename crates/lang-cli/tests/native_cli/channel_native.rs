@@ -206,3 +206,86 @@ fun main(): Unit {
         b"got\none\ngot\ntwo\neof\nafter\n",
     );
 }
+
+/// The original Book replay and its existing helper control run in both
+/// historical layouts. Bound native execution so a dropped send cannot hang CI.
+#[test]
+fn indexed_sender_original_and_helper_in_historical_entries() {
+    use std::{process::Stdio, time::Duration};
+    let sources = [
+        include_str!(
+            "../../../lang-codegen/src/ssa/refine_tests/control_flow_tests/indexed_sender_direct.ko.in"
+        ),
+        include_str!(
+            "../../../lang-codegen/src/ssa/refine_tests/control_flow_tests/indexed_sender_alternative.ko.in"
+        ),
+    ];
+    assert_eq!(sources.map(str::len), [247, 304]);
+    for source in sources {
+        let directory = TestDirectory::create();
+        let single = directory.join("single.ko");
+        fs::write(&single, source).unwrap();
+        fs::create_dir_all(directory.join("src/app")).unwrap();
+        fs::write(
+            directory.join("src/app/Main.ko"),
+            format!("package app\n{source}"),
+        )
+        .unwrap();
+        let manifest = directory.join("project.toml");
+        fs::write(&manifest, "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"indexed-sender\"\nsource-roots = [\"src\"]\n").unwrap();
+        for checked in [
+            run([OsStr::new("check"), single.as_os_str()]),
+            run([
+                OsStr::new("check"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+            ]),
+        ] {
+            assert_eq!(checked.status.code(), Some(0), "{checked:?}");
+            assert!(
+                checked.stdout.is_empty() && checked.stderr.is_empty(),
+                "{checked:?}"
+            );
+        }
+        let single_exe = directory.join("single-out");
+        let project_exe = directory.join("project-out");
+        for (built, executable) in [
+            (
+                run([
+                    OsStr::new("build"),
+                    single.as_os_str(),
+                    OsStr::new("-o"),
+                    single_exe.as_os_str(),
+                ]),
+                single_exe.clone(),
+            ),
+            (
+                run([
+                    OsStr::new("build"),
+                    OsStr::new("--project"),
+                    manifest.as_os_str(),
+                    OsStr::new("--entry"),
+                    OsStr::new("app.main"),
+                    OsStr::new("-o"),
+                    project_exe.as_os_str(),
+                ]),
+                project_exe.clone(),
+            ),
+        ] {
+            assert_eq!(built.status.code(), Some(0), "{built:?}");
+            assert!(
+                built.stdout.is_empty() && built.stderr.is_empty(),
+                "{built:?}"
+            );
+            let ran = bounded_iteration_run::run_with_streams_and_timeout(
+                &executable,
+                Stdio::piped(),
+                Stdio::piped(),
+                Duration::from_secs(15),
+            );
+            assert_eq!(ran.status.code(), Some(0), "{ran:?}");
+            assert_eq!(ran.stdout, b"ok\n42\n");
+            assert!(ran.stderr.is_empty(), "{ran:?}");
+        }
+    }
+}

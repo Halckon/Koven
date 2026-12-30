@@ -100,7 +100,7 @@ impl Checker<'_, '_> {
         let prefix_node = ast.statements().get(*prefix).ok()?;
         let Statement::While {
             condition,
-            body: empty,
+            body: prefix_body,
             ..
         } = prefix_node.payload()
         else {
@@ -112,10 +112,22 @@ impl Checker<'_, '_> {
         ) || self.expression_type_of(self.id(*condition))
             != inputs.typed.types().builtin(BuiltinType::Boolean)
             || inputs.typed.expression_falls_through(self.id(*condition)) != Some(true)
-            || !matches!(ast.statements().get(*empty).ok()?.payload(), Statement::Block { elements } if elements.is_empty())
         {
             return None;
         }
+        // Ordinary control flow retains the checked structural true arm even
+        // for a literal false header. Its only new admitted effect is the
+        // already-certified intrinsic literal output with its own exact drop.
+        let prefix_drop = match ast.statements().get(*prefix_body).ok()?.payload() {
+            Statement::Block { elements } if elements.is_empty() => None,
+            Statement::Block { elements } => {
+                let [output] = elements.as_slice() else {
+                    return None;
+                };
+                Some(self.exact_prefix_literal_output(*output)?)
+            }
+            _ => return None,
+        };
         let descriptor = plan.descriptor();
         let for_id = UnitStatementId::new(inputs.source_unit, statement);
         let source_id = descriptor.source();
@@ -314,6 +326,7 @@ impl Checker<'_, '_> {
             }
             exact.push(*row);
         }
+        exact.extend(prefix_drop);
         rows.sort_unstable();
         exact.sort_unstable();
         if rows != exact
@@ -328,19 +341,21 @@ impl Checker<'_, '_> {
         {
             return None;
         }
-        // Prefix owns no value and invokes no function. Check execution
+        // Only the authenticated output temporary may have a prefix drop. Check execution
         // points as well as origin-indexed rows (wrong-origin facts fail).
         let condition_id = self.id(*condition);
         let mut points = vec![
             UnitDropPoint::FunctionEntry(UnitItemId::new(inputs.source_unit, item)),
             UnitDropPoint::AfterStatement(UnitStatementId::new(inputs.source_unit, block)),
             UnitDropPoint::AfterStatement(UnitStatementId::new(inputs.source_unit, *prefix)),
-            UnitDropPoint::AfterStatement(UnitStatementId::new(inputs.source_unit, *empty)),
+            UnitDropPoint::AfterStatement(UnitStatementId::new(inputs.source_unit, *prefix_body)),
             UnitDropPoint::LoopExit(UnitStatementId::new(inputs.source_unit, *prefix)),
         ];
         self.inert_expression_points(condition_id.expression(), &mut points);
+        self.inert_statement_points(*prefix_body, &mut points)?;
         for point in points {
-            if !index.emission_rows(point, drops).is_empty()
+            let expected_prefix = prefix_drop.filter(|&row| drops[row].point() == point);
+            if index.emission_rows(point, drops) != expected_prefix.as_slice()
                 || index
                     .first_conditional_emission(point, inputs.owned.conditional_receiver_drops())
                     .is_some()
@@ -378,6 +393,49 @@ impl Checker<'_, '_> {
             }
         }
         Some(())
+    }
+
+    /// Reuse the existing concrete literal output receipt, not a second
+    /// ownership model. The enclosing proof checks the complete scoped and
+    /// per-point inventory, including the otherwise inert prefix's AST.
+    fn exact_prefix_literal_output(&self, statement: StatementId) -> Option<usize> {
+        let inputs = self.inputs;
+        let ast = inputs.parsed.ast();
+        let Statement::Expression { expression } = ast.statements().get(statement).ok()?.payload()
+        else {
+            return None;
+        };
+        let Expression::Call {
+            callee,
+            type_arguments_span: None,
+            ..
+        } = ast.expressions().get(*expression).ok()?.payload()
+        else {
+            return None;
+        };
+        let callee = ast.expressions().get(*callee).ok()?;
+        let call = inputs.typed.call(self.id(*expression))?;
+        let UnitCallTarget::External(target) = call.target() else {
+            return None;
+        };
+        let [reference] = inputs
+            .names
+            .names()
+            .references_at(inputs.source_unit, callee.span())
+        else {
+            return None;
+        };
+        let exact_reference = match reference.target() {
+            UnitReferenceTarget::External(actual) => *actual == target,
+            UnitReferenceTarget::ExternalOverloadSet(actual) => {
+                actual.iter().filter(|&&id| id == target).count() == 1
+            }
+            _ => false,
+        };
+        if call.expression() != self.id(*expression) || !exact_reference {
+            return None;
+        }
+        self.exact_literal_output_statement(statement)
     }
 
     fn inert_statement_points(

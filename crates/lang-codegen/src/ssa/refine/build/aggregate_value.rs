@@ -127,6 +127,23 @@ impl Builder<'_, '_> {
                 return Err(error(LoweringErrorKind::InvalidModel, span));
             }
             let value = self.adapt(value, value_expression, param_ty)?;
+            #[cfg(test)]
+            if let Some((field, _)) = self.inputs.direct_field()
+                && id == field.source.constructor
+            {
+                let layout = self
+                    .inputs
+                    .callables
+                    .get(&field.source.formation)
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                if argument.argument() != field.source.formation
+                    || argument.parameter_index() != 0
+                    || argument.parameter_symbol() != Some(field.source.field)
+                    || self.body.slots[value.0] != EntityType::Value(layout.callable)
+                {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                }
+            }
             let value = self.snapshot_binding_if_name(value_expression, value)?;
             self.repoint_temporary(value_expression, value);
             delivered.push(value_expression);

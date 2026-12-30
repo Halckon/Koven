@@ -5,6 +5,8 @@ mod borrow_view_capture;
 mod call_routes;
 pub(in crate::ssa) use borrow_view_capture::is_borrow_view_capture;
 mod call_scope_index;
+mod callable_owner;
+use callable_owner::unit_callable_owner;
 mod callable_instances;
 mod concrete_types;
 #[cfg(test)]
@@ -422,6 +424,8 @@ pub(super) fn plan_unit_root_set_from_facts(
         None,
         None,
         None,
+        #[cfg(test)]
+        None,
     )
 }
 
@@ -446,6 +450,8 @@ pub(super) fn plan_process_display_from_facts(
         Some(display),
         None,
         None,
+        #[cfg(test)]
+        None,
     )
 }
 
@@ -461,6 +467,7 @@ pub(super) fn plan_unit_root_set_inner(
     process_display: Option<&ResolvedUnitCallInstance>,
     indexed_preparation: Option<&lang_frontend::ownership_checking::IndexedBorrowPreparation>,
     identity: Option<ordinary_identity_candidate::WorklistRequest>,
+    #[cfg(test)] direct_field: Option<direct_owned_field::WorklistRequest>,
 ) -> Result<UnitInstancePlan, LoweringError> {
     let templates = collect_templates(names, typed, parsed_by_source)?;
     let template_by_target = templates
@@ -778,6 +785,15 @@ pub(super) fn plan_unit_root_set_inner(
             template.span,
         )?;
         resource_lambdas.extend(callables.selected_resource_lambdas(source_token));
+        #[cfg(test)]
+        if let Some(request) = direct_field.as_ref().filter(|r| r.is_caller(&key)) {
+            resource_lambdas.insert(callables.freeze_direct_field(
+                request,
+                source_token,
+                &mut pending,
+                template.span,
+            )?);
+        }
         deinit::plan_instance_deinits(
             typed,
             owned,
@@ -959,28 +975,6 @@ pub(crate) fn unit_callable_signature(
             .filter_map(|signature| signature.nominal())
             .flat_map(|nominal| nominal.members().iter().chain(nominal.companion_members()))
             .find(|callable| callable.target() == target),
-    }
-}
-
-fn unit_callable_owner(
-    typed: &CompilationUnitTypes,
-    target: UnitCallableTarget,
-) -> Option<(DeclarationId, usize)> {
-    match target {
-        UnitCallableTarget::Declaration(_) => None,
-        UnitCallableTarget::Symbol(_) => typed
-            .signatures()
-            .declarations()
-            .iter()
-            .filter_map(|signature| signature.nominal())
-            .find(|nominal| {
-                nominal
-                    .members()
-                    .iter()
-                    .chain(nominal.companion_members())
-                    .any(|callable| callable.target() == target)
-            })
-            .map(|nominal| (nominal.declaration(), nominal.type_parameters().len())),
     }
 }
 

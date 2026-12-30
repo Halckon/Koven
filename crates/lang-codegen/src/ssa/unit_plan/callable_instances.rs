@@ -87,6 +87,8 @@ pub(crate) struct UnitCallablePlan {
     when_membership_sites: BTreeMap<(SourceToken, UnitExpressionId), UnitFunctionInstanceKey>,
     returns: BTreeMap<SourceToken, UnitPlannedCallableReturn>,
     ordinary_identity: Option<ordinary_identity_candidate::WorklistReceipt>,
+    #[cfg(test)]
+    pub(in crate::ssa::unit_plan) direct_field: Option<super::direct_owned_field::PlannedField>,
     cursor_projection_returns: BTreeMap<DeclarationId, UnitSymbolId>,
     cursor_initializer_returns: BTreeMap<DeclarationId, UnitSymbolId>,
     runtime_callbacks: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, CallableToken>>,

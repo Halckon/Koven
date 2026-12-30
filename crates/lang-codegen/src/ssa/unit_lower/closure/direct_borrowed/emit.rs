@@ -296,6 +296,8 @@ impl Body {
             BTreeMap::new()
         };
         let inputs = RefineInputs {
+            #[cfg(test)]
+            direct_field_view: None,
             indexed_borrow_preparation: None,
             direct_capture_worker: self.worker,
             direct_capture_calls: None,

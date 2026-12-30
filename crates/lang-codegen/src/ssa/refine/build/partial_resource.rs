@@ -148,6 +148,44 @@ impl Builder<'_, '_> {
         if first == second {
             return Err(invalid());
         }
+        #[cfg(feature = "e2-two-source-test-support")]
+        if let Some((factory, authored)) = proof.factory_call {
+            // The actual local declaration has one non-emitting Alias
+            // (local_variable). Authenticate that precise binding and its
+            // unique zero-argument direct factory operand, not the layout.
+            let mut bindings = self
+                .body
+                .blocks
+                .iter()
+                .flat_map(|block| block.statements.iter())
+                .filter(|statement| statement.results.as_slice() == [first]);
+            let binding = bindings.next().ok_or_else(invalid)?;
+            let ROp::Alias { source } = binding.op else {
+                return Err(invalid());
+            };
+            if bindings.next().is_some()
+                || source == first
+                || binding.span.source_id() != authored.source_id()
+                || binding.span.start() > authored.start()
+                || binding.span.end() < authored.end()
+                || self.body.slots.get(source.0) != self.body.slots.get(first.0)
+            {
+                return Err(invalid());
+            }
+            let mut actual = self
+                .body
+                .blocks
+                .iter()
+                .flat_map(|block| block.statements.iter())
+                .filter(|statement| statement.results.as_slice() == [source]);
+            let row = actual.next().ok_or_else(invalid)?;
+            if actual.next().is_some()
+                || row.span != authored
+                || !matches!(&row.op,ROp::DirectCall{callee,receiver:None,arguments} if *callee==factory&&arguments.is_empty())
+            {
+                return Err(invalid());
+            }
+        }
         for (column, owner) in [(primary, first), (secondary, second)] {
             let edge = column.move_edge();
             if !self.partial_resource_delivery(edge, owner, entries[edge.absent_arm], span)?

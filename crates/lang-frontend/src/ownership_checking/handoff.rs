@@ -256,6 +256,10 @@ pub fn prepared_resource_refine_view<'v, 'p: 'v>(
         (Default::default(), Some(row), None)
     } else if let Some(callers) = owned.checked_partial_resource_callers(typed) {
         if callers.iter().any(|(&caller, proof)| {
+            #[cfg(feature = "e2-two-source-test-support")]
+            if !proof.private_factory_matches(inputs, names, typed.types()) {
+                return true;
+            }
             proof.guarded_complementary().is_some()
                 && !guarded::source_matches(inputs, names, typed.types(), owned, caller, proof)
         }) {

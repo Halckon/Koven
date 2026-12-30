@@ -11,6 +11,7 @@ struct Authored {
     add: Span,
     left: Span,
     right: Span,
+    outer: Option<(Span, Span)>,
     compare: Span,
     rhs: Span,
     scope: Span,
@@ -116,6 +117,73 @@ fn exact(
     {
         return None;
     }
+    let mut blocks = std::collections::BTreeSet::from([entry.id, abort.id, success.id]);
+    let (success, sum) = if let Some((outer_span, outer_rhs)) = source.outer {
+        let [rhs, add] = success.instructions.as_slice() else {
+            return None;
+        };
+        let (rhs, add) = (function.instruction(*rhs)?, function.instruction(*add)?);
+        if rhs.origin != Origin::Source(outer_rhs)
+            || rhs.operation != Operation::Constant(ScalarConstant::Integer(0))
+            || add.origin != Origin::Source(outer_span)
+        {
+            return None;
+        }
+        let Operation::CheckedArithmetic {
+            operator: CheckedArithmeticOperator::Add,
+            left,
+            right,
+        } = add.operation
+        else {
+            return None;
+        };
+        if !same(left, *sum) || right != value(rhs)? || left == right {
+            return None;
+        }
+        let [EntityId::Value(outer_sum), EntityId::Value(outer_failed)] = add.results.as_slice()
+        else {
+            return None;
+        };
+        let term = success.terminator.as_ref()?;
+        let TerminatorKind::Conditional {
+            condition,
+            when_true,
+            when_false,
+        } = &term.kind
+        else {
+            return None;
+        };
+        if *condition != *outer_failed || term.origin != Origin::Source(outer_span) {
+            return None;
+        }
+        let outer_abort = function.block(when_true.target)?;
+        let outer_success = function.block(when_false.target)?;
+        if incoming(function, outer_abort.id) != [success.id]
+            || incoming(function, outer_success.id) != [success.id]
+            || !outer_abort.instructions.is_empty()
+            || !blocks.insert(outer_abort.id)
+            || !blocks.insert(outer_success.id)
+        {
+            return None;
+        }
+        let term = outer_abort.terminator.as_ref()?;
+        let Some(AbortReason::CheckedArithmetic {
+            operator: CheckedArithmeticOperator::Add,
+            divisor,
+        }) = &term.abort
+        else {
+            return None;
+        };
+        if !matches!(term.kind, TerminatorKind::Abort)
+            || term.origin != Origin::Source(outer_span)
+            || !same(*divisor, value(rhs)?)
+        {
+            return None;
+        }
+        (outer_success, outer_sum)
+    } else {
+        (success, sum)
+    };
     let [rhs, compare] = success.instructions.as_slice() else {
         return None;
     };
@@ -208,8 +276,9 @@ fn exact(
             _ => return None,
         }
     }
-    let mut blocks =
-        std::collections::BTreeSet::from([entry.id, abort.id, success.id, arms[0], arms[1]]);
+    if !blocks.insert(arms[0]) || !blocks.insert(arms[1]) {
+        return None;
+    }
     if let Some(join) = join {
         let mut preds = incoming(function, join);
         preds.sort();
@@ -218,7 +287,9 @@ fn exact(
             return None;
         }
     }
-    if blocks.len() != function.blocks.len() || function.instructions.len() != 7 {
+    let expected_instructions = if source.outer.is_some() { 9 } else { 7 };
+    if blocks.len() != function.blocks.len() || function.instructions.len() != expected_instructions
+    {
         return None;
     }
     Some((compare.id, success.id))
@@ -262,7 +333,34 @@ pub(super) fn assert_nested_unit_arithmetic(
     else {
         panic!("authored equality")
     };
-    let add = ast.expressions().get(add_id).unwrap();
+    let outer = ast.expressions().get(add_id).unwrap();
+    let Expression::Binary {
+        left: candidate,
+        operator: lang_frontend::parser::BinaryOperator::Add,
+        right: outer_rhs,
+        ..
+    } = *outer.payload()
+    else {
+        panic!("authored outer checked Add")
+    };
+    let candidate = ast.expressions().get(candidate).unwrap();
+    let (add, outer) = if matches!(
+        candidate.payload(),
+        Expression::Binary {
+            operator: lang_frontend::parser::BinaryOperator::Add,
+            ..
+        }
+    ) {
+        (
+            candidate,
+            Some((
+                outer.span(),
+                ast.expressions().get(outer_rhs).unwrap().span(),
+            )),
+        )
+    } else {
+        (outer, None)
+    };
     let Expression::Binary {
         left,
         right: add_right,
@@ -275,6 +373,7 @@ pub(super) fn assert_nested_unit_arithmetic(
         add: add.span(),
         left: ast.expressions().get(left).unwrap().span(),
         right: ast.expressions().get(add_right).unwrap().span(),
+        outer,
         compare: comparison.span(),
         rhs: ast.expressions().get(rhs).unwrap().span(),
         scope: if_node.span(),
