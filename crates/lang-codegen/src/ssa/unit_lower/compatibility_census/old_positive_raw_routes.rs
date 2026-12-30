@@ -3,7 +3,7 @@
 //! replay, or retirement assertion. The historical physical oracle is reused.
 use super::{Counts, SymbolKind, UnitSource, observe};
 use crate::ssa::{
-    lower_frontend_map_loop_unit_identity::{
+    lower_frontend_tests::map_result_tests::loop_owner_tests::unit_identity::{
         declaration_span, function_at, lower,
         source_contract::{SourceScenario, assert_source_product, source_functions},
     },
