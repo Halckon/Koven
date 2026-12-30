@@ -806,16 +806,22 @@ impl Builder<'_, '_> {
                 self.forget_narrowing(symbol);
                 return Ok(Lowered::Unit);
             }
+            let assignment = self.unit(assignment);
+            let facts = self.collect_drops(UnitDropPoint::BeforeReplacement(assignment));
+            let replaced = self.inputs.replaced_through_loan(assignment, symbol);
             let op = if self.move_only(declared) {
-                let assignment = self.unit(assignment);
-                let facts = self.collect_drops(UnitDropPoint::BeforeReplacement(assignment));
-                let replaced = self.inputs.replaced_through_loan(assignment, symbol);
                 if !matches!(facts.as_slice(), [(_, target, _)] if *target == replaced) {
                     return Err(error(LoweringErrorKind::MissingFact, span));
                 }
                 self.finish_drops(&facts);
                 ROp::LoanReplace { loan, value: slot }
             } else {
+                if !facts.is_empty()
+                    && !matches!(facts.as_slice(), [(_, target, _)] if *target == replaced)
+                {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                }
+                self.finish_drops(&facts);
                 ROp::LoanMutate { loan, value: slot }
             };
             self.push(op, Vec::new(), span)?;

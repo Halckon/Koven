@@ -378,7 +378,13 @@ impl CallablePlanner<'_> {
             _ => None,
         };
         let list = list_element.is_some();
-        if worker_return != call.return_type() || !self.direct_return_type(worker_return) {
+        let string = self.typed.types().builtin(BuiltinType::String) == Some(worker_return);
+        if worker_return != call.return_type()
+            || !(list
+                || string
+                || self.scalar_or_unit(worker_return, unit)
+                || self.scalar_value_class(worker_return))
+        {
             return None;
         }
 
@@ -452,7 +458,6 @@ impl CallablePlanner<'_> {
                 parameter.span(),
             )
             .ok()?;
-            let mut list_init_callback = false;
             if proof.is_some()
                 || formal.source_unit() != template.source_unit
                 || parameter.mode() != ParameterMode::Borrow
@@ -461,12 +466,11 @@ impl CallablePlanner<'_> {
                 || self.typed.expression_type(formation) != Some(expected)
                 || !matches!(self.typed.types().get(expected), Some(UnitTypeKind::Function {
                      move_only: false, return_type, parameters,
-                }) if {
-                    list_init_callback = list
-                        && Some(*return_type) == list_element
-                        && matches!(parameters.as_slice(), [p] if p.mode() == ParameterMode::Borrow);
-                    self.direct_return_type(*return_type)
-                })
+                }) if (self.scalar_or_unit(*return_type, unit) || self.scalar_value_class(*return_type))
+                    && (!string || (*return_type == unit && matches!(parameters.as_slice(),
+                       [p] if p.mode() == ParameterMode::Inout)))
+                    && (!list || (Some(*return_type) == list_element && matches!(parameters.as_slice(),
+                       [p] if p.mode() == ParameterMode::Borrow))))
                 || !matches!(
                     expressions.get(formation.expression()).ok()?.payload(),
                     Expression::Lambda {
@@ -483,8 +487,10 @@ impl CallablePlanner<'_> {
             let mut visited = BTreeSet::from([worker.target()]);
             let (invokes, forwards, initializer) =
                 match self.formal_tree(source_unit, span, formal, 0, &mut visited) {
-                    Some((invokes, forwards)) => (invokes, forwards, None),
-                    None if list_init_callback => {
+                    Some((invokes, forwards)) if (!list && !string) || forwards.is_empty() => {
+                        (invokes, forwards, None)
+                    }
+                    None if list => {
                         if captures.keys().any(|&s| {
                             !self
                                 .typed
@@ -854,19 +860,6 @@ impl CallablePlanner<'_> {
 
     fn scalar_or_unit(&self, ty: UnitTypeId, unit: UnitTypeId) -> bool {
         ty == unit || self.scalar_primitive(ty)
-    }
-
-    /// Any owned non-function, non-Nothing return type cannot retain a caller capture loan.
-    fn direct_return_type(&self, ty: UnitTypeId) -> bool {
-        match self.typed.types().get(ty) {
-            Some(UnitTypeKind::Function { .. } | UnitTypeKind::Builtin(BuiltinType::Nothing))
-            | None => false,
-            Some(UnitTypeKind::Nullable(inner)) => !matches!(
-                self.typed.types().get(*inner),
-                Some(UnitTypeKind::Function { .. })
-            ),
-            _ => true,
-        }
     }
 
     fn scalar_value_class(&self, ty: UnitTypeId) -> bool {
