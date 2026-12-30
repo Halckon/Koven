@@ -122,13 +122,14 @@ fn assert_build_unsupported(source_text: &str) {
     assert!(!stderr.contains("InvalidModel"), "{built:?}");
 }
 
-/// 拒绝对照：捕获非标量（`String`）的可变回调不在借用 ABI 内，仍结构化拒绝。
+/// SPEC-1573：可变回调也可捕获 `String`，每次调用替换并析构旧值。
 #[test]
-fn non_scalar_mutating_capture_stays_rejected() {
-    assert_build_unsupported(
+fn a_mutating_callback_captures_a_string() {
+    assert_both_native_entries(
         r#"import koven.algorithms.*
 fun main() { var log = ""; listOf(1, 2).forEach { x -> log = "${log}${x}" }; println(log) }
 "#,
+        b"12\n",
     );
 }
 
@@ -256,13 +257,14 @@ fun main(): Unit { var calls = 0; val r = twice(listOf(1, 2)) { x -> calls = cal
     );
 }
 
-/// 拒绝对照：`fold` 回调捕获非标量（`String`）时仍结构化拒绝。
+/// SPEC-1573：`fold` 回调也可捕获 `String`。
 #[test]
-fn stdlib_fold_with_non_scalar_capture_stays_rejected() {
-    assert_build_unsupported(
+fn stdlib_fold_callback_captures_a_string() {
+    assert_both_native_entries(
         r#"import koven.algorithms.fold
 fun main(): Unit { var log = ""; val r = listOf(1, 2).fold(0) { acc, x -> log = "${log}${x}"; acc + x }; println("${r} ${log}") }
 "#,
+        b"3 12\n",
     );
 }
 

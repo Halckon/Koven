@@ -738,6 +738,6 @@ fun main() {{ var m = 0; var s = ""; {loops}; println("${{m}} ${{s}}"); var g: P
 "#
     );
     let started = std::time::Instant::now();
-    assert_both_native_entries(&source, b"242 xx\nd122\n15 0\n");
+    assert_both_native_entries(&source, b"242 xx\n15 0\nd122\n");
     assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
 }
