@@ -19,8 +19,9 @@ pub(super) fn admit(
     })
 }
 
-/// A direct, capture-free initializer needs only the index parameter. There
-/// is no parent environment field to relay to the child thunk.
+/// A direct array/list initializer lambda. Capture-free initializers need only
+/// the index parameter; shared non-callable captures reborrow from the
+/// enclosing thunk's locals or shared environment.
 pub(super) fn array_initializer(
     owned: &dyn UnitLoweringFacts,
     typed: &CompilationUnitTypes,
@@ -28,17 +29,24 @@ pub(super) fn array_initializer(
     inner: UnitExpressionId,
 ) -> bool {
     use lang_frontend::type_checking::{ContainerConstructionKind, SequentialContainerKind};
-    owned.captures_of(inner).next().is_none()
-        && typed.container_constructions().iter().any(|ctor| {
-            let id = ctor.expression();
-            id.source_unit() == inner.source_unit()
-                && ctor.kind() == ContainerConstructionKind::RuntimeLength
-                && ctor.container() == SequentialContainerKind::Array
-                && parsed.ast().expressions().get(id.expression()).is_ok_and(|node| {
-                    matches!(node.payload(), Expression::Call { arguments, .. }
-                        if matches!(arguments.as_slice(), [_, init] if init.value == inner.expression()))
-                })
-        })
+    owned.captures_of(inner).all(|capture| {
+        capture.mode() == ClosureCaptureMode::Shared
+            && capture.effect() == ClosureCaptureEffect::Borrow
+            && capture.borrow_kind() == Some(lang_frontend::ownership_checking::LoanKind::Shared)
+            && !capture_layout::unit_callable(typed, capture.ty())
+    }) && typed.container_constructions().iter().any(|ctor| {
+        let id = ctor.expression();
+        id.source_unit() == inner.source_unit()
+            && ctor.kind() == ContainerConstructionKind::RuntimeLength
+            && matches!(
+                ctor.container(),
+                SequentialContainerKind::Array | SequentialContainerKind::List
+            )
+            && parsed.ast().expressions().get(id.expression()).is_ok_and(|node| {
+                matches!(node.payload(), Expression::Call { arguments, .. }
+                    if matches!(arguments.as_slice(), [_, init] if init.value == inner.expression()))
+            })
+    })
 }
 
 fn shared_parent_field(

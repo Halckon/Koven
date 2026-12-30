@@ -44,6 +44,14 @@ impl Checker<'_, '_> {
             {
                 return false;
             }
+            if self
+                .inputs
+                .borrowed_case_field(id)
+                .is_some_and(|field| self.active_borrowed_case(&field))
+                || self.borrowed_enum_payload(projection) == Some(true)
+            {
+                return true;
+            }
             let (owner_ty, receiver_ok) = match projection.receiver() {
                 UnitAggregateProjectionReceiver::Expression(receiver) => {
                     if receiver.source_unit() != self.inputs.source_unit {
