@@ -165,3 +165,168 @@ fn classifier_rejects_exclusive_inout_nullable_scalar() {
         CAbiError::UnsupportedParameter { index: 0, .. }
     ));
 }
+
+#[test]
+fn classifier_accepts_read_only_numeric_scalar_slice_views_and_rejects_mutable_or_bool_char() {
+    use crate::ssa::model::SequentialContainerKind;
+
+    let mut program = Program::default();
+    let module_id = program.add_module("v03_slice_view");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let f64_ty = module.intern_type(SsaTypeKind::Float64);
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+    let char_ty = module.intern_type(SsaTypeKind::Char);
+    let list_i32 = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: i32_ty,
+    });
+    let arr_f64 = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::Array,
+        element: f64_ty,
+    });
+    let mut_list_i32 = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::MutableList,
+        element: i32_ty,
+    });
+    let list_bool = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: bool_ty,
+    });
+    let list_char = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: char_ty,
+    });
+
+    let ok_id = module
+        .add_function("sum_both", vec![f64_ty], dummy_origin())
+        .expect("sum_both");
+    {
+        let f = module.function_mut(ok_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: list_i32,
+                    },
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: arr_f64,
+                    },
+                ],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    for (name, entity) in [
+        (
+            "bad_mut_list",
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: mut_list_i32,
+            },
+        ),
+        (
+            "bad_inout_list",
+            EntityType::Loan {
+                kind: LoanKind::Exclusive,
+                target: list_i32,
+            },
+        ),
+        ("bad_owned_list", EntityType::Value(list_i32)),
+        (
+            "bad_list_bool",
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: list_bool,
+            },
+        ),
+        (
+            "bad_list_char",
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: list_char,
+            },
+        ),
+    ] {
+        let id = module
+            .add_function(name, vec![], dummy_origin())
+            .expect(name);
+        let f = module.function_mut(id).expect("f");
+        let entry = f.add_block(vec![entity], dummy_origin()).expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
+        let plan = plan_c_library_exports(
+            target,
+            module,
+            &[CExportSpec::renamed("sum_both", "c_sum_both")],
+        )
+        .expect("slice view plan");
+        assert!(plan.has_scalar_slice_view());
+        assert!(plan.uses_stddef());
+        assert!(!plan.uses_bool());
+        assert!(plan.needs_runtime_abort());
+        assert!(plan.needs_empty_string_sentinel());
+        assert_eq!(plan.min_sentinel_alignment(), 8);
+
+        let export = &plan.exports[0];
+        let site = export.call_site_plan(CCallDirection::ExportWrapper);
+        assert_eq!(site.physical_arguments.len(), 4);
+        assert_eq!(
+            site.physical_arguments[0].kind,
+            CSlotKind::ConstScalarPtr(CScalarType::Int32)
+        );
+        assert_eq!(site.physical_arguments[1].kind, CSlotKind::SizeT);
+        assert_eq!(
+            site.physical_arguments[2].kind,
+            CSlotKind::ConstScalarPtr(CScalarType::Float64)
+        );
+        assert_eq!(site.physical_arguments[3].kind, CSlotKind::SizeT);
+
+        let header = plan.render_c_header("KOVEN_V03_SLICE_H");
+        assert!(header.contains("#include <stddef.h>"), "{header}");
+        assert!(
+            header.contains(
+                "KOVEN_API double c_sum_both(const int32_t *arg0_ptr, size_t arg0_len, const double *arg1_ptr, size_t arg1_len);"
+            ),
+            "{header}"
+        );
+    }
+
+    for bad in [
+        "bad_mut_list",
+        "bad_inout_list",
+        "bad_owned_list",
+        "bad_list_bool",
+        "bad_list_char",
+    ] {
+        let err = plan_c_library_exports(
+            CTarget::X86_64LinuxGnu,
+            module,
+            &[CExportSpec::same_name(bad)],
+        )
+        .expect_err("invalid sequence param should be rejected");
+        assert!(
+            matches!(err, CAbiError::UnsupportedParameter { index: 0, .. }),
+            "unexpected error for {bad}: {err:?}"
+        );
+    }
+}

@@ -459,3 +459,81 @@ fn c_export_wrappers_emit_v03_nullable_scalar_param_and_out_val_ir() {
     assert_diagnostic!(!ir.contains("ptr nonnull %arg0"), "{ir}");
     assert_diagnostic!(!ir.contains("ptr nonnull %out_val"), "{ir}");
 }
+
+#[test]
+fn c_export_wrappers_emit_v03_scalar_slice_view_guards_and_aligned_sentinel_ir() {
+    use crate::ssa::model::SequentialContainerKind;
+
+    let mut sources = SourceMap::default();
+    let src = sources
+        .add_source(
+            "v03_slice.ko",
+            "fun len_f64(xs: Array<Double>): Int = xs.size\n",
+        )
+        .expect("source");
+    let origin = Origin::Source(sources.span(src, 0, 12).expect("span"));
+    let mut program = Program::default();
+    let mid = program.add_module("v03_slice_lib");
+    let module = program.module_mut(mid).expect("module");
+    let f64_ty = module.intern_type(SsaTypeKind::Float64);
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let arr_f64_ty = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::Array,
+        element: f64_ty,
+    });
+
+    let id = module
+        .add_function("len_f64", vec![i32_ty], origin.clone())
+        .expect("fn");
+    {
+        let f = module.function_mut(id).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: arr_f64_ty,
+                }],
+                origin.clone(),
+            )
+            .expect("entry");
+        let zero = append(
+            f,
+            entry,
+            Operation::Constant(crate::ssa::model::ScalarConstant::Integer(0)),
+            vec![EntityType::Value(i32_ty)],
+            &origin,
+        );
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return {
+                values: vec![value(zero[0])],
+            },
+            origin.clone(),
+        )
+        .expect("ret");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::host().expect("host"),
+        module,
+        &[CExportSpec::renamed("len_f64", "c_len_f64")],
+    )
+    .expect("plan");
+    assert!(plan.has_scalar_slice_view());
+    assert_eq!(plan.min_sentinel_alignment(), 8);
+    let ir = render_verified_library_program_with_debug(&program, &sources, &plan)
+        .expect("verified ScalarSliceView IR");
+    for needle in [
+        "define i32 @c_len_f64(ptr %arg0_ptr, i64 %arg0_len)",
+        "@koven.zst.sentinel = private constant i8 0, align 8",
+        "null pointer passed with non-zero length to C ABI sequence parameter",
+        "element count exceeds maximum Koven sequence length in C ABI parameter",
+        "misaligned pointer passed to C ABI sequence parameter",
+    ] {
+        assert_diagnostic!(ir.contains(needle), "missing `{needle}` in IR:\n{ir}");
+    }
+    assert_diagnostic!(!ir.contains("ptr nonnull %arg0_ptr"), "{ir}");
+}

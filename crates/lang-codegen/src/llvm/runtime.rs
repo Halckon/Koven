@@ -79,6 +79,7 @@ pub(super) struct RuntimeAbi<'ctx> {
 pub(super) struct CAbiRuntimeNeeds {
     pub(super) needs_abort: bool,
     pub(super) needs_empty_string: bool,
+    pub(super) min_sentinel_alignment: u32,
     pub(super) drop_types: BTreeSet<SsaTypeId>,
 }
 
@@ -212,7 +213,7 @@ impl<'ctx> RuntimeAbi<'ctx> {
             global.set_linkage(Linkage::Private);
             global.set_constant(true);
             global.set_initializer(&context.i8_type().const_zero());
-            global.set_alignment(alignment.max(1));
+            global.set_alignment(alignment.max(c_abi_needs.min_sentinel_alignment).max(1));
             Some(global.as_pointer_value())
         };
 
@@ -529,6 +530,10 @@ impl<'ctx> RuntimeAbi<'ctx> {
 
     pub(super) fn size_type(&self) -> IntType<'ctx> {
         self.size_type
+    }
+
+    pub(super) fn max_buffer_bytes(&self) -> u64 {
+        self.max_buffer_bytes
     }
 
     /// ADR-0033: empty Strings share the non-null sentinel, so `bytes` is never null.

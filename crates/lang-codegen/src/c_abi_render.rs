@@ -28,6 +28,11 @@ impl CFnAbiPlan {
                 CParamPassing::StringView => {
                     format!("const uint8_t *{0}_ptr, size_t {0}_len", param.name)
                 }
+                CParamPassing::ScalarSliceView => format!(
+                    "const {} *{1}_ptr, size_t {1}_len",
+                    param.ty.expect("slice scalar param").c_type_name(),
+                    param.name
+                ),
             })
             .collect();
         match self.result {

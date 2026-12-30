@@ -192,6 +192,12 @@ impl CScalarType {
         matches!(self, Self::Float32 | Self::Float64)
     }
 
+    /// Whether this scalar has bit-identical C and Koven memory layout for zero-copy slice views.
+    #[must_use]
+    pub const fn is_numeric_slice_element(self) -> bool {
+        !matches!(self, Self::Bool | Self::Char)
+    }
+
     /// Standard C11/C++ type spelling.
     #[must_use]
     pub const fn c_type_name(self) -> &'static str {
@@ -264,6 +270,8 @@ pub enum CParamPassing {
     NullableScalarPtr,
     /// Read-only UTF-8 byte slice (`const uint8_t *argN_ptr, size_t argN_len`) for `s: String`.
     StringView,
+    /// Read-only numeric scalar sequence view (`const T *argN_ptr, size_t argN_len`) for `List<T>` / `Array<T>`.
+    ScalarSliceView,
 }
 
 /// Physical C ABI representation of one argument slot.
@@ -604,6 +612,30 @@ impl CLibraryExportPlan {
             .any(|export| matches!(export.result, CResultPlan::NullableScalarOut { .. }))
     }
 
+    /// Returns true if any exported signature contains a read-only `ScalarSliceView` parameter.
+    #[must_use]
+    pub fn has_scalar_slice_view(&self) -> bool {
+        self.exports.iter().any(|export| {
+            export
+                .parameters
+                .iter()
+                .any(|param| param.passing == CParamPassing::ScalarSliceView)
+        })
+    }
+
+    /// Returns the minimum alignment (in bytes) required for the empty view sentinel.
+    #[must_use]
+    pub fn min_sentinel_alignment(&self) -> u32 {
+        self.exports
+            .iter()
+            .flat_map(|export| export.parameters.iter())
+            .filter(|param| param.passing == CParamPassing::ScalarSliceView)
+            .filter_map(|param| param.ty.map(|ty| ty.alignment() as u32))
+            .max()
+            .unwrap_or(1)
+            .max(1)
+    }
+
     /// Returns true if any C export wrapper emits a runtime safety abort check.
     #[must_use]
     pub fn needs_runtime_abort(&self) -> bool {
@@ -612,18 +644,19 @@ impl CLibraryExportPlan {
             || self.has_string_buffer_return()
             || self.has_char_input()
             || self.has_nullable_scalar_return()
+            || self.has_scalar_slice_view()
     }
 
-    /// Returns true if any C export wrapper needs the non-null empty-String sentinel.
+    /// Returns true if any C export wrapper needs the non-null empty-view sentinel.
     #[must_use]
     pub fn needs_empty_string_sentinel(&self) -> bool {
-        self.has_string_view()
+        self.has_string_view() || self.has_scalar_slice_view()
     }
 
     /// Returns true if any exported signature uses `size_t` (requiring `<stddef.h>`).
     #[must_use]
     pub fn uses_stddef(&self) -> bool {
-        self.has_string_view() || self.has_string_buffer_return()
+        self.has_string_view() || self.has_string_buffer_return() || self.has_scalar_slice_view()
     }
 
     /// Returns true if any exported signature uses `bool`.
