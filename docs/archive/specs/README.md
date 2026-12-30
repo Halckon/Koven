@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1590：`koven.math` 的任意精度数值](1590-koven-math-big-numbers.md)。
 - [SPEC-1550：V1 Ledger 交易级批次配对](1550-v1-ledger-matching.md)。
 - [SPEC-1549：V1 Ledger 批次来源与显示顺序](1549-v1-ledger-lots.md)。
 - [SPEC-1548：V1 PNG 交错写回与 pigz 列表](1548-v1-png-pigz.md)。

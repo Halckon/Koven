@@ -1,6 +1,6 @@
 # `koven.math` 任意精度数值：M0 现状、原型与合同决策
 
-> **性质**：非规范候选 · **状态**：未启用，随 SPEC-1590 与 Guide v0.105 待用户确认；启用后现行规则以 [Guide 13](../guide/13-program-runtime-standard-library.md#任意精度数值-bigint-与-bigdecimal) 为准 · **读取时机**：追溯 `koven.math` 任意精度数值的合同来由与决策时 · **唯一真源**：本文的决策清单
+> **性质**：非规范候选 · **状态**：§5 合同与 §6 决策已由 Guide v0.105 启用（2026-12-30 用户同意合入），本文其余未启用；现行规则以 [Guide 13](../guide/13-program-runtime-standard-library.md#任意精度数值-bigint-与-bigdecimal) 为准 · **读取时机**：追溯 `koven.math` 任意精度数值的合同来由与决策时 · **唯一真源**：本文的决策清单
 
 日期 2026-12-30。依据《Koven 高精度 Math 标准库开发交接》。用户确认本线做 M0–M3 后开一个 PR，合同按建议值推进、
 逐项决策随 PR 审查。

@@ -1,18 +1,18 @@
 # SPEC-1590：`koven.math` 的任意精度数值
 
-> **性质**：交付合同与验收账本 · **状态**：in-progress · **读取时机**：实现或核对 `BigInt`、`BigDecimal` 时 · **唯一真源**：本片范围与实测结果
+> **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：实现或核对 `BigInt`、`BigDecimal` 时 · **唯一真源**：本片范围与实测结果
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-STD-1590` |
 | 所属 Phase | Phase 2–5 |
 | 语言规范 | [Guide v0.105](../../guide/README.md)，[Guide 13 任意精度数值](../../guide/13-program-runtime-standard-library.md#任意精度数值-bigint-与-bigdecimal) |
-| 批准依据 | 2026-12-30 Feick 交付高精度 Math 交接文档，并确认本线做 M0 至 M3 后开 PR；公共合同按交接建议值起草，v0.105 以用户在该 PR 上明确同意并合入为启用 |
+| 批准依据 | 2026-12-30 Feick 交付高精度 Math 交接文档，并确认本线做 M0 至 M3 后开 PR；公共合同按交接建议值起草，2026-12-30 22:30 SGT 用户同意 CI 通过（或仅 macOS 取消）即合入，以此启用 v0.105 |
 | 前置 Spec | 无 |
 | 前置 ADR | 无 |
 | 关联 ADR | 无 |
-| 阻塞项 | v0.105 待用户在 PR 上明确启用 |
+| 阻塞项 | 无 |
 | 影响范围 | `lang-std` 新标准源 `koven/math/big.ko`；`lang-cli` 标准源登记；`lang-frontend` 构造来源限定；`lang-codegen` 标准图登记 |
 | 语言语义变更 | 是：标准库合同新增，无语法、关键字与诊断码变化 |
 
@@ -68,7 +68,7 @@
   `koven.math.BigInt` 下的子包经精确与通配导入照常解析运行（`native_cli math_big`）。
 - [x] 按需加载的双入口：未导入或只导入 `abs` 时大数名称报 L0080；精确导入 `BigInt` 与 `abs` 时两条入口输出一致。
 - [x] 既有 `koven.math` 用例不变：`native_cli math` 共 19 项（含 math_big 7 项、math 6 项、time_and_math_props 6 项）通过。
-- [ ] 双宿主 CI（macOS ARM64 与 Linux x86_64）。
+- [x] PR #1018 合并候选的 CI：按用户条件，全绿或仅 macOS 作业取消时合入；实际结论见 PR #1018 的最终运行。
 
 ## 6. 记录与限制
 
