@@ -51,6 +51,9 @@
   解析拒绝、除零、负 scale 与 scale 超限）在单文件与项目两条入口逐字节一致：
   `cargo test -p lang-cli --test native_cli math_big`（`fixtures/math-big-1590/cases.ko`，另含 Knuth D 加回两例、
   Long 边界、上限与错误文本）。
+- [x] PR #1018 审查的两项上限修复：`2 − ε`、`ε − 2`、`2 + (−ε)`、`−ε + 2`（ε = 10^-100000）返回 LimitExceeded，
+  `1 − ε` 恰好合法；100000 位除以 1 且 targetScale 100000 在放大前返回 LimitExceeded；商位数临界时超限与合法各一例。
+  分配前返回无法从输出观察，由代码路径保证（放大前按位数判断）。
 - [x] 附件 69 条向量（`ledger-weighted-ratio-69.tsv`，SHA-256 `950fa71d…1c643`）按交接适配器规则走新库路径，
   69/69 一致，含两处除零与两处位数越界：`fixtures/math-big-1590/ratio69.ko`。
 - [x] 固定种子 20261230 的 400 条随机对照（加减乘、商余、带 scale 除法七种模式、rescale；位数 1 至 400、
@@ -67,3 +70,5 @@
   `BigDecimal` 经公开 `toBigDecimal()` 与 `BigDecimal` 内部的同类私有解构完成。
 - LSP 单文档分析只追加内建 Display，不加载任何 `koven.math` 源；既有 `abs` 与新 `BigInt` 同样报未解析，属既有缺口。
 - 本机 Linux x86_64、调试构建 kovenc：4096 位的 1/3 除法、与 4096 位值相乘再除回，一轮约 15 ms。
+- 新源随标准源常驻每个编译单元：同机调试构建 kovenc 对只打印一行的程序 `kovenc check`，基线约 1.3–1.6 秒，
+  加入本源后约 1.9–2.5 秒（四轮交替测量，机器同时有其他负载）。按导入加载标准源需要另立变更。
