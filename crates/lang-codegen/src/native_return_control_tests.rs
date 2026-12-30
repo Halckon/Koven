@@ -302,10 +302,10 @@ fun main(): Unit {
         &emit_link_and_run("method-receiver-exit.ko", source, "main"),
         b"receiver prefix\nreceiver\nargument\nlive\nok\n",
     );
-    let compatibility = crate::ssa::with_per_family_lowering(|| {
-        emit_link_and_run("method-receiver-exit.ko", source, "legacy")
-    });
-    assert_success(&compatibility, b"receiver prefix\nok\n");
+    assert_success(
+        &emit_link_and_run("method-receiver-exit.ko", source, "legacy"),
+        b"receiver prefix\nok\n",
+    );
 }
 
 #[test]

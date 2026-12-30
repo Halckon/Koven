@@ -1,0 +1,9 @@
+import koven.io.*
+class SetOfText(val items: MutableList<String>)
+fun main(): Result<Unit, IoError> {
+    val table = SetOfText(mutableListOf("hi"))
+    borrow val items = table.items
+    for (line in items) { println(line) }
+    stdout.flush()?
+    return stderr.flush()
+}
