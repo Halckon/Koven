@@ -271,7 +271,7 @@ fun main(): Unit {
     println("${7.checkedRem(0) ?: -5}")
 }
 "#,
-        b"operand 3\noperand -3\n0\noperand 2147483647\noperand 1\nfallback\n2\n-1\n-2\n-3\n8\n0\n-5\n",
+        b"operand 3\noperand -3\n0\noperand 2147483647\noperand 1\nfallback\n2\n-1\n-2\n-3\n8\n-4\n-5\n",
     );
 }
 

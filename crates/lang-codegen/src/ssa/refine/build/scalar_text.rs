@@ -199,7 +199,7 @@ impl Builder<'_, '_> {
                     CheckedIntegerOperator::Subtract => CheckedArithmeticOperator::Subtract,
                     CheckedIntegerOperator::Multiply => CheckedArithmeticOperator::Multiply,
                     CheckedIntegerOperator::Divide => CheckedArithmeticOperator::Divide,
-                    CheckedIntegerOperator::Remainder => CheckedArithmeticOperator::RemainderOrNull,
+                    CheckedIntegerOperator::Remainder => CheckedArithmeticOperator::Remainder,
                 };
                 self.nullable_checked_integer_operation(
                     ROp::CheckedArithmetic {

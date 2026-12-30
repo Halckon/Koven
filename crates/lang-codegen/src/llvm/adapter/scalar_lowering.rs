@@ -61,9 +61,7 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
             | CheckedArithmeticOperator::Multiply => {
                 self.lower_overflow_intrinsic(operator, left, right, *result, *failed)
             }
-            CheckedArithmeticOperator::Divide
-            | CheckedArithmeticOperator::Remainder
-            | CheckedArithmeticOperator::RemainderOrNull => {
+            CheckedArithmeticOperator::Divide | CheckedArithmeticOperator::Remainder => {
                 self.lower_checked_division(operator, left, right, *result, *failed)
             }
         }
@@ -178,13 +176,8 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
         } else {
             is_zero
         };
-        // Avoid LLVM poison on either invalid divisor. Using 1 gives the exact
-        // recoverable remainder for the signed minimum / -1 pair.
-        let failure = if operator == CheckedArithmeticOperator::RemainderOrNull {
-            is_zero
-        } else {
-            unsafe_divisor
-        };
+        // Avoid LLVM poison on either invalid divisor (zero or signed MIN / -1).
+        let failure = unsafe_divisor;
         failure.set_name(&value_name(failed));
         let safe_right = self
             .builder
@@ -204,16 +197,11 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
                 self.builder
                     .build_int_unsigned_div(left_value, safe_right, &value_name(result))?
             }
-            (
-                CheckedArithmeticOperator::Remainder | CheckedArithmeticOperator::RemainderOrNull,
-                true,
-            ) => self
-                .builder
-                .build_int_signed_rem(left_value, safe_right, &value_name(result))?,
-            (
-                CheckedArithmeticOperator::Remainder | CheckedArithmeticOperator::RemainderOrNull,
-                false,
-            ) => {
+            (CheckedArithmeticOperator::Remainder, true) => {
+                self.builder
+                    .build_int_signed_rem(left_value, safe_right, &value_name(result))?
+            }
+            (CheckedArithmeticOperator::Remainder, false) => {
                 self.builder
                     .build_int_unsigned_rem(left_value, safe_right, &value_name(result))?
             }

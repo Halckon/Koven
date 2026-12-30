@@ -429,10 +429,14 @@ mod channel_native;
 mod collection_algorithms_value_class;
 #[path = "native_cli/enum_payload_consume.rs"]
 mod enum_payload_consume;
+#[path = "native_cli/enum_unit_case_when.rs"]
+mod enum_unit_case_when;
 #[path = "native_cli/lambda_return_inference.rs"]
 mod lambda_return_inference;
 #[path = "native_cli/process_exit.rs"]
 mod process_exit;
+#[path = "native_cli/subjectless_when_narrowing.rs"]
+mod subjectless_when_narrowing;
 #[path = "native_cli/text_field_reads.rs"]
 mod text_field_reads;
 #[path = "native_cli/thread_frontend.rs"]

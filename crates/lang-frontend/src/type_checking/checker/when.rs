@@ -228,9 +228,22 @@ impl Checker<'_> {
                     } else {
                         None
                     };
+                    let condition_facts = if subject.is_none()
+                        && checked.valid
+                        && checked.falls_through
+                        && let WhenCondition::Expression(operand) = condition
+                    {
+                        Some(self.condition_facts(*operand)?)
+                    } else {
+                        None
+                    };
                     let mut matched_facts = self.flow_facts.clone();
                     if !matched.is_empty() {
                         let mut matched_versions = self.flow_versions.clone();
+                        if let Some((true_facts, _)) = &condition_facts {
+                            matched_facts =
+                                super::flow::extend_facts(&self.types, &matched_facts, true_facts);
+                        }
                         if let Some((facts, versions, [yes, _])) = &split {
                             restore_bypassed_writes(
                                 &mut matched_facts,
@@ -325,16 +338,23 @@ impl Checker<'_> {
                         self.iteration_recovery.bindings = edges.no.unwrap_or_default();
                     }
                     remaining_domain = missed;
-                    if !remaining_domain.is_empty()
-                        && let Some((facts, versions, [_, no])) = split
-                    {
-                        restore_bypassed_writes(
-                            &mut self.flow_facts,
-                            &mut self.flow_versions,
-                            &facts,
-                            &versions,
-                            &no,
-                        );
+                    if !remaining_domain.is_empty() {
+                        if let Some((_, false_facts)) = &condition_facts {
+                            self.flow_facts = super::flow::extend_facts(
+                                &self.types,
+                                &self.flow_facts,
+                                false_facts,
+                            );
+                        }
+                        if let Some((facts, versions, [_, no])) = split {
+                            restore_bypassed_writes(
+                                &mut self.flow_facts,
+                                &mut self.flow_versions,
+                                &facts,
+                                &versions,
+                                &no,
+                            );
+                        }
                     }
                     if checked.valid && !checked.coverage.is_empty() {
                         let mut first_previous = None;
