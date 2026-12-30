@@ -208,7 +208,11 @@ impl DropPlanner<'_, '_> {
             continuing.push(std::mem::take(state));
         }
         let falls_through = !continuing.is_empty();
-        *state = self.merge_observed_values(continuing);
+        let selected = match selection {
+            ElvisSelection::Move { symbol, .. } => Some(symbol),
+            _ => None,
+        };
+        *state = self.merge_elvis_states(id, selected, continuing);
         Ok(falls_through)
     }
 
@@ -638,6 +642,7 @@ impl DropPlanner<'_, '_> {
             probe_outcomes,
             &exits,
         );
+        self.settle_conditional_branches(id, &exit_branches, &mut exits);
         *state = self.merge_resource_states(id, exits);
         #[cfg(test)]
         super::c1_raw_join_probe::branch(

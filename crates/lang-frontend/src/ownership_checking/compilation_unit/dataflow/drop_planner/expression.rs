@@ -391,7 +391,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     }
                     continuing.push(std::mem::take(state));
                 }
-                *state = self.merge_observed_values(continuing);
+                *state = self.merge_elvis_states(id, None, continuing);
                 Ok(true)
             }
             Expression::Binary {

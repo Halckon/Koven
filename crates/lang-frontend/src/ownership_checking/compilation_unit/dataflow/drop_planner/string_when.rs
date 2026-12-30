@@ -422,6 +422,7 @@ impl DropPlanner<'_, '_> {
         }
         let continues = !exits.is_empty();
         self.settle_replaced_exits(id, &exit_branches, &mut exits);
+        self.settle_conditional_branches(id, &exit_branches, &mut exits);
         *state = self.merge_resource_states(id, exits);
         Ok(Some(continues))
     }

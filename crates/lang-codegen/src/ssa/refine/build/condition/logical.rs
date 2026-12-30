@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
-    ownership_checking::{UnitDropPoint, UnitShortCircuitRhs},
+    ownership_checking::{UnitConditionalOwnerEdge, UnitDropPoint, UnitShortCircuitRhs},
     parser::{BinaryOperator, Expression, PrefixOperator},
     source::Span,
     type_checking::UnitExpressionId,
@@ -579,6 +579,13 @@ impl Builder<'_, '_> {
             let pre_skip_dead = self.dead.clone();
             self.emit_drops(&skipped)?;
             self.finish_drops(&skipped);
+            self.conditional_owner_edge(
+                UnitConditionalOwnerEdge::Branch {
+                    control,
+                    branch: 1 - rhs_branch,
+                },
+                span,
+            )?;
             if join_requested
                 && self.active_views[mark.min(self.active_views.len())..]
                     .iter()
@@ -704,6 +711,9 @@ impl Builder<'_, '_> {
             let mark = self.enter(path);
             self.active_views.extend(left_views.iter().copied());
             self.emit_drops(&evaluated)?;
+            if let Some(edge) = UnitConditionalOwnerEdge::at(rhs_point) {
+                self.conditional_owner_edge(edge, span)?;
+            }
             if carry_bypass && target == skip_target {
                 if skip_bridge.is_some() {
                     evaluated_bridge = Some(self.body.block());

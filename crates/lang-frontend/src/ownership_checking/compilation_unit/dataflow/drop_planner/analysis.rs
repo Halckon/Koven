@@ -117,6 +117,11 @@ pub(super) fn finish_analyzed_planner(
     mut deferred: Vec<UnitOwnershipDeferredFact>,
 ) -> Result<Analysis, OwnershipCheckingError> {
     let checker = planner.checker;
+    if checker.conditional_slots {
+        // 条件槽重跑不产生专用资源凭据；那些凭据只对普通规划留下的推迟标记有效。
+        planner.partial_resource = Default::default();
+        planner.nullable_lexical = Default::default();
+    }
     #[cfg(test)]
     super::c1_raw_join_probe::finish(&planner);
     #[cfg(test)]
@@ -502,6 +507,7 @@ pub(super) fn finish_analyzed_planner(
         iteration_required_exits,
         drops,
         conditional_receiver_drops,
+        conditional_owners: planner.conditional_owner.facts,
         deferred,
         when_observation,
         nullable_lexical_resource,

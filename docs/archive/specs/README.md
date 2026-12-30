@@ -1551,3 +1551,4 @@
 - [SPEC-1573](1573-v1-loop-closures.md)：循环内的可写闭包、判空后的 inout 改写与 MoveOnly 枚举候选
 - [SPEC-1574](1574-v1-element-inner-containers.md)：元素之内的容器与对象
 - [SPEC-1575](1575-v1-nullable-value-places.md)：值类字段、元素交换与可空主体
+- [SPEC-1576](1576-v1-conditional-owner-drop.md)：只在部分路径移走的资源条件析构

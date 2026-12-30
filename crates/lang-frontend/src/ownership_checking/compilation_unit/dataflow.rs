@@ -229,6 +229,7 @@ pub(super) fn analyze(
     let mut iteration_templates = Vec::new();
     let mut iteration_required_exits = Vec::new();
     let mut conditional_receiver_drops = Vec::new();
+    let mut conditional_owners = super::UnitConditionalOwners::default();
     let mut deferred = Vec::new();
     let mut indexed_copy_reads = BTreeMap::new();
     let (mut when_observation, mut nullable_lexical_resource) = (None, None);
@@ -321,6 +322,7 @@ pub(super) fn analyze(
         }
         checker.unit_relay_roots = Some(&relay_roots);
         checker.constant_control = constant_control;
+        checker.conditional_slots = closure_inputs.conditional_slots;
         {
             checker.mixed_loop = closure_inputs.mixed_loop;
         }
@@ -485,6 +487,7 @@ pub(super) fn analyze(
         computed_callee_retirements.extend(drop_analysis.computed_callee_retirements);
         guarded_capture_inputs.extend(drop_analysis.guarded_capture_inputs);
         conditional_receiver_drops.extend(drop_analysis.conditional_receiver_drops);
+        conditional_owners.extend(drop_analysis.conditional_owners);
         deferred.extend(drop_analysis.deferred);
         when_observation = when_observation.or(drop_analysis.when_observation);
         nullable_lexical_resource =
@@ -862,6 +865,7 @@ pub(super) fn analyze(
         construction_plans,
         drops,
         conditional_receiver_drops,
+        conditional_owners,
         deferred,
     })
 }

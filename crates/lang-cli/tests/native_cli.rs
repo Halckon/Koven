@@ -28,6 +28,8 @@ mod case_payload_borrows;
 mod collection_iteration;
 #[path = "native_cli/companion_generic_factory.rs"]
 mod companion_generic_factory;
+#[path = "native_cli/conditional_owner_drop.rs"]
+mod conditional_owner_drop;
 #[path = "native_cli/element_receivers.rs"]
 mod element_receivers;
 #[path = "native_cli/elvis_fallback_operands.rs"]

@@ -20,8 +20,9 @@ mod unit_terminal;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     ownership_checking::{
-        LoanKind as FrontendLoanKind, UnitDropPoint, UnitDropTarget,
-        UnitIterationCleanupAction as Action, UnitIterationSourceAccess, UnitLoanTarget,
+        LoanKind as FrontendLoanKind, UnitConditionalOwnerEdge as Edge, UnitDropPoint,
+        UnitDropTarget, UnitIterationCleanupAction as Action, UnitIterationSourceAccess,
+        UnitLoanTarget,
     },
     parser::Expression,
     source::Span,
@@ -106,6 +107,7 @@ impl Builder<'_, '_> {
         self.end_reassigned_loop_views(span)?;
         let header = self.body.block();
         let exit = self.body.block();
+        self.conditional_owner_edge(Edge::LoopEntry(statement), span)?;
         self.goto(header, span)?;
         let mark = self.enter(header);
         let exit_temporaries = self.temporaries.clone();
@@ -166,6 +168,7 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<(), LoweringError> {
         self.prepare_loop_backedge(frame, span)?;
+        self.conditional_owner_edge(Edge::LoopBackedge(frame.statement), span)?;
         self.goto(frame.continue_target, span)
     }
 
@@ -448,6 +451,7 @@ impl Builder<'_, '_> {
         let body_block = self.body.block();
         let exhausted = self.body.block();
         let exit = self.body.block();
+        self.conditional_owner_edge(Edge::LoopEntry(statement_id), span)?;
         self.goto(header, span)?;
         let mark = self.enter(header);
         self.leave_unclaimed(mark, span)?;
@@ -649,6 +653,7 @@ impl Builder<'_, '_> {
             self.body.blocks[block.0].pinned = vec![seed, source_loan, cursor];
         }
         self.body.blocks[exit.0].origin = Some(span);
+        self.conditional_owner_edge(Edge::LoopEntry(statement_id), span)?;
         self.goto(header, span)?;
         let mark = self.enter(header);
         self.leave_unclaimed(mark, span)?;

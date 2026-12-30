@@ -9,6 +9,7 @@ pub(in crate::ownership_checking::compilation_unit) struct ClosureInputs<'a> {
     pub(super) closures: &'a [UnitClosureDescriptor],
     pub(super) transferabilities: &'a [Transferability],
     pub(super) named_direct: bool,
+    pub(super) conditional_slots: bool,
     pub(super) mixed_loop: Option<&'a crate::ownership_checking::mixed_loop_cleanup::Capture>,
     pub(super) indexed_local_probe: bool,
     pub(super) publish_checked_indexed_local: bool,
@@ -47,6 +48,7 @@ impl<'a> ClosureInputs<'a> {
             transferabilities,
             rotation: None,
             named_direct: false,
+            conditional_slots: false,
             mixed_loop: None,
             indexed_local_probe: false,
             publish_checked_indexed_local: false,
@@ -88,6 +90,14 @@ impl<'a> ClosureInputs<'a> {
         enable: bool,
     ) -> Self {
         self.named_direct = enable;
+        self
+    }
+
+    pub(in crate::ownership_checking::compilation_unit) const fn with_conditional_slots(
+        mut self,
+        enable: bool,
+    ) -> Self {
+        self.conditional_slots = enable;
         self
     }
 

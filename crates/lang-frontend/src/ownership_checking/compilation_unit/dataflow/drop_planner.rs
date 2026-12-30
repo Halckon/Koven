@@ -204,6 +204,7 @@ pub(super) struct Analysis {
     pub(super) string_clone_loan_ends: Vec<crate::ownership_checking::UnitStringCloneLoanEndFact>,
     pub(super) drops: Vec<UnitDropFact>,
     pub(super) conditional_receiver_drops: Vec<UnitConditionalReceiverDropFact>,
+    pub(super) conditional_owners: crate::ownership_checking::UnitConditionalOwners,
     pub(super) deferred: Vec<UnitOwnershipDeferredFact>,
     pub(super) when_observation: Option<Box<when_resource::PreparedWhenResource>>,
     pub(super) nullable_lexical_resource:
@@ -230,6 +231,8 @@ impl TemporaryArgumentUnwinds {
     }
 }
 
+mod conditional_loop;
+mod conditional_owner;
 mod element_read;
 mod entry;
 mod extension_property;
@@ -337,6 +340,7 @@ struct DropPlanner<'a, 'checker> {
     planned_iterations: std::collections::BTreeSet<UnitStatementId>,
     private_list_iteration: private_list_iteration::Site,
     resource_deferred: Vec<UnitOwnershipDeferredFact>,
+    conditional_owner: conditional_owner::Tracker,
     partial_resource: partial_resource::Preparation,
     nullable_lexical: nullable_lexical_resource::Observation,
     call_return_copy_source: Option<UnitSymbolId>,
@@ -481,6 +485,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             planned_iterations: std::collections::BTreeSet::new(),
             private_list_iteration: Default::default(),
             resource_deferred: Vec::new(),
+            conditional_owner: Default::default(),
             partial_resource: Default::default(),
             nullable_lexical: Default::default(),
             call_return_copy_source: None,
@@ -743,21 +748,27 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 condition, body, ..
             } => {
                 self.enter_loop_span(id)?;
+                self.begin_conditional_loop(id, body, state);
                 let continues = self.owner_while_statement(id, condition, body, state);
                 self.loop_spans.pop();
+                self.finish_conditional_loop(id, true, state);
                 continues
             }
             Statement::For { source, body, .. } => {
                 self.enter_loop_span(id)?;
                 let continues = self.iteration(id, source, body, state);
                 self.loop_spans.pop();
+                self.finish_conditional_loop(id, true, state);
                 continues
             }
             Statement::Loop { body, .. } => {
+                self.begin_conditional_loop(id, body, state);
                 let mut body_state = state.clone();
                 self.loop_boundaries.push(self.scope_depth);
                 self.enter_loop_span(id)?;
-                self.statement(body, &mut body_state)?;
+                if self.statement(body, &mut body_state)? {
+                    self.conditional_loop_backedge(None, &body_state);
+                }
                 self.loop_spans.pop();
                 self.loop_boundaries.pop();
                 let has_exit = self
@@ -769,6 +780,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 if has_exit {
                     self.drop_loop_exit(id, state);
                 }
+                self.finish_conditional_loop(id, false, state);
                 Ok(has_exit)
             }
         }

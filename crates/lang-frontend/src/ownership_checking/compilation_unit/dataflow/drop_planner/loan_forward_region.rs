@@ -106,6 +106,7 @@ impl DropPlanner<'_, '_> {
             iterations,
             pending_temporaries,
             values,
+            conditional,
             replacements,
             pending_borrows,
             pending_capture_borrows,
@@ -149,6 +150,7 @@ impl DropPlanner<'_, '_> {
             && iterations.is_empty()
             && pending_temporaries.is_empty()
             && values.is_empty()
+            && conditional.is_empty()
             && replacements.is_empty()
             && pending_borrows.is_empty()
             && pending_capture_borrows.is_empty()

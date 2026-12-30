@@ -16,6 +16,7 @@ mod comma_when;
 mod computed_callee;
 pub(in crate::ssa::refine) mod condition;
 mod conditional_alias;
+mod conditional_owner;
 mod container;
 mod container_for;
 use builder_input::build_inner;
@@ -148,6 +149,8 @@ pub(super) struct Builder<'i, 'a> {
     /// `None` after a terminator: the rest of the sequence is unreachable.
     block: Option<BlockRef>,
     bindings: BTreeMap<UnitSymbolId, Slot>,
+    /// 条件拥有的绑定所用的隐藏 `T?` 槽（ADR-0053）。
+    conditional_owners: BTreeMap<UnitSymbolId, Slot>,
     /// Immutable nullable integer declarations; `bindings` determines active slots.
     initialized_int_vals: BTreeSet<UnitSymbolId>,
     scoped_snapshots: scoped_snapshot_origin::Plans,
@@ -651,7 +654,11 @@ impl Builder<'_, '_> {
             }
             return Ok(());
         }
-        self.drops_after_result_bindings(point)
+        self.drops_after_result_bindings(point)?;
+        match lang_frontend::ownership_checking::UnitConditionalOwnerEdge::at(point) {
+            Some(edge) => self.conditional_owner_edge(edge, self.inputs.span),
+            None => Ok(()),
+        }
     }
 
     fn drops_after_result_bindings(&mut self, point: UnitDropPoint) -> Result<(), LoweringError> {

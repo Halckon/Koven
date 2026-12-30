@@ -20,10 +20,20 @@ impl Builder<'_, '_> {
                         // This path already dropped the owner (inside a loop it left).
                         continue;
                     }
-                    self.end_views_of(*symbol, *span)?;
-                    match self.close_slot(*symbol, *span)? {
-                        Some(owner) => Some(owner),
-                        None => self.bindings.get(symbol).copied(),
+                    let point = self
+                        .caller_drop_facts()
+                        .get(*index)
+                        .map(|fact| fact.point());
+                    if let Some(point) = point
+                        && let Some(slot) = self.conditional_drop_slot(point, *symbol, *span)?
+                    {
+                        Some(slot)
+                    } else {
+                        self.end_views_of(*symbol, *span)?;
+                        match self.close_slot(*symbol, *span)? {
+                            Some(owner) => Some(owner),
+                            None => self.bindings.get(symbol).copied(),
+                        }
                     }
                 }
                 // ADR-0009: a closure's drop glue releases its owned captures; the fact is

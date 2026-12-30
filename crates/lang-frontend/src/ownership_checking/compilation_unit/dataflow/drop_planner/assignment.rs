@@ -289,6 +289,9 @@ impl DropPlanner<'_, '_> {
                 ));
                 return Ok(true);
             }
+            if state.is_conditional(symbol) {
+                self.record_conditional_drop(PlannerDropPoint::AfterExpression(value), symbol);
+            }
             let old = state.remove_value(symbol);
             let old_closure = state.take_closure(symbol);
             if self.checker.is_move_only_variable(symbol) {

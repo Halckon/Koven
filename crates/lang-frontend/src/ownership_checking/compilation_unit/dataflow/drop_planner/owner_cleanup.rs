@@ -112,6 +112,9 @@ impl DropPlanner<'_, '_> {
             }
         }
         let closure = state.take_closure(symbol);
+        if state.is_conditional(symbol) {
+            self.record_conditional_drop(point, symbol);
+        }
         if let Some(value) = state.remove_value(symbol) {
             self.drop_owned_value_with_binding_drop(point, value, closure, state, cause);
             if let Some(closure) = closure

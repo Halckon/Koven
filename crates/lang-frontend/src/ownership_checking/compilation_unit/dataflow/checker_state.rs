@@ -72,6 +72,10 @@ pub(super) struct Checker<'a> {
     pub(super) completed_arguments: std::collections::BTreeSet<UnitExpressionId>,
     pub(super) visited_lambdas: std::collections::BTreeSet<UnitExpressionId>,
     pub(super) constant_control: bool,
+    /// 普通规划推迟后，按 ADR-0053 以条件槽重跑。
+    pub(super) conditional_slots: bool,
+    /// 条件槽重跑：每个循环体的回边上可能已移走的绑定，以循环体语句为键。
+    pub(super) loop_moved: BTreeMap<usize, BTreeSet<UnitSymbolId>>,
     pub(super) exact_guard_scope: Option<neutral_guard::ExactGuardScope>,
     pub(super) short_circuits:
         BTreeMap<UnitExpressionId, super::super::constant::UnitShortCircuitPlan>,

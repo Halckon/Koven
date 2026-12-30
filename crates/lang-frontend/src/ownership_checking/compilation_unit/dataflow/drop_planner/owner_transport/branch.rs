@@ -526,6 +526,9 @@ impl DropPlanner<'_, '_> {
             &mut branch_states,
             branch_fact_start,
         );
+        if branch_states.len() == 2 {
+            self.settle_conditional_branches(id, &[0, 1], &mut branch_states);
+        }
         *state = self.merge_resource_states(id, branch_states);
         #[cfg(test)]
         super::super::cb_retained_map_raw::branch(self, id, std::slice::from_ref(state), true);
