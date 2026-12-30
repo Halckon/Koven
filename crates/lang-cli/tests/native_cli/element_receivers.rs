@@ -363,11 +363,6 @@ fn unsupported_element_neighbours_fail_without_output() {
                 r#"fun main() { var g: MutableList<R>? = mutableListOf(r(1), r(2)); if (g != null) { for (x in g[0].xs) { g[1].n += x; if (g == null) { println("?") } } } }"#,
                 "UnsupportedNode",
             ),
-            // 元素字段中的容器作独占接收者。
-            (
-                "fun main() { val g = mutableListOf(r(1), r(2)); g[1].xs.add(4) }",
-                "L0164",
-            ),
         ],
     );
 }

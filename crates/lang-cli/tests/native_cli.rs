@@ -284,6 +284,8 @@ mod container_equality;
 mod deferred_member_diagnostic;
 #[path = "native_cli/element_fields.rs"]
 mod element_fields;
+#[path = "native_cli/element_inner_containers.rs"]
+mod element_inner_containers;
 #[path = "native_cli/element_place_internal_errors.rs"]
 mod element_place_internal_errors;
 #[path = "native_cli/equality_capability.rs"]

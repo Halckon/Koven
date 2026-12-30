@@ -14,6 +14,9 @@ accepted
 
 局部扩展：[ADR-0049](0049-scoped-owned-int-snapshot-relay.md) 仅补充 §4.1 的单个不可变 Int 快照闭包内部同步一跳移交；原规则对其他形态不变。
 
+局部扩展：[ADR-0036](0036-exclusive-closure-capture-storage.md) 决定第 5 节留出的 mutating closure 独占捕获；
+[ADR-0054](0054-own-callable-parameters.md) 决定第 4 节留出的 `own` 函数形参。其余决定不变。
+
 ## 背景
 
 路线图 N04 的五个 probe 在 main `e0127ffb` 上两种模式结果一致，都失败：

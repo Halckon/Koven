@@ -203,6 +203,15 @@ impl Checker<'_, '_> {
         if !kind_ok {
             return false;
         }
+        // SPEC-1574：`ps[1].rs[0].show()` 沿元素之内的路径借用内层元素。
+        if receiver.mode() == ParameterMode::Borrow
+            && self.copyability_of(receiver_ty) == Copyability::MoveOnly
+            && let UnitCallReceiverOrigin::Expression(operand) = receiver.origin()
+            && operand.source_unit() == self.inputs.source_unit
+            && self.inputs.is_element_within_field(operand.expression())
+        {
+            return self.borrowed_container_element(call, operand.expression(), receiver_ty);
+        }
         if receiver.mode() == ParameterMode::Borrow
             && self.copyability_of(receiver_ty) == Copyability::MoveOnly
             && let UnitCallReceiverOrigin::Expression(operand) = receiver.origin()

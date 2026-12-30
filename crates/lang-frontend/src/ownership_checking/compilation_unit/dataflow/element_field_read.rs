@@ -1,6 +1,7 @@
-//! 顺序容器元素字段的读取、借用与写入（SPEC-1375、SPEC-1380）：`xs[i].id`、`this.items[i].child.name`。
+//! 顺序容器元素之内的读取、借用与写入（SPEC-1375、SPEC-1380、SPEC-1574）：`xs[i].id`、
+//! `this.items[i].child.name`、`ps[i].rs[j].n`。
 //!
-//! place 模型不表示下标之后的字段，因此这里以整个元素作保守的访问范围：地址只求值一次，
+//! place 模型不表示下标之后的字段，因此这里以最外层具名元素作保守的访问范围：地址只求值一次，
 //! 冲突按整个元素检查。可复制字段在成员表达式处复制完成；MoveOnly 字段只能由登记了元素
 //! 共享借用的消费者就地读取。
 use crate::{
@@ -11,7 +12,9 @@ use crate::{
     },
     parser::Expression,
     source::Span,
-    type_checking::{Copyability, NominalKind},
+    type_checking::{
+        Copyability, NominalKind, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
+    },
 };
 
 use super::{
@@ -27,16 +30,50 @@ pub(super) struct ElementFieldRead {
 }
 
 impl Checker<'_> {
-    /// 从具名容器元素出发的字段链所在的元素 place；借用与写入都以它为访问范围。
-    /// 临时容器没有具名根，返回 `None`。
+    /// 元素之内的位置（`ps[1].xs`、`ps[1].rs[0]`、`ps[1].rs[0].n`）所在的最外层具名元素；借用与
+    /// 写入都以它为访问范围。自身就有 place 的表达式与临时容器返回 `None`。
     pub(super) fn element_field_place(
         &self,
         expression: ExpressionId,
     ) -> Result<Option<UnitOwnershipPlace>, OwnershipCheckingError> {
-        match self.projected_element(expression)? {
-            Some(element) => self.place(element),
-            None => Ok(None),
+        if self.place(expression)?.is_some() {
+            return Ok(None);
         }
+        let mut current = expression;
+        while let Some(outer) = self.outer_projection(current)? {
+            if let Some(place) = self.place(outer)? {
+                return Ok(place.element().is_some().then_some(place));
+            }
+            current = outer;
+        }
+        Ok(None)
+    }
+
+    /// 沿字段、下标与分组括号向外走一步；其他表达式返回 `None`。
+    fn outer_projection(
+        &self,
+        expression: ExpressionId,
+    ) -> Result<Option<ExpressionId>, OwnershipCheckingError> {
+        if let Expression::Group { expression } =
+            self.parsed.ast().expressions().get(expression)?.payload()
+        {
+            return Ok(Some(*expression));
+        }
+        if let Some(address) = self.qualified_element_address(expression)? {
+            return Ok(Some(address.receiver().expression()));
+        }
+        Ok(self
+            .typed
+            .aggregate_projection(self.unit_expression(expression))
+            .filter(|projection| projection.kind() == UnitAggregateProjectionKind::Field)
+            .and_then(|projection| match projection.receiver() {
+                UnitAggregateProjectionReceiver::Expression(receiver)
+                    if receiver.source_unit() == self.source_unit =>
+                {
+                    Some(receiver.expression())
+                }
+                _ => None,
+            }))
     }
 
     /// 借用操作数的所有者 place：普通 place，或元素字段所在的元素。
@@ -50,21 +87,20 @@ impl Checker<'_> {
         })
     }
 
-    /// 元素字段，或元素字段里的容器再取下标（`hs[0].names[1]`）。两者都没有可表示的借用来源，
-    /// 消费者按未支持的借用报告，不当作内部错误。
+    /// 元素字段，或元素字段里的容器再取下标（`hs[0].names[1]`）。没有具名根时两者都没有可表示的
+    /// 借用来源，消费者按未支持的借用报告，不当作内部错误。
     pub(super) fn projects_into_element(
         &self,
         expression: ExpressionId,
     ) -> Result<bool, OwnershipCheckingError> {
-        if self.is_element_field_projection(expression)? {
-            return Ok(true);
+        let mut current = expression;
+        while !self.is_element_field_projection(current)? {
+            let Some(address) = self.element_place_descriptor(current)? else {
+                return Ok(false);
+            };
+            current = address.receiver().expression();
         }
-        match self.element_place_descriptor(expression)? {
-            Some(descriptor) => {
-                self.is_element_field_projection(descriptor.receiver().expression())
-            }
-            None => Ok(false),
-        }
+        Ok(true)
     }
 
     /// 临时容器没有具名根，读取其元素字段（`make()[0].n`）时给出结构化诊断。
@@ -79,31 +115,25 @@ impl Checker<'_> {
         )
     }
 
-    /// 下标读取所访问的具名根：元素自身的 place，或 `hs[0].xs[1]` 中内层容器所在的外层元素。
+    /// 下标读取所访问的具名根：元素自身的 place，或 `hs[0].xs[1]` 中最外层的元素。
     pub(super) fn index_read_root(
         &self,
         index: ExpressionId,
     ) -> Result<Option<UnitSymbolId>, OwnershipCheckingError> {
-        if let Some(place) = self.place(index)? {
-            return Ok(Some(place.root()));
-        }
-        let Some(descriptor) = self.element_place_descriptor(index)? else {
-            return Ok(None);
-        };
         Ok(self
-            .element_field_place(descriptor.receiver().expression())?
+            .borrowed_operand_place(index)?
             .map(|place| place.root()))
     }
 
-    /// 方法 receiver 的借用 place。元素字段只能作共享借用的 receiver，独占或按值 receiver 返回
-    /// `None`，由调用方按未支持拒绝。登记先于访问检查：检查失败必有诊断，不会进入后端。
+    /// 方法 receiver 的借用 place。元素之内的位置不能按值作 receiver，返回 `None`，由调用方按未支持
+    /// 拒绝。登记先于访问检查：检查失败必有诊断，不会进入后端。
     pub(super) fn receiver_loan_place(
         &mut self,
         expression: ExpressionId,
         kind: UnitCallArgumentOwnershipKind,
     ) -> Result<Option<UnitOwnershipPlace>, OwnershipCheckingError> {
-        if self.is_element_field_projection(expression)? {
-            if kind != UnitCallArgumentOwnershipKind::SharedLoan {
+        if self.element_field_place(expression)?.is_some() {
+            if kind == UnitCallArgumentOwnershipKind::Value {
                 return Ok(None);
             }
             self.prove_element_field(expression)?;
@@ -111,25 +141,32 @@ impl Checker<'_> {
         self.loan_place(expression)
     }
 
-    /// 消费者已在元素上取得访问权，登记该字段；未登记的成员仍按 `IndexPlace` 暂缓，不会进入后端。
+    /// 消费者已在元素上取得访问权，登记沿途的字段（`ps[1].rs[0].n` 中的 `n` 与 `rs`）；
+    /// 未登记的成员仍按 `IndexPlace` 暂缓，不会进入后端。
     pub(super) fn prove_element_field(
         &mut self,
         expression: ExpressionId,
     ) -> Result<(), OwnershipCheckingError> {
-        let Some(element) = self.projected_element(expression)? else {
+        let Some(place) = self.element_field_place(expression)? else {
             return Ok(());
         };
-        let Some(place) = self.place(element)? else {
-            return Ok(());
-        };
-        self.element_field_reads.insert(
-            self.unit_expression(self.ungrouped_member(expression)),
-            ElementFieldRead {
-                element,
-                root: place.root(),
-            },
-        );
-        Ok(())
+        let mut current = expression;
+        loop {
+            if let Some(element) = self.projected_element(current)? {
+                self.element_field_reads.insert(
+                    self.unit_expression(self.ungrouped_member(current)),
+                    ElementFieldRead {
+                        element,
+                        root: place.root(),
+                    },
+                );
+                current = element;
+            }
+            let Some(address) = self.element_place_descriptor(current)? else {
+                return Ok(());
+            };
+            current = address.receiver().expression();
+        }
     }
 
     /// 已登记的元素字段访问；分组括号透明。
@@ -184,7 +221,7 @@ impl Checker<'_> {
                 .check_element_copy_field(member, element, span, state)
                 .map(Ok),
             (Some(Copyability::MoveOnly), ExpressionUse::Consume { parameter_span }) => self
-                .reject_element_field_move(element, span, parameter_span, state)
+                .reject_element_field_move(member, element, span, parameter_span, state)
                 .map(Ok),
             _ => Ok(Err(state)),
         }
@@ -206,7 +243,7 @@ impl Checker<'_> {
         if self.diagnostics.len() == diagnostic_count
             && let Some(state) = flows.next.as_mut()
         {
-            let Some(place) = self.place(element)? else {
+            let Some(place) = self.element_field_place(member)? else {
                 self.reject_unnamed_element_field(span)?;
                 return Ok(flows);
             };
@@ -220,6 +257,7 @@ impl Checker<'_> {
     /// 移出 MoveOnly 字段会在容器元素里留下空洞（Guide 12）。
     fn reject_element_field_move(
         &mut self,
+        member: ExpressionId,
         element: ExpressionId,
         span: Span,
         parameter_span: Option<Span>,
@@ -239,7 +277,7 @@ impl Checker<'_> {
         if self.diagnostics.len() != diagnostic_count {
             return Ok(flows);
         }
-        let place = self.place(element)?;
+        let place = self.element_field_place(member)?;
         if let Some(place) = &place
             && !self.access_place(place, AccessKind::Move, span, parameter_span, state)?
         {
@@ -273,17 +311,20 @@ impl Checker<'_> {
         Ok(self.elements_allow_exclusive(element)? && self.is_mutable_place(element)?)
     }
 
-    /// `element` 不是容器元素，或从它向外的每一层容器都允许独占元素；`List` 与 `View` 不允许。
+    /// 从 `expression` 向外经过的每一层容器都允许独占元素；`List` 与 `View` 不允许。
     pub(super) fn elements_allow_exclusive(
         &self,
-        element: ExpressionId,
+        expression: ExpressionId,
     ) -> Result<bool, OwnershipCheckingError> {
-        let mut current = element;
-        while let Some(descriptor) = self.element_place_descriptor(current)? {
-            if !descriptor.is_mutable() {
+        let mut current = Some(expression);
+        while let Some(step) = current {
+            if self
+                .element_place_descriptor(step)?
+                .is_some_and(|element| !element.is_mutable())
+            {
                 return Ok(false);
             }
-            current = descriptor.receiver().expression();
+            current = self.outer_projection(step)?;
         }
         Ok(true)
     }
@@ -297,7 +338,7 @@ impl Checker<'_> {
             return Ok(false);
         }
         if self.expression_nominal_kind(expression) == Some(NominalKind::Class) {
-            let Some(place) = self.place(expression)? else {
+            let Some(place) = self.borrowed_operand_place(expression)? else {
                 return Ok(false);
             };
             return Ok(self

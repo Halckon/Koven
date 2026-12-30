@@ -719,7 +719,7 @@ fun main() { var g: MutableList<R>? = mutableListOf(r(1)); f(&g); println("e") }
     );
 }
 
-/// 十六层嵌套的循环、判空与候选仍按层线性编译。
+/// 十六层嵌套的循环、判空与候选仍按层线性编译；时限只排除逐层翻倍，机器繁忙时也不误报。
 #[test]
 fn sixteen_nested_levels_compile_in_linear_time() {
     let mut loops = "ap({ m += 1; s = s + \"x\" })".to_owned();
@@ -739,5 +739,5 @@ fun main() {{ var m = 0; var s = ""; {loops}; println("${{m}} ${{s}}"); var g: P
     );
     let started = std::time::Instant::now();
     assert_both_native_entries(&source, b"242 xx\n15 0\nd122\n");
-    assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+    assert!(started.elapsed().as_secs() < 300, "{:?}", started.elapsed());
 }

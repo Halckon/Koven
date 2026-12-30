@@ -20,6 +20,13 @@ pub(super) struct IndexReceiver {
     place: UnitOwnershipPlace,
     origin: Span,
     write: Option<(AccessKind, Span)>,
+    /// 只防护更外层的位置：`ps[1].xs[0] = v` 的下标与右值可以改写 `ps[1].xs`，不能改写 `ps`。
+    outer_only: bool,
+}
+
+/// 从根到该位置的字段与下标步数。
+fn steps(place: &UnitOwnershipPlace) -> usize {
+    place.fields().len() + place.elements().len()
 }
 
 impl State {
@@ -61,6 +68,7 @@ impl Checker<'_> {
                             place,
                             origin: self.parsed.ast().expressions().get(receiver)?.span(),
                             write: None,
+                            outer_only: false,
                         });
                         true
                     }
@@ -75,9 +83,44 @@ impl Checker<'_> {
             address.index().expression(),
             super::ExpressionUse::Read,
         )?;
-        if !held {
-            return Ok(flows);
+        if held {
+            self.end_index_receiver(owner, errors, &mut flows)?;
         }
+        Ok(flows)
+    }
+
+    /// SPEC-1574：`ps[1].xs[0] = v` 与 `ps[1].m[k] = v` 的接收者先求值一次；求值其余操作数期间，
+    /// 改写 `ps` 会使 `ps[1]` 失效。不在元素之内的接收者不需要防护。
+    pub(super) fn hold_enclosing_element(
+        &mut self,
+        owner: UnitExpressionId,
+        receiver: ExpressionId,
+        flows: &mut Flows,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let (Some(state), Some(place)) = (flows.next.as_mut(), self.element_field_place(receiver)?)
+        else {
+            return Ok(false);
+        };
+        // 右值转移控制时不再有写入，接收者的地址仍已求值。
+        self.prove_element_field(receiver)?;
+        let place = self.canonical_borrow_place(&place, state);
+        state.index_receivers.push(IndexReceiver {
+            owner,
+            place,
+            origin: self.parsed.ast().expressions().get(receiver)?.span(),
+            write: None,
+            outer_only: true,
+        });
+        Ok(true)
+    }
+
+    /// 结束 `owner` 的防护；`errors` 是开始防护时的诊断数，期间没有其他诊断才报告冲突的改写。
+    pub(super) fn end_index_receiver(
+        &mut self,
+        owner: UnitExpressionId,
+        errors: usize,
+        flows: &mut Flows,
+    ) -> Result<(), OwnershipCheckingError> {
         if self.diagnostics.len() == errors
             && let Some(state) = &flows.next
             && let Some(held) = state
@@ -103,7 +146,7 @@ impl Checker<'_> {
         for state in flows.states_mut() {
             state.index_receivers.retain(|held| held.owner != owner);
         }
-        Ok(flows)
+        Ok(())
     }
 
     /// 接收者是字段、元素等投影，而不是直接写出的局部容器名。
@@ -137,7 +180,10 @@ impl Checker<'_> {
         }
         for held in &mut state.index_receivers {
             let overlaps = match target {
-                ActiveLoanTarget::Place(place) => held.place.overlaps(place),
+                ActiveLoanTarget::Place(place) => {
+                    held.place.overlaps(place)
+                        && (!held.outer_only || steps(place) < steps(&held.place))
+                }
                 ActiveLoanTarget::This => {
                     self.symbol_kind(held.place.root()) == Some(SymbolKind::Field)
                 }

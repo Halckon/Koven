@@ -1,21 +1,22 @@
 # ADR-0036：独占闭包捕获使用持久根槽
 
-> **性质**：架构决策记录 · **状态**：proposed · **读取时机**：接通独占闭包捕获的 SSA、LLVM 或析构时 · **唯一真源**：本 ADR
+> **性质**：架构决策记录 · **状态**：accepted · **读取时机**：接通独占闭包捕获的 SSA、LLVM 或析构时 · **唯一真源**：本 ADR
 
 ## 状态
 
-proposed
+accepted
 
 ## 接受依据
 
-待接受。语言行为由 [Guide 07](../../guide/07-calls-lambdas-closures.md#mutating-closure)
-规定。本提案记录现行规则进入 SSA 和 LLVM 所需的内部表示。
+2026-12-30 用户在确认局部绑定的 mutating closure（`val add = { c += 1 }; add()`）应与 Kotlin 写法一致、
+且只补后端而不改 Guide 后，明确同意接受本 ADR 并开发 SPEC-1570。语言行为由 [Guide 07](../../guide/07-calls-lambdas-closures.md#mutating-closure)
+规定。本 ADR 记录现行规则进入 SSA 和 LLVM 所需的内部表示。
 
 ## 背景
 
 [SPEC-0392 §49–50](../../archive/specs/0392-compiler-layered-review.md#50-r3-moveonly-捕获根替换)
 发布独占捕获及具体 MoveOnly 根替换的 Phase 3 事实。
-[ADR-0009](../accepted/0009-concrete-closure-internal-abi.md) 的环境只承载 Shared 和 Owned。
+[ADR-0009](0009-concrete-closure-internal-abi.md) 的环境只承载 Shared 和 Owned。
 现有 RootPlace 把一个 SSA 值初始化到临时地址，原 SSA 值继续可用。若仅让 thunk 经此地址写入，
 外层绑定在下一次读取时可能仍取旧值。环境释放也必须匹配前端实际 loan 结束边，尤其是
 进入一个不再使用闭包的分支时。
@@ -65,7 +66,7 @@ proposed
 ## 关联
 
 - 相关 Spec：[SPEC-0392](../../archive/specs/0392-compiler-layered-review.md)
-- 拟局部扩展：[ADR-0009](../accepted/0009-concrete-closure-internal-abi.md) 的 capture 槽类别与
-  [ADR-0034](../accepted/0034-refine-closures-and-callable-views.md) 的 thunk 接入
+- 拟局部扩展：[ADR-0009](0009-concrete-closure-internal-abi.md) 的 capture 槽类别与
+  [ADR-0034](0034-refine-closures-and-callable-views.md) 的 thunk 接入
 - 取代的 ADR：无
 - 被以下 ADR 取代：无

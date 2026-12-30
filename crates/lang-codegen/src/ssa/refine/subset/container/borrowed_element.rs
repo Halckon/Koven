@@ -1,22 +1,26 @@
 //! Admit shared container element reads using their exact operand loan place.
 use super::*;
+use crate::ssa::refine::element_field_path::ElementFieldStep;
 
 impl Checker<'_, '_> {
-    /// `xs[i]` 的下标位置。
-    fn element_index_span(&self, value: ExpressionId) -> Option<Span> {
-        let element = self
-            .inputs
-            .borrowed_element(self.id(self.ungrouped(value)))?;
-        let index = element.index.expression();
-        Some(
-            self.inputs
-                .parsed
-                .ast()
-                .expressions()
-                .get(index)
-                .ok()?
-                .span(),
-        )
+    /// `xs[i]` 的下标位置；`ps[i].rs[j]` 还包括沿途各层的下标。
+    fn element_index_spans(&self, value: ExpressionId) -> Vec<Span> {
+        let mut indices = Vec::new();
+        if self.inputs.is_element_within_field(value)
+            && let Some(path) = self.inputs.element_path(value)
+        {
+            indices.extend(path.steps.iter().filter_map(|step| match step {
+                ElementFieldStep::Element(element) => Some(element.index().expression()),
+                ElementFieldStep::Field(_) => None,
+            }));
+        } else if let Some(element) = self.inputs.borrowed_element(self.id(self.ungrouped(value))) {
+            indices.push(element.index.expression());
+        }
+        let expressions = self.inputs.parsed.ast().expressions();
+        indices
+            .into_iter()
+            .filter_map(|index| Some(expressions.get(index).ok()?.span()))
+            .collect()
     }
 
     /// `f(xs[i])` borrows the element place, including zero-sized elements.
@@ -33,10 +37,10 @@ impl Checker<'_, '_> {
             .inputs
             .shared_display_receiver(self.id(call), self.id(value));
         // 下标在借出元素之前求值，其中的提前退出不越过任何元素借用（SPEC-1563）。
-        let index_span = self.element_index_span(value);
+        let index_spans = self.element_index_spans(value);
         if display_target.is_none()
             && self.span_has_unhandled_control_transfer(call_node.span(), None, |id| {
-                index_span.is_some_and(|index| {
+                index_spans.iter().any(|index| {
                     self.inputs
                         .parsed
                         .ast()
@@ -72,6 +76,9 @@ impl Checker<'_, '_> {
             return false;
         }
         let inner = descriptor.receiver.expression();
+        if self.inputs.is_element_within_field(root) {
+            return self.element_within_field(call, value, inner, container_ty);
+        }
         // `g[0][1]`：借用以最外层容器为根，中间各层元素同样只就地借用。
         let (receiver, container_ty) = match self.inputs.element_path(inner) {
             Some(path) if path.only_elements() => {
@@ -149,6 +156,53 @@ impl Checker<'_, '_> {
             _ => false,
         });
         let ok = loan_ok && self.is_int_index(index) && self.expression(index);
+        self.migrated |= ok;
+        ok
+    }
+
+    /// SPEC-1574：`f(ps[1].rs[0])`、`ps[1].rs[0].show()`。前端登记最外层元素的共享借用，构造端沿
+    /// 字段与下标逐层借到内层元素。
+    fn element_within_field(
+        &mut self,
+        call: ExpressionId,
+        value: ExpressionId,
+        container: ExpressionId,
+        container_ty: UnitTypeId,
+    ) -> bool {
+        let (call, operand, root) = (
+            self.id(call),
+            self.id(value),
+            self.id(self.ungrouped(value)),
+        );
+        let is_operand = |id| id == operand || id == root;
+        let lent = self.inputs.owned.loans().iter().any(|loan| {
+            loan.call() == call
+                && is_operand(loan.argument())
+                && loan.kind() == LoanKind::Shared
+                && matches!(loan.target(), UnitLoanTarget::Place(place) if place.element().is_some())
+        }) || self.inputs.owned.receiver_fact(call).is_some_and(|fact| {
+            fact.kind() == lang_frontend::ownership_checking::UnitReceiverOwnershipKind::SharedLoan
+                && matches!(fact.source(), lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(id)
+                    if is_operand(id))
+                && matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
+                    if place.element().is_some())
+        });
+        let Some(index) = self
+            .inputs
+            .borrowed_element(root)
+            .map(|element| element.index)
+        else {
+            return false;
+        };
+        let ok = lent
+            && self.inputs.typed.expression_falls_through(index) == Some(true)
+            && self.is_int_index(index.expression())
+            && self.expression(index.expression())
+            && if self.inputs.is_field_projection(container) {
+                self.stable_index_field_type(container) == Some(container_ty)
+            } else {
+                self.nested_container(container)
+            };
         self.migrated |= ok;
         ok
     }

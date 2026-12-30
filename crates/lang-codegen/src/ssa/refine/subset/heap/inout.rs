@@ -85,8 +85,8 @@ impl Checker<'_, '_> {
             }))
     }
 
-    /// SPEC-1571、SPEC-1572：`&xs[i]`、`&k.g[i]` 与 `inout` 方法的接收者 `xs[i]`：
-    /// 只独占这个元素；容器的其余部分可以同时被借用。
+    /// SPEC-1571、SPEC-1572、SPEC-1574：`&xs[i]`、`&k.g[i].f` 与 `inout` 方法的接收者 `xs[i]`、
+    /// `xs[i].r`：只独占这个元素；容器的其余部分可以同时被借用。
     pub(in crate::ssa::refine::subset) fn element_argument(
         &mut self,
         call: ExpressionId,
@@ -113,8 +113,7 @@ impl Checker<'_, '_> {
                     && matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
                     if place.element().is_some())
             });
-        path.ends_at_element()
-            && self.storage_type(parameter)
+        self.storage_type(parameter)
             && lent
             && (self.owned_element_container(path.container)
                 || self.element_path_unshared(self.id(call), value, path.container))
