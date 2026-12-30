@@ -26,7 +26,7 @@ Koven 现有原生构建链以可执行文件（隐式/显式进程入口 `main`
   - v0.2 标量扩展：`Boolean`（C11 `bool`，按需引入 `<stdbool.h>`，窄整数/布尔值按平台 ABI 标注 `zeroext` 并规范化非零值）、`Float`（`float`）、`Double`（`double`）。
 - **允许的参数形态**：
   - 默认共享借用标量参数（`ParameterMode::Borrow` / `LoanKind::Shared`）：按 C 值接收并在 wrapper 入口分配局部栈槽（`alloca` + `store`）传给内部 `KovenNative` 函数；
-  - v0.2 标量 `inout` 参数（`LoanKind::Exclusive`）：映射为 C 指针 `T *`，入口对 `NULL` 执行运行时 `abort()` 保护，调用前后通过局部栈槽完成读取与回写（`Boolean *` 规范化写回 `0/1`）；
+  - v0.2 标量 `inout` 参数（`LoanKind::Exclusive`）：映射为 C 指针 `T *`，入口对 `NULL` 执行运行时 `abort()` 保护，调用前逐一从 C 指针读入独立入口局部栈槽（`Boolean *` 按字节 `!= 0` 规范化）以隔离同址别名、保持内部独占借用约束，调用返回后严格按参数从左到右顺序将局部栈槽回写至对应 C 指针（`Boolean *` 零扩展写回 `0/1`）；
   - v0.2 只读 `String` 视图参数（`s: String` 共享借用）：映射为 `(const uint8_t *argN_ptr, size_t argN_len)`（按需引入 `<stddef.h>`），入口执行零拷贝边界校验（`len > 0 && ptr == NULL`、`len > i32::MAX` 或非法 RFC 3629 UTF-8 均触发运行时 `abort()`；`NULL + 0` 映射至 `koven.zst.sentinel`），直接构造非拥有视图槽 `{safe_ptr, len, 0}` 传入内部函数。
 - **允许的返回类型**：
   - 上述 11 种标量类型及 `Unit`（映射为 C `void`）；
@@ -72,7 +72,7 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
 补充约束：
 - **`project.toml` `[c-library]` 声明式配置（v0.2）**：项目清单支持可选顶层 `[c-library]` 表（纯 workspace 根清单禁止声明），包含 `kind`（`"static"`/`"shared"`）、`name`、`header-name`、`out-dir`（相对 manifest 目录且受可移植相对路径规则约束）、`exports`（保序字符串数组）与 `pkg-config`（布尔开关，默认 `false`）。`--project` / `--workspace --member` 模式下可通过 `--c-library` 直接按清单构建，任意显式 CLI 选项均覆盖清单默认值；`--emit-pkg-config` 或 `pkg-config = true` 时同步输出 `<lib_name>.pc`（对空格/`$`/`#`/`\` 转义并兼容含逗号目录的 `-Xlinker -rpath`）且禁止 `--header-name` 与 `<lib_name>.pc` 碰撞。
 - 所有长选项均支持 `--flag <value>` 与 `--flag=<value>` 两种传参形式（含 `--project=`、`--workspace=`、`--member=`、`--source-root=`、`--lib-kind=`、`--lib-name=`、`--header-name=`、`--out-dir=`、`--export=`），布尔开关 `--c-library` 与 `--emit-pkg-config` 禁止携带 `=` 值或重复指定；空位置源码路径与空值及混用重复参数均在 CLI 解析阶段立即拒绝。
-- `--lib-name` 须以 ASCII 字母、数字或 `_` 开头，其余字符仅允许 ASCII 字母、数字、`_`、`-`（禁止以 `-` 开头以免注入链接器参数；生成头文件保护宏 `KOVEN_<NAME>_<FNV1A64_HEX>_H` 时携带原始库名的 64 位 FNV-1a 十六进制指纹，保证 `foo-bar` 与 `foo_bar` 在同一翻译单元中共含不互相屏蔽）；`--header-name` 须为不含路径分隔符、空白及 `..` 且不以 `-`/`.` 开头、不以 `.` 或 `.ko`（大小写不敏感）结尾的普通文件名，默认回退为 `<lib_name>.h`，且禁止与生成的库产物文件名或 `.pc` 文件名（大小写不敏感）同名冲突；`-o` 可作为 `--out-dir` 别名；单值参数禁止重复指定；单文件、项目与工作区模式均禁止头文件、库产物或 `.pc` 路径覆盖已有源码或 manifest 文件。
+- `--lib-name` 须以 ASCII 字母、数字或 `_` 开头，其余字符仅允许 ASCII 字母、数字、`_`、`-`（禁止以 `-` 开头以免注入链接器参数；生成头文件保护宏 `KOVEN_<NAME>_<FNV1A64_HEX>_H` 时携带原始库名的 64 位 FNV-1a 十六进制指纹，保证 `foo-bar` 与 `foo_bar` 在同一翻译单元中共含不互相屏蔽）；`--header-name` 须为不含路径分隔符、空白及 `..` 且不以 `-`/`.` 开头、不以 `.` 或 `.ko`（大小写不敏感）结尾的普通文件名，默认回退为 `<lib_name>.h`，且禁止与生成的库产物文件名、`.pc` 文件名或所需 C 标准头文件（`stdint.h`、`stdbool.h`、`stddef.h`，均大小写不敏感）同名冲突；`-o` 可作为 `--out-dir` 别名；单值参数禁止重复指定；单文件、项目与工作区模式均禁止头文件、库产物或 `.pc` 路径覆盖已有源码或 manifest 文件。
 - 公开 C 导出符号合法性及重复公开 C 符号检测同时在 CLI 解析阶段前置校验，非法调用在触碰磁盘与前端编译前即以退出码 `2` 快速失败。
 - `stdout` 输出的 `link:` 建议命令对含空格、单引号或特殊字符的输出路径自动施加 POSIX 单引号转义，对以 `-` 开头的相对输出目录自动规范为 `./-…`，且当 `--out-dir` 含逗号（`,`）时自动改用 `-Xlinker -rpath -Xlinker <path>`，可直接原样交由 `/bin/sh -c` 执行。
 - 生成的公开 `.h` 头文件以 `#ifndef KOVEN_API` 保护可见性宏定义，按需包含 `<stdbool.h>` / `<stddef.h>`，支持在同一 C11/C++17 编译单元内重复包含与多库头文件并存，并允许宿主通过 `-DKOVEN_API=...` 覆写。

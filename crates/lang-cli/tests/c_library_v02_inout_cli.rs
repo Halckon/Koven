@@ -103,6 +103,20 @@ fun swapInts(inout a: Int, inout b: Int): Unit {
     a = b
     b = tmp
 }
+
+fun aliasSplitInts(inout a: Int, inout b: Int): Int {
+    a = a + 10
+    val observedB = b
+    b = b + 100
+    return observedB
+}
+
+fun aliasFlipBools(inout a: Boolean, inout b: Boolean): Boolean {
+    a = !a
+    val observedB = b
+    b = false
+    return observedB
+}
 "#;
 
 const C11_INOUT_HOST: &str = r#"
@@ -178,6 +192,29 @@ static int check_normal(void) {
     v02_swap_ints(&x, &y);
     if (x != 99 || y != 7) { fprintf(stderr, "FAIL swap\n"); return 1; }
 
+    /* Aliased inout pointers: isolated entry slots preserve exclusive borrows;
+       left-to-right writeback makes the second parameter's final value win. */
+    int32_t aliased = 5;
+    int32_t seen_b = v02_alias_split_ints(&aliased, &aliased);
+    if (seen_b != 5 || aliased != 105) {
+        fprintf(stderr, "FAIL aliased int seen_b=%d aliased=%d\n", seen_b, aliased);
+        return 1;
+    }
+
+    /* Aliased Boolean pointers + non-canonical byte normalization (2 -> true, writeback 0/1). */
+    uint8_t raw_bool = 2u;
+    bool seen_bool = v02_alias_flip_bools((bool *)&raw_bool, (bool *)&raw_bool);
+    if (!seen_bool || raw_bool != 0u) {
+        fprintf(stderr, "FAIL aliased bool seen=%d raw=%u\n", (int)seen_bool, (unsigned)raw_bool);
+        return 1;
+    }
+    uint8_t raw_flip = 4u;
+    bool flipped = v02_flip_flag((bool *)&raw_flip);
+    if (flipped || raw_flip != 0u) {
+        fprintf(stderr, "FAIL non-canonical bool flip=%d raw=%u\n", (int)flipped, (unsigned)raw_flip);
+        return 1;
+    }
+
     printf("c11_v02_inout ok\n");
     return 0;
 }
@@ -244,6 +281,8 @@ fn cli_builds_v02_inout_scalar_pointer_bridge_and_enforces_null_abort() {
         "scaleFloat:v02_scale_float",
         "accumulateDouble:v02_accumulate_double",
         "swapInts:v02_swap_ints",
+        "aliasSplitInts:v02_alias_split_ints",
+        "aliasFlipBools:v02_alias_flip_bools",
     ];
 
     for kind in ["static", "shared"] {

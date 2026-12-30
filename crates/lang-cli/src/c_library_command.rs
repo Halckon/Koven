@@ -367,13 +367,7 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
         }
     }
 
-    let needs_manifest_defaults = is_project
-        && (c_library_flag
-            || kind.is_none()
-            || lib_name.is_none()
-            || out_dir.is_none()
-            || exports.is_empty());
-    if needs_manifest_defaults && (c_library_flag || manifest_or_source.exists()) {
+    if is_project && (c_library_flag || manifest_or_source.exists()) {
         let manifest_cfg = crate::project::load_c_library_manifest(&manifest_or_source)
             .map_err(|error| format!("project library build failed: {error}\n"))?;
         if let Some(cfg) = manifest_cfg {
@@ -551,6 +545,15 @@ fn validate_header_name(name: &str) -> Result<(), String> {
     {
         return Err(format!(
             "invalid --header-name `{name}`; must not use the Koven source extension `.ko`\n{LIB_BUILD_USAGE}"
+        ));
+    }
+    const RESERVED_STANDARD_HEADERS: &[&str] = &["stdint.h", "stdbool.h", "stddef.h"];
+    if RESERVED_STANDARD_HEADERS
+        .iter()
+        .any(|reserved| name.eq_ignore_ascii_case(reserved))
+    {
+        return Err(format!(
+            "invalid --header-name `{name}`; must not shadow required C standard header `{name}`\n{LIB_BUILD_USAGE}"
         ));
     }
     Ok(())

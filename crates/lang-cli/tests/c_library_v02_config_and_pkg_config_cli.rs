@@ -598,3 +598,223 @@ out-dir = "../escape"
         );
     }
 }
+
+#[test]
+fn explicit_cli_flags_without_c_library_still_inherit_manifest_header_and_pkg_config() {
+    let tmp = TempDir::create("explicit-cli-manifest-consistency");
+    let proj_dir = tmp.path().join("cons_proj");
+    let src_dir = proj_dir.join("src/api");
+    fs::create_dir_all(&src_dir).expect("create src dir");
+
+    let manifest = proj_dir.join("project.toml");
+    fs::write(
+        &manifest,
+        r#"schema = "koven.project"
+version = 1
+
+[project]
+name = "cons_proj"
+language-version = "1"
+source-roots = ["src"]
+
+[c-library]
+kind = "static"
+name = "cons_demo"
+header-name = "cons_api.h"
+out-dir = "dist_default"
+pkg-config = true
+exports = ["api.inc:cons_inc"]
+"#,
+    )
+    .expect("write project.toml");
+
+    fs::write(
+        src_dir.join("ops.ko"),
+        "package api\n\nfun inc(x: Int): Int = x + 1\n",
+    )
+    .expect("write ops.ko");
+
+    let out_with_flag = tmp.path().join("dist_with_flag");
+    let res_with_flag = kovenc(&[
+        "build",
+        "--project",
+        manifest.to_str().unwrap(),
+        "--c-library",
+        "--lib-kind",
+        "static",
+        "--lib-name",
+        "cons_demo",
+        "--export",
+        "api.inc:cons_inc",
+        "--out-dir",
+        out_with_flag.to_str().unwrap(),
+    ]);
+    assert!(
+        res_with_flag.status.success(),
+        "with --c-library failed:\n{}",
+        String::from_utf8_lossy(&res_with_flag.stderr)
+    );
+
+    let out_all_explicit = tmp.path().join("dist_all_explicit");
+    let res_all_explicit = kovenc(&[
+        "build",
+        "--project",
+        manifest.to_str().unwrap(),
+        "--lib-kind",
+        "static",
+        "--lib-name",
+        "cons_demo",
+        "--export",
+        "api.inc:cons_inc",
+        "--out-dir",
+        out_all_explicit.to_str().unwrap(),
+    ]);
+    assert!(
+        res_all_explicit.status.success(),
+        "all explicit flags without --c-library failed:\n{}",
+        String::from_utf8_lossy(&res_all_explicit.stderr)
+    );
+
+    // Both invocations must produce the exact same header filename and pkg-config file.
+    for dir in [&out_with_flag, &out_all_explicit] {
+        assert!(
+            dir.join("libcons_demo.a").is_file(),
+            "missing archive in {}",
+            dir.display()
+        );
+        assert!(
+            dir.join("cons_api.h").is_file(),
+            "missing cons_api.h in {}",
+            dir.display()
+        );
+        assert!(
+            dir.join("cons_demo.pc").is_file(),
+            "missing cons_demo.pc in {}",
+            dir.display()
+        );
+        assert!(
+            !dir.join("cons_demo.h").exists(),
+            "unexpected default cons_demo.h in {}",
+            dir.display()
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(out_with_flag.join("cons_api.h")).expect("read header 1"),
+        fs::read_to_string(out_all_explicit.join("cons_api.h")).expect("read header 2")
+    );
+}
+
+#[test]
+fn rejects_standard_header_shadowing_and_compiles_c11_when_header_renamed() {
+    let tmp = TempDir::create("std-header-shadow");
+    let src = tmp.path().join("flags.ko");
+    fs::write(&src, "fun isNonEmpty(s: String): Boolean = s.length > 0\n").expect("write flags.ko");
+    let dist = tmp.path().join("dist");
+
+    for args in [
+        vec![
+            "build",
+            src.to_str().unwrap(),
+            "--lib-kind",
+            "static",
+            "--lib-name",
+            "stdbool",
+            "--export",
+            "isNonEmpty:flag_non_empty",
+            "--out-dir",
+            dist.to_str().unwrap(),
+        ],
+        vec![
+            "build",
+            src.to_str().unwrap(),
+            "--lib-kind",
+            "static",
+            "--lib-name",
+            "my_flags",
+            "--header-name",
+            "stddef.h",
+            "--export",
+            "isNonEmpty:flag_non_empty",
+            "--out-dir",
+            dist.to_str().unwrap(),
+        ],
+        vec![
+            "build",
+            src.to_str().unwrap(),
+            "--lib-kind",
+            "static",
+            "--lib-name",
+            "my_flags",
+            "--header-name",
+            "STDINT.H",
+            "--export",
+            "isNonEmpty:flag_non_empty",
+            "--out-dir",
+            dist.to_str().unwrap(),
+        ],
+    ] {
+        let res = kovenc(&args);
+        assert_eq!(res.status.code(), Some(2), "expected exit 2 for {args:?}");
+        assert!(
+            String::from_utf8_lossy(&res.stderr)
+                .contains("must not shadow required C standard header"),
+            "stderr: {}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+    }
+
+    // Renaming the header via `--header-name` avoids shadowing `<stdbool.h>` and compiles cleanly in C11.
+    let ok = kovenc(&[
+        "build",
+        src.to_str().unwrap(),
+        "--lib-kind",
+        "static",
+        "--lib-name",
+        "stdbool",
+        "--header-name",
+        "my_bool.h",
+        "--export",
+        "isNonEmpty:flag_non_empty",
+        "--out-dir",
+        dist.to_str().unwrap(),
+    ]);
+    assert!(
+        ok.status.success(),
+        "renamed header build failed:\n{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    let host_c = tmp.path().join("host_bool.c");
+    fs::write(
+        &host_c,
+        r#"#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "my_bool.h"
+
+int main(void) {
+    const uint8_t msg[] = "ok";
+    assert(flag_non_empty(msg, 2) == true);
+    assert(flag_non_empty(NULL, 0) == false);
+    return 0;
+}
+"#,
+    )
+    .expect("write host_bool.c");
+    let host_exe = tmp.path().join("host_bool");
+    compile_and_run_c(
+        &[
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            &format!("-I{}", dist.display()),
+            host_c.to_str().unwrap(),
+            dist.join("libstdbool.a").to_str().unwrap(),
+            "-o",
+            host_exe.to_str().unwrap(),
+        ],
+        &host_exe,
+    );
+}

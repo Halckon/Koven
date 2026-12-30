@@ -210,34 +210,54 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
 
             // Emit all entry allocas before any runtime-check branches so every `alloca`
             // remains strictly in the entry block (`stack_slot::require_entry_slots`).
-            let mut shared_slots: Vec<Option<PointerValue<'ctx>>> =
+            let mut param_slots: Vec<Option<PointerValue<'ctx>>> =
                 Vec::with_capacity(export.parameters.len());
             for param in &export.parameters {
-                if !param.internal_shared_slot {
-                    shared_slots.push(None);
-                    continue;
-                }
-                let slot_ty = match param.passing {
+                match param.passing {
                     CParamPassing::ByValue => {
+                        if !param.internal_shared_slot {
+                            param_slots.push(None);
+                            continue;
+                        }
                         let scalar = param.ty.ok_or_else(|| {
                             LlvmAdapterError::Build("missing scalar type for shared slot".into())
                         })?;
-                        c_scalar_basic_type(self.context, scalar)
+                        let slot = builder.build_alloca(
+                            c_scalar_basic_type(self.context, scalar),
+                            &format!("{}_slot", param.name),
+                        )?;
+                        param_slots.push(Some(slot));
+                    }
+                    CParamPassing::InOutPointer => {
+                        let scalar = param.ty.ok_or_else(|| {
+                            LlvmAdapterError::Build("missing scalar type for inout slot".into())
+                        })?;
+                        let slot = builder.build_alloca(
+                            c_scalar_basic_type(self.context, scalar),
+                            &format!("{}_slot", param.name),
+                        )?;
+                        param_slots.push(Some(slot));
                     }
                     CParamPassing::StringView => {
                         let ssa_ty = param.ssa_type.ok_or_else(|| {
                             LlvmAdapterError::Build("missing SSA StringOwner type".into())
                         })?;
-                        self.type_map.basic_type(ssa_ty)?
+                        let slot_ty = self.type_map.basic_type(ssa_ty)?;
+                        let slot =
+                            builder.build_alloca(slot_ty, &format!("{}_slot", param.name))?;
+                        param_slots.push(Some(slot));
                     }
-                    CParamPassing::InOutPointer => unreachable!("InOutPointer has no shared slot"),
-                };
-                let slot = builder.build_alloca(slot_ty, &format!("{}_slot", param.name))?;
-                shared_slots.push(Some(slot));
+                }
             }
 
             let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> =
                 Vec::with_capacity(export.parameters.len());
+            let mut inout_writebacks: Vec<(
+                PointerValue<'ctx>,
+                PointerValue<'ctx>,
+                CScalarType,
+                &str,
+            )> = Vec::new();
             let mut phys_arg_idx = 0u32;
             for (idx, param) in export.parameters.iter().enumerate() {
                 match param.passing {
@@ -246,7 +266,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             .get_nth_param(phys_arg_idx)
                             .expect("wrapper parameter count matches export plan");
                         phys_arg_idx += 1;
-                        if let Some(slot) = shared_slots[idx] {
+                        if let Some(slot) = param_slots[idx] {
                             builder.build_store(slot, llvm_param)?;
                             call_args.push(slot.into());
                         } else {
@@ -268,7 +288,36 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             &param.name,
                             AbortMessage::Text("null pointer passed to C ABI inout parameter"),
                         )?;
-                        call_args.push(ptr_val.into());
+                        let scalar = param.ty.ok_or_else(|| {
+                            LlvmAdapterError::Build("missing scalar type for inout param".into())
+                        })?;
+                        let slot = param_slots[idx]
+                            .expect("InOutPointer parameter always has an entry stack slot");
+                        if scalar == CScalarType::Bool {
+                            let raw_byte = builder
+                                .build_load(
+                                    self.context.i8_type(),
+                                    ptr_val,
+                                    &format!("{}_raw_bool", param.name),
+                                )?
+                                .into_int_value();
+                            let normalized = builder.build_int_compare(
+                                IntPredicate::NE,
+                                raw_byte,
+                                self.context.i8_type().const_zero(),
+                                &format!("{}_in_bool", param.name),
+                            )?;
+                            builder.build_store(slot, normalized)?;
+                        } else {
+                            let loaded = builder.build_load(
+                                c_scalar_basic_type(self.context, scalar),
+                                ptr_val,
+                                &format!("{}_in", param.name),
+                            )?;
+                            builder.build_store(slot, loaded)?;
+                        }
+                        call_args.push(slot.into());
+                        inout_writebacks.push((ptr_val, slot, scalar, &param.name));
                     }
                     CParamPassing::StringView => {
                         let raw_ptr = wrapper
@@ -380,7 +429,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             zero_size,
                             &format!("{}_view", param.name),
                         )?;
-                        let slot = shared_slots[idx]
+                        let slot = param_slots[idx]
                             .expect("StringView parameter always has an entry stack slot");
                         builder.build_store(slot, string_val)?;
                         call_args.push(slot.into());
@@ -432,6 +481,22 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             };
 
             let call_site = builder.build_call(internal, &call_args, "")?;
+
+            // Write back isolated inout slots strictly in left-to-right parameter order.
+            for (c_ptr, slot, scalar, name) in inout_writebacks {
+                let scalar_ty = c_scalar_basic_type(self.context, scalar);
+                let updated = builder.build_load(scalar_ty, slot, &format!("{name}_out"))?;
+                if scalar == CScalarType::Bool {
+                    let out_byte = builder.build_int_z_extend(
+                        updated.into_int_value(),
+                        self.context.i8_type(),
+                        &format!("{name}_out_byte"),
+                    )?;
+                    builder.build_store(c_ptr, out_byte)?;
+                } else {
+                    builder.build_store(c_ptr, updated)?;
+                }
+            }
 
             match export.result {
                 CResultPlan::Void => {

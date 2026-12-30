@@ -205,8 +205,14 @@ fn c_export_wrappers_emit_v02_inout_pointer_null_check_and_entry_alloca_ir() {
         "define zeroext i1 @c_set_i8(ptr %arg0, i8 signext %arg1, i1 zeroext %arg2)",
         "icmp eq ptr %arg0, null",
         "null pointer passed to C ABI inout parameter",
-        "alloca i8",
-        "store i8 %arg1, ptr",
+        "%arg0_slot = alloca i8",
+        "%arg1_slot = alloca i8",
+        "%arg0_in = load i8, ptr %arg0",
+        "store i8 %arg0_in, ptr %arg0_slot",
+        "store i8 %arg1, ptr %arg1_slot",
+        "call i1 @f0.set_i8_from_shared(ptr %arg0_slot, ptr %arg1_slot, i1 %arg2)",
+        "%arg0_out = load i8, ptr %arg0_slot",
+        "store i8 %arg0_out, ptr %arg0",
     ] {
         assert_diagnostic!(ir.contains(needle), "missing `{needle}` in IR:\n{ir}");
     }

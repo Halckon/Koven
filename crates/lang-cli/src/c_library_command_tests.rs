@@ -499,3 +499,60 @@ fn rejects_empty_space_separated_project_source_root_and_out_dir_values() {
         assert!(err.contains(expected), "args={args:?}, got: {err}");
     }
 }
+
+#[test]
+fn rejects_header_names_shadowing_required_c_standard_headers() {
+    for bad_header in [
+        "stdint.h",
+        "STDINT.H",
+        "stdbool.h",
+        "StdBool.h",
+        "stddef.h",
+        "STDDEF.H",
+    ] {
+        let err = parse_library_build_args(&os(&[
+            "a.ko",
+            "--lib-kind=static",
+            "--lib-name=demo",
+            "--header-name",
+            bad_header,
+            "--export=f",
+            "--out-dir=dist",
+        ]))
+        .err()
+        .expect("shadowing standard header must fail");
+        assert!(
+            err.contains("must not shadow required C standard header"),
+            "header={bad_header}, got: {err}"
+        );
+    }
+
+    for bad_lib in ["stdint", "stdbool", "stddef", "STDBOOL"] {
+        let err = parse_library_build_args(&os(&[
+            "a.ko",
+            "--lib-kind=static",
+            "--lib-name",
+            bad_lib,
+            "--export=f",
+            "--out-dir=dist",
+        ]))
+        .err()
+        .expect("default header derived from standard header lib-name must fail");
+        assert!(
+            err.contains("must not shadow required C standard header"),
+            "lib={bad_lib}, got: {err}"
+        );
+    }
+
+    let ok = parse_library_build_args(&os(&[
+        "a.ko",
+        "--lib-kind=static",
+        "--lib-name=stdbool",
+        "--header-name=my_bool.h",
+        "--export=f",
+        "--out-dir=dist",
+    ]))
+    .expect("explicit non-shadowing --header-name with --lib-name stdbool must succeed");
+    assert_eq!(ok.lib_name, "stdbool");
+    assert_eq!(ok.header_name, "my_bool.h");
+}
