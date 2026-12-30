@@ -906,24 +906,36 @@ pub(in crate::ssa) mod map_loop_unit_contract {
             }
         }
 
-        pub(in crate::ssa) fn check_source(text: &str, scenario: SourceScenario) {
-            let providers = [
-                "main",
-                "namedArray",
-                "temporaryArray",
-                "namedList",
-                "temporaryList",
-                "namedMutableList",
-                "temporaryMutableList",
-            ];
-            let functions: &[&str] = if matches!(scenario, SourceScenario::Providers) {
-                &providers
+        pub(in crate::ssa) fn source_functions(
+            scenario: SourceScenario,
+        ) -> &'static [&'static str] {
+            if matches!(scenario, SourceScenario::Providers) {
+                &[
+                    "main",
+                    "namedArray",
+                    "temporaryArray",
+                    "namedList",
+                    "temporaryList",
+                    "namedMutableList",
+                    "temporaryMutableList",
+                ]
             } else {
                 &["main"]
-            };
+            }
+        }
+
+        pub(in crate::ssa) fn check_source(text: &str, scenario: SourceScenario) {
             let text = &crate::test_support::per_family_source(text);
             let (unit, program, _) =
-                crate::ssa::with_per_family_lowering(|| lower(text, functions));
+                crate::ssa::with_per_family_lowering(|| lower(text, source_functions(scenario)));
+            assert_source_product(&unit, &program, scenario);
+        }
+
+        pub(in crate::ssa) fn assert_source_product(
+            unit: &UnitSource,
+            program: &Program,
+            scenario: SourceScenario,
+        ) {
             let cases: &[(&str, bool, bool, bool)] = match scenario {
                 SourceScenario::NamedAfterUse => &[("main", true, false, true)],
                 SourceScenario::NamedLoopExit => &[("main", false, true, true)],
@@ -938,11 +950,11 @@ pub(in crate::ssa) mod map_loop_unit_contract {
                 ],
             };
             for (name, after_use, has_map, named) in cases {
-                source_protocol(&unit, &program, name, *after_use, *named);
+                source_protocol(unit, program, name, *after_use, *named);
                 if *has_map {
                     map_contract::map_protocol(
-                        &unit,
-                        &program,
+                        unit,
+                        program,
                         name,
                         map_contract::Cleanup::Live,
                         true,
