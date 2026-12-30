@@ -119,14 +119,14 @@ fn report_failed_actual_product(case: &str, unit: &UnitSource, program: &Program
 fn diagnose(
     case: &str,
     lower_once: impl FnOnce() -> (UnitSource, Program, crate::ssa::model::FunctionId),
-    inspect: impl FnOnce(&UnitSource, &Program, crate::ssa::model::FunctionId, &Counts) -> bool,
+    inspect: impl FnOnce(&UnitSource, &mut Program, crate::ssa::model::FunctionId, &Counts) -> bool,
     llvm_on_physical_failure: bool,
     failures: &mut Vec<String>,
 ) {
     // Catch within the existing observation scope, so its TLS always
     // returns (including partial routes) and the next exact source can run.
     let (lowered, routes) = observe(|| catch_unwind(AssertUnwindSafe(lower_once)));
-    let (unit, program, entry) = match lowered {
+    let (unit, mut program, entry) = match lowered {
         Ok(actual) => actual,
         Err(error) => {
             let detail = panic_message(error);
@@ -138,7 +138,7 @@ fn diagnose(
         }
     };
     match catch_unwind(AssertUnwindSafe(|| {
-        inspect(&unit, &program, entry, &routes)
+        inspect(&unit, &mut program, entry, &routes)
     })) {
         Ok(true) => println!(
             "old-positive-raw {case} PASS strict Refine route and original physical contract"

@@ -491,6 +491,7 @@ pub(in crate::ssa) mod map_loop_unit_contract {
 
     pub(in crate::ssa) mod source_contract {
         //! Owned source presence is checked at each actual provider edge and cleanup.
+        use super::super::ordinary_source_transport as transport;
         use super::*;
         use crate::ssa::model::{BinaryOperator, ComparisonOperator, ScalarConstant};
         use lang_frontend::ownership_checking::{
@@ -512,9 +513,8 @@ pub(in crate::ssa) mod map_loop_unit_contract {
             name: &str,
             after_use: bool,
             named: bool,
-            ordinary: bool,
+            mut mutations: Option<&mut transport::Mutations>,
         ) {
-            use super::super::ordinary_source_transport as transport;
             let scope = declaration_span(unit, name);
             let function = function_at(program, scope);
             let plan = iteration(unit, scope);
@@ -737,9 +737,9 @@ pub(in crate::ssa) mod map_loop_unit_contract {
                 Operation::Constant(ScalarConstant::Integer(0))
             );
             let slots = [owner_slot, loan_slot, length_slot, cursor_slot];
-            let step = if ordinary {
+            let step = if let Some(queued) = mutations.as_deref_mut() {
                 Some(transport::assert_ordinary_guard(
-                    program, function, &cfg, loop_span, slots,
+                    queued, function, &cfg, loop_span, slots,
                 ))
             } else {
                 transport::assert_legacy_edges(&cfg, slots);
@@ -776,10 +776,10 @@ pub(in crate::ssa) mod map_loop_unit_contract {
                 0,
             );
             let continue_span = expression_span(unit, continue_expression);
-            if ordinary {
+            if let Some(queued) = mutations.as_deref_mut() {
                 transport::assert_ordinary_continue(
                     unit.sources(),
-                    program,
+                    queued,
                     function,
                     &cfg,
                     (loop_span, continue_span),
@@ -815,9 +815,9 @@ pub(in crate::ssa) mod map_loop_unit_contract {
                     panic!("provider cursor advances by one")
                 };
                 transported(function, EntityId::Value(left), cursor);
-                if let Some(step) = step {
+                if let (Some(step), Some(queued)) = (step, mutations.as_deref_mut()) {
                     transport::assert_ordinary_step(
-                        program,
+                        queued,
                         function,
                         increment,
                         step,
@@ -942,32 +942,28 @@ pub(in crate::ssa) mod map_loop_unit_contract {
 
         pub(in crate::ssa) fn check_source(text: &str, scenario: SourceScenario) {
             let text = &crate::test_support::per_family_source(text);
-            let (unit, program, _) =
+            let (unit, mut program, _) =
                 crate::ssa::with_per_family_lowering(|| lower(text, source_functions(scenario)));
-            assert_source_product(&unit, &program, scenario, false);
+            assert_source_product(&unit, &mut program, scenario, false);
         }
 
         pub(in crate::ssa) fn assert_source_product(
             unit: &UnitSource,
-            program: &Program,
+            program: &mut Program,
             scenario: SourceScenario,
             ordinary: bool,
         ) {
-            let cases: &[(&str, bool, bool, bool)] = match scenario {
-                SourceScenario::NamedAfterUse => &[("main", true, false, true)],
-                SourceScenario::NamedLoopExit => &[("main", false, true, true)],
-                SourceScenario::Temporary => &[("main", false, true, false)],
-                SourceScenario::Providers => &[
-                    ("namedArray", true, true, true),
-                    ("temporaryArray", false, true, false),
-                    ("namedList", true, true, true),
-                    ("temporaryList", false, true, false),
-                    ("namedMutableList", true, true, true),
-                    ("temporaryMutableList", false, true, false),
-                ],
-            };
+            let cases = transport::source_cases(scenario);
+            let mut mutations = transport::Mutations::new();
             for (name, after_use, has_map, named) in cases {
-                source_protocol(unit, program, name, *after_use, *named, ordinary);
+                source_protocol(
+                    unit,
+                    program,
+                    name,
+                    *after_use,
+                    *named,
+                    ordinary.then_some(&mut mutations),
+                );
                 if *has_map {
                     map_contract::map_protocol(
                         unit,
@@ -977,6 +973,9 @@ pub(in crate::ssa) mod map_loop_unit_contract {
                         true,
                     );
                 }
+            }
+            for mutation in mutations {
+                mutation(unit.sources(), program);
             }
             if matches!(scenario, SourceScenario::Providers) {
                 let text = unit.declaration("Text", SymbolKind::Classifier);

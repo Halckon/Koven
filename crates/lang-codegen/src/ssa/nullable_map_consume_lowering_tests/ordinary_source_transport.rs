@@ -9,8 +9,42 @@ use crate::ssa::{
     },
     verify::verify_program,
 };
-use lang_frontend::source::Span;
+use lang_frontend::source::{SourceMap, Span};
 use std::collections::BTreeSet;
+
+pub(super) type Mutations = Vec<Box<dyn FnOnce(&SourceMap, &mut Program)>>;
+
+// Positive physical proofs finish first, then each negative replaces precisely
+// one actual function in the same Program, verifies and restores it before reporting.
+fn queue(
+    mutations: &mut Mutations,
+    wrong: Function,
+    reject: impl FnOnce(&SourceMap, &Function) -> bool + 'static,
+    label: &'static str,
+) {
+    mutations.push(Box::new(move |sources, program| {
+        let id = wrong.id();
+        let slot = program
+            .module_mut(id.module())
+            .unwrap()
+            .function_mut(id)
+            .unwrap();
+        let original = std::mem::replace(slot, wrong);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let verified = verify_program(program);
+            let altered = program.module(id.module()).unwrap().function(id).unwrap();
+            (verified, reject(sources, altered))
+        }));
+        *program
+            .module_mut(id.module())
+            .unwrap()
+            .function_mut(id)
+            .unwrap() = original;
+        let (verified, rejected) = result.unwrap_or_else(|error| std::panic::resume_unwind(error));
+        verified.expect(label);
+        assert!(rejected, "ordinary physical provenance accepted {label}");
+    }));
+}
 
 pub(super) fn assert_legacy_edges(cfg: &LoopEdges<'_>, slots: [usize; 4]) {
     for edge in [cfg.body, cfg.exhaustion] {
@@ -104,7 +138,7 @@ fn exact_guard(
 }
 
 pub(super) fn assert_ordinary_guard(
-    program: &Program,
+    mutations: &mut Mutations,
     function: &Function,
     cfg: &LoopEdges<'_>,
     span: Span,
@@ -136,38 +170,28 @@ pub(super) fn assert_ordinary_guard(
         exact_guard(function, cfg.header.id, span, slots, step_slot).is_some(),
         "actual guard and compact live-owner exhaustion"
     );
-    let id = function.id();
 
     // A verifier-valid same-typed step instead of length defeats exact
     // preheader snapshot provenance across real incoming edges.
-    let mut changed = program.clone();
-    let altered = changed
-        .module_mut(id.module())
-        .unwrap()
-        .function_mut(id)
-        .unwrap();
+    let mut altered = function.clone();
     let (back, _) = cfg.backedges.first().unwrap();
     let term = altered.blocks[back.id.index()].terminator.as_mut().unwrap();
     let TerminatorKind::Branch(edge) = &mut term.kind else {
         panic!("actual backedge")
     };
     edge.arguments[length_slot] = edge.arguments[step_slot];
-    verify_program(&changed).expect("same-typed wrong length remains verifier-valid");
-    let altered = changed.module(id.module()).unwrap().function(id).unwrap();
     let stop = BTreeSet::from([cfg.entry.arguments[length_slot]]);
-    assert_ne!(
-        transport_roots(altered, cfg.header.parameters[length_slot], &stop),
-        Some(stop)
+    let header_length = cfg.header.parameters[length_slot];
+    queue(
+        mutations,
+        altered,
+        move |_, altered| transport_roots(altered, header_length, &stop) != Some(stop),
+        "same-typed wrong length",
     );
 
     // Swap complete edges, preserving edge shape/type/ownership validity,
     // but the source-qualified comparison no longer selects the real body.
-    let mut changed = program.clone();
-    let altered = changed
-        .module_mut(id.module())
-        .unwrap()
-        .function_mut(id)
-        .unwrap();
+    let mut altered = function.clone();
     let term = altered.blocks[cfg.header.id.index()]
         .terminator
         .as_mut()
@@ -181,27 +205,25 @@ pub(super) fn assert_ordinary_guard(
         panic!("actual condition")
     };
     std::mem::swap(when_true, when_false);
-    verify_program(&changed).expect("swapped complete guard edges remain verifier-valid");
-    let altered = changed.module(id.module()).unwrap().function(id).unwrap();
-    assert!(exact_guard(altered, cfg.header.id, span, slots, step_slot).is_none());
+    let header = cfg.header.id;
+    queue(
+        mutations,
+        altered,
+        move |_, altered| exact_guard(altered, header, span, slots, step_slot).is_none(),
+        "swapped complete guard edges",
+    );
     header_step
 }
 
 pub(super) fn assert_ordinary_step(
-    program: &Program,
+    mutations: &mut Mutations,
     function: &Function,
     increment: &Instruction,
     header_step: EntityId,
     right: EntityId,
 ) {
     transported(function, right, header_step);
-    let id = function.id();
-    let mut changed = program.clone();
-    let altered = changed
-        .module_mut(id.module())
-        .unwrap()
-        .function_mut(id)
-        .unwrap();
+    let mut altered = function.clone();
     let row = altered
         .instructions
         .iter_mut()
@@ -217,10 +239,13 @@ pub(super) fn assert_ordinary_step(
     };
     *right = *left;
     let wrong = EntityId::Value(*right);
-    verify_program(&changed).expect("same-typed wrong increment operand remains verifier-valid");
-    let altered = changed.module(id.module()).unwrap().function(id).unwrap();
     let stop = BTreeSet::from([header_step]);
-    assert_ne!(transport_roots(altered, wrong, &stop), Some(stop));
+    queue(
+        mutations,
+        altered,
+        move |_, altered| transport_roots(altered, wrong, &stop) != Some(stop),
+        "same-typed wrong increment operand",
+    );
 }
 
 fn exact_continue(
@@ -284,7 +309,7 @@ fn exact_continue(
         return None;
     };
     let two = actual_result(EntityId::Value(right))?;
-    let (Origin::Source(read_span), Origin::Source(two_span)) = (read.origin, two.origin) else {
+    let (Origin::Source(read_span), Origin::Source(two_span)) = (&read.origin, &two.origin) else {
         return None;
     };
     if read_span.source_id() != compare_span.source_id()
@@ -293,8 +318,8 @@ fn exact_continue(
         || two_span.source_id() != compare_span.source_id()
         || two_span.start() != compare_span.end() - 1
         || two_span.end() != compare_span.end()
-        || sources.slice(read_span) != Ok("key")
-        || sources.slice(two_span) != Ok("2")
+        || sources.slice(*read_span) != Ok("key")
+        || sources.slice(*two_span) != Ok("2")
         || two.operation != Operation::Constant(ScalarConstant::Integer(2))
         || transport_roots(
             function,
@@ -322,7 +347,7 @@ fn exact_continue(
 
 pub(super) fn assert_ordinary_continue(
     sources: &lang_frontend::source::SourceMap,
-    program: &Program,
+    mutations: &mut Mutations,
     function: &Function,
     cfg: &LoopEdges<'_>,
     spans: (Span, Span),
@@ -333,13 +358,7 @@ pub(super) fn assert_ordinary_continue(
         exact_continue(sources, function, blocks, spans, element_loan).is_some(),
         "actual key == 2 must select the source continue rather than the natural backedge"
     );
-    let id = function.id();
-    let mut changed = program.clone();
-    let altered = changed
-        .module_mut(id.module())
-        .unwrap()
-        .function_mut(id)
-        .unwrap();
+    let mut altered = function.clone();
     let term = altered.blocks[cfg.body.target.index()]
         .terminator
         .as_mut()
@@ -353,11 +372,13 @@ pub(super) fn assert_ordinary_continue(
         panic!("actual continue conditional")
     };
     std::mem::swap(when_true, when_false);
-    verify_program(&changed).expect("swapped complete continue edges remain verifier-valid");
-    let altered = changed.module(id.module()).unwrap().function(id).unwrap();
-    assert!(
-        exact_continue(sources, altered, blocks, spans, element_loan).is_none(),
-        "reversed source continue must not be accepted"
+    queue(
+        mutations,
+        altered,
+        move |sources, altered| {
+            exact_continue(sources, altered, blocks, spans, element_loan).is_none()
+        },
+        "swapped complete continue edges",
     );
     // Reattach the actual read to the earlier authored loop binding: the
     // text and physical operation are unchanged but this is not the compare operand.
@@ -388,7 +409,7 @@ pub(super) fn assert_ordinary_continue(
         unreachable!("actual compare operand");
     };
     let read = function.instruction(instruction).unwrap();
-    let Origin::Source(read_span) = read.origin else {
+    let Origin::Source(read_span) = &read.origin else {
         unreachable!("actual compare operand source");
     };
     let loop_span = spans.0;
@@ -403,23 +424,38 @@ pub(super) fn assert_ordinary_continue(
         .unwrap();
     assert!(wrong.end() <= read_span.start());
     assert_eq!(sources.slice(wrong), Ok("key"));
-    let mut changed = program.clone();
-    let altered = changed
-        .module_mut(id.module())
-        .unwrap()
-        .function_mut(id)
-        .unwrap();
+    let mut altered = function.clone();
     altered
         .instructions
         .iter_mut()
         .find(|row| row.id == read.id)
         .unwrap()
         .origin = Origin::Source(wrong);
-    verify_program(&changed)
-        .expect("same-text wrong compare operand source remains verifier-valid");
-    let altered = changed.module(id.module()).unwrap().function(id).unwrap();
-    assert!(
-        exact_continue(sources, altered, blocks, spans, element_loan).is_none(),
-        "earlier same-text loop binding must not authenticate the actual compare operand"
+    queue(
+        mutations,
+        altered,
+        move |sources, altered| {
+            exact_continue(sources, altered, blocks, spans, element_loan).is_none()
+        },
+        "earlier same-text loop binding",
     );
+}
+
+pub(super) fn source_cases(
+    scenario: super::map_loop_unit_contract::source_contract::SourceScenario,
+) -> &'static [(&'static str, bool, bool, bool)] {
+    use super::map_loop_unit_contract::source_contract::SourceScenario;
+    match scenario {
+        SourceScenario::NamedAfterUse => &[("main", true, false, true)],
+        SourceScenario::NamedLoopExit => &[("main", false, true, true)],
+        SourceScenario::Temporary => &[("main", false, true, false)],
+        SourceScenario::Providers => &[
+            ("namedArray", true, true, true),
+            ("temporaryArray", false, true, false),
+            ("namedList", true, true, true),
+            ("temporaryList", false, true, false),
+            ("namedMutableList", true, true, true),
+            ("temporaryMutableList", false, true, false),
+        ],
+    }
 }
