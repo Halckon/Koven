@@ -63,9 +63,11 @@
   文件构造报 L0143。
 - [x] 标准源登记与身份：`cargo test -p lang-cli --bin kovenc -- standard_sources unit_build` 33 项通过（1 项既有 ignore），
   含按需判定：无导入、只导入 `abs`、注释与字符串里的导入不追加；wildcard、别名精确导入、`RoundingMode` 精确导入
-  追加；项目中一份用户源导入即追加，冒充 `koven/math/big.ko` 的用户源不取得 big 身份。
+  追加；项目中一份用户源导入即追加，冒充 `koven/math/big.ko` 的用户源不取得 big 身份。复审补充：精确导入的名称后
+  仍接 `.`（`koven.math.BigInt.Helper`、`koven.math.BigInt.*`）与子包通配 `koven.math.sub.*` 不追加；用户在
+  `koven.math.BigInt` 下的子包经精确与通配导入照常解析运行（`native_cli math_big`）。
 - [x] 按需加载的双入口：未导入或只导入 `abs` 时大数名称报 L0080；精确导入 `BigInt` 与 `abs` 时两条入口输出一致。
-- [x] 既有 `koven.math` 用例不变：`native_cli math` 共 18 项（含 math_big 6 项、math 6 项、time_and_math_props 6 项）通过。
+- [x] 既有 `koven.math` 用例不变：`native_cli math` 共 19 项（含 math_big 7 项、math 6 项、time_and_math_props 6 项）通过。
 - [ ] 双宿主 CI（macOS ARM64 与 Linux x86_64）。
 
 ## 6. 记录与限制

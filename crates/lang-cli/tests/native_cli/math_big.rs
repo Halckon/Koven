@@ -134,3 +134,44 @@ fn exact_big_number_imports_load_the_source_on_both_entries() {
         b"9223372036854775808\n2\n",
     );
 }
+
+/// 复审 P2：用户在 `koven.math.BigInt` 下声明的子包按最长 package 前缀解析；对它的精确导入与通配导入
+/// 都不加载 big 源，用户函数照常解析和运行。
+#[test]
+fn user_subpackages_under_big_number_names_resolve_without_the_big_source() {
+    let directory = TestDirectory::create();
+    fs::create_dir_all(directory.join("src/koven/math/BigInt")).unwrap();
+    fs::write(
+        directory.join("src/koven/math/BigInt/helper.ko"),
+        "package koven.math.BigInt\n\nfun helper(): Int = 7\n\nfun other(): Int = 8\n",
+    )
+    .unwrap();
+    fs::write(
+        directory.join("src/exact.ko"),
+        "import koven.math.BigInt.helper\n\nfun exactValue(): Int = helper()\n",
+    )
+    .unwrap();
+    fs::write(
+        directory.join("src/main.ko"),
+        "import koven.math.BigInt.*\n\nfun main(): Unit {\n    println(\"${exactValue()} ${other()}\")\n}\n",
+    )
+    .unwrap();
+    let manifest = directory.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"big-subpackage\"\nsource-roots = [\"src\"]\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kovenc"))
+        .args([
+            OsStr::new("run"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("main"),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"7 8\n");
+}

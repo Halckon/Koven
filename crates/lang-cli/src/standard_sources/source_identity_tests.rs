@@ -369,6 +369,17 @@ fn big_number_source_is_demanded_by_imports_and_keeps_its_own_identity() {
             "import koven.math.RoundingMode\nfun main(): Unit {}\n",
             true,
         ),
+        // 复审 P2：同名前缀下的用户子包不是 big 源的名称。
+        (
+            "import koven.math.BigInt.Helper\nfun main(): Unit {}\n",
+            false,
+        ),
+        ("import koven.math.BigInt.*\nfun main(): Unit {}\n", false),
+        ("import koven.math.sub.*\nfun main(): Unit {}\n", false),
+        (
+            "import koven.math.MathError\nimport koven.math.BigInt.Helper\n",
+            true,
+        ),
     ] {
         let mut sources = SourceMap::new();
         let user = sources.add_source("main.ko", text).unwrap();

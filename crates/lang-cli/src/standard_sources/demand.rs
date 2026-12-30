@@ -26,23 +26,38 @@ pub(super) fn imports_big_numbers(
                 _ => None,
             })
             .collect();
-        if tokens.windows(6).any(is_big_number_import) {
+        if (0..tokens.len()).any(|start| is_big_number_import(&tokens[start..])) {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-fn is_big_number_import(window: &[(TokenKind, &str)]) -> bool {
+/// `tokens` 从候选 `import` 开始。精确导入的名称之后若仍接 `.`，路径指向同名前缀下的用户子包
+/// （如 `koven.math.BigInt.Helper`、`koven.math.BigInt.*`），不是 big 源的名称；wildcard 只认紧跟
+/// `koven.math.` 的 `*`，`koven.math.sub.*` 等子包通配不触发。
+fn is_big_number_import(tokens: &[(TokenKind, &str)]) -> bool {
+    if tokens.len() < 6 {
+        return false;
+    }
     let identifier = |index: usize, text: &str| {
-        window[index].0 == TokenKind::Identifier && window[index].1 == text
+        tokens[index].0 == TokenKind::Identifier && tokens[index].1 == text
     };
-    let dot = |index: usize| window[index].0 == TokenKind::Symbol(Symbol::Dot);
-    window[0].0 == TokenKind::Keyword(Keyword::Import)
+    let dot = |index: usize| {
+        tokens
+            .get(index)
+            .is_some_and(|token| token.0 == TokenKind::Symbol(Symbol::Dot))
+    };
+    let prefix = tokens[0].0 == TokenKind::Keyword(Keyword::Import)
         && identifier(1, "koven")
         && dot(2)
         && identifier(3, "math")
-        && dot(4)
-        && (window[5].0 == TokenKind::Symbol(Symbol::Star)
-            || (window[5].0 == TokenKind::Identifier && BIG_NUMBER_NAMES.contains(&window[5].1)))
+        && dot(4);
+    if !prefix {
+        return false;
+    }
+    if tokens[5].0 == TokenKind::Symbol(Symbol::Star) {
+        return true;
+    }
+    tokens[5].0 == TokenKind::Identifier && BIG_NUMBER_NAMES.contains(&tokens[5].1) && !dot(6)
 }
