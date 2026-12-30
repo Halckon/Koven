@@ -7,8 +7,8 @@
   <rect width="154800" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="146008" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="73044" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1298 份）</text>
-  <rect x="146112" y="342" width="6352" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="149288" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
+  <rect x="146112" y="30" width="6352" height="19624" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="149288" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="152528" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="152668" y="8318" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
   <rect x="152872" y="342" width="1864" height="142" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -7627,4 +7627,8 @@
   <text x="145908" y="87" text-anchor="middle" font-size="13">SPEC-1563</text>
   <text x="145908" y="105" text-anchor="middle" font-size="13">字段、元素与临时对象作操作数</text>
   <text x="145908" y="123" text-anchor="middle" font-size="13">和循环来源</text>
+  <rect x="146132" y="64" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="146252" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-1590</text>
+  <text x="146252" y="105" text-anchor="middle" font-size="13">koven.math 的任意</text>
+  <text x="146252" y="123" text-anchor="middle" font-size="13">精度数值</text>
 </svg>

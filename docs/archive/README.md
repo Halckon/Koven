@@ -90,3 +90,4 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.102 标准流字节写入与字符空白判定启用账本](migrations/v0.102-enablement.md)
 - [v0.103 定位写与同步启用账本](migrations/v0.103-enablement.md)
 - [v0.104 View 下标、并发输出与文件级私有启用账本](migrations/v0.104-enablement.md)
+- [v0.105 任意精度数值启用账本](migrations/v0.105-enablement.md)

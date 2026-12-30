@@ -75,12 +75,21 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
             iteration,
             time,
             members,
+            big,
         ] = &descriptors[4..]
         else {
             panic!(
-                "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file, net, system, transforms, iteration, time and builtin members sources"
+                "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file, net, system, transforms, iteration, time, builtin members and big number sources"
             );
         };
+        // SPEC-1590：big 源只取得构造身份，不取得浮点、文本或可信扩展身份；同键用户源不取得。
+        assert_eq!(big.logical_path(), Some(BIG_PATH));
+        assert_ne!(big.source_id(), user);
+        assert_eq!(sources.source_text(big.source_id()).unwrap(), BIG_TEXT);
+        assert!(types.is_authorized_big_number_source(big.source_id()));
+        assert!(!types.is_authorized_big_number_source(user));
+        assert!(!types.is_authorized_text_source(big.source_id()));
+        assert!(!types.is_trusted_extension_source(big.source_id()));
         // SPEC-1326：内建只读成员只取得文本原语与可信扩展身份，同键用户源不取得。
         assert_eq!(members.logical_path(), Some(MEMBERS_PATH));
         assert_ne!(members.source_id(), user);

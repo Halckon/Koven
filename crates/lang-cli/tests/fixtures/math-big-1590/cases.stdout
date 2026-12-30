@@ -1,0 +1,56 @@
+max+1,toLong	9223372036854775808 Err(value out of range)
+abs(min)	9223372036854775808
+max^2	85070591730234615847396907784232501249
+-7 divRem 3	(-2,-1)
+7 divRem -3	(-2,1)
+-7 divRem -3	(2,-1)
+9999999999999999+1-1	10000000000000000 9999999999999999
+0.1+0.2	0.3
+1.20+3.4	4.60
+1.20*3.0	3.600
+1.00000001^2-1	0.0000000200000001
+1/8 HE	0.12
+-1/8 HE	-0.12
+1/8 HU	0.13
+-1/8 HU	-0.13
+0.125/1 HE	0.12
+0.125/1 HU	0.13
+3/8 HE	0.38
+-1.01 DOWN	-1
+-1.01 CEILING	-1
+-1.01 UP	-2
+-1.01 FLOOR	-2
+-1.01 UNNECESSARY	Err(rounding necessary)
+9.995 HU2	10.00
+-0.004 HU2	0.00
+1.2300 UNN2	1.23
+500/133.3333 HU24	3.750000937500234375058594
+10000/0.00000001	1000000000000
+expr	0.82320 0.82320000
++00012.00	12.00
+-0.00	0.00
+.1	Err(invalid number format)
+1.	Err(invalid number format)
+1e3	Err(invalid number format)
+' 1'	Err(invalid number format)
+/0.00	Err(division by zero)
+neg scale	Err(invalid scale)
+scale limit	Err(invalid scale)
+12.00 toLong	12
+12.01 toLong	Err(rounding necessary)
+min fromLong	-9223372036854775808
+min toLong	-9223372036854775808
+min-1 toLong	Err(value out of range)
+addback 1	(99999998,499999999999999900000002)
+addback 2	(99999999,499999999999999900000001)
+multi-limb	(-1249999988609375000,-15297067891529706789)
+divRem 0	Err(division by zero)
+compare	0 -1 1
+parts	-12.34 Err(invalid scale)
+unscaled	-12340 3
+int parse	0 Err(invalid number format) Err(invalid number format) Err(invalid number format)
+signum	0 -1 -1
+limit digits	Err(number size limit exceeded) 100000
+limit multiply	Err(number size limit exceeded)
+limit rescale	Err(number size limit exceeded)
+int toBigDecimal	-5.250

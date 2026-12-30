@@ -1,8 +1,8 @@
-# Koven v0.104：一致性、Phase 与实施边界
+# Koven v0.105：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.104） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.105） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.104 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.105 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -657,3 +657,11 @@ v0.104 继承 v0.103，不新增语法、关键字与诊断码，承载 E5 第�
 `println` 正文与 LF 合并为一次写出且不加锁、并发 abort 各自完整报告（[Guide 09](09-nullability-errors.md#abort-输出合同)、[Guide 13](13-program-runtime-standard-library.md)，[SPEC-1337](../specs/active/1337-concurrent-output.md)）；
 同包不同文件的顶层 `private` 声明可以同名，泛型 enum 的 `when` 值条件从 subject 取得类型实参（[Guide 02](02-names-files-packages.md)、[Guide 06](06-blocks-control-flow.md)，[SPEC-1338](../specs/active/1338-file-private-names-enum-when.md)）。
 Phase 2–5 按各自 Spec 边界交付；`exitProcess` 是否等待在途 abort 报告、不可判等载荷的 `G.N ->` 及 MoveOnly 元素的 `view[i]` 取出不在本版。
+
+## v0.105 启用边界
+
+v0.105 继承 v0.104，不新增语法、关键字与诊断码，只在 `koven.math` 增加[任意精度数值](13-program-runtime-standard-library.md#任意精度数值-bigint-与-bigdecimal)
+`BigInt`、`BigDecimal`、`RoundingMode` 与 `MathError`（[SPEC-1590](../specs/active/1590-koven-math-big-numbers.md)）。
+Phase 2 按可信标准源、显式导入与成员签名定型，`BigInt`、`BigDecimal` 的构造只对实际加载的 big 标准源开放（L0143）；
+Phase 3 按既有 Borrow 默认与 move-only value class 规则检查；Phase 4/5 把纯 Koven 实现按普通函数降低，不新增原语或 runtime。
+运算符、科学计数法、有效数字上下文、浮点转换、128 位原生整数与可恢复的分配失败不在本版。
