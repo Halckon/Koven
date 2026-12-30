@@ -284,7 +284,10 @@ impl Checker<'_, '_> {
             && self.inputs.typed.non_null_use(self.id(root)).is_none()
             && self.reference(root).is_some_and(|symbol| {
                 self.known.contains(&symbol)
-                    && self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
+                    && matches!(
+                        self.parameter_mode(symbol),
+                        Some(ParameterMode::Borrow | ParameterMode::Inout)
+                    )
                     && self.symbol_type(symbol).is_some_and(|ty| self.string(ty))
             })
     }
@@ -735,6 +738,12 @@ impl Checker<'_, '_> {
                         return Some(field_ty);
                     }
                     parent
+                } else if self
+                    .inputs
+                    .box_value_access(self.ungrouped(receiver_expr))
+                    .is_some()
+                {
+                    return self.box_field_read_type(root).filter(|ty| *ty == field_ty);
                 } else {
                     if !self.plain(receiver_expr) {
                         return None;
@@ -984,14 +993,5 @@ impl Checker<'_, '_> {
                 || self.named_nothing_call(descriptor)
                 || (!self.migrated && self.direct_companion_factory_call(expression)));
         ok
-    }
-
-    pub(super) fn wraps_string_borrow_argument(
-        &self,
-        value: ExpressionId,
-        parameter: UnitTypeId,
-    ) -> bool {
-        self.inputs
-            .string_borrow_adaptation(self.id(value), parameter)
     }
 }

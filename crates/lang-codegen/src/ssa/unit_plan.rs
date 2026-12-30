@@ -9,6 +9,7 @@ mod call_scope_index;
 mod callable_owner;
 use callable_owner::unit_callable_owner;
 mod callable_instances;
+pub(in crate::ssa) use callable_instances::scoped_borrowed::is_scalar_value_class;
 mod concrete_types;
 #[cfg(test)]
 pub(in crate::ssa) mod direct_owned_field;
@@ -62,7 +63,6 @@ pub(crate) use callable_instances::UnitCallablePlan;
 pub(in crate::ssa) use callable_instances::ordinary_identity_candidate;
 pub(in crate::ssa) use callable_instances::{
     BorrowedCallbackCustody, NonLastBorrowSuffix, ThinOwnedExit, ThinOwnedWorker,
-    is_scalar_value_class,
 };
 use concrete_types::contains_type_parameter;
 pub(crate) use concrete_types::{resolve_concrete_type, resolve_enum_runtime_payload_types};

@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::ssa::model::{
-    EntityId, EntityType, Function, FunctionId, LoanKind, Module, SsaTypeKind,
+    EntityId, EntityType, Function, FunctionId, LoanKind, Module, SsaTypeId, SsaTypeKind,
 };
 
 /// Calling-convention family selected at a function boundary.
@@ -84,9 +84,11 @@ impl CTarget {
     }
 }
 
-/// Fixed-width integer scalar types permitted across the v0.1 C ABI boundary.
+/// Scalar types permitted across the C ABI boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CScalarType {
+    /// C11/C++ `bool` (`_Bool`, 1-byte ABI storage, `i1 zeroext` in LLVM IR).
+    Bool,
     /// Signed 8-bit integer (`int8_t`).
     Int8,
     /// Unsigned 8-bit integer (`uint8_t`).
@@ -103,12 +105,17 @@ pub enum CScalarType {
     Int64,
     /// Unsigned 64-bit integer (`uint64_t`).
     Uint64,
+    /// IEEE 754 binary32 floating-point (`float`).
+    Float32,
+    /// IEEE 754 binary64 floating-point (`double`).
+    Float64,
 }
 
 impl CScalarType {
-    /// Maps an SSA type kind to a v0.1 C ABI scalar type.
+    /// Maps an SSA type kind to a C ABI scalar type.
     pub(crate) fn from_ssa_kind(kind: &SsaTypeKind) -> Option<Self> {
         match kind {
+            SsaTypeKind::Boolean => Some(Self::Bool),
             SsaTypeKind::Integer {
                 bits: 8,
                 signed: true,
@@ -141,18 +148,20 @@ impl CScalarType {
                 bits: 64,
                 signed: false,
             } => Some(Self::Uint64),
+            SsaTypeKind::Float32 => Some(Self::Float32),
+            SsaTypeKind::Float64 => Some(Self::Float64),
             _ => None,
         }
     }
 
-    /// Bit width of this fixed-width integer.
+    /// ABI storage bit width of this scalar type.
     #[must_use]
     pub const fn bits(self) -> u16 {
         match self {
-            Self::Int8 | Self::Uint8 => 8,
+            Self::Bool | Self::Int8 | Self::Uint8 => 8,
             Self::Int16 | Self::Uint16 => 16,
-            Self::Int32 | Self::Uint32 => 32,
-            Self::Int64 | Self::Uint64 => 64,
+            Self::Int32 | Self::Uint32 | Self::Float32 => 32,
+            Self::Int64 | Self::Uint64 | Self::Float64 => 64,
         }
     }
 
@@ -162,22 +171,29 @@ impl CScalarType {
         (self.bits() / 8) as usize
     }
 
-    /// Natural alignment in bytes on supported v0.1 targets.
+    /// Natural alignment in bytes on supported targets.
     #[must_use]
     pub const fn alignment(self) -> usize {
         self.size_bytes()
     }
 
-    /// Whether this integer is signed.
+    /// Whether this scalar is a signed integer.
     #[must_use]
     pub const fn is_signed(self) -> bool {
         matches!(self, Self::Int8 | Self::Int16 | Self::Int32 | Self::Int64)
     }
 
-    /// Standard `<stdint.h>` C type spelling.
+    /// Whether this scalar is an IEEE 754 floating-point type.
+    #[must_use]
+    pub const fn is_float(self) -> bool {
+        matches!(self, Self::Float32 | Self::Float64)
+    }
+
+    /// Standard C11/C++ type spelling.
     #[must_use]
     pub const fn c_type_name(self) -> &'static str {
         match self {
+            Self::Bool => "bool",
             Self::Int8 => "int8_t",
             Self::Uint8 => "uint8_t",
             Self::Int16 => "int16_t",
@@ -186,18 +202,20 @@ impl CScalarType {
             Self::Uint32 => "uint32_t",
             Self::Int64 => "int64_t",
             Self::Uint64 => "uint64_t",
+            Self::Float32 => "float",
+            Self::Float64 => "double",
         }
     }
 }
 
-/// Narrow-integer extension attribute required at the LLVM C ABI boundary.
+/// Narrow-integer / boolean extension attribute required at the LLVM C ABI boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CArgExtension {
-    /// No extension attribute required (32-bit and 64-bit integers).
+    /// No extension attribute required (32/64-bit integers and IEEE 754 floats).
     None,
     /// Sign-extend narrow signed integer (`signext`).
     SignExt,
-    /// Zero-extend narrow unsigned integer (`zeroext`).
+    /// Zero-extend boolean or narrow unsigned integer (`zeroext`).
     ZeroExt,
 }
 
@@ -206,15 +224,16 @@ impl CArgExtension {
     #[must_use]
     pub const fn for_scalar(target: CTarget, ty: CScalarType) -> Self {
         let _ = target;
-        // Both SysV AMD64 and AAPCS64 Darwin require signext/zeroext on <32-bit integers.
-        if ty.bits() < 32 {
-            if ty.is_signed() {
-                Self::SignExt
-            } else {
-                Self::ZeroExt
-            }
-        } else {
-            Self::None
+        // Both SysV AMD64 and AAPCS64 Darwin require signext/zeroext on bool and <32-bit integers.
+        match ty {
+            CScalarType::Int8 | CScalarType::Int16 => Self::SignExt,
+            CScalarType::Bool | CScalarType::Uint8 | CScalarType::Uint16 => Self::ZeroExt,
+            CScalarType::Int32
+            | CScalarType::Uint32
+            | CScalarType::Int64
+            | CScalarType::Uint64
+            | CScalarType::Float32
+            | CScalarType::Float64 => Self::None,
         }
     }
 
@@ -229,16 +248,44 @@ impl CArgExtension {
     }
 }
 
-/// One physical scalar slot mapped from a logical parameter.
+/// How a classified parameter is passed across the C ABI boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CParamPassing {
+    /// Passed directly by value (`T argN`).
+    ByValue,
+    /// Passed by non-null mutable pointer (`T *argN`) for Koven `inout x: T`.
+    InOutPointer,
+    /// Read-only UTF-8 byte slice (`const uint8_t *argN_ptr, size_t argN_len`) for `s: String`.
+    StringView,
+}
+
+/// Physical C ABI representation of one argument slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CSlotKind {
+    /// Scalar passed by value (`T`).
+    Scalar(CScalarType),
+    /// Non-null mutable pointer to scalar (`T *`).
+    MutableScalarPtr(CScalarType),
+    /// Read-only byte pointer (`const uint8_t *`).
+    ConstBytePtr,
+    /// Writable output byte pointer (`uint8_t *`).
+    MutableBytePtr,
+    /// Unsigned byte length or capacity (`size_t`).
+    SizeT,
+    /// Non-null pointer to output byte length (`size_t *`).
+    MutableSizeTPtr,
+}
+
+/// One physical argument slot mapped from a logical parameter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CPhysicalSlot {
     /// Logical parameter ordinal in the Koven signature.
     pub logical_index: usize,
     /// Physical parameter ordinal in the C ABI signature.
     pub physical_index: usize,
-    /// Scalar representation of this physical slot.
-    pub ty: CScalarType,
-    /// Required narrow-integer extension attribute.
+    /// Physical C ABI slot kind.
+    pub kind: CSlotKind,
+    /// Required narrow-integer extension attribute (`None` for pointers and `size_t`).
     pub extension: CArgExtension,
 }
 
@@ -247,16 +294,20 @@ pub struct CPhysicalSlot {
 pub struct CParamPlan {
     /// Logical parameter ordinal in the Koven signature.
     pub logical_index: usize,
-    /// Parameter name used for header emission.
+    /// Parameter name stem used for header emission.
     pub name: String,
-    /// Scalar type in v0.1.
-    pub ty: CScalarType,
-    /// Extension attribute for the parameter.
+    /// Scalar type (`Some` for `ByValue`/`InOutPointer`, `None` for `StringView`).
+    pub ty: Option<CScalarType>,
+    /// By-value, mutable `inout` pointer, or read-only `StringView` passing.
+    pub passing: CParamPassing,
+    /// Extension attribute for single-slot scalar parameters (`None` for pointers / `StringView`).
     pub extension: CArgExtension,
-    /// Physical slots carrying this logical parameter (1:1 in v0.1).
+    /// Physical slots carrying this logical parameter (1 for scalars, 2 for `StringView`).
     pub physical_slots: Vec<CPhysicalSlot>,
-    /// True when the internal KovenNative function expects a shared-loan pointer to a scalar slot.
+    /// True when the internal KovenNative function expects a shared-loan pointer to a stack slot.
     pub(crate) internal_shared_slot: bool,
+    /// Underlying SSA type id for non-scalar stack-slot allocation (e.g. `StringOwner`).
+    pub(crate) ssa_type: Option<SsaTypeId>,
 }
 
 /// Classified C ABI return plan.
@@ -264,13 +315,16 @@ pub struct CParamPlan {
 pub enum CResultPlan {
     /// `Unit` mapped to C `void`.
     Void,
-    /// Direct fixed-width integer return with optional extension attribute.
+    /// Direct scalar return with optional extension attribute.
     Direct {
         /// Scalar return type.
         ty: CScalarType,
         /// Required extension attribute on the return value.
         extension: CArgExtension,
     },
+    /// Caller-supplied fixed-buffer output (`uint8_t *out_ptr, size_t out_cap, size_t *out_len`)
+    /// returning `int32_t` status (`0` = ok, `1` = buffer too small).
+    StringBuffer,
 }
 
 impl CResultPlan {
@@ -280,6 +334,7 @@ impl CResultPlan {
         match self {
             Self::Void => "void",
             Self::Direct { ty, .. } => ty.c_type_name(),
+            Self::StringBuffer => "int32_t",
         }
     }
 }
@@ -308,17 +363,38 @@ pub struct CFnAbiPlan {
     pub parameters: Vec<CParamPlan>,
     /// Classified return plan.
     pub result: CResultPlan,
+    /// Underlying SSA return type id for non-scalar return handling (e.g. `StringOwner` drop).
+    pub(crate) result_ssa_type: Option<SsaTypeId>,
 }
 
 impl CFnAbiPlan {
     /// Builds a symmetric call-site binding plan for either export wrapping or reverse import.
     #[must_use]
     pub fn call_site_plan(&self, direction: CCallDirection) -> CCallSitePlan {
-        let physical_arguments = self
+        let mut physical_arguments: Vec<CPhysicalSlot> = self
             .parameters
             .iter()
             .flat_map(|param| param.physical_slots.iter().copied())
             .collect();
+        if self.result == CResultPlan::StringBuffer {
+            let logical_index = self.parameters.len();
+            let base = physical_arguments.len();
+            for (offset, kind) in [
+                CSlotKind::MutableBytePtr,
+                CSlotKind::SizeT,
+                CSlotKind::MutableSizeTPtr,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                physical_arguments.push(CPhysicalSlot {
+                    logical_index,
+                    physical_index: base + offset,
+                    kind,
+                    extension: CArgExtension::None,
+                });
+            }
+        }
         CCallSitePlan {
             family: self.family,
             target: self.target,
@@ -327,26 +403,6 @@ impl CFnAbiPlan {
             physical_arguments,
             result: self.result,
         }
-    }
-
-    /// Renders a single C11 prototype declaration for this function.
-    #[must_use]
-    pub fn render_c_prototype(&self) -> String {
-        let params = if self.parameters.is_empty() {
-            "void".to_owned()
-        } else {
-            self.parameters
-                .iter()
-                .map(|param| format!("{} {}", param.ty.c_type_name(), param.name))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        format!(
-            "KOVEN_API {} {}({});",
-            self.result.c_type_name(),
-            self.export_name,
-            params
-        )
     }
 }
 
@@ -430,15 +486,17 @@ impl CLibraryExportPlan {
                     CParamPlan {
                         logical_index: p_idx,
                         name: format!("arg{p_idx}"),
-                        ty,
+                        ty: Some(ty),
+                        passing: CParamPassing::ByValue,
                         extension,
                         physical_slots: vec![CPhysicalSlot {
                             logical_index: p_idx,
                             physical_index: p_idx,
-                            ty,
+                            kind: CSlotKind::Scalar(ty),
                             extension,
                         }],
                         internal_shared_slot: false,
+                        ssa_type: None,
                     }
                 })
                 .collect();
@@ -449,6 +507,7 @@ impl CLibraryExportPlan {
                 internal_function: None,
                 parameters: param_plans,
                 result: *result,
+                result_ssa_type: None,
             });
         }
         Ok(Self { target, exports })
@@ -461,50 +520,79 @@ impl CLibraryExportPlan {
             .and_then(|export| export.internal_function)
     }
 
-    /// Renders a C11/C++ compatible public header matching the validated export table.
+    /// Returns true if any exported signature contains an `inout` scalar pointer parameter.
     #[must_use]
-    pub fn render_c_header(&self, header_guard: &str) -> String {
-        let guard = symbols::sanitize_header_guard(header_guard);
-        let mut out = String::new();
-        out.push_str(&format!("#ifndef {guard}\n#define {guard}\n\n"));
-        out.push_str("#include <stdint.h>\n\n");
-        out.push_str("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
-        out.push_str("#ifndef KOVEN_API\n");
-        out.push_str("  #if defined(__GNUC__) || defined(__clang__)\n");
-        out.push_str("    #define KOVEN_API __attribute__((visibility(\"default\")))\n");
-        out.push_str("  #else\n");
-        out.push_str("    #define KOVEN_API\n");
-        out.push_str("  #endif\n");
-        out.push_str("#endif\n\n");
-        for export in &self.exports {
-            out.push_str(&export.render_c_prototype());
-            out.push('\n');
-        }
-        out.push_str("\n#ifdef __cplusplus\n}\n#endif\n\n");
-        out.push_str(&format!("#endif /* {guard} */\n"));
-        out
+    pub fn has_inout_pointer(&self) -> bool {
+        self.exports.iter().any(|export| {
+            export
+                .parameters
+                .iter()
+                .any(|param| param.passing == CParamPassing::InOutPointer)
+        })
     }
 
-    /// Renders a Linux ELF linker `--version-script` restricting dynamic exports to the whitelist.
+    /// Returns true if any exported signature contains a read-only `StringView` parameter.
     #[must_use]
-    pub fn render_elf_version_script(&self, version_tag: &str) -> String {
-        let mut out = String::new();
-        out.push_str(&format!("{version_tag} {{\n    global:\n"));
-        for export in &self.exports {
-            out.push_str(&format!("        {};\n", export.export_name));
-        }
-        out.push_str("    local:\n        *;\n};\n");
-        out
+    pub fn has_string_view(&self) -> bool {
+        self.exports.iter().any(|export| {
+            export
+                .parameters
+                .iter()
+                .any(|param| param.passing == CParamPassing::StringView)
+        })
     }
 
-    /// Renders a macOS Mach-O `-exported_symbols_list` restricting dynamic exports to the whitelist.
+    /// Returns true if any exported signature returns a `String` via fixed-buffer output.
     #[must_use]
-    pub fn render_macho_exported_symbols_list(&self) -> String {
-        let mut out = String::new();
-        for export in &self.exports {
-            out.push_str(&format!("_{}\n", export.export_name));
-        }
-        out
+    pub fn has_string_buffer_return(&self) -> bool {
+        self.exports
+            .iter()
+            .any(|export| export.result == CResultPlan::StringBuffer)
+    }
+
+    /// Returns SSA `StringOwner` type ids that C export wrappers must drop after copying.
+    pub(crate) fn string_buffer_return_types(&self) -> BTreeSet<SsaTypeId> {
+        self.exports
+            .iter()
+            .filter(|export| export.result == CResultPlan::StringBuffer)
+            .filter_map(|export| export.result_ssa_type)
+            .collect()
+    }
+
+    /// Returns true if any C export wrapper emits a runtime safety abort check.
+    #[must_use]
+    pub fn needs_runtime_abort(&self) -> bool {
+        self.has_inout_pointer() || self.has_string_view() || self.has_string_buffer_return()
+    }
+
+    /// Returns true if any C export wrapper needs the non-null empty-String sentinel.
+    #[must_use]
+    pub fn needs_empty_string_sentinel(&self) -> bool {
+        self.has_string_view()
+    }
+
+    /// Returns true if any exported signature uses `size_t` (requiring `<stddef.h>`).
+    #[must_use]
+    pub fn uses_stddef(&self) -> bool {
+        self.has_string_view() || self.has_string_buffer_return()
+    }
+
+    /// Returns true if any exported signature uses `bool`.
+    #[must_use]
+    pub fn uses_bool(&self) -> bool {
+        self.exports.iter().any(|export| {
+            export
+                .parameters
+                .iter()
+                .any(|param| param.ty == Some(CScalarType::Bool))
+                || matches!(
+                    export.result,
+                    CResultPlan::Direct {
+                        ty: CScalarType::Bool,
+                        ..
+                    }
+                )
+        })
     }
 }
 
@@ -586,6 +674,8 @@ impl fmt::Display for CAbiError {
 
 impl std::error::Error for CAbiError {}
 
+#[path = "c_abi_render.rs"]
+mod render;
 #[path = "c_abi_symbols.rs"]
 mod symbols;
 
@@ -613,29 +703,30 @@ pub(crate) fn classify_c_fn_abi(
         .ok_or_else(|| CAbiError::MissingEntryBlock(export_name.to_owned()))?;
 
     let mut parameters = Vec::with_capacity(entry.parameters.len());
+    let mut next_physical_index = 0usize;
     for (index, &entity_id) in entry.parameters.iter().enumerate() {
         let entity_ty = function.entity(entity_id).map(|data| data.ty);
-        let (ty_id, internal_shared_slot) = match (entity_id, entity_ty) {
-            (EntityId::Value(_), Some(EntityType::Value(ty_id))) => (ty_id, false),
+        let (ty_id, is_shared_loan, is_exclusive_loan) = match (entity_id, entity_ty) {
+            (EntityId::Value(_), Some(EntityType::Value(ty_id))) => (ty_id, false, false),
             (
                 EntityId::Loan(_),
                 Some(EntityType::Loan {
                     kind: LoanKind::Shared,
                     target,
                 }),
-            ) => (target, true),
+            ) => (target, true, false),
             (
                 EntityId::Loan(_),
                 Some(EntityType::Loan {
                     kind: LoanKind::Exclusive,
-                    ..
+                    target,
                 }),
-            )
-            | (EntityId::Place(_), _) => {
+            ) => (target, false, true),
+            (EntityId::Place(_), _) => {
                 return Err(CAbiError::UnsupportedParameter {
                     export_name: export_name.to_owned(),
                     index,
-                    reason: "exclusive (inout) loan/place parameters are excluded from v0.1 C ABI",
+                    reason: "bare place parameters are excluded from C ABI",
                 });
             }
             _ => {
@@ -653,31 +744,73 @@ pub(crate) fn classify_c_fn_abi(
                 reason: "unknown SSA type id",
             });
         };
+        if matches!(kind, SsaTypeKind::StringOwner) && is_shared_loan {
+            let ptr_slot = CPhysicalSlot {
+                logical_index: index,
+                physical_index: next_physical_index,
+                kind: CSlotKind::ConstBytePtr,
+                extension: CArgExtension::None,
+            };
+            let len_slot = CPhysicalSlot {
+                logical_index: index,
+                physical_index: next_physical_index + 1,
+                kind: CSlotKind::SizeT,
+                extension: CArgExtension::None,
+            };
+            next_physical_index += 2;
+            parameters.push(CParamPlan {
+                logical_index: index,
+                name: format!("arg{index}"),
+                ty: None,
+                passing: CParamPassing::StringView,
+                extension: CArgExtension::None,
+                physical_slots: vec![ptr_slot, len_slot],
+                internal_shared_slot: true,
+                ssa_type: Some(ty_id),
+            });
+            continue;
+        }
         let Some(scalar) = CScalarType::from_ssa_kind(kind) else {
             return Err(CAbiError::UnsupportedParameter {
                 export_name: export_name.to_owned(),
                 index,
-                reason: "only fixed-width 8/16/32/64-bit integers are supported in v0.1",
+                reason: "only fixed-width 8/16/32/64-bit integers, Boolean, Float, Double, and read-only String parameters are supported",
             });
         };
-        let extension = CArgExtension::for_scalar(target, scalar);
+        let (passing, extension, slot_kind) = if is_exclusive_loan {
+            (
+                CParamPassing::InOutPointer,
+                CArgExtension::None,
+                CSlotKind::MutableScalarPtr(scalar),
+            )
+        } else {
+            (
+                CParamPassing::ByValue,
+                CArgExtension::for_scalar(target, scalar),
+                CSlotKind::Scalar(scalar),
+            )
+        };
+        let physical_index = next_physical_index;
+        next_physical_index += 1;
         parameters.push(CParamPlan {
             logical_index: index,
             name: format!("arg{index}"),
-            ty: scalar,
+            ty: Some(scalar),
+            passing,
             extension,
             physical_slots: vec![CPhysicalSlot {
                 logical_index: index,
-                physical_index: index,
-                ty: scalar,
+                physical_index,
+                kind: slot_kind,
                 extension,
             }],
-            internal_shared_slot,
+            internal_shared_slot: is_shared_loan,
+            ssa_type: Some(ty_id),
         });
     }
 
-    let result = match function.return_types.as_slice() {
-        [] => CResultPlan::Void,
+    let (result, result_ssa_type) = match function.return_types.as_slice() {
+        [] => (CResultPlan::Void, None),
         [ty_id] => {
             let Some(kind) = module.type_kind(*ty_id) else {
                 return Err(CAbiError::UnsupportedReturn {
@@ -686,18 +819,22 @@ pub(crate) fn classify_c_fn_abi(
                 });
             };
             match kind {
-                SsaTypeKind::Unit => CResultPlan::Void,
+                SsaTypeKind::Unit => (CResultPlan::Void, Some(*ty_id)),
+                SsaTypeKind::StringOwner => (CResultPlan::StringBuffer, Some(*ty_id)),
                 _ => {
                     let Some(scalar) = CScalarType::from_ssa_kind(kind) else {
                         return Err(CAbiError::UnsupportedReturn {
                             export_name: export_name.to_owned(),
-                            reason: "only Unit (void) and fixed-width 8/16/32/64-bit integers are supported in v0.1",
+                            reason: "only Unit (void), fixed-width 8/16/32/64-bit integers, Boolean, Float, Double, and String are supported",
                         });
                     };
-                    CResultPlan::Direct {
-                        ty: scalar,
-                        extension: CArgExtension::for_scalar(target, scalar),
-                    }
+                    (
+                        CResultPlan::Direct {
+                            ty: scalar,
+                            extension: CArgExtension::for_scalar(target, scalar),
+                        },
+                        Some(*ty_id),
+                    )
                 }
             }
         }
@@ -716,6 +853,7 @@ pub(crate) fn classify_c_fn_abi(
         internal_function: Some(function.id),
         parameters,
         result,
+        result_ssa_type,
     })
 }
 
@@ -779,3 +917,7 @@ pub(crate) fn plan_c_library_exports(
 #[cfg(test)]
 #[path = "c_abi_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "c_abi_v02_tests.rs"]
+mod v02_tests;

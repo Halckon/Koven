@@ -380,7 +380,9 @@ fn is_option(argument: &OsString) -> bool {
 }
 
 fn is_library_build_flag(argument: &OsString) -> bool {
-    const LIBRARY_FLAGS: [&str; 5] = [
+    const LIBRARY_FLAGS: [&str; 7] = [
+        "--c-library",
+        "--emit-pkg-config",
         "--lib-kind",
         "--lib-name",
         "--export",

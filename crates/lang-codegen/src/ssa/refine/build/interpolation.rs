@@ -227,6 +227,31 @@ impl Builder<'_, '_> {
                 view => view,
             }
         };
+        let view = if string_receiver
+            && let Some(slot) = view
+            && matches!(
+                self.body.slots[slot.0],
+                EntityType::Loan {
+                    kind: LoanKind::Exclusive,
+                    ..
+                }
+            ) {
+            let shared = self.shared_operand(
+                OwnerLoan {
+                    loan: slot,
+                    scoped: false,
+                    narrowed: None,
+                    undo: None,
+                },
+                operand_span,
+            )?;
+            if shared.scoped {
+                field_loans.push(shared.loan);
+            }
+            Some(shared.loan)
+        } else {
+            view
+        };
         let value = if let Some(view) = view {
             view
         } else if enum_case {
