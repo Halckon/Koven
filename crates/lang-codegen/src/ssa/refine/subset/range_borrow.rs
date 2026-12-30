@@ -250,10 +250,8 @@ impl Checker<'_, '_> {
             || typed.construction(id).is_some_and(|d| {
                 matches!(
                     d.target(),
-                    UnitConstructionTarget::IntrinsicBox
-                        | UnitConstructionTarget::IntrinsicRc
-                        | UnitConstructionTarget::EnumCase(_)
-                )
+                    UnitConstructionTarget::IntrinsicBox | UnitConstructionTarget::IntrinsicRc
+                ) || (include_when && matches!(d.target(), UnitConstructionTarget::EnumCase(_)))
             })
         {
             return true;
