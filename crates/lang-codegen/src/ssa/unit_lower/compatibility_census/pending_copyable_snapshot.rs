@@ -1,5 +1,5 @@
-//! Ordinary default Unit evidence for the original pending Copyable prefix
-//! snapshot; retain the historical forced-per-family CFG oracle unchanged.
+//! Ordinary snapshot evidence shared by the original Rooted test and a
+//! distinct q-only MemoryDocument control (one lowering per selector).
 use super::{Counts, SymbolKind, UnitSource, observe};
 use crate::ssa::{
     map_provider_exits_pipeline_tests::{OrdinaryGraph as Graph, one_query as one},
@@ -52,9 +52,9 @@ fn verify_snapshot(
     sink: Span,
     routes: &Counts,
     layout: &str,
-) -> bool {
+) -> (bool, String) {
     verify_program(program).expect("actual ordinary SSA");
-    crate::llvm::render_verified_program(program).expect("actual LLVM");
+    let llvm = crate::llvm::render_verified_program(program).expect("actual LLVM");
     let module = program.module(id.module()).unwrap();
     let entry = module.function(id).unwrap();
     assert_eq!(entry.origin, Origin::Source(worker));
@@ -179,14 +179,14 @@ fn verify_snapshot(
         "copyable-snapshot {layout} seed={seed:?} live={named:?} updated={updated_named:?} actual_arg0={:?} actual_call={:?}",
         arguments[0], call.id
     );
-    *route == "refine"
+    (*route == "refine", llvm)
 }
 
-#[test]
-fn original_pending_copyable_prefix_keeps_its_pre_loop_snapshot_on_default_routes() {
+pub(in crate::ssa) fn assert_original_pending_copyable_rooted(raw: &str) -> (Program, String) {
     let (provider, consumer) = original_sources();
-    // Exact original two-file Rooted constant-capability fixture. The only
-    // difference from the old test is the absence of a test-only route pin.
+    assert_eq!(consumer, format!("package q\n{raw}"));
+    // Exact original two-file Rooted constant-capability fixture, now
+    // lowered once on the ordinary route by its original test selector.
     let mut sources = SourceMap::new();
     let (provider_source, provider_file) = parsed(&mut sources, "p/provider.ko", &provider);
     let (consumer_source, consumer_file) = parsed(&mut sources, "q/consumer.ko", &consumer);
@@ -228,7 +228,7 @@ fn original_pending_copyable_prefix_keeps_its_pre_loop_snapshot_on_default_route
         )
     });
     let (program, id) = lowered.expect("original two-file default constant Unit lowers");
-    let rooted = verify_snapshot(
+    let (rooted, llvm) = verify_snapshot(
         &program,
         id,
         &sources,
@@ -238,6 +238,13 @@ fn original_pending_copyable_prefix_keeps_its_pre_loop_snapshot_on_default_route
         "original two-file Rooted constant Unit",
     );
 
+    assert!(rooted, "original Rooted entry must complete through Refine");
+    (program, llvm)
+}
+
+#[test]
+fn original_pending_copyable_prefix_keeps_its_pre_loop_snapshot_on_default_routes() {
+    let (_, consumer) = original_sources();
     // MemoryDocument intentionally contains only q's exact source; the
     // original p provider is not referenced by any declaration in q. This
     // independently exercises ordinary Unit, not the original two-file set.
@@ -248,7 +255,7 @@ fn original_pending_copyable_prefix_keeps_its_pre_loop_snapshot_on_default_route
     let sink = unit.declaration("consume", SymbolKind::Function);
     let (lowered, routes) = observe(|| unit.lower_entry(entry));
     let (program, id) = lowered.expect("source-only MemoryDocument Unit lowers");
-    let memory = verify_snapshot(
+    let (memory, _) = verify_snapshot(
         &program,
         id,
         unit.sources(),
@@ -259,7 +266,7 @@ fn original_pending_copyable_prefix_keeps_its_pre_loop_snapshot_on_default_route
     );
 
     assert!(
-        rooted && memory,
-        "both actual ordinary entries must complete through Refine"
+        memory,
+        "q-only MemoryDocument entry must complete through Refine"
     );
 }

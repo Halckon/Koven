@@ -38,6 +38,7 @@ mod operand_bypass;
 mod ordinary_catalog;
 mod ordinary_neighbor_routes;
 mod pending_copyable_snapshot;
+pub(in crate::ssa) use pending_copyable_snapshot::assert_original_pending_copyable_rooted;
 mod r04_entry_cleanup;
 mod r05_named_neighbors;
 mod r06_projection_factory;
