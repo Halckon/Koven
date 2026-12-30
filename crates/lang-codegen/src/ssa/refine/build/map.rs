@@ -221,12 +221,17 @@ impl Builder<'_, '_> {
         let view = self.narrowed_view(receiver)?;
         // 字段与枚举载荷里的 Map 与顺序容器一样，只借用投影，不移出父值。
         let field = if view.is_none()
-            && self
+            && (self
                 .inputs
                 .has_shared_field_operand_loan(expression, receiver)
+                || self.inputs.field_chain_temporary(receiver).is_some()
+                || self.inputs.move_only_element(receiver).is_some())
         {
-            let map_ty = self.c(descriptor.map_type());
-            self.shared_container_receiver(expression, receiver, map_ty, span)?
+            let Some(held) = self.shared_container_receiver(expression, receiver, map_ty, span)?
+            else {
+                return Ok(Lowered::Diverged);
+            };
+            Some(held)
         } else {
             None
         };
@@ -301,6 +306,10 @@ impl Builder<'_, '_> {
                 let loan = builder.hold_element_loan(field, reads);
                 reads.push(receiver);
                 Ok(Some((loan, false)))
+            } else if let Some(element) = builder.inputs.move_only_element(receiver) {
+                // `ms[0].contains(k)`：元素留在容器里，只借用到查询完成。
+                let element = builder.element_loan(&element, builder.span(receiver))?;
+                Ok(element.map(|element| (builder.hold_element_loan(element, reads), false)))
             } else {
                 builder.map_contains_owner(receiver, span)
             }
@@ -424,7 +433,7 @@ impl Builder<'_, '_> {
         if let Some(owner) = self.nullable_key_binding(key, key_ty)? {
             return Ok(Some(owner));
         }
-        let Some(value) = self.required_element(key)? else {
+        let Some(value) = self.query_key_value(key)? else {
             return Ok(None);
         };
         self.adapt_borrowed(value, key, key_ty).map(Some)
@@ -848,7 +857,8 @@ impl Builder<'_, '_> {
     }
 
     /// Evaluates a value-form named `null_comparison` on a local binding using
-    /// `AggregateProject { field: 0 }` (for `$map.result.tX`) or `NullableIsNull`.
+    /// `AggregateProject { field: 0 }` (for `$map.result.tX`) or `NullableIsNull` (for an owned
+    /// MoveOnly inline nullable), so its drops are emitted once.
     pub(super) fn named_null_comparison_value(
         &mut self,
         expression: ExpressionId,
@@ -861,7 +871,8 @@ impl Builder<'_, '_> {
         let Some(&owner) = self.bindings.get(&fact.symbol()) else {
             return Ok(None);
         };
-        let nullable_ssa = self.ssa_type(self.c(fact.nullable_type()), span)?;
+        let nullable = self.c(fact.nullable_type());
+        let nullable_ssa = self.ssa_type(nullable, span)?;
         let (presence, true_on_present) = if self.types.map_results.contains_key(&nullable_ssa) {
             (
                 ROp::AggregateProject {
@@ -870,11 +881,12 @@ impl Builder<'_, '_> {
                 },
                 true,
             )
-        } else if matches!(
-            self.types.ssa_types.get(nullable_ssa.index()),
-            Some(crate::ssa::model::SsaTypeKind::InlineNullable { inner, niche: true })
-                if matches!(self.types.ssa_types.get(inner.index()), Some(crate::ssa::model::SsaTypeKind::StringOwner))
-        ) {
+        } else if self.move_only(nullable)
+            && matches!(
+                self.types.ssa_types.get(nullable_ssa.index()),
+                Some(crate::ssa::model::SsaTypeKind::InlineNullable { .. })
+            )
+        {
             (ROp::NullableIsNull { owner }, false)
         } else {
             return Ok(None);

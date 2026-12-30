@@ -1,5 +1,6 @@
 mod nullable_string;
 mod places;
+mod removed_value;
 
 use lang_frontend::source::SourceMap;
 

@@ -780,47 +780,6 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-0921 复审 / SPEC-0964：前端把未选定的调用临时值 Elvis 回退按读取规划，回退本身是
-/// MoveOnly place（移动局部或 own 形参）时会交付一个前端仍持有的 owner，准入必须拒绝为
-/// UnsupportedNode。回退中借用或读字段的形状由 SPEC-0964 放开（见 `elvis_value_delivery`）。
-#[test]
-fn owned_call_temporary_elvis_rejects_fallbacks_moving_move_only_places() {
-    let directory = TestDirectory::create();
-    let source = directory.join("main.ko");
-    let prelude = r#"
-class Tag(val name: String)
-fun s(flag: Boolean): String? {
-    if (flag) { return "v" + "al" }
-    return null
-}
-fun nameOf(tag: Tag): String = "n"
-"#;
-    for (index, tail) in [
-        "fun g(flag: Boolean): String {\n    val loc = \"lo\" + \"c\"\n    val a = s(flag) ?: loc\n    return a\n}",
-        "fun h(own p: String, flag: Boolean): String = s(flag) ?: p\nfun g(flag: Boolean): String = h(\"p\" + \"q\", flag)",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        fs::write(
-            &source,
-            format!("{prelude}{tail}\nfun main(): Unit {{ println(g(false)) }}\n"),
-        )
-        .unwrap();
-        let output = directory.join(&format!("case{index}"));
-        let built = run([
-            OsStr::new("build"),
-            source.as_os_str(),
-            OsStr::new("-o"),
-            output.as_os_str(),
-        ]);
-        let stderr = String::from_utf8_lossy(&built.stderr);
-        assert_eq!(built.status.code(), Some(2), "{index}: {built:?}");
-        assert!(stderr.contains("UnsupportedNode"), "{index}: {built:?}");
-        assert!(!stderr.contains("InvalidModel"), "{index}: {built:?}");
-    }
-}
-
 /// SPEC-0922：owned Elvis 汇合可写在语句位置 `if`/`else if`/`else`、无 subject 的 `when`
 /// 分支与嵌套 `block { }` 里；分支内条件移动的 own 形参在未走该分支时仍按原路径析构。
 #[test]
@@ -907,11 +866,12 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-0922：作为取值的 `if` 与 lambda 体仍不在准入位置；这些位置的入口状态可能带待定借用，
-/// 必须退化为 UnsupportedNode 而非 InvalidModel。循环体与“分支内 return Elvis、外层窄化局部在
-/// 别的路径仍被使用”两种形状由 SPEC-0964 放开，带 subject 的 `when` 由 SPEC-1399 放开。
+/// SPEC-0922：lambda 体仍不在准入位置，它的入口状态可能带待定借用；泛型函数里移走类型参数的
+/// 回退仍按读取规划（SPEC-1561）。两者都必须退化为 UnsupportedNode 而非 InvalidModel。循环体与
+/// “分支内 return Elvis、外层窄化局部在别的路径仍被使用”两种形状由 SPEC-0964 放开，带 subject 的
+/// `when` 由 SPEC-1399 放开，取值的 `if` 由 SPEC-1561 放开。
 #[test]
-fn nested_owned_elvis_rejects_value_if_and_lambda() {
+fn nested_owned_elvis_rejects_lambda_and_generic_fallback() {
     let directory = TestDirectory::create();
     let source = directory.join("main.ko");
     let prelude = r#"
@@ -922,8 +882,8 @@ fun s(flag: Boolean): String? {
 fun run(body: () -> Unit) { body() }
 "#;
     for (index, tail) in [
-        "fun g(flag: Boolean): String {\n    val x = if (flag) {\n        val a = s(flag) ?: \"x\"\n        println(a)\n        1\n    } else {\n        0\n    }\n    return \"${x}\"\n}",
         "fun g(flag: Boolean): String {\n    run {\n        if (flag) {\n            val a = s(flag) ?: \"x\"\n            println(a)\n        }\n        println(\"t\")\n    }\n    return \"r\"\n}",
+        "fun <T> keep(own item: T?): T? = item\nfun <T> pick(own item: T?, own other: T): T = keep(item) ?: other\nfun g(flag: Boolean): String = pick(s(flag), \"p\" + \"q\")",
     ]
     .into_iter()
     .enumerate()

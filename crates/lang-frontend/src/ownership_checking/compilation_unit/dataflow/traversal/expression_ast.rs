@@ -131,7 +131,7 @@ impl Checker<'_> {
                 operator: crate::parser::BinaryOperator::Elvis,
                 right,
                 ..
-            } if escaping => self.check_escaping_elvis(left, right, state),
+            } if escaping => self.check_escaping_elvis(id, left, right, state),
             Expression::Binary {
                 left,
                 operator: crate::parser::BinaryOperator::Elvis,
@@ -140,7 +140,8 @@ impl Checker<'_> {
             } => {
                 let mut flows = self.check_expression(left, state, ExpressionUse::Read)?;
                 if let Some(next) = flows.next.clone() {
-                    flows.merge(self.check_expression(right, next, ExpressionUse::Read)?);
+                    let usage = self.elvis_fallback_use(id);
+                    flows.merge(self.check_expression(right, next, usage)?);
                 }
                 Ok(flows)
             }
@@ -291,6 +292,7 @@ impl Checker<'_> {
     #[inline(never)]
     fn check_escaping_elvis(
         &mut self,
+        id: ExpressionId,
         left: ExpressionId,
         right: ExpressionId,
         state: State,
@@ -309,7 +311,8 @@ impl Checker<'_> {
             {
                 self.reject_borrowed_closure_roots(left, &next, witnesses)?;
             }
-            flows.merge(self.check_escaping_expression(right, next, ExpressionUse::Read)?);
+            let usage = self.elvis_fallback_use(id);
+            flows.merge(self.check_escaping_expression(right, next, usage)?);
         }
         Ok(flows)
     }

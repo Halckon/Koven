@@ -111,6 +111,15 @@ impl WhenArm {
 }
 
 impl DropPlanner<'_, '_> {
+    /// 与所有权检查的 `elvis_fallback_use` 一致：MoveOnly 右侧移交，其余只读取。
+    pub(super) fn elvis_fallback_use(&self, elvis: ExpressionId) -> DropExpressionUse {
+        if self.checker.elvis_fallback_moves(elvis) {
+            DropExpressionUse::Consume
+        } else {
+            DropExpressionUse::Read
+        }
+    }
+
     pub(super) fn plan_elvis(
         &mut self,
         id: ExpressionId,

@@ -141,6 +141,30 @@ impl Checker<'_> {
             }) || self.is_explicit_receiver_field_replace(call.expression())?))
     }
 
+    /// 左侧不是具名所有者时，右侧仍是整个表达式的结果（Guide 09）：MoveOnly 结果由右侧移交，
+    /// 与 `if`／`when` 的分支尾值、具名左侧的右侧相同；Copyable 结果只读取。
+    /// 两类结果沿用原有读取路径：含函数值的类型由闭包规则另行跟踪来源；含类型参数的类型
+    /// 代入后可能是 Copyable，`this.v ?: fallback` 这类方法已被接受并运行。
+    pub(super) fn elvis_fallback_moves(&self, expression: ExpressionId) -> bool {
+        self.typed
+            .expression_type(self.unit_expression(expression))
+            .is_some_and(|result| {
+                self.typed.copyability(result) == Copyability::MoveOnly
+                    && !self.type_has_closure_storage(result)
+                    && !self.typed.mentions_type_parameter(result)
+            })
+    }
+
+    pub(super) fn elvis_fallback_use(&self, expression: ExpressionId) -> ExpressionUse {
+        if self.elvis_fallback_moves(expression) {
+            ExpressionUse::Consume {
+                parameter_span: None,
+            }
+        } else {
+            ExpressionUse::Read
+        }
+    }
+
     /// A fallback may contain the last use of a binding. The path skipping it
     /// must release that binding before the planner intersects the two states.
     pub(super) fn elvis_branch_cleanup(
@@ -177,11 +201,13 @@ impl Checker<'_> {
         {
             left = *expression;
         }
-        Ok(matches!(
+        // `r?.名字` 形式的扩展属性也是调用。
+        Ok((matches!(
             self.parsed.ast().expressions().get(left)?.payload(),
             Expression::Call { .. }
-        ) && self.typed.expression_category(self.unit_expression(left))
-            == Some(ExpressionCategory::Temporary))
+        ) || self.typed.call(self.unit_expression(left)).is_some())
+            && self.typed.expression_category(self.unit_expression(left))
+                == Some(ExpressionCategory::Temporary))
     }
 
     /// Classify only operands whose selection and owner cleanup are known.

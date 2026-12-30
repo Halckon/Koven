@@ -139,16 +139,12 @@ fun main(): Unit {
     );
 }
 
-/// 前端接受、原生后端尚未覆盖的形状：`check` 通过，`build` 以退出码 2 显式失败而不是误编译。
-/// 不是本片新引入的缺口；嵌套捕获与可变捕获回调已原生支持，见
-/// `native_cli/e3_four_cases.rs` 与 `native_cli/generic_mutating_callback.rs`。
+/// Map/MutableMap：插入序 `forEach`、nullable V、`containsKey` 与 `contains` 一致（泛型 Map 形参）。
+/// 回调的可空形参由 SPEC-1562 支持。
 #[test]
-fn shapes_outside_native_coverage_check_cleanly_and_fail_build_explicitly() {
-    let directory = TestDirectory::create();
-    let source = directory.join("main.ko");
-    {
-        // Map/MutableMap：插入序 forEach、nullable V、containsKey 与 contains 一致（泛型 Map 形参）。
-        let text = r#"
+fn maps_with_nullable_values_are_iterated_in_insertion_order() {
+    assert_both_native_entries(
+        r#"
 import koven.algorithms.*
 fun main(): Unit {
     var table = mutableMapOf<String, String?>()
@@ -161,30 +157,9 @@ fun main(): Unit {
     if (frozen.isEmpty() || !frozen.containsKey("zeta")) { error("frozen") }
     frozen.forEach { k, v -> println(k) }
 }
-"#;
-        fs::write(&source, text).unwrap();
-        let checked = run([OsStr::new("check"), source.as_os_str()]);
-        assert_eq!(
-            checked.status.code(),
-            Some(0),
-            "{text}: {}",
-            String::from_utf8_lossy(&checked.stderr)
-        );
-        let executable = directory.join("limited");
-        let built = run([
-            OsStr::new("build"),
-            source.as_os_str(),
-            OsStr::new("-o"),
-            executable.as_os_str(),
-        ]);
-        assert_eq!(built.status.code(), Some(2), "{text}");
-        assert_eq!(
-            String::from_utf8(built.stderr).unwrap(),
-            "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-            "{text}"
-        );
-        assert!(!executable.exists(), "{text}");
-    }
+"#,
+        b"zeta -> last\nalpha -> null\nzeta\nalpha\n",
+    );
 }
 
 /// 回调合同 4/5 与 import 可见性：违规源码返回结构化诊断，两种入口一致。

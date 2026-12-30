@@ -545,25 +545,23 @@ fn assert_original_assertion_semantics(case: &str, text: &str, function: &super:
 }
 
 #[test]
-fn original_nullable_node_tail_move_stops_at_unsupported_result() {
+fn original_nullable_node_tail_move_delivers_the_taken_payload() {
     let original = include_str!(
         "../../../lang-frontend/tests/ownership_nullable_when/fixtures/move-node-root.ko"
     );
     with_original_nullable_inputs(original, "nullable-node-move.ko", "extract(item)", |unit| {
         let entry = unit.declaration("entry", SymbolKind::Function);
-        let error = unit
-            .lower_entry(entry)
-            .err()
-            .expect("moving the payload is unsupported");
-        assert_eq!(error.kind, super::LoweringErrorKind::UnsupportedNode);
-        let span = error.span.expect("the exact original expression");
-        assert_eq!(span.source_id(), unit.parsed().source_id());
-        assert_eq!(span.start(), original.find("when").unwrap());
-        assert_eq!(span.end(), original.len());
-        assert_eq!(
-            unit.sources().slice(span),
-            Ok("when (x) { null -> Node(); else -> x }")
-        );
+        // SPEC-1561：非空边取出载荷作为结果，唯一一次 `NullableTake` 消费整个绑定。
+        let (program, _) = unit.lower_entry(entry).expect("the tail moves the payload");
+        super::verify::verify_program(&program).expect("one owner reaches the join");
+        let takes = program
+            .modules
+            .iter()
+            .flat_map(|module| &module.functions)
+            .flat_map(|function| &function.instructions)
+            .filter(|item| matches!(item.operation, Operation::NullableTake { .. }))
+            .count();
+        assert_eq!(takes, 1);
     });
 }
 

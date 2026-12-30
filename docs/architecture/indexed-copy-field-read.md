@@ -10,10 +10,11 @@
 
 - 前端把借用、独占访问都登记在**整个元素**的 place 上；`UnitOwnershipPlace` 仍不能在下标之后追加字段。
 - 后端用 `refine/element_field_path.rs` 从表达式还原「容器 → 下标 → 字段」路径。读取沿共享借用链投影；写入由 `build/element_field.rs` 先求下标并检查边界，再求右侧，最后逐层独占借用并替换叶字段。
-- SSA 校验器把元素内部的独占借用记为未知路径，不按「类型 + 字段」推断两处不相交。
+- SSA 校验器不按「类型 + 字段」推断元素内部的两处不相交，只看最外层元素：常量下标不同的两个元素，其内部也不相交（[SPEC-1563](../archive/specs/1563-v1-place-and-temporary-operands.md)）。
 
 元素字段是容器或 Map 时，下标读取、查询与 `in` 就地借用该字段（[SPEC-1523](../archive/specs/1523-v1-accepted-source-lowering.md)）。
-临时容器的元素字段报 L0164；写入元素字段内的元素仍由 `IndexPlace` 暂缓；含跳转的下标读取、元素字段的 `inout` 传递仍不支持。
+临时容器的元素字段报 L0164；写入元素字段内的元素仍由 `IndexPlace` 暂缓；元素字段的 `inout` 传递仍不支持。
+下标可含 `return`、`break`、`continue`（[SPEC-1563](../archive/specs/1563-v1-place-and-temporary-operands.md)），退出前先归还为求下标而持有的借用；含 `?` 的下标仍不支持。
 
 下文记录首个切片的合同；其中「仅支持……」的限制以本节为准。
 

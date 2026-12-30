@@ -193,7 +193,6 @@ pub(in crate::ssa) fn declare(
             let mut callable_parameter_types = Vec::with_capacity(callable_parameters.len());
             let mut parameter_symbols = Vec::with_capacity(callable_parameters.len());
             let mut parameter_modes = Vec::with_capacity(callable_parameters.len());
-            let mut move_only_value_parameters = Vec::new();
             for (parameter, parameter_span) in callable_parameters.iter().zip(parameter_spans) {
                 let concrete = resolve_concrete_type(
                     typed,
@@ -203,12 +202,12 @@ pub(in crate::ssa) fn declare(
                     *parameter_span,
                 )?;
                 let supported_value = parameter.mode() == ParameterMode::Value
-                    && super::super::type_lower::is_supported_storage_type(typed, concrete);
+                    && super::super::type_lower::is_supported_value_type(typed, concrete);
                 let supported_storage_borrow = matches!(
                     parameter.mode(),
                     ParameterMode::Borrow | ParameterMode::Inout
                 )
-                    && super::super::type_lower::is_supported_storage_type(typed, concrete);
+                    && super::super::type_lower::is_supported_value_type(typed, concrete);
                 if !supported_value
                     && !supported_storage_borrow
                     && typed.copyability(concrete) != Copyability::Copyable
@@ -237,9 +236,6 @@ pub(in crate::ssa) fn declare(
                     .ok_or_else(|| {
                         lowering_error(LoweringErrorKind::MissingFact, *parameter_span)
                     })?;
-                if supported_value && typed.copyability(concrete) == Copyability::MoveOnly {
-                    move_only_value_parameters.push(symbol);
-                }
                 parameter_symbols.push(symbol);
                 parameter_modes.push(parameter.mode());
                 let ty = types.intern(module, typed, concrete, *parameter_span)?;
@@ -264,42 +260,12 @@ pub(in crate::ssa) fn declare(
             let result_expression = returns_value
                 .then(|| declaration::lambda_tail_expression(parsed, *body, span))
                 .transpose()?;
-            if returns_value && typed.copyability(return_type) == Copyability::MoveOnly {
-                let tail = result_expression
-                    .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-                let tail_node = parsed
-                    .ast()
-                    .expressions()
-                    .get(tail)
-                    .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, span))?;
-                if !matches!(tail_node.payload(), Expression::Return { .. }) {
-                    let tail_id = UnitExpressionId::new(instance.source_unit(), tail);
-                    let tail_type = typed
-                        .expression_type(tail_id)
-                        .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-                    let tail_type = resolve_concrete_type(
-                        typed,
-                        tail_type,
-                        instance.substitutions(),
-                        instance.key().static_self(),
-                        span,
-                    )?;
-                    let category = typed.expression_category(tail_id);
-                    let parameter_place = category
-                        == Some(lang_frontend::type_checking::ExpressionCategory::Place)
-                        && declaration::direct_reference_symbol(parsed, tail, &references)
-                            .is_some_and(|symbol| move_only_value_parameters.contains(&symbol));
-                    if (category
-                        != Some(lang_frontend::type_checking::ExpressionCategory::Temporary)
-                        && !parameter_place)
-                        || tail_type != return_type
-                    {
-                        return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-                    }
-                }
-                if !super::super::type_lower::is_supported_storage_type(typed, return_type) {
-                    return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-                }
+            // 块尾交付的是局部、形参还是临时值由前端的移动检查与细化层准入判断，声明只核对布局。
+            if returns_value
+                && typed.copyability(return_type) == Copyability::MoveOnly
+                && !super::super::type_lower::is_supported_value_type(typed, return_type)
+            {
+                return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
             }
             let callable_returns = if returns_value {
                 vec![types.intern(module, typed, return_type, span)?]
