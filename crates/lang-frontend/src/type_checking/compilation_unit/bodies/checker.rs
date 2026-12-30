@@ -90,7 +90,7 @@ mod value_capabilities;
 mod when;
 mod while_flow;
 
-use super::super::signatures::collect_signatures_with_files;
+use super::super::{signatures::collect_signatures_with_files, type_display::type_names};
 use body_indexes::BodyIndexes;
 use expression_facts::ExpressionExpected;
 use flow::{FlowFacts, FlowKey, FlowVersions};
@@ -199,6 +199,8 @@ pub(super) struct BodyChecker<'a> {
     active_nullable_whens: Vec<nullable_when::ActiveWhenFrame>,
     active_map_presence: Vec<(UnitMapIterationDescriptor, usize, usize)>,
     candidate_local_expected: bool,
+    /// 当前 expected 是 `when` 主体的泛型 enum 类型；其中的类型参数都在当前作用域内。
+    when_case_expected: bool,
     current_receiver: Option<UnitTypeId>,
     current_rejected_extension_receiver: bool,
     current_receiver_mode: Option<ParameterMode>,
@@ -273,6 +275,7 @@ impl<'a> BodyChecker<'a> {
             active_nullable_whens: Vec::new(),
             active_map_presence: Vec::new(),
             candidate_local_expected: false,
+            when_case_expected: false,
             current_receiver: None,
             current_rejected_extension_receiver: false,
             current_receiver_mode: None,
@@ -791,8 +794,9 @@ impl<'a> BodyChecker<'a> {
                         // value, accepting an effectful external here would silently erase
                         // cross-thread, abort, or stdout facts. Direct calls are handled in calls.rs
                         // and retain those effects.
+                        // The deferred result is rejected by final admission, as `::name` is.
                         if !signature.effects.is_empty() {
-                            return Err(CompilationUnitTypeError::UnsupportedBody(span));
+                            return Ok(self.deferred_type(DeferredReason::OverloadSelection));
                         }
                         let parameters = signature
                             .parameters
@@ -809,12 +813,14 @@ impl<'a> BodyChecker<'a> {
                             return_type,
                         }))
                     }
+                    Some(ExternalTypeBinding::IntrinsicCallable(_)) => {
+                        Ok(self.deferred_type(DeferredReason::OverloadSelection))
+                    }
                     None => Ok(self.deferred_type(DeferredReason::UnboundExternalType)),
                     Some(
                         ExternalTypeBinding::Builtin(_)
                         | ExternalTypeBinding::Capability(_)
-                        | ExternalTypeBinding::Intrinsic(_)
-                        | ExternalTypeBinding::IntrinsicCallable(_),
+                        | ExternalTypeBinding::Intrinsic(_),
                     ) => Err(CompilationUnitTypeError::UnsupportedBody(span)),
                 }
             }
@@ -886,17 +892,14 @@ impl<'a> BodyChecker<'a> {
             .intern(UnitTypeKind::Deferred(reason))
     }
 
-    pub(super) fn type_name(&self, ty: UnitTypeId) -> String {
-        match self.signatures.types().get(ty) {
-            Some(UnitTypeKind::Builtin(builtin)) => builtin.name().to_owned(),
-            Some(UnitTypeKind::Nullable(inner)) => format!("{}?", self.type_name(*inner)),
-            Some(UnitTypeKind::Nominal { declaration, .. }) => {
-                format!("declaration#{}", declaration.index())
-            }
-            Some(UnitTypeKind::Function { .. }) => "function type".to_owned(),
-            Some(UnitTypeKind::Error) | None => "<error>".to_owned(),
-            Some(kind) => format!("{kind:?}"),
-        }
+    /// 拼写同一条诊断中的一组类型；组内重名时才加包名限定。
+    pub(super) fn type_names<const N: usize>(&self, group: [UnitTypeId; N]) -> [String; N] {
+        type_names(self.signatures.types(), self.names, group)
+    }
+
+    pub(super) fn mismatch_label(&self, expected: UnitTypeId, actual: UnitTypeId) -> String {
+        let [expected, actual] = self.type_names([expected, actual]);
+        format!("expected {expected}, found {actual}")
     }
 
     pub(super) fn emit(

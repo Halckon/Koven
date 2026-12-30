@@ -443,7 +443,10 @@ impl BodyChecker<'_> {
                 "control branches do not have a common type",
                 primary,
                 Some(first),
-                format!("first branch has type {}", self.type_name(then_result.ty)),
+                format!(
+                    "first branch has type {}",
+                    self.type_names([then_result.ty, else_result.ty])[0]
+                ),
             )?;
             self.error_type()
         };
@@ -654,11 +657,7 @@ impl BodyChecker<'_> {
             "expression type does not match the expected type",
             body_span,
             expected_span,
-            format!(
-                "expected {}, found {}",
-                self.type_name(expected),
-                self.type_name(unit)
-            ),
+            self.mismatch_label(expected, unit),
         )?;
         Ok(self.error_type())
     }

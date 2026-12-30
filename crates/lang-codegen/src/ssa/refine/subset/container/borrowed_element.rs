@@ -91,6 +91,15 @@ impl Checker<'_, '_> {
         // no additional field step before the terminal element.
         let current = self.current_container_field(receiver, container_ty);
         let symbol = symbol.or(current);
+        // `f(xss[i][j])`：外层元素只借用，地址事实须从同一具名根逐层到达该元素。
+        let nested = if symbol.is_none() && projected.is_none() {
+            self.nested_element_root(receiver)
+        } else {
+            None
+        };
+        if nested.is_some() && !self.nested_element_container(receiver) {
+            return false;
+        }
         let index = descriptor.index.expression();
         if projected.is_some() || current.is_some() {
             // 提前退出先归还为求下标而借用的字段；下标本身须能正常完成。
@@ -99,11 +108,11 @@ impl Checker<'_, '_> {
             {
                 return false;
             }
-        } else if symbol.is_none() && !self.expression(receiver) {
+        } else if symbol.is_none() && nested.is_none() && !self.expression(receiver) {
             return false;
         }
         let rooted = |place: &lang_frontend::ownership_checking::UnitOwnershipPlace| {
-            let Some((fields, _)) = place.as_terminal_element_path() else {
+            let Some((fields, elements)) = place.as_terminal_element_path() else {
                 // Borrow bindings carry the origin of the whole container. The
                 // element index is supplied by the checked descriptor above.
                 return symbol.is_some_and(|binding| {
@@ -114,13 +123,16 @@ impl Checker<'_, '_> {
                         })
                 });
             };
+            if let Some((root, depth)) = nested {
+                return place.root() == root && fields.is_empty() && elements.len() == depth + 1;
+            }
             match (symbol, projected) {
                 (Some(root), None) => place.root() == root && fields.is_empty(),
                 (None, Some((root, field))) => place.root() == root && fields == [field],
                 _ => false,
             }
         };
-        let is_temporary = symbol.is_none() && projected.is_none();
+        let is_temporary = symbol.is_none() && projected.is_none() && nested.is_none();
         let receiver_target = display_target
             .or_else(|| self.shared_text_element_receiver(self.id(call), self.id(value)));
         let loan_ok = self.inputs.owned.loans().iter().any(|loan| {
@@ -148,15 +160,19 @@ impl Checker<'_, '_> {
         &mut self,
         expression: ExpressionId,
     ) -> Option<UnitTypeId> {
-        let descriptor = self
+        let (descriptor, range) = self
             .inputs
-            .typed
-            .element_place(self.id(self.ungrouped(expression)))?;
+            .value_element(self.id(self.ungrouped(expression)))?;
         let container_ty = self.expression_type_of(descriptor.receiver())?;
         let element_ty = self.c(descriptor.element_type());
+        let expected = if range {
+            self.range_view_element(container_ty)
+        } else {
+            self.container_element(container_ty)
+        };
         if descriptor.receiver().source_unit() != self.inputs.source_unit
             || descriptor.index().source_unit() != self.inputs.source_unit
-            || self.container_element(container_ty) != Some(element_ty)
+            || expected != Some(element_ty)
             || self.expression_type(expression) != Some(element_ty)
         {
             return None;

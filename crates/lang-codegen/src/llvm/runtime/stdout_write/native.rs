@@ -2,7 +2,7 @@
 
 use std::mem::{align_of, size_of};
 
-use inkwell::{types::FunctionType, values::BasicValue};
+use inkwell::values::BasicValue;
 
 use super::*;
 use crate::llvm::stack_slot::entry_alloca;
@@ -308,20 +308,6 @@ pub(in super::super) fn define<'ctx>(
     let result = b.build_select(mask_ok, current, other, "result")?;
     b.build_return(Some(&result))?;
     Ok(helper)
-}
-
-pub(in super::super) fn declare<'ctx>(
-    llvm: &LlvmModule<'ctx>,
-    name: &str,
-    ty: FunctionType<'ctx>,
-) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
-    match llvm.get_function(name) {
-        Some(function) if function.get_type() == ty => Ok(function),
-        Some(_) => Err(LlvmAdapterError::Build(format!(
-            "inconsistent native declaration: {name}"
-        ))),
-        None => Ok(llvm.add_function(name, ty, None)),
-    }
 }
 
 fn signal_set<'ctx>(

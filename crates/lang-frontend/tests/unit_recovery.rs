@@ -371,20 +371,60 @@ fn earlier_and_map_body_type_errors_do_not_hide_borrowed_consumption() {
     );
 }
 
+/// 输入 `println` 还没打括号时，恢复分析须保留其他诊断，不能以内部错误结束分析。
 #[test]
-fn effectful_builtin_function_value_has_the_exact_existing_internal_boundary() {
-    // 与 source-set last-good snapshot 测试使用完全相同的普通源码。
-    let text = "package app\nfun broken(): Unit { val emit = println }";
-    let (snapshot, environment, _) = memory(text, "file:///workspace/app/main.ko");
-    assert!(snapshot.names().diagnostics().is_empty());
-    assert!(snapshot.validated_names().is_some());
-    let expected = span_in(&snapshot, "println", "println");
-    match analyze_unit_recovery(&snapshot, &environment) {
-        Err(lang_frontend::analysis::UnitRecoveryAnalysisError::Type(
-            lang_frontend::type_checking::CompilationUnitTypeError::UnsupportedBody(span),
-        )) => assert_eq!(span, expected),
-        other => panic!("expected only the existing effectful function-value boundary: {other:?}"),
+fn bare_builtin_callable_keeps_other_diagnostics() {
+    for name in ["println", "error", "mutableListOf"] {
+        let text =
+            format!("package app\nfun broken(): Unit {{ {name} }}\nfun later(): Int = \"text\"\n");
+        let (snapshot, environment, _) = memory(&text, "file:///workspace/app/main.ko");
+        let (typed, _) = analyze_unit_recovery(&snapshot, &environment)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let codes = typed
+            .diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(codes, ["L0084"], "{name}");
     }
+}
+
+/// 裸写内建函数后接可空运算符时，同样保留其他诊断；它自身由最终准入报 L0165。
+#[test]
+fn nullable_operators_on_bare_callables_keep_other_diagnostics() {
+    let mut failures = Vec::new();
+    for body in [
+        "println!!",
+        "(println)!!",
+        "mutableListOf!!",
+        "over!!",
+        "println?.x",
+        "println ?: 1",
+        "println.x!!",
+        "println?.x ?: 1",
+        "val q = println!!",
+        "println(println!!)",
+    ] {
+        let text = format!(
+            "package app\nfun over(): Unit {{ }}\nfun over(a: Int): Unit {{ }}\n\
+             fun broken(): Unit {{ {body} }}\nfun later(): Int = \"text\"\n"
+        );
+        let (snapshot, environment, _) = memory(&text, "file:///workspace/app/main.ko");
+        match analyze_unit_recovery(&snapshot, &environment) {
+            Err(error) => failures.push(format!("{body}: {error}")),
+            Ok((typed, _)) => {
+                let codes: Vec<_> = typed
+                    .diagnostics()
+                    .iter()
+                    .map(|diagnostic| diagnostic.code().to_string())
+                    .collect();
+                if codes != ["L0084"] {
+                    failures.push(format!("{body}: {codes:?}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]

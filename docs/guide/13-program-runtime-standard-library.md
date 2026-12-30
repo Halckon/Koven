@@ -1,8 +1,8 @@
-# Koven v0.103：程序入口、Runtime 与标准库
+# Koven v0.104：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.103） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.104） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.103 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.104 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -184,8 +184,8 @@ String 的既有核心操作如下；本版新增表面见[文本字节与严格
 - String 可以存入局部变量、作为普通 Value/默认 Borrow 参数、从函数返回、进入 closure
   capture，以及作为已经支持 drop glue 的 aggregate、enum、`Rc` 和顺序容器元素。现有
   ownership、loan、单态化和容器 relocation 规则不获得 String 特例。
-- 标准 `println(value: String): Unit` 对任意 String Borrow 写出内容的全部字节，再写一个
-  ASCII LF；内容中的 U+0000 不截断。短写或不可恢复的 stdout 失败沿用现有 abort 边界。
+- 标准 `println(value: String): Unit` 对任意 String Borrow 写出内容的全部字节，再写一个 ASCII LF；内容中的 U+0000 不截断。正文与 LF 作为一次写出提交，不分成两次。
+  写出期间是否会夹入其他线程的输出由宿主系统决定：读端来不及取走的管道或终端、较长的行，以及系统只接受部分字节后的续写，都不保证连续。零进展或不可恢复的 stdout 失败沿用现有 abort 边界。
 - 标准 `error(message: String): Nothing` 必须先按普通求值/借用规则形成 message，再进入既有
   abort effect；输出与失败边界遵守 [Abort 输出合同](09-nullability-errors.md#abort-输出合同)。
 

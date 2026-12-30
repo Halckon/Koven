@@ -695,7 +695,7 @@ fun entry(): Unit { run(true); run(false) }
             use std::io::Write;
             let counter = directory.join("selected-thin-jump-counter.c");
             crate::native_tests::boxed_enum_tests::write_counted_allocations(
-                &ir.replace("@write(", "@counted_write("),
+                &crate::test_support::hook_writes(&ir, "counted_write"),
                 2,
                 Some(&[0, 1]),
                 &input,

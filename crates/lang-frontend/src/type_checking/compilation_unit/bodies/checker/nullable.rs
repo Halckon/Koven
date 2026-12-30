@@ -387,6 +387,11 @@ impl BodyChecker<'_> {
             .element_places
             .iter()
             .any(|place| place.expression() == key)
+            || self
+                .parts
+                .range_element_places
+                .iter()
+                .any(|place| place.expression() == key)
         {
             return Ok(Category::ContainerElement);
         }

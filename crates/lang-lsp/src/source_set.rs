@@ -2,7 +2,12 @@
 
 mod graph;
 
-use std::{collections::BTreeSet, error::Error, fmt};
+use std::{
+    collections::BTreeSet,
+    error::Error,
+    fmt,
+    path::{Path, PathBuf},
+};
 
 use lang_frontend::{
     lexer::{LexemeKind, TokenKind, lex},
@@ -10,6 +15,8 @@ use lang_frontend::{
 };
 use lsp_types::Uri;
 use serde_json::{Map, Value};
+
+use crate::workspace_manifest::{canonical_file_path, client_file_uri, file_uri_to_path};
 
 const SOURCE_SET_FIELDS: [&str; 4] = ["schema", "version", "roots", "sources"];
 const SOURCE_FIELDS: [&str; 4] = ["root", "logicalPath", "uri", "text"];
@@ -173,6 +180,85 @@ impl SourceSetConfig {
     }
 }
 
+/// 磁盘发现的源集按规范路径识别同一文件；显式输入没有登记路径，始终只按 URI 匹配。
+impl SourceSetConfig {
+    /// 登记各源的规范路径，并把客户端根目录下的 URI 换成客户端的拼写。
+    pub(crate) fn bind_disk_paths(&mut self, root: &Path, client_root: &Uri) {
+        for index in 0..self.sources.len() {
+            // 发现阶段由规范路径生成 URI，解码即得规范路径。
+            let Some(path) = file_uri_to_path(&self.sources[index].uri) else {
+                continue;
+            };
+            if let Ok(relative) = path.strip_prefix(root)
+                && let Some(uri) = client_file_uri(client_root, relative)
+            {
+                self.set_uri(index, uri);
+            }
+            self.sources[index].discovered_uri = Some(self.sources[index].uri.clone());
+            self.sources[index].disk_path = Some(path);
+        }
+    }
+
+    /// 查找与 `uri` 指向同一磁盘文件的源所用的 URI。
+    pub(crate) fn uri_on_disk(&self, uri: &Uri) -> Option<&Uri> {
+        self.index_on_disk(uri)
+            .map(|index| &self.sources[index].uri)
+    }
+
+    /// 以客户端拼写替换同一磁盘文件的 URI，返回旧 URI；没有变化时返回 `None`。
+    pub(crate) fn adopt_uri(&mut self, uri: &Uri) -> Option<Uri> {
+        let index = self.index_on_disk(uri)?;
+        (self.sources[index].uri.as_str() != uri.as_str()).then(|| self.set_uri(index, uri.clone()))
+    }
+
+    /// 关闭由客户端拼写采纳的文档时，恢复发现阶段记录的 URI，返回恢复后的 URI。
+    pub(crate) fn restore_discovered_uri(&mut self, uri: &Uri) -> Option<Uri> {
+        let index = self
+            .sources
+            .iter()
+            .position(|source| source.uri.as_str() == uri.as_str())?;
+        let discovered = self.sources[index].discovered_uri.clone()?;
+        (self.sources[index].uri.as_str() != discovered.as_str()).then(|| {
+            self.set_uri(index, discovered.clone());
+            discovered
+        })
+    }
+
+    /// 是否有源位于该磁盘目录下；目录本身可以已被删除。
+    pub(crate) fn contains_disk_directory(&self, directory: &Uri) -> bool {
+        self.has_disk_paths()
+            && canonical_file_path(directory).is_some_and(|directory| {
+                self.sources.iter().any(|source| {
+                    source
+                        .disk_path
+                        .as_ref()
+                        .is_some_and(|path| path.starts_with(&directory))
+                })
+            })
+    }
+
+    pub(crate) fn has_disk_paths(&self) -> bool {
+        self.sources.iter().any(|source| source.disk_path.is_some())
+    }
+
+    fn index_on_disk(&self, uri: &Uri) -> Option<usize> {
+        if !self.has_disk_paths() {
+            return None;
+        }
+        let path = canonical_file_path(uri)?;
+        self.sources
+            .iter()
+            .position(|source| source.disk_path.as_ref() == Some(&path))
+    }
+
+    fn set_uri(&mut self, index: usize, uri: Uri) -> Uri {
+        if let SourceSetMembership::Graph(graph) = &mut self.membership {
+            graph.rename_uri(self.sources[index].uri.as_str(), uri.as_str());
+        }
+        std::mem::replace(&mut self.sources[index].uri, uri)
+    }
+}
+
 /// source-set 中一份不可变 base source。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BaseSource {
@@ -180,6 +266,10 @@ pub(crate) struct BaseSource {
     logical_path: String,
     uri: Uri,
     text: String,
+    /// 仅磁盘发现的源登记发现阶段 URI，关闭采纳的客户端拼写后恢复。
+    discovered_uri: Option<Uri>,
+    /// 仅磁盘发现的源登记规范路径。
+    disk_path: Option<PathBuf>,
 }
 
 impl BaseSource {
@@ -195,6 +285,8 @@ impl BaseSource {
             logical_path: path.to_owned(),
             uri: absolute_uri(item, "uri", context)?,
             text: string_field(item, "text", context)?.to_owned(),
+            discovered_uri: None,
+            disk_path: None,
         })
     }
 

@@ -678,8 +678,9 @@ impl Checker<'_, '_> {
                         return None;
                     }
                     parent
-                } else if typed
-                    .element_place(self.id(self.ungrouped(receiver_expr)))
+                } else if self
+                    .inputs
+                    .value_element(self.id(self.ungrouped(receiver_expr)))
                     .is_some()
                 {
                     self.element_field_parent(receiver_expr)?

@@ -15,7 +15,9 @@ pub(super) fn deferred_message(reason: DeferredReason) -> String {
             "the external symbol's type is unresolved"
         }
         DeferredReason::ForwardValueType => "the value's type is not yet determined",
-        DeferredReason::OverloadSelection => "overload selection is unresolved",
+        DeferredReason::OverloadSelection => {
+            "this function cannot be used as a value here; call it directly, as in `name(...)`"
+        }
         DeferredReason::ThisType => "the type of this is unresolved",
         DeferredReason::MemberAccess => "the member's type is unresolved",
         DeferredReason::Call => "the call's type is unresolved",
@@ -74,7 +76,7 @@ mod tests {
             ),
             (
                 DeferredReason::OverloadSelection,
-                "type checking could not complete: overload selection is unresolved",
+                "type checking could not complete: this function cannot be used as a value here; call it directly, as in `name(...)`",
             ),
             (
                 DeferredReason::ThisType,

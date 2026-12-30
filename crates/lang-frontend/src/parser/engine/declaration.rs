@@ -778,7 +778,8 @@ impl Parser<'_> {
             } else {
                 self.can_start_type_ref(type_current)
             };
-            let type_ref = match value_param_type_action(type_current.kind(), can_start_type) {
+            let type_action = value_param_type_action(type_current.kind(), can_start_type);
+            let type_ref = match type_action {
                 ValueParamTypeAction::EmptyErrorAtBoundary => {
                     self.add_type_ref(self.empty_at(type_current.span().start())?, TypeRef::Error)?
                 }
@@ -795,6 +796,25 @@ impl Parser<'_> {
                 }
             };
             let type_span = self.type_span(type_ref)?;
+            // 缺 `:`、默认值与词法错误各有根因；其余“有 `:` 无类型”必须在此报告。
+            let terminal_lexer_root = matches!(type_current.kind(), LexemeKind::Eof)
+                && self.lexical_recoveries.terminal_error_at_eof;
+            if type_action != ValueParamTypeAction::ParseTypeRef
+                && !colon_span.is_empty()
+                && !saw_equal_before_type
+                && !terminal_lexer_root
+                && !self.is_declaration_trailing_poison(type_current)
+            {
+                self.emit(
+                    codes::EXPECTED_TYPE_REFERENCE,
+                    "expected type reference",
+                    if type_span.is_empty() {
+                        type_span
+                    } else {
+                        type_current.span()
+                    },
+                )?;
+            }
             if !type_span.is_empty() {
                 last_consumed_end = Some(last_consumed_end.unwrap_or(0).max(type_span.end()));
             }

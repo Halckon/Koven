@@ -706,7 +706,7 @@ fn unit_container_ir_keeps_sentinel_void_abi_and_signed_bounds_without_element_m
                 .find("br i1 %p0.invalid")
                 .expect("invalid bounds branch");
             let marker = read
-                .find("call i64 @write")
+                .find("call i32 @koven.println.write(")
                 .expect("post-read marker write");
             assert!(
                 negative < upper && upper < branch && branch < marker,
@@ -717,7 +717,7 @@ fn unit_container_ir_keeps_sentinel_void_abi_and_signed_bounds_without_element_m
                 .split_once("p0.valid:")
                 .expect("bounds success block")
                 .1;
-            assert!(valid.contains("@write"), "{valid}");
+            assert!(valid.contains("@koven.println.write("), "{valid}");
             // This direct-place read is synthesized from the zero-size constant. Do not forbid
             // all load {} in other programs: a CFG-carried loan may legitimately use one.
             assert!(!read.contains("load {}"), "{read}");
@@ -919,7 +919,9 @@ fn cfg_carried_unit_element_loan_permits_only_a_zero_byte_read_after_bounds() {
         loads[0]
     );
     let loaded = next.find("load {}").expect("zero-byte load");
-    let marker = next.find("@write").expect("marker after read");
+    let marker = next
+        .find("@koven.println.write(")
+        .expect("marker after read");
     assert!(loaded < marker, "{next}");
     let abort = read
         .split_once("p0.abort:")
@@ -933,7 +935,7 @@ fn cfg_carried_unit_element_loan_permits_only_a_zero_byte_read_after_bounds() {
         "{abort}"
     );
     assert!(abort.contains("unreachable"), "{abort}");
-    assert!(!abort.contains("@write"), "{abort}");
+    assert!(!abort.contains("write("), "{abort}");
 }
 
 #[test]

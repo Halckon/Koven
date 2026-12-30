@@ -2,6 +2,7 @@
 //! subject is evaluated once and compared by value or by integer Range membership; a
 //! Copyable enum subject is tested by case.
 mod boolean;
+mod case;
 mod joins;
 mod membership;
 mod nullable;

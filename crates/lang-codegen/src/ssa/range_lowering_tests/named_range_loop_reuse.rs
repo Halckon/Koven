@@ -190,7 +190,7 @@ fn assert_native_backing_lifetime_with_stdout(
         // is the original List backing, identity 0, live through consumer entry.
         assert!(llvm.contains("@write("));
         write_counted_allocations(
-            &llvm.replace("@write(", "@counted_write("),
+            &crate::test_support::hook_writes(&llvm, "counted_write"),
             1,
             Some(&[0]),
             &ir,

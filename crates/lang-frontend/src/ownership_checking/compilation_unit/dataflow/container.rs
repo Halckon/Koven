@@ -19,8 +19,9 @@ impl Checker<'_> {
         address: UnitElementPlaceDescriptor,
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
+        let receiver = address.receiver().expression();
         let flows = self.check_expression(
-            address.receiver().expression(),
+            receiver,
             state,
             ExpressionUse::Place {
                 parameter_span: None,

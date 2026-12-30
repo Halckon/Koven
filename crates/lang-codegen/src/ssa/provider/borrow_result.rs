@@ -338,6 +338,9 @@ fn validate_binding<'facts>(
             fact.marker_span(),
         ));
     }
+    if view_element_read::in_function(file, typed, fact) {
+        return view_element_read::validate_origin(fact);
+    }
     #[cfg(test)]
     prefix_scan_work::visit(0);
     let rows = owned.borrow_results().range_uses();
@@ -791,18 +794,13 @@ fn validate_binding<'facts>(
             })
         },
     )?;
-    if !matches!(fact.origin(), UnitLoanTarget::Place(place) if place.as_field_path().is_some()) {
-        return Err(lowering_error(
-            LoweringErrorKind::UnsupportedNode,
-            fact.marker_span(),
-        ));
-    }
-    Ok(())
+    view_element_read::validate_origin(fact)
 }
 
 mod binding_sources;
 mod cursor;
 mod legacy_binding;
+mod view_element_read;
 use binding_sources::binding_parsed_sources;
 
 #[cfg(test)]

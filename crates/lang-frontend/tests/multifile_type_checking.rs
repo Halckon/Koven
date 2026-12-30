@@ -142,6 +142,10 @@ mod dispatch_receivers;
 mod expression_tails;
 #[path = "multifile_type_checking/external_calls.rs"]
 mod external_calls;
+#[path = "multifile_type_checking/file_private_names.rs"]
+mod file_private_names;
+#[path = "multifile_type_checking/generic_enum_case_value.rs"]
+mod generic_enum_case_value;
 #[path = "multifile_type_checking/generics.rs"]
 mod generics;
 #[path = "multifile_type_checking/initializers.rs"]
@@ -194,3 +198,5 @@ mod group_null_comparison;
 mod construction_completion;
 #[path = "multifile_type_checking/control_completion.rs"]
 mod control_completion;
+#[path = "multifile_type_checking/type_diagnostics.rs"]
+mod type_diagnostics;

@@ -6,7 +6,9 @@
 `map`、`fold`、`contains`、`indexOf`。`transforms.ko` 只取得可信扩展身份。
 [View.map](../archive/specs/1050-view-map-initializer.md) 位于已获范围下标权限的 `ranges.ko`，
 直接借用 `this[index]`。导入规则不变，普通源码不能依此存储视图；
-视图下标仅在比较、`+` 与插值中借用 MoveOnly 元素时对普通源码开放（[SPEC-1333](../archive/specs/1333-moveonly-element-reads.md)）。
+视图下标对普通源码按元素类别开放：Copyable 元素与 `List` 一样在值语境取得副本（[SPEC-1336](../specs/active/1336-view-copyable-index.md)），
+MoveOnly 元素只在比较、`+` 与插值中就地借用（[SPEC-1333](../archive/specs/1333-moveonly-element-reads.md)）。
+闭包捕获具名 `View` 形参或 `borrow val` 视图时，检查阶段报 L0164。
 
 - `fold`、`contains`、`indexOf` 把 receiver 作为 Borrow 实参转交私有顶层函数。`contains` 检查 `indexOf` 的结果是否非负。
 - 可信扩展的 receiver 模板参与 lambda 结果类型补解。`map` 通过同步列表初始化器按升序调用回调，

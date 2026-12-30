@@ -111,6 +111,8 @@ struct Checker<'i, 'a> {
     has_local_destructuring: bool,
     /// A temporary sequential source can refine only in an already migrated scope.
     has_temporary_for_requiring_anchor: bool,
+    /// 就地构造可空元素容器的 `for` 只能走本路线，同函数的其他临时来源随之迁移。
+    has_nullable_element_for: bool,
     /// A reached When that cannot be lowered on the ordinary route.
     has_refine_only_when: bool,
     /// A validated function-value call needs the refinement callable ABI.
@@ -142,43 +144,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
     if let RefineBody::Lambda(thunk) = &inputs.body {
         known.extend(thunk.captures.iter().map(|capture| capture.symbol));
     }
-    let mut checker = Checker {
-        inputs,
-        indexed_member_list_owners: BTreeSet::new(),
-        known,
-        initialized_int_vals: BTreeSet::new(),
-        storage_free_nulls: BTreeSet::new(),
-        callables: BTreeSet::new(),
-        shared_capture_bindings: BTreeMap::new(),
-        scoped_transfer_drops: BTreeMap::new(),
-        named_callable_backings: BTreeMap::new(),
-        callable_ssa_types: BTreeMap::new(),
-        branch_form: BTreeSet::new(),
-        temporary_field_parents: BTreeSet::new(),
-        interpolation_operands: BTreeSet::new(),
-        whole_nominal_exit: None,
-        non_dispatching_field_calls: BTreeSet::new(),
-        nullable: false,
-        loops: 0,
-        in_runtime_if_arm: false,
-        owner_tails: BTreeSet::new(),
-        migrated: false,
-        has_local_destructuring: false,
-        has_temporary_for_requiring_anchor: false,
-        has_refine_only_when: false,
-        has_function_value_call: false,
-        loop_route,
-        loop_route_retry: false,
-        replacements: BTreeSet::new(),
-        element_replacements: BTreeSet::new(),
-        for_borrowed: BTreeSet::new(),
-        sequential_elements: BTreeSet::new(),
-        range_view_bindings: BTreeSet::new(),
-        view_symbols: BTreeSet::new(),
-        borrowed_cases: Vec::new(),
-        when_view_reads: BTreeSet::new(),
-        string_when_arguments: BTreeSet::new(),
-    };
+    let mut checker = Checker::new(inputs, known, loop_route);
     if let RefineBody::Lambda(thunk) = &inputs.body {
         // 外层已判空的捕获在闭包体内按需重新取得视图；能否按非空读取仍由前端事实决定。
         checker.view_symbols = thunk
@@ -436,11 +402,14 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
             loop_ok,
             loop_route == LoopRoute::Existing
                 || checker.loop_route == LoopRoute::Verified
-                    && (checker.has_local_destructuring || checker.has_refine_only_when)
+                    && (checker.has_local_destructuring
+                        || checker.has_refine_only_when
+                        || checker.has_nullable_element_for)
         )
         && visited_gate!(
             temporary_ok,
             !checker.has_temporary_for_requiring_anchor
+                || checker.has_nullable_element_for
                 || checker.has_local_destructuring
                 || checker.has_refine_only_when
                 || checker.has_function_value_call
@@ -555,42 +524,53 @@ pub(super) fn bounded_receiver_call(inputs: &RefineInputs<'_>) -> Option<UnitExp
     Some(UnitExpressionId::new(inputs.source_unit, *expression))
 }
 fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
-    Checker {
-        inputs,
-        indexed_member_list_owners: BTreeSet::new(),
-        known: BTreeSet::new(),
-        initialized_int_vals: BTreeSet::new(),
-        storage_free_nulls: BTreeSet::new(),
-        callables: BTreeSet::new(),
-        shared_capture_bindings: BTreeMap::new(),
-        scoped_transfer_drops: BTreeMap::new(),
-        named_callable_backings: BTreeMap::new(),
-        callable_ssa_types: BTreeMap::new(),
-        branch_form: BTreeSet::new(),
-        temporary_field_parents: BTreeSet::new(),
-        interpolation_operands: BTreeSet::new(),
-        whole_nominal_exit: None,
-        non_dispatching_field_calls: BTreeSet::new(),
-        nullable: false,
-        loops: 0,
-        in_runtime_if_arm: false,
-        owner_tails: BTreeSet::new(),
-        migrated: false,
-        has_local_destructuring: false,
-        has_temporary_for_requiring_anchor: false,
-        has_refine_only_when: false,
-        has_function_value_call: false,
-        loop_route: LoopRoute::Existing,
-        loop_route_retry: false,
-        replacements: BTreeSet::new(),
-        element_replacements: BTreeSet::new(),
-        for_borrowed: BTreeSet::new(),
-        sequential_elements: BTreeSet::new(),
-        range_view_bindings: BTreeSet::new(),
-        view_symbols: BTreeSet::new(),
-        borrowed_cases: Vec::new(),
-        when_view_reads: BTreeSet::new(),
-        string_when_arguments: BTreeSet::new(),
+    Checker::new(inputs, BTreeSet::new(), LoopRoute::Existing)
+}
+
+impl<'i, 'a> Checker<'i, 'a> {
+    fn new(
+        inputs: &'i RefineInputs<'a>,
+        known: BTreeSet<UnitSymbolId>,
+        loop_route: LoopRoute,
+    ) -> Self {
+        Self {
+            inputs,
+            indexed_member_list_owners: BTreeSet::new(),
+            known,
+            initialized_int_vals: BTreeSet::new(),
+            storage_free_nulls: BTreeSet::new(),
+            callables: BTreeSet::new(),
+            shared_capture_bindings: BTreeMap::new(),
+            scoped_transfer_drops: BTreeMap::new(),
+            named_callable_backings: BTreeMap::new(),
+            callable_ssa_types: BTreeMap::new(),
+            branch_form: BTreeSet::new(),
+            temporary_field_parents: BTreeSet::new(),
+            interpolation_operands: BTreeSet::new(),
+            whole_nominal_exit: None,
+            non_dispatching_field_calls: BTreeSet::new(),
+            nullable: false,
+            loops: 0,
+            in_runtime_if_arm: false,
+            owner_tails: BTreeSet::new(),
+            migrated: false,
+            has_local_destructuring: false,
+            has_temporary_for_requiring_anchor: false,
+            has_nullable_element_for: false,
+            has_refine_only_when: false,
+            has_function_value_call: false,
+            loop_route,
+            loop_route_retry: false,
+            replacements: BTreeSet::new(),
+            element_replacements: BTreeSet::new(),
+            for_borrowed: BTreeSet::new(),
+            sequential_elements: BTreeSet::new(),
+            range_view_bindings: BTreeSet::new(),
+            view_symbols: BTreeSet::new(),
+            borrowed_cases: Vec::new(),
+            when_view_reads: BTreeSet::new(),
+            string_when_arguments: BTreeSet::new(),
+        }
     }
 }
 

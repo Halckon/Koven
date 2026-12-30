@@ -928,7 +928,7 @@ fn nested_readonly_list_capture_uses_and_releases_each_invocations_actual_owner(
         let counter = dir.join("nested-list-owner.c");
         let entry = dir.join("nested-list-owner");
         write_counted_allocations(
-            &llvm.replace("@write(", "@counted_write("),
+            &crate::test_support::hook_writes(&llvm, "counted_write"),
             2,
             Some(&[0, 1]),
             &ir,

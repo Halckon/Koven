@@ -6,6 +6,7 @@
 //!   截止时间循环调用 `nanosleep`，在 `EINTR` 或提前唤醒时继续睡足剩余单调时长。
 
 use super::*;
+use crate::llvm::runtime::abort::emit_unreported_abort;
 
 #[allow(clippy::unnecessary_cast)]
 const fn clock_id(id: libc::clockid_t) -> i32 {
@@ -54,13 +55,11 @@ impl<'ctx> Natives<'ctx> {
         clock_id: i32,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
         let (int, long, pointer) = (self.int, self.long, self.pointer);
-        let void = self.context.void_type();
         let clock_gettime = declare(
             llvm,
             "clock_gettime",
             int.fn_type(&[int.into(), pointer.into()], false),
         )?;
-        let abort = declare(llvm, "abort", void.fn_type(&[], false))?;
         let function = self.function(llvm, name, long.fn_type(&[int.into()], false));
         let b = &self.context.create_builder();
         let block = |label| self.context.append_basic_block(function, label);
@@ -113,8 +112,7 @@ impl<'ctx> Natives<'ctx> {
         b.build_return(Some(&total))?;
 
         b.position_at_end(fail);
-        b.build_call(abort, &[], "")?;
-        b.build_unreachable()?;
+        emit_unreported_abort(self.context, llvm, b)?;
         Ok(function)
     }
 
@@ -124,7 +122,6 @@ impl<'ctx> Natives<'ctx> {
         llvm: &LlvmModule<'ctx>,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
         let (int, long, pointer) = (self.int, self.long, self.pointer);
-        let void = self.context.void_type();
         let clock_gettime = declare(
             llvm,
             "clock_gettime",
@@ -135,7 +132,6 @@ impl<'ctx> Natives<'ctx> {
             "nanosleep",
             int.fn_type(&[pointer.into(), pointer.into()], false),
         )?;
-        let abort = declare(llvm, "abort", void.fn_type(&[], false))?;
         let function = self.function(
             llvm,
             "koven.time.sleep_nanos",
@@ -264,8 +260,7 @@ impl<'ctx> Natives<'ctx> {
         b.build_return(Some(&self.constant(0)))?;
 
         b.position_at_end(fail);
-        b.build_call(abort, &[], "")?;
-        b.build_unreachable()?;
+        emit_unreported_abort(self.context, llvm, b)?;
         Ok(function)
     }
 }

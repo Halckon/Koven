@@ -4,7 +4,7 @@ use lang_frontend::{
     ownership_checking::{BorrowSourceLoan, LoanKind, UnitLoanTarget},
     type_checking::{
         Copyability, UnitAggregateProjectionDescriptor, UnitAggregateProjectionKind,
-        UnitAggregateProjectionReceiver, UnitExpressionId,
+        UnitAggregateProjectionReceiver, UnitElementPlaceDescriptor, UnitExpressionId,
     },
 };
 
@@ -84,6 +84,21 @@ impl RefineInputs<'_> {
             element,
             target: loan.target(),
         })
+    }
+
+    /// 按值读取的元素及其 receiver 是否为 `View`。`View` 只有 Copyable 元素可以按值取得（SPEC-1336）；
+    /// 顺序容器维持原有判断。
+    pub(super) fn value_element(
+        &self,
+        id: UnitExpressionId,
+    ) -> Option<(UnitElementPlaceDescriptor, bool)> {
+        if let Some(place) = self.typed.element_place(id) {
+            return Some((place, false));
+        }
+        let range = self.typed.range_element_place(id)?;
+        let ty = self.concrete(range.element_type())?;
+        (self.typed.copyability(ty) == Copyability::Copyable)
+            .then(|| (range.as_list_element(), true))
     }
 
     /// 具体类型仍为 MoveOnly 的容器元素；分组括号透明。

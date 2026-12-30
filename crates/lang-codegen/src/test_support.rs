@@ -500,6 +500,46 @@ pub(crate) fn main_symbol() -> &'static str {
     }
 }
 
+/// 让 C 钩子 `hook(fd, bytes, size)` 观察模块的每段写出：`write` 直接改名；println 的 `writev`
+/// （SPEC-1337，固定两段）换成逐段转发给同一钩子的 IR 函数。
+pub(crate) fn hook_writes(llvm: &str, hook: &str) -> String {
+    let mut hooked: String = llvm
+        .lines()
+        .filter(|line| !line.starts_with("declare i64 @writev("))
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    let forwarded = hooked.contains("@writev(");
+    hooked = hooked
+        .replace("@write(", &format!("@{hook}("))
+        .replace("@writev(", "@koven.test.writev(");
+    if forwarded {
+        hooked.push_str(&format!(
+            r#"
+define internal i64 @koven.test.writev(i32 %fd, ptr %segments, i32 %count) {{
+entry:
+  %body = load ptr, ptr %segments
+  %body.slot = getelementptr {{ ptr, i64 }}, ptr %segments, i64 0, i32 1
+  %body.length = load i64, ptr %body.slot
+  %first = call i64 @{hook}(i32 %fd, ptr %body, i64 %body.length)
+  %whole = icmp eq i64 %first, %body.length
+  br i1 %whole, label %tail, label %partial
+tail:
+  %line.slot = getelementptr {{ ptr, i64 }}, ptr %segments, i64 1
+  %line = load ptr, ptr %line.slot
+  %line.length.slot = getelementptr {{ ptr, i64 }}, ptr %segments, i64 1, i32 1
+  %line.length = load i64, ptr %line.length.slot
+  %second = call i64 @{hook}(i32 %fd, ptr %line, i64 %line.length)
+  %total = add i64 %first, %second
+  ret i64 %total
+partial:
+  ret i64 %first
+}}
+"#
+        ));
+    }
+    hooked
+}
+
 /// Removes the SPEC-0355 abort report helpers (`@koven.abort.*` definitions and their
 /// private text globals) so IR assertions inspect only the code under test.
 pub(crate) fn without_abort_runtime(llvm: &str) -> String {

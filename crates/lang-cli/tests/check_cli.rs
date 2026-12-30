@@ -854,3 +854,81 @@ fn safe_call_missing_builtin_member_reports_l0080_instead_of_l0165() {
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert!(stderr.is_empty(), "{stderr}");
 }
+
+/// SPEC-1335：内建类型、类型参数上不存在的关联成员是用户错误（退出 1），不是内部错误（退出 2）；
+/// 类型不匹配的 label 使用源码类型名，不输出内部编号。
+#[test]
+fn missing_associated_members_and_mismatches_are_reported_in_source_terms() {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    fs::write(
+        &source,
+        "class Cell<T>(val v: T)\n\
+         fun <T> f(value: T): Unit { val a = T.of(1) }\n\
+         fun main(): Unit {\n    val m = Int.MAX_VALUE\n    val l = List.of(1)\n    \
+         val b: List<Cell<Int>> = 3\n}\n",
+    )
+    .expect("source write");
+    let output = kovenc([OsStr::new("check"), source.as_os_str()]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    for position in ["2:39-2:41", "4:17-4:26", "5:18-5:20"] {
+        assert!(
+            stderr.contains(&format!("{position}: unresolved qualified name")),
+            "{stderr}"
+        );
+    }
+    assert_eq!(stderr.matches("error[").count(), 4, "{stderr}");
+    assert!(
+        stderr.contains("expected List<Cell<Int>>, found Int"),
+        "{stderr}"
+    );
+}
+
+/// SPEC-1335 P3：内建函数与重载组裸写、取成员、作值都是用户错误（退出 1），不是内部错误（退出 2）。
+#[test]
+fn bare_builtin_callables_are_reported_as_user_errors() {
+    const MESSAGE: &str =
+        "this function cannot be used as a value here; call it directly, as in `name(...)`";
+    let directory = TestDirectory::create();
+    for (index, body) in [
+        "println",
+        "mutableListOf",
+        "val x = println.x",
+        "val f = println",
+        "val x = listOf.size",
+        "val x: (String) -> Unit = println",
+        "(println)(\"line\")",
+        "listOf = 1",
+        "println += 1",
+        "val f = { println }",
+        "val x = listOf(println)",
+        "for (x in println) {}",
+        "when (println) { else -> {} }",
+        "println(\"${println}\")",
+        "choose",
+        "val x = choose.x",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let source = directory.join(&format!("case{index}.ko"));
+        fs::write(
+            &source,
+            format!("fun choose(a: Int): Unit {{}}\nfun choose(a: String): Unit {{}}\nfun main(): Unit {{ {body} }}\n"),
+        )
+        .expect("source write");
+        let output = kovenc([OsStr::new("check"), source.as_os_str()]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{body}: {stderr}");
+        assert!(stderr.contains("error[L"), "{body}: {stderr}");
+        // 用户要能从文字看出写的是函数、需要调用。
+        assert!(
+            !stderr.contains("L0165") || stderr.contains(MESSAGE),
+            "{body}: {stderr}"
+        );
+        if ["println", "val f = println", "val x = listOf.size"].contains(&body) {
+            assert!(stderr.contains("error[L0165]"), "{body}: {stderr}");
+        }
+    }
+}

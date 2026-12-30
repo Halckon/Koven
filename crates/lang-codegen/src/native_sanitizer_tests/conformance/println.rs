@@ -47,9 +47,10 @@ fun main() {
 #include <sys/uio.h>
 
 ssize_t short_writev(int fd, const struct iovec *v, int count) {
-    if (fd != 1 || count != 2 || v[0].iov_len != 3 ||
-        v[1].iov_len != 1 || memcmp(v[1].iov_base, "\n", 1))
+    if (fd != 1 || count != 2 || v[1].iov_len != 1 || memcmp(v[1].iov_base, "\n", 1))
         _Exit(42);
+    if (v[0].iov_len == 0) return 0;
+    if (v[0].iov_len != 3) _Exit(42);
     if (!memcmp(v[0].iov_base, "a\0b", 3)) return 4;
     if (!memcmp(v[0].iov_base, "c\0d", 3)) return 3;
     _Exit(43);

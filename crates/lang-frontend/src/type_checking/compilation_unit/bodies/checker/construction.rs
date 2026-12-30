@@ -547,7 +547,7 @@ impl BodyChecker<'_> {
         substitutions: &mut BTreeMap<UnitSymbolId, UnitTypeId>,
         origins: &mut BTreeMap<UnitSymbolId, Span>,
     ) -> Result<Option<UnitSymbolId>, CompilationUnitTypeError> {
-        if self.candidate_local_expected {
+        if self.candidate_local_expected && !self.when_case_expected {
             return Ok(None);
         }
         let expected = expected.map(|ty| match self.signatures.types().get(ty) {
@@ -563,9 +563,10 @@ impl BodyChecker<'_> {
         };
         if *declaration != shape.root
             || arguments.len() != shape.type_parameters.len()
-            || !arguments
-                .iter()
-                .all(|argument| self.complete_construction_expected(*argument))
+            || !(self.when_case_expected
+                || arguments
+                    .iter()
+                    .all(|argument| self.complete_construction_expected(*argument)))
         {
             return Ok(None);
         }
@@ -707,11 +708,7 @@ impl BodyChecker<'_> {
             "expression type does not match the expected type",
             primary,
             expected_span,
-            format!(
-                "expected {}, found {}",
-                self.type_name(expected),
-                self.type_name(actual)
-            ),
+            self.mismatch_label(expected, actual),
         )?;
         Ok(false)
     }
@@ -773,11 +770,7 @@ impl BodyChecker<'_> {
                     "expression type does not match the expected type",
                     primary,
                     Some(parameter.span()),
-                    format!(
-                        "expected {}, found {}",
-                        self.type_name(parameter_type),
-                        self.type_name(checked.ty)
-                    ),
+                    self.mismatch_label(parameter_type, checked.ty),
                 )?;
                 valid = false;
             }

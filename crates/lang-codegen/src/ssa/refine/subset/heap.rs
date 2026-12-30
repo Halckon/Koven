@@ -387,7 +387,7 @@ impl Checker<'_, '_> {
                     return admitted;
                 }
                 let constructor = self.ungrouped(receiver_expression);
-                if typed.element_place(self.id(constructor)).is_some() {
+                if self.inputs.value_element(self.id(constructor)).is_some() {
                     let admitted = self.shared_field_read_type(expression, None)
                         == Some(self.c(projection.ty()));
                     self.migrated |= admitted;
@@ -529,7 +529,8 @@ impl Checker<'_, '_> {
             Expression::Index { .. }
                 if category == NullableWhenSubjectCategory::ContainerElement =>
             {
-                copy && self.is_element_target(root) && self.expression_type(root) == Some(nullable)
+                copy && self.inputs.value_element(self.id(root)).is_some()
+                    && self.expression_type(root) == Some(nullable)
             }
             Expression::Call { .. }
             | Expression::If { .. }

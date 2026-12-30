@@ -71,7 +71,7 @@ fn resolve_doc_context<'a>(
                     snapshot: &doc.analysis,
                     source_unit,
                     source_id: doc.source_id,
-                    version: Some(doc.version),
+                    version: Some(doc.version()),
                 }))
             } else {
                 Ok(None)
@@ -86,7 +86,7 @@ fn resolve_doc_context<'a>(
                 snapshot: &doc.analysis,
                 source_unit,
                 source_id: doc.source_id,
-                version: Some(doc.version),
+                version: Some(doc.version()),
             }))
         }
     }

@@ -1311,6 +1311,10 @@ end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
+  S1335["S1335<br/>E5 第三轮复审：上轮未查范围"]
+  S1336["S1336<br/>View 的 Copyable 元素下标与 List 一致"]
+  S1337["S1337<br/>并发 println 与多线程 abort 的输出"]
+  S1338["S1338<br/>同包不同文件的同名 private 与泛型 enum 值形式 case"]
   S1339["S1339<br/>有符号整数 MIN_VALUE.checkedRem(-1) 与 % 溢出语义对齐"]
   S1340["S1340<br/>无主体 when 条件分支与续流智能窄化"]
   S1341["S1341<br/>非 Equatable 枚举在 when 中允许单元 case 值条件"]
@@ -3021,6 +3025,10 @@ S1330 --> S1331
 S1330 --> S1332
 S1330 --> S1333
 S1330 --> S1334
+S1330 --> S1335
+S1333 --> S1336
+S1335 --> S1337
+S1335 --> S1338
 S1376 --> S1408
 S1381 --> S1491
 S1381 --> S1493
@@ -4425,6 +4433,10 @@ S1549 --> S1550
 | SPEC-1563 | archive | [1563-v1-place-and-temporary-operands.md](1563-v1-place-and-temporary-operands.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
+| SPEC-1335 | active | [1335-e5-third-layered-review.md](../../specs/active/1335-e5-third-layered-review.md) |
+| SPEC-1336 | active | [1336-view-copyable-index.md](../../specs/active/1336-view-copyable-index.md) |
+| SPEC-1337 | active | [1337-concurrent-output.md](../../specs/active/1337-concurrent-output.md) |
+| SPEC-1338 | active | [1338-file-private-names-enum-when.md](../../specs/active/1338-file-private-names-enum-when.md) |
 | SPEC-1339 | active | [1339-signed-min-rem-overflow.md](../../specs/active/1339-signed-min-rem-overflow.md) |
 | SPEC-1340 | active | [1340-subjectless-when-narrowing.md](../../specs/active/1340-subjectless-when-narrowing.md) |
 | SPEC-1341 | active | [1341-non-equatable-enum-unit-case-when.md](../../specs/active/1341-non-equatable-enum-unit-case-when.md) |
