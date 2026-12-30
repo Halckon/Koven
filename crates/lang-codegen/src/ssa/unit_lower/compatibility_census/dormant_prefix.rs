@@ -182,3 +182,147 @@ fn original_dormant_prefix_observes_ordinary_route_and_native_output() {
     );
     eprintln!("dormant-prefix memory PASS: exact ordinary routes, source/SSA/LLVM and native");
 }
+
+#[test]
+#[ignore = "finite D10 original dormant-prefix first admission gate; no native replay"]
+fn original_dormant_prefix_observes_first_gate_and_operand_frontier() {
+    use crate::ssa::refine::route_gate_trace;
+    use lang_frontend::{
+        parser::Expression,
+        type_checking::{BuiltinType, ParameterMode, UnitCallTarget, UnitExpressionId},
+    };
+    let source = original_source();
+    // Original raw 303B (302B through the final declaration's end); SHA256
+    // ec1ecfa00b260750d9941a1e47ecf7caa7d0494a1eaeecdb4040c79151497e41.
+    assert_eq!(source.len(), 303);
+    let unit = UnitSource::analyze("dormant-callback-callee.ko", source)
+        .expect("original exact MemoryDocument frontend");
+    unit.assert_frontend_clean();
+    assert_eq!(
+        unit.sources().source_text(unit.parsed().source_id()),
+        Ok(source)
+    );
+    let declaration = |name| unit.declaration(name, SymbolKind::Function);
+    let choose = declaration("choose");
+    let span = unit.declaration_span(choose);
+    assert_eq!((span.start(), span.end()), (129, 214));
+    // Capture actual decision first so an unexpected factual frontier cannot
+    // hide the real first rejecting gate.
+    let ((lowered, routes), visited) = route_gate_trace::observe_partial(&[span], || {
+        observe(|| unit.lower_entry(declaration("main")))
+    });
+    assert!(visited, "missing exact actual choose admission evidence");
+    let source_unit = unit.names().names().index().declarations()[choose.index()].source_unit();
+    let ast = unit.parsed().ast();
+    let exact = |text: &str| {
+        let rows = ast
+            .expressions()
+            .iter()
+            .filter_map(|(id, node)| {
+                let origin = node.span();
+                (origin.source_id() == span.source_id()
+                    && origin.start() >= span.start()
+                    && origin.end() <= span.end()
+                    && unit.sources().slice(origin) == Ok(text))
+                .then_some(UnitExpressionId::new(source_unit, id))
+            })
+            .collect::<Vec<_>>();
+        let [id] = rows.as_slice() else {
+            panic!("one original operand {text}: {rows:?}")
+        };
+        *id
+    };
+    let call = exact(r#"dormant(tick(), return 7, { println("dead") })"#);
+    let tick = exact("tick()");
+    let exit = exact("return 7");
+    let dead = exact(r#"{ println("dead") }"#);
+    let Expression::Call { arguments, .. } =
+        ast.expressions().get(call.expression()).unwrap().payload()
+    else {
+        panic!("original call expression");
+    };
+    assert_eq!(
+        arguments.iter().map(|arg| arg.value).collect::<Vec<_>>(),
+        [tick.expression(), exit.expression(), dead.expression()]
+    );
+    let typed = unit.types();
+    let owned = unit.ownership();
+    let descriptor = typed.call(call).expect("actual dormant typed target");
+    assert_eq!(
+        descriptor.target(),
+        UnitCallTarget::Declaration(declaration("dormant"))
+    );
+    assert!(descriptor.receiver().is_none() && descriptor.borrow_return().is_none());
+    assert!(descriptor.instance().type_arguments().is_empty());
+    let int = typed.types().builtin(BuiltinType::Int).unwrap();
+    let unit_type = typed.types().builtin(BuiltinType::Unit).unwrap();
+    assert_eq!(descriptor.return_type(), unit_type);
+    let [first, second, third] = descriptor.arguments() else {
+        panic!("three actual mappings")
+    };
+    for (ordinal, mapping) in [first, second, third].into_iter().enumerate() {
+        assert_eq!(
+            (mapping.argument_index(), mapping.parameter_index()),
+            (ordinal, ordinal)
+        );
+        assert!(mapping.mode() == ParameterMode::Borrow && !mapping.crosses_thread());
+    }
+    assert_eq!(
+        (first.parameter_type(), second.parameter_type()),
+        (int, int)
+    );
+    assert_eq!(
+        typed.call(tick).unwrap().target(),
+        UnitCallTarget::Declaration(declaration("tick"))
+    );
+    assert_eq!(typed.expression_type(tick), Some(int));
+    assert!(matches!(
+        ast.expressions().get(exit.expression()).unwrap().payload(),
+        Expression::Return { value: Some(_), .. }
+    ));
+    assert!(matches!(
+        ast.expressions().get(dead.expression()).unwrap().payload(),
+        Expression::Lambda { .. }
+    ));
+    assert!(owned.call_site_was_entered(call));
+    assert_eq!(owned.call_may_dispatch(call), Some(false));
+    assert_eq!(owned.call_may_dispatch(tick), Some(true));
+    assert_eq!(typed.expression_falls_through(call), Some(false));
+    assert_eq!(typed.expression_falls_through(tick), Some(true));
+    assert_eq!(typed.expression_falls_through(exit), Some(false));
+    assert!(owned.call_argument_completed(tick));
+    assert!(!owned.call_argument_completed(exit));
+    assert!(!owned.call_argument_completed(dead));
+    eprintln!(
+        "dormant-prefix exact typed mappings={:?} completed=[true,false,false] call-dispatch=false",
+        descriptor.arguments()
+    );
+    let (program, entry) = lowered.expect("ordinary source lowering");
+    verify_program(&program).expect("actual ordinary SSA");
+    crate::llvm::render_verified_program_with_entry(&program, entry).expect("actual ordinary LLVM");
+    let module = program.module(entry.module()).unwrap();
+    let rows = module
+        .functions
+        .iter()
+        .filter(|f| f.origin == Origin::Source(span))
+        .collect::<Vec<_>>();
+    let [function] = rows.as_slice() else {
+        panic!("one actual choose source instance")
+    };
+    let key = (function.name.clone(), span.start(), span.end());
+    let actual = routes
+        .iter()
+        .filter_map(|(&route, rows)| rows.contains(&key).then_some(route))
+        .collect::<Vec<_>>();
+    eprintln!(
+        "dormant-prefix exact first-gate trace result {:?}/{span:?}: {actual:?}",
+        function.id()
+    );
+    // A Compatibility diagnosis is not acceptance; the historical native receipt
+    // already exists and is deliberately not repeated by this diagnostic.
+    assert_eq!(
+        actual,
+        ["refine"],
+        "OBSERVED (nonpass): actual route trace, no native replay"
+    );
+}

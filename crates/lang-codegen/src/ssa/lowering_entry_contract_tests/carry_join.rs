@@ -243,6 +243,31 @@ fn original_pending_value_joins_observe_ordinary_routes_and_structure() {
                     }
                     scalar_join(&sources, &parsed, &program, entry, modes.as_deref(), same);
                 }));
+                // The old forced-parity oracle compares raw incoming IDs. If
+                // ordinary Refine differs, retain its actual SSA and source
+                // definitions before deciding whether the transport is legal.
+                if structural.is_err() {
+                    eprintln!(
+                        "{label} actual source {source:?} {:?}: {text:?}",
+                        sources.source_name(source)
+                    );
+                    eprintln!(
+                        "{label} actual SSA:\n{}",
+                        crate::ssa::render_program(&program)
+                    );
+                    for function in &module.functions {
+                        for block in &function.blocks {
+                            for parameter in &block.parameters {
+                                eprintln!(
+                                    "{label} actual parameter function={:?} block={:?} entity={parameter:?} data={:?}",
+                                    function.id(),
+                                    block.id,
+                                    function.entity(*parameter),
+                                );
+                            }
+                        }
+                    }
+                }
                 if !identity_ok {
                     eprintln!("{label} FAIL: exact source instance/entry identity");
                     failures.push(label);
