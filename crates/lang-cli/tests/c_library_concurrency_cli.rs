@@ -732,6 +732,10 @@ fn cli_builds_into_current_working_directory_dot_and_verifies_static_and_shared_
                     t.split_whitespace().last().map(str::to_owned)
                 }
             })
+            // ELF version scripts emit the version tag symbol itself (`A KOVEN_ABI_0_1`).
+            .filter(|sym| {
+                !(artifact == shared_name && !cfg!(target_os = "macos") && sym == "KOVEN_ABI_0_1")
+            })
             .collect();
         assert_eq!(
             syms,
