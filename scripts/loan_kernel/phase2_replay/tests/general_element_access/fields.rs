@@ -223,11 +223,7 @@ fn an_exclusive_field_argument_lends_the_whole_element() {
             "L0135",
             "xs[i].name",
         ),
-        (
-            "xs: MutableList<P>) { incr(&xs[0].n) }",
-            "L0134",
-            "&",
-        ),
+        ("xs: MutableList<P>) { incr(&xs[0].n) }", "L0134", "&"),
     ]);
 }
 
