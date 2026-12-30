@@ -198,6 +198,21 @@ impl Builder<'_, '_> {
                     );
                     loan
                 } else if let OwnerRef::Expression(expression) = owner
+                    && self.move_only(self.c(receiver.ty()))
+                    && self.inputs.is_element_within_field(expression)
+                {
+                    let (loan, created, reads) = self
+                        .borrowed_container_element_loan(
+                            expression,
+                            self.c(receiver.ty()),
+                            begin_span,
+                        )?
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, begin_span))?;
+                    loans = created;
+                    // 接收者表达式自身的清理由普通成员调用路径执行一次。
+                    receiver_reads.extend(reads.into_iter().filter(|read| *read != expression));
+                    loan
+                } else if let OwnerRef::Expression(expression) = owner
                     && let Some((loan, created, reads)) = self.borrowed_rc_payload_loan(
                         expression,
                         self.c(receiver.ty()),

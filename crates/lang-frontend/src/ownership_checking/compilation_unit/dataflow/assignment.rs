@@ -62,11 +62,7 @@ impl Checker<'_> {
         });
         let mut flows = if element_assignment {
             // Evaluate receiver and index once, without acquiring an element loan.
-            let mut flows = self.check_assignment_address(target, state)?;
-            if let Some(next) = flows.next.take() {
-                flows.merge(self.check_escaping_expression(value, next, usage)?);
-            }
-            flows
+            self.check_element_assignment_value(target, value, state)?
         } else if element_field {
             self.check_element_field_value(assignment, target, value, state)?
         } else if caller_storage {
@@ -180,7 +176,7 @@ impl Checker<'_> {
             closure
         };
         if element_field {
-            // 只替换元素里的字段，容器绑定及其闭包来源都不变。
+            // 只替换元素之内的位置，容器绑定及其闭包来源都不变。
             if let Some(place) = place
                 && (operator == AssignmentOperator::Assign
                     || self.access_place(&place, AccessKind::Read, target_span, None, state)?)
@@ -269,7 +265,7 @@ impl Checker<'_> {
             // Element prefixes were already evaluated before the RHS, even for
             // temporary receivers without a named place.
             flows = self.chain_expression(flows, target, ExpressionUse::Read)?;
-            // 临时容器或嵌套在元素字段中的容器没有元素 place，不能凭读取事实放行写入。
+            // 临时容器没有元素 place，不能凭读取事实放行写入。
             self.element_field_reads
                 .remove(&self.unit_expression(target));
             if self.diagnostics.len() != diagnostic_count {

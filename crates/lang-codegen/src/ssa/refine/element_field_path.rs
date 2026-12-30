@@ -86,6 +86,12 @@ impl RefineInputs<'_> {
         })
     }
 
+    /// `operand` 是元素字段中容器的元素：`ps[1].rs[0]`、`ps[1].xss[0][0]`，不含 `g[0][1]`。
+    pub(super) fn is_element_within_field(&self, operand: ExpressionId) -> bool {
+        self.element_path(operand)
+            .is_some_and(|path| path.ends_at_element() && !path.only_elements())
+    }
+
     /// 字段容器 `k.g` 从根到容器的字段链；根不是具名位置或 `this` 时返回 `None`。
     fn field_container(&self, container: ExpressionId) -> Option<Vec<UnitSymbolId>> {
         let mut fields = Vec::new();

@@ -72,6 +72,9 @@ impl Checker<'_, '_> {
             return false;
         }
         let inner = descriptor.receiver.expression();
+        if self.inputs.is_element_within_field(root) {
+            return self.element_within_field(call, value, inner, container_ty);
+        }
         // `g[0][1]`：借用以最外层容器为根，中间各层元素同样只就地借用。
         let (receiver, container_ty) = match self.inputs.element_path(inner) {
             Some(path) if path.only_elements() => {
@@ -149,6 +152,53 @@ impl Checker<'_, '_> {
             _ => false,
         });
         let ok = loan_ok && self.is_int_index(index) && self.expression(index);
+        self.migrated |= ok;
+        ok
+    }
+
+    /// SPEC-1574：`f(ps[1].rs[0])`、`ps[1].rs[0].show()`。前端登记最外层元素的共享借用，构造端沿
+    /// 字段与下标逐层借到内层元素。
+    fn element_within_field(
+        &mut self,
+        call: ExpressionId,
+        value: ExpressionId,
+        container: ExpressionId,
+        container_ty: UnitTypeId,
+    ) -> bool {
+        let (call, operand, root) = (
+            self.id(call),
+            self.id(value),
+            self.id(self.ungrouped(value)),
+        );
+        let is_operand = |id| id == operand || id == root;
+        let lent = self.inputs.owned.loans().iter().any(|loan| {
+            loan.call() == call
+                && is_operand(loan.argument())
+                && loan.kind() == LoanKind::Shared
+                && matches!(loan.target(), UnitLoanTarget::Place(place) if place.element().is_some())
+        }) || self.inputs.owned.receiver_fact(call).is_some_and(|fact| {
+            fact.kind() == lang_frontend::ownership_checking::UnitReceiverOwnershipKind::SharedLoan
+                && matches!(fact.source(), lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(id)
+                    if is_operand(id))
+                && matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
+                    if place.element().is_some())
+        });
+        let Some(index) = self
+            .inputs
+            .borrowed_element(root)
+            .map(|element| element.index)
+        else {
+            return false;
+        };
+        let ok = lent
+            && self.inputs.typed.expression_falls_through(index) == Some(true)
+            && self.is_int_index(index.expression())
+            && self.expression(index.expression())
+            && if self.inputs.is_field_projection(container) {
+                self.stable_index_field_type(container) == Some(container_ty)
+            } else {
+                self.nested_container(container)
+            };
         self.migrated |= ok;
         ok
     }
