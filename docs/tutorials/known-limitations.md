@@ -154,23 +154,6 @@ fun main(): Unit { var m = mutableMapOf<Int, Item>()
     f(W.N) }
 ```
 
-### 直接遍历临时容器时用 `if` 判空枚举元素
-
-```koven limit-temporary-source-nullable-if
-enum class W { N, C(s: String) }
-fun main(): Unit { for (x in listOf<W?>(null, W.N)) {
-        if (x == null) { println("null") } else { println("v") } } }
-```
-
-绕行：先绑定容器。
-
-```koven fix-temporary-source-nullable-if
-enum class W { N, C(s: String) }
-fun main(): Unit { val xs = listOf<W?>(null, W.N)
-    for (x in xs) {
-        if (x == null) { println("null") } else { println("v") } } }
-```
-
 ## 闭包与函数值
 
 ### lambda 块尾交付堆局部
