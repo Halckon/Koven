@@ -272,6 +272,10 @@ pub enum CParamPassing {
     StringView,
     /// Read-only numeric scalar sequence view (`const T *argN_ptr, size_t argN_len`) for `List<T>` / `Array<T>`.
     ScalarSliceView,
+    /// Read-only non-null pointer to POD struct (`const S *argN`) indexed into `pod_structs`.
+    PodStructConstPtr(usize),
+    /// Exclusive non-null pointer to POD struct (`S *argN`) for `inout x: S`.
+    PodStructInOutPtr(usize),
 }
 
 /// Physical C ABI representation of one argument slot.
@@ -283,6 +287,10 @@ pub enum CSlotKind {
     MutableScalarPtr(CScalarType),
     /// Nullable read-only pointer to scalar (`const T *`).
     ConstScalarPtr(CScalarType),
+    /// Non-null read-only pointer to POD struct (`const S *`).
+    ConstStructPtr(usize),
+    /// Non-null mutable pointer to POD struct (`S *`).
+    MutableStructPtr(usize),
     /// Read-only byte pointer (`const uint8_t *`).
     ConstBytePtr,
     /// Writable output byte pointer (`uint8_t *`).
@@ -347,6 +355,11 @@ pub enum CResultPlan {
         /// Inner scalar type written to `*out_val` when present.
         ty: CScalarType,
     },
+    /// POD struct return via non-null out-pointer (`S *out_val`) returning `void`.
+    PodStructOut {
+        /// Index into `CLibraryExportPlan::pod_structs`.
+        struct_index: usize,
+    },
 }
 
 impl CResultPlan {
@@ -354,7 +367,7 @@ impl CResultPlan {
     #[must_use]
     pub const fn c_type_name(self) -> &'static str {
         match self {
-            Self::Void => "void",
+            Self::Void | Self::PodStructOut { .. } => "void",
             Self::Direct { ty, .. } => ty.c_type_name(),
             Self::StringBuffer => "int32_t",
             Self::NullableScalarOut { .. } => "bool",
@@ -427,6 +440,14 @@ impl CFnAbiPlan {
                     extension: CArgExtension::None,
                 });
             }
+            CResultPlan::PodStructOut { struct_index } => {
+                physical_arguments.push(CPhysicalSlot {
+                    logical_index: self.parameters.len(),
+                    physical_index: physical_arguments.len(),
+                    kind: CSlotKind::MutableStructPtr(struct_index),
+                    extension: CArgExtension::None,
+                });
+            }
             CResultPlan::Void | CResultPlan::Direct { .. } => {}
         }
         CCallSitePlan {
@@ -492,6 +513,8 @@ impl CExportSpec {
 pub struct CLibraryExportPlan {
     /// Target platform for ABI classification and symbol lists.
     pub target: CTarget,
+    /// Topologically ordered C11/C++17 POD struct definitions referenced by `exports`.
+    pub pod_structs: Vec<CPodStructDef>,
     /// Ordered, validated C export plans.
     pub exports: Vec<CFnAbiPlan>,
 }
@@ -544,7 +567,11 @@ impl CLibraryExportPlan {
                 result_ssa_type: None,
             });
         }
-        Ok(Self { target, exports })
+        Ok(Self {
+            target,
+            pod_structs: Vec::new(),
+            exports,
+        })
     }
 
     /// Returns the first exported internal function id (used as CU root for library debug info).
@@ -636,6 +663,12 @@ impl CLibraryExportPlan {
             .max(1)
     }
 
+    /// Returns true if any exported signature uses a POD struct parameter or return.
+    #[must_use]
+    pub fn has_pod_struct(&self) -> bool {
+        !self.pod_structs.is_empty()
+    }
+
     /// Returns true if any C export wrapper emits a runtime safety abort check.
     #[must_use]
     pub fn needs_runtime_abort(&self) -> bool {
@@ -645,6 +678,7 @@ impl CLibraryExportPlan {
             || self.has_char_input()
             || self.has_nullable_scalar_return()
             || self.has_scalar_slice_view()
+            || self.has_pod_struct()
     }
 
     /// Returns true if any C export wrapper needs the non-null empty-view sentinel.
@@ -758,14 +792,18 @@ impl std::error::Error for CAbiError {}
 
 #[path = "c_abi_classify.rs"]
 mod classify;
+#[path = "c_abi_pod.rs"]
+mod pod;
 #[path = "c_abi_render.rs"]
 mod render;
 #[path = "c_abi_symbols.rs"]
 mod symbols;
 
-pub(crate) use classify::plan_c_library_exports_by_id;
+pub(crate) use classify::plan_c_library_exports_by_id_with_meta;
 #[cfg(test)]
 pub(crate) use classify::{classify_c_fn_abi, plan_c_library_exports};
+pub(crate) use pod::extract_pod_struct_metadata;
+pub use pod::{CPodField, CPodFieldType, CPodStructDef};
 pub use symbols::{sanitize_library_header_guard, validate_c_export_symbol_name};
 
 #[cfg(test)]

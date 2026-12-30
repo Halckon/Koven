@@ -115,3 +115,23 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
 - 相关提案：[evolution-07-concurrency-async-io-ffi.md](../../proposals/evolution-07-concurrency-async-io-ffi.md)
 - 取代的 ADR：无
 - 被以下 ADR 取代：无
+
+---
+
+## C ABI v0.3 增量契约（零前端变更）
+
+在保持 v0.1 / v0.2 二进制与头文件兼容的前提下，v0.3 在 `lang-codegen` 分类、头文件渲染与 LLVM 导出包装器层扩展了以下跨语言类型契约：
+
+1. **Unicode 标量值 `Char`**：
+   - 映射为 C11/C++17 `uint32_t`（支持值参、`inout Char` 指针与返回值）。
+   - 所有跨边界入参（值参、`inout` 读入、非空 `const uint32_t *`）均在包装器入口校验 Unicode 标量值范围（拒绝 `> 0x10FFFF` 及代理区 `0xD800..=0xDFFF`），非法值触发运行时中止。
+2. **可空标量 `T?`（`InlineNullable { inner, niche: false }`）**：
+   - 参数 `x: T?` 映射为 `const T *argN`（`NULL` 表示 `null`，非空指针解引用并按需执行 `bool` 规范化或 `Char` 校验；`inout T?` 拒绝导出）。
+   - 返回 `T?` 映射为 `bool fn(..., T *out_val)`（`zeroext i1` 返回值：`true` 表示有值并写入 `*out_val`，`false` 表示 `null` 且不写 `*out_val`；`out_val == NULL` 在调用前中止）。
+3. **只读数值标量序列视图 `List<T>` / `Array<T>`**：
+   - 仅限共享借用的只读 `List<T>` / `Array<T>`，元素类型为固定宽度数值标量（`Int8..Uint64`、`Float32`、`Float64`；显式拒绝 `MutableList`、`inout`、所有权值传参、`Boolean` 与 `Char`）。
+   - 映射为 `(const T *argN_ptr, size_t argN_len)` 零拷贝视图；包装器校验 `len > 0 && ptr == NULL`、`len > max_buffer_bytes / sizeof(T)` 以及元素自然对齐 `(uintptr_t)ptr % alignof(T) != 0`；空视图（`len == 0`）替换为满足最大元素对齐要求的内部非空哨兵地址。
+4. **纯数值 `Copyable` POD `value class` 结构体**：
+   - 仅限非空、非泛型、`Ownership::Copyable` 且字段递归为固定宽度数值标量（不含 `Boolean`/`Char`）或嵌套 POD `value class` 的 `Aggregate`；拒绝堆 `class`、含所有权字段类型、空结构体与泛型值类。
+   - 头文件按拓扑依赖顺序在 `extern "C"` 内发射 `typedef struct { ... } Name;`，校验类型名、字段名及与导出函数名的冲突。
+   - 全部跨架构统一按指针传递（避免 SysV AMD64 与 AAPCS64 寄存器拆分差异）：只读参数 `const S *argN`、`inout` 参数 `S *argN`（经入口栈槽隔离借用并按从左到右顺序回写，防同址别名破坏独占借用）、返回值 `void fn(..., S *out_val)`；任一指针为 `NULL` 时中止。

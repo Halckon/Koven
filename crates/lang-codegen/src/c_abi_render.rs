@@ -1,11 +1,20 @@
 //! Public C11/C++17 header and linker symbol-script rendering for `CLibraryExportPlan`.
 
-use super::{CFnAbiPlan, CLibraryExportPlan, CParamPassing, CResultPlan, symbols};
+use super::{
+    CFnAbiPlan, CLibraryExportPlan, CParamPassing, CPodFieldType, CPodStructDef, CResultPlan,
+    symbols,
+};
 
 impl CFnAbiPlan {
     /// Renders a single C11 prototype declaration for this function.
     #[must_use]
     pub fn render_c_prototype(&self) -> String {
+        self.render_c_prototype_with_structs(&[])
+    }
+
+    /// Renders a single C11 prototype declaration resolving POD struct names from `pod_structs`.
+    #[must_use]
+    pub(crate) fn render_c_prototype_with_structs(&self, pod_structs: &[CPodStructDef]) -> String {
         let mut parts: Vec<String> = self
             .parameters
             .iter()
@@ -33,6 +42,12 @@ impl CFnAbiPlan {
                     param.ty.expect("slice scalar param").c_type_name(),
                     param.name
                 ),
+                CParamPassing::PodStructConstPtr(idx) => {
+                    format!("const {} *{}", pod_structs[idx].name, param.name)
+                }
+                CParamPassing::PodStructInOutPtr(idx) => {
+                    format!("{} *{}", pod_structs[idx].name, param.name)
+                }
             })
             .collect();
         match self.result {
@@ -43,6 +58,9 @@ impl CFnAbiPlan {
             }
             CResultPlan::NullableScalarOut { ty } => {
                 parts.push(format!("{} *out_val", ty.c_type_name()));
+            }
+            CResultPlan::PodStructOut { struct_index } => {
+                parts.push(format!("{} *out_val", pod_structs[struct_index].name));
             }
             CResultPlan::Void | CResultPlan::Direct { .. } => {}
         }
@@ -83,8 +101,19 @@ impl CLibraryExportPlan {
         out.push_str("    #define KOVEN_API\n");
         out.push_str("  #endif\n");
         out.push_str("#endif\n\n");
+        for pod in &self.pod_structs {
+            out.push_str("typedef struct {\n");
+            for field in &pod.fields {
+                let c_ty = match field.ty {
+                    CPodFieldType::Scalar(scalar) => scalar.c_type_name(),
+                    CPodFieldType::Struct(nested_idx) => self.pod_structs[nested_idx].name.as_str(),
+                };
+                out.push_str(&format!("    {c_ty} {};\n", field.name));
+            }
+            out.push_str(&format!("}} {};\n\n", pod.name));
+        }
         for export in &self.exports {
-            out.push_str(&export.render_c_prototype());
+            out.push_str(&export.render_c_prototype_with_structs(&self.pod_structs));
             out.push('\n');
         }
         out.push_str("\n#ifdef __cplusplus\n}\n#endif\n\n");

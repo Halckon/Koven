@@ -330,3 +330,138 @@ fn classifier_accepts_read_only_numeric_scalar_slice_views_and_rejects_mutable_o
         );
     }
 }
+
+#[test]
+fn classifier_accepts_nested_numeric_pod_structs_and_rejects_invalid_aggregates() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v03_pod_struct");
+    let module = program.module_mut(module_id).expect("module");
+    let f64_ty = module.intern_type(SsaTypeKind::Float64);
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+    let str_ty = module.add_string_owner_type();
+
+    let point_ty = module
+        .add_aggregate_type("Point", vec![f64_ty, f64_ty])
+        .expect("Point");
+    let segment_ty = module
+        .add_aggregate_type("Segment", vec![point_ty, point_ty])
+        .expect("Segment");
+    let empty_ty = module
+        .add_aggregate_type("EmptyTag", vec![])
+        .expect("EmptyTag");
+    let bool_struct_ty = module
+        .add_aggregate_type("FlagStruct", vec![bool_ty, i32_ty])
+        .expect("FlagStruct");
+    let owned_struct_ty = module
+        .add_aggregate_type("OwnedStruct", vec![str_ty, i32_ty])
+        .expect("OwnedStruct");
+
+    let ok_id = module
+        .add_function("transform", vec![point_ty], dummy_origin())
+        .expect("transform");
+    {
+        let f = module.function_mut(ok_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![
+                    EntityType::Value(segment_ty),
+                    EntityType::Loan {
+                        kind: LoanKind::Exclusive,
+                        target: point_ty,
+                    },
+                ],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    for (name, ty) in [
+        ("bad_empty", empty_ty),
+        ("bad_bool_pod", bool_struct_ty),
+        ("bad_owned_pod", owned_struct_ty),
+    ] {
+        let id = module
+            .add_function(name, vec![], dummy_origin())
+            .expect(name);
+        let f = module.function_mut(id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(ty)], dummy_origin())
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
+        let plan = plan_c_library_exports(
+            target,
+            module,
+            &[CExportSpec::renamed("transform", "c_transform")],
+        )
+        .expect("POD struct plan");
+        assert!(plan.has_pod_struct());
+        assert!(plan.needs_runtime_abort());
+        assert_eq!(plan.pod_structs.len(), 2);
+        assert_eq!(plan.pod_structs[0].name, "Point");
+        assert_eq!(plan.pod_structs[1].name, "Segment");
+
+        let export = &plan.exports[0];
+        assert_eq!(
+            export.parameters[0].passing,
+            CParamPassing::PodStructConstPtr(1)
+        );
+        assert_eq!(
+            export.parameters[1].passing,
+            CParamPassing::PodStructInOutPtr(0)
+        );
+        assert_eq!(export.result, CResultPlan::PodStructOut { struct_index: 0 });
+
+        let header = plan.render_c_header("KOVEN_V03_POD_H");
+        let pt_pos = header.find("} Point;").expect("Point typedef");
+        let seg_pos = header.find("} Segment;").expect("Segment typedef");
+        assert!(pt_pos < seg_pos, "{header}");
+        assert!(
+            header.contains(
+                "KOVEN_API void c_transform(const Segment *arg0, Point *arg1, Point *out_val);"
+            ),
+            "{header}"
+        );
+    }
+
+    // Export function name colliding with a typedef struct name must be rejected.
+    let collide = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::renamed("transform", "Point")],
+    );
+    assert_eq!(
+        collide,
+        Err(CAbiError::DuplicateExportSymbol("Point".to_owned()))
+    );
+
+    for bad in ["bad_empty", "bad_bool_pod", "bad_owned_pod"] {
+        let err = plan_c_library_exports(
+            CTarget::X86_64LinuxGnu,
+            module,
+            &[CExportSpec::same_name(bad)],
+        )
+        .expect_err("invalid aggregate should be rejected");
+        assert!(
+            matches!(err, CAbiError::UnsupportedParameter { index: 0, .. }),
+            "unexpected error for {bad}: {err:?}"
+        );
+    }
+}

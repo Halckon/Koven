@@ -1,17 +1,19 @@
 //! SSA-to-C-ABI function classification and whitelist planning.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ssa::model::{
     EntityId, EntityType, Function, FunctionId, LoanKind, Module, SequentialContainerKind,
-    SsaTypeKind,
+    SsaTypeId, SsaTypeKind,
 };
 
 #[cfg(test)]
 use super::CExportSpec;
 use super::{
     AbiFamily, CAbiError, CArgExtension, CFnAbiPlan, CLibraryExportPlan, CParamPassing, CParamPlan,
-    CPhysicalSlot, CResultPlan, CScalarType, CSlotKind, CTarget, validate_c_export_symbol_name,
+    CPhysicalSlot, CResultPlan, CScalarType, CSlotKind, CTarget,
+    pod::{CPodStructMeta, CPodStructRegistry},
+    validate_c_export_symbol_name,
 };
 
 /// Returns the inner scalar type when `kind` is a non-niche `InlineNullable` wrapping a C scalar.
@@ -28,12 +30,25 @@ fn nullable_scalar_from_ssa_kind(module: &Module, kind: &SsaTypeKind) -> Option<
         .and_then(CScalarType::from_ssa_kind)
 }
 
-/// Classifies a single SSA function under the C ABI contract.
+/// Classifies a single SSA function under the C ABI contract (standalone test entry).
+#[cfg(test)]
 pub(crate) fn classify_c_fn_abi(
     target: CTarget,
     module: &Module,
     function: &Function,
     export_name: &str,
+) -> Result<CFnAbiPlan, CAbiError> {
+    let mut pods = CPodStructRegistry::new(None);
+    classify_c_fn_abi_with_pods(target, module, function, export_name, &mut pods)
+}
+
+/// Classifies a single SSA function under the C ABI contract, registering POD structs in `pods`.
+fn classify_c_fn_abi_with_pods(
+    target: CTarget,
+    module: &Module,
+    function: &Function,
+    export_name: &str,
+    pods: &mut CPodStructRegistry<'_>,
 ) -> Result<CFnAbiPlan, CAbiError> {
     validate_c_export_symbol_name(export_name)?;
 
@@ -191,11 +206,53 @@ pub(crate) fn classify_c_fn_abi(
             });
             continue;
         }
+        if matches!(kind, SsaTypeKind::Aggregate { .. }) {
+            let struct_index = match pods.register(module, ty_id) {
+                Ok(idx) => idx,
+                Err(Ok(err)) => return Err(err),
+                Err(Err(reason)) => {
+                    return Err(CAbiError::UnsupportedParameter {
+                        export_name: export_name.to_owned(),
+                        index,
+                        reason,
+                    });
+                }
+            };
+            let (passing, slot_kind) = if is_exclusive_loan {
+                (
+                    CParamPassing::PodStructInOutPtr(struct_index),
+                    CSlotKind::MutableStructPtr(struct_index),
+                )
+            } else {
+                (
+                    CParamPassing::PodStructConstPtr(struct_index),
+                    CSlotKind::ConstStructPtr(struct_index),
+                )
+            };
+            let physical_index = next_physical_index;
+            next_physical_index += 1;
+            parameters.push(CParamPlan {
+                logical_index: index,
+                name: format!("arg{index}"),
+                ty: None,
+                passing,
+                extension: CArgExtension::None,
+                physical_slots: vec![CPhysicalSlot {
+                    logical_index: index,
+                    physical_index,
+                    kind: slot_kind,
+                    extension: CArgExtension::None,
+                }],
+                internal_shared_slot: is_shared_loan,
+                ssa_type: Some(ty_id),
+            });
+            continue;
+        }
         let Some(scalar) = CScalarType::from_ssa_kind(kind) else {
             return Err(CAbiError::UnsupportedParameter {
                 export_name: export_name.to_owned(),
                 index,
-                reason: "only fixed-width 8/16/32/64-bit integers, Boolean, Char, Float, Double, nullable scalars, and read-only String parameters are supported",
+                reason: "only fixed-width 8/16/32/64-bit integers, Boolean, Char, Float, Double, nullable scalars, numeric POD value classes, read-only numeric List/Array views, and read-only String parameters are supported",
             });
         };
         let (passing, extension, slot_kind) = if is_exclusive_loan {
@@ -242,6 +299,19 @@ pub(crate) fn classify_c_fn_abi(
             match kind {
                 SsaTypeKind::Unit => (CResultPlan::Void, Some(*ty_id)),
                 SsaTypeKind::StringOwner => (CResultPlan::StringBuffer, Some(*ty_id)),
+                SsaTypeKind::Aggregate { .. } => {
+                    let struct_index = match pods.register(module, *ty_id) {
+                        Ok(idx) => idx,
+                        Err(Ok(err)) => return Err(err),
+                        Err(Err(reason)) => {
+                            return Err(CAbiError::UnsupportedReturn {
+                                export_name: export_name.to_owned(),
+                                reason,
+                            });
+                        }
+                    };
+                    (CResultPlan::PodStructOut { struct_index }, Some(*ty_id))
+                }
                 _ => {
                     if let Some(scalar) = nullable_scalar_from_ssa_kind(module, kind) {
                         (CResultPlan::NullableScalarOut { ty: scalar }, Some(*ty_id))
@@ -249,7 +319,7 @@ pub(crate) fn classify_c_fn_abi(
                         let Some(scalar) = CScalarType::from_ssa_kind(kind) else {
                             return Err(CAbiError::UnsupportedReturn {
                                 export_name: export_name.to_owned(),
-                                reason: "only Unit (void), fixed-width 8/16/32/64-bit integers, Boolean, Char, Float, Double, nullable scalars, and String are supported",
+                                reason: "only Unit (void), fixed-width 8/16/32/64-bit integers, Boolean, Char, Float, Double, nullable scalars, numeric POD value classes, and String are supported",
                             });
                         };
                         (
@@ -282,11 +352,13 @@ pub(crate) fn classify_c_fn_abi(
     })
 }
 
-/// Validates an explicit `(FunctionId, export_name)` whitelist against an SSA module.
-pub(crate) fn plan_c_library_exports_by_id(
+/// Validates an explicit `(FunctionId, export_name)` whitelist against an SSA module
+/// with optional frontend POD struct metadata.
+pub(crate) fn plan_c_library_exports_by_id_with_meta(
     target: CTarget,
     module: &Module,
     bindings: &[(FunctionId, &str)],
+    pod_meta: Option<&BTreeMap<SsaTypeId, CPodStructMeta>>,
 ) -> Result<CLibraryExportPlan, CAbiError> {
     if bindings.is_empty() {
         return Err(CAbiError::EmptyExportWhitelist);
@@ -294,6 +366,7 @@ pub(crate) fn plan_c_library_exports_by_id(
 
     let mut seen_exports = BTreeSet::new();
     let mut exports = Vec::with_capacity(bindings.len());
+    let mut pods = CPodStructRegistry::new(pod_meta);
 
     for &(function_id, export_name) in bindings {
         if !seen_exports.insert(export_name) {
@@ -302,11 +375,22 @@ pub(crate) fn plan_c_library_exports_by_id(
         let function = module
             .function(function_id)
             .ok_or_else(|| CAbiError::UnknownExportFunction(export_name.to_owned()))?;
-        let plan = classify_c_fn_abi(target, module, function, export_name)?;
+        let plan = classify_c_fn_abi_with_pods(target, module, function, export_name, &mut pods)?;
         exports.push(plan);
     }
 
-    Ok(CLibraryExportPlan { target, exports })
+    let pod_structs = pods.finish();
+    for pod in &pod_structs {
+        if seen_exports.contains(pod.name.as_str()) {
+            return Err(CAbiError::DuplicateExportSymbol(pod.name.clone()));
+        }
+    }
+
+    Ok(CLibraryExportPlan {
+        target,
+        pod_structs,
+        exports,
+    })
 }
 
 /// Validates an export whitelist against an SSA module and produces a `CLibraryExportPlan`.
@@ -322,6 +406,7 @@ pub(crate) fn plan_c_library_exports(
 
     let mut seen_exports = BTreeSet::new();
     let mut exports = Vec::with_capacity(specs.len());
+    let mut pods = CPodStructRegistry::new(None);
 
     for spec in specs {
         if !seen_exports.insert(spec.export_name.as_str()) {
@@ -332,9 +417,21 @@ pub(crate) fn plan_c_library_exports(
             .iter()
             .find(|func| func.name == spec.function_name)
             .ok_or_else(|| CAbiError::UnknownExportFunction(spec.function_name.clone()))?;
-        let plan = classify_c_fn_abi(target, module, function, &spec.export_name)?;
+        let plan =
+            classify_c_fn_abi_with_pods(target, module, function, &spec.export_name, &mut pods)?;
         exports.push(plan);
     }
 
-    Ok(CLibraryExportPlan { target, exports })
+    let pod_structs = pods.finish();
+    for pod in &pod_structs {
+        if seen_exports.contains(pod.name.as_str()) {
+            return Err(CAbiError::DuplicateExportSymbol(pod.name.clone()));
+        }
+    }
+
+    Ok(CLibraryExportPlan {
+        target,
+        pod_structs,
+        exports,
+    })
 }
