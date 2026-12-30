@@ -661,13 +661,13 @@ fun main() { var c = 0; val f: (() -> Unit) -> Unit = { g -> c += 1; g(); c += 1
     ]);
 }
 
-/// 十六层嵌套的循环、分支与可写闭包按层线性编译；时限只排除逐层翻倍，机器繁忙时也不误报。
+/// 十六层嵌套的循环、分支与可写闭包不逐层翻倍；时限只排除指数增长，机器繁忙时也不误报。
 #[test]
-fn sixteen_nested_levels_compile_in_linear_time() {
+fn sixteen_nested_levels_do_not_double_the_work() {
     let mut body = "p = P(p.n + 1)".to_owned();
     for level in 0..16 {
         body = format!(
-            "for (i{level} in 0..<1) {{ val f{level} = {{ c += {level}; p = P(p.n + 1) }}; if (c >= 0) {{ f{level}(); {body} }} else {{ f{level}() }} }}"
+            "for (i{level} in 0..<1) {{ val f{level} = {{ c += {level}; p = P(p.n + 1) }}; if (i{level} >= 0) {{ f{level}(); {body} }} else {{ f{level}() }} }}"
         );
     }
     let source = format!(

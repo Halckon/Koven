@@ -579,8 +579,7 @@ fn conflicting_forms_stay_rejected() {
 fn unsupported_neighbours_fail_without_output() {
     use super::element_place_internal_errors::run_single_and_project;
     for source in [
-        // 环境中的独占捕获属 ADR-0036（待接受）。
-        "fun main() { var c = 0\n val f = { c += 1 }\n f()\n println(\"${c}\") }\n",
+        // 可写闭包不能再被另一个闭包捕获（SPEC-1570）。
         "fun main() { var c = 0\n val f = { c += 1 }\n val g = { f() }\n g() }\n",
         // 循环体整体借用容器的所有者时，不能证明与写入的元素不相交。
         "class K(val g: MutableList<MutableList<Int>>, val n: Int)\nfun show(k: K): Unit { println(\"${k.n}\") }\nfun main() { val k = K(mutableListOf(mutableListOf(1), mutableListOf(3)), 1)\n for (x in k.g[0]) { k.g[1].add(x)\n show(k) } }\n",

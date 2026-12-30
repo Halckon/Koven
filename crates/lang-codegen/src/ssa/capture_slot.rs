@@ -223,16 +223,17 @@ pub(in crate::ssa) fn verify_module(module: &Module, errors: &mut Vec<VerifyErro
                 } => {
                     bare_entries.insert(callee);
                 }
-                Operation::CallableViewOf { source } => {
+                Operation::CallableViewOf { source }
                     if function
                         .entity(EntityId::Loan(source))
-                        .is_some_and(|entity| may_reenter(&module.types, entity.ty.semantic_type()))
-                    {
-                        reject(
-                            instruction,
-                            "an exclusive closure that takes callables cannot be lent",
-                        );
-                    }
+                        .is_some_and(|entity| {
+                            may_reenter(&module.types, entity.ty.semantic_type())
+                        }) =>
+                {
+                    reject(
+                        instruction,
+                        "an exclusive closure that takes callables cannot be lent",
+                    );
                 }
                 _ => {}
             }
