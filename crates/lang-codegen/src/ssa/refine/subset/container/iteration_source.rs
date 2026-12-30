@@ -36,12 +36,17 @@ impl Checker<'_, '_> {
             return place.element().is_some()
                 && self.stable_index_field_type(source) == Some(container_ty);
         }
+        let borrowed_case = self
+            .inputs
+            .borrowed_case_field(self.id(self.ungrouped(source)))
+            .is_some();
         place.elements().is_empty()
             && place
                 .fields()
                 .last()
                 .is_none_or(|&last| last == field.field())
-            && (self.borrowed_enum_payload(field) == Some(true)
+            && (borrowed_case
+                || self.borrowed_enum_payload(field) == Some(true)
                 || self.stable_index_field_type(source) == Some(container_ty))
     }
 
