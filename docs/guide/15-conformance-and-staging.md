@@ -662,6 +662,6 @@ Phase 2–5 按各自 Spec 边界交付；`exitProcess` 是否等待在途 abort
 
 v0.105 继承 v0.104，不新增语法、关键字与诊断码，只在 `koven.math` 增加[任意精度数值](13-program-runtime-standard-library.md#任意精度数值-bigint-与-bigdecimal)
 `BigInt`、`BigDecimal`、`RoundingMode` 与 `MathError`（[SPEC-1590](../specs/active/1590-koven-math-big-numbers.md)）。
-Phase 2 按可信标准源、显式导入与成员签名定型，`BigInt`、`BigDecimal` 的构造只对实际加载的 big 标准源开放（L0143）；
+big 标准源只在用户源 wildcard 导入 `koven.math` 或精确导入四个名称之一时加入编译单元。Phase 2 按可信标准源、显式导入与成员签名定型，`BigInt`、`BigDecimal` 的构造只对实际加载的 big 标准源开放（L0143）；
 Phase 3 按既有 Borrow 默认与 move-only value class 规则检查；Phase 4/5 把纯 Koven 实现按普通函数降低，不新增原语或 runtime。
 运算符、科学计数法、有效数字上下文、浮点转换、128 位原生整数与可恢复的分配失败不在本版。

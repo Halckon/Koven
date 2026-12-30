@@ -56,7 +56,7 @@ fun identity(x: BigDecimal): BigDecimal = x
 
 ## 5. 合同（已写入 Guide v0.105 草案）
 
-- **包与加载**：`package koven.math`，新标准源 `koven/math/big.ko`，追加在每个编译单元标准源末尾；只取得新的
+- **包与加载**：`package koven.math`，新标准源 `koven/math/big.ko`，只在用户源导入时追加在标准源末尾；只取得新的
   big 身份（限定构造），不取得浮点、文本或可信扩展身份。须 exact 或 wildcard import。
 - **类型**：`BigInt`、`BigDecimal`（move-only value class，构造器不公开，表示私有）、`RoundingMode`（enum）、`MathError`（enum，实现 Display）。
 - **签名**（默认 Borrow，结果为独立 owner）：
@@ -72,7 +72,7 @@ fun identity(x: BigDecimal): BigDecimal = x
 
 | # | 决策 | 采用 | 理由 / 备选 |
 |---|---|---|---|
-| D1 | 包位置 | `koven.math`，新文件 `koven/math/big.ko` | 所有标准源每次都加载，包名不改变启动成本；交接复现即 `import koven.math.*`；用户同名类型优先于 wildcard（实测）。备选 `koven.math.big` |
+| D1 | 包位置 | `koven.math`，新文件 `koven/math/big.ko` | 交接复现即 `import koven.math.*`；用户同名类型优先于 wildcard（实测）。备选 `koven.math.big` |
 | D2 | 类型名 | `BigInt`、`BigDecimal`，不设 `BigInteger`/`Decimal` 别名 | 交接建议整数只留一个名称 |
 | D3 | 舍入模式分量 | `Down`、`Up`、`Floor`、`Ceiling`、`HalfUp`、`HalfEven`、`Unnecessary` | 沿用 Koven 标准库 PascalCase（`NetErrorKind.TimedOut`），备选 Kotlin/Java 的 `HALF_UP` |
 | D4 | 错误类型 | 独立 `MathError` enum，无载荷，实现 Display | 备选给 InvalidFormat 加字节偏移（同 `ParseError.InvalidDigit`）；后加载荷会破坏穷尽 `when` |
@@ -87,6 +87,7 @@ fun identity(x: BigDecimal): BigDecimal = x
 | D13 | 解析语法 | ASCII，允许 `+`、前导零；拒绝 `.1`、`1.`、指数、空白 | 交接候选；科学计数法推迟 |
 | D14 | scale 只允许 ≥ 0 | 是 | 交接建议 |
 | D15 | 复制命名 | `clone()` | 与 `String.clone()`、`Sender.clone()` 一致 |
+| D17 | 加载方式 | 按需：用户源 `import koven.math.*` 或精确导入四个大数名称之一时才加入编译单元 | 用户 2026-12-30 选择先做按需加载；未导入的程序不付解析与检查成本，只导入 `abs` 等也不加载 |
 | D16 | 版本与编号 | Guide v0.105、SPEC-1590；合并 PR 即启用 v0.105 | 合并前须用户明确同意启用 |
 
 ## 7. 未跑项

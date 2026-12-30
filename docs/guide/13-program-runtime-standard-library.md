@@ -534,7 +534,7 @@ EINTR 自动重试，File 不产生 Interrupted。`writeBytes` 和 `writeText` �
 
 #### 任意精度数值 `BigInt` 与 `BigDecimal`
 
-`koven.math`（v0.105）另由标准源 `koven/math/big.ko` 以纯 Koven 实现提供任意精度整数 `BigInt`、精确十进制 `BigDecimal`、舍入模式 `RoundingMode` 与错误类型 `MathError`，同样须 exact 或 wildcard import，不经浮点中转。`BigInt`、`BigDecimal` 是 move-only `value class`，构造器不向用户公开（L0143），表示私有。默认参数为 Borrow：除 `fromParts` 的系数外，运算只借用 receiver 与操作数，结果是独立 owner，两个输入之后仍可使用；需要第二个 owner 时调用 `clone()`。
+`koven.math`（v0.105）另由标准源 `koven/math/big.ko` 以纯 Koven 实现提供任意精度整数 `BigInt`、精确十进制 `BigDecimal`、舍入模式 `RoundingMode` 与错误类型 `MathError`，不经浮点中转。该源按需加载：只有编译单元中某个用户源写了 `import koven.math.*` 或精确导入这四个名称之一时才加入单元，否则这些名称未解析（L0080）；只导入 `koven.math` 原有函数不加载它。`BigInt`、`BigDecimal` 是 move-only `value class`，构造器不向用户公开（L0143），表示私有。默认参数为 Borrow：除 `fromParts` 的系数外，运算只借用 receiver 与操作数，结果是独立 owner，两个输入之后仍可使用；需要第二个 owner 时调用 `clone()`。
 
 | 公开接口 | 合同 |
 |---|---|

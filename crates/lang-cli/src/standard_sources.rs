@@ -139,6 +139,12 @@ pub(crate) fn append_project_standard_sources(
     types: &mut TypeEnvironment,
     mode: ProjectMode,
 ) -> Result<(), UnitBuildError> {
+    // 进入时的 descriptor 全是用户源；按需源只看它们的导入，标准源自身的导入不触发。
+    let users: Vec<SourceId> = descriptors
+        .iter()
+        .map(UnitSourceDescriptor::source_id)
+        .collect();
+    let wants_big = demand::imports_big_numbers(sources, &users)?;
     let root = available_standard_root(descriptors, mode);
     let range = register(sources, descriptors.len(), RANGE_PATH, RANGE_TEXT)?;
     types
@@ -276,13 +282,15 @@ pub(crate) fn append_project_standard_sources(
         .authorize_text_source(sources, members)
         .map_err(UnitBuildError::StandardSource)?;
     descriptors.push(UnitSourceDescriptor::new(&root, MEMBERS_PATH, members));
-    // SPEC-1590：koven.math 的任意精度数值追加在末尾，既有标准 descriptor 位置不变；纯 Koven
-    // 算法，不取浮点原语。另取 big 身份，只限定 BigInt/BigDecimal 的构造来源。
-    let big = register(sources, descriptors.len(), BIG_PATH, BIG_TEXT)?;
-    types
-        .authorize_big_number_source(sources, big)
-        .map_err(UnitBuildError::StandardSource)?;
-    descriptors.push(UnitSourceDescriptor::new(&root, BIG_PATH, big));
+    // SPEC-1590：koven.math 的任意精度数值只在用户源导入时追加在末尾，既有标准 descriptor 位置
+    // 不变；纯 Koven 算法，不取浮点原语。另取 big 身份，只限定 BigInt/BigDecimal 的构造来源。
+    if wants_big {
+        let big = register(sources, descriptors.len(), BIG_PATH, BIG_TEXT)?;
+        types
+            .authorize_big_number_source(sources, big)
+            .map_err(UnitBuildError::StandardSource)?;
+        descriptors.push(UnitSourceDescriptor::new(&root, BIG_PATH, big));
+    }
     if mode == ProjectMode::Test {
         let assertions = register(sources, descriptors.len(), ASSERT_PATH, ASSERT_TEXT)?;
         descriptors.push(UnitSourceDescriptor::new(&root, ASSERT_PATH, assertions));
@@ -336,6 +344,8 @@ fn register(
     // 若私有 caller 没有完整登记 descriptor，保留最后真实错误，不无界尝试或伪造成功。
     registered.map_err(UnitBuildError::Source)
 }
+
+mod demand;
 
 #[cfg(test)]
 mod tests;

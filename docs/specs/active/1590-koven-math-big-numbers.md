@@ -33,8 +33,9 @@
   Knuth D（规范化、商估计、加回），单段除数走快路径。
 - 公开 `BigInt`、`BigDecimal`、`RoundingMode`、`MathError` 及 Guide 13 表列的成员；资源上限为每值 100000 位有效
   数字、scale 0 至 100000、除法放大后 200000 位，超限在分配结果前返回 `LimitExceeded`。
-- CLI 单文件与项目两条入口都在每个编译单元末尾追加该源，既有标准源位置不变；该源只取得新的 big 身份，
-  不取得浮点、文本或可信扩展身份。
+- CLI 单文件与项目两条入口在编译单元的用户源含 `import koven.math.*` 或精确导入 `BigInt`、`BigDecimal`、
+  `RoundingMode`、`MathError` 之一时，在标准源末尾追加该源（按词法 token 判定，注释与字符串不算），否则不加载；
+  既有标准源位置不变。该源只取得新的 big 身份，不取得浮点、文本或可信扩展身份。
 - 前端只允许授权的 big 源构造 `BigInt`、`BigDecimal`，用户源与冒充同包同路径的用户文件报 L0143（沿用
   `Duration`、`StringBuilder` 的既有机制）。
 
@@ -60,8 +61,11 @@
   10^8 段边界）与 Python 整数绝对值商余恢复符号的期望一致：`fixtures/math-big-1590/random.ko`。
 - [x] 用户直接构造 `BigInt`、`BigDecimal` 报 L0143；读取私有系数报 L0080；项目内冒充 `koven/math/big.ko` 的用户
   文件构造报 L0143。
-- [x] 标准源登记与身份：`cargo test -p lang-cli --bin kovenc -- standard_sources unit_build` 32 项通过（1 项既有 ignore）。
-- [x] 既有 `koven.math` 用例不变：`native_cli math` 6 项、`time_and_math_props` 6 项通过。
+- [x] 标准源登记与身份：`cargo test -p lang-cli --bin kovenc -- standard_sources unit_build` 33 项通过（1 项既有 ignore），
+  含按需判定：无导入、只导入 `abs`、注释与字符串里的导入不追加；wildcard、别名精确导入、`RoundingMode` 精确导入
+  追加；项目中一份用户源导入即追加，冒充 `koven/math/big.ko` 的用户源不取得 big 身份。
+- [x] 按需加载的双入口：未导入或只导入 `abs` 时大数名称报 L0080；精确导入 `BigInt` 与 `abs` 时两条入口输出一致。
+- [x] 既有 `koven.math` 用例不变：`native_cli math` 共 18 项（含 math_big 6 项、math 6 项、time_and_math_props 6 项）通过。
 - [ ] 双宿主 CI（macOS ARM64 与 Linux x86_64）。
 
 ## 6. 记录与限制
@@ -70,5 +74,4 @@
   `BigDecimal` 经公开 `toBigDecimal()` 与 `BigDecimal` 内部的同类私有解构完成。
 - LSP 单文档分析只追加内建 Display，不加载任何 `koven.math` 源；既有 `abs` 与新 `BigInt` 同样报未解析，属既有缺口。
 - 本机 Linux x86_64、调试构建 kovenc：4096 位的 1/3 除法、与 4096 位值相乘再除回，一轮约 15 ms。
-- 新源随标准源常驻每个编译单元：同机调试构建 kovenc 对只打印一行的程序 `kovenc check`，基线约 1.3–1.6 秒，
-  加入本源后约 1.9–2.5 秒（四轮交替测量，机器同时有其他负载）。按导入加载标准源需要另立变更。
+- 按需加载的编译耗时见 PR #1018；未导入的程序不再解析与检查本源。

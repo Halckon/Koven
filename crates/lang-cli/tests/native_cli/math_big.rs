@@ -80,6 +80,12 @@ fn user_sources_cannot_forge_or_read_big_number_representation() {
         );
     }
     fs::create_dir_all(directory.join("src/koven/math")).unwrap();
+    // 有用户源导入时才追加标准 big 源；冒充文件与标准源同包，仍不能构造。
+    fs::write(
+        directory.join("src/main.ko"),
+        "import koven.math.*\nfun main(): Unit {}\n",
+    )
+    .unwrap();
     fs::write(
         directory.join("src/koven/math/big.ko"),
         "package koven.math\nfun forged(): BigInt = BigInt(false, MutableList<Int>())\n",
@@ -97,4 +103,34 @@ fn user_sources_cannot_forge_or_read_big_number_representation() {
         manifest.as_os_str(),
     ]);
     assert!(codes.iter().any(|code| code == "L0143"), "{codes:?}");
+}
+
+/// SPEC-1590：没有导入 `koven.math.*` 或大数名称的程序不追加 big 源，大数名称照常未解析（L0080）；
+/// 只精确导入 `koven.math.abs` 时同样不追加，原有函数不受影响。
+#[test]
+fn big_number_names_need_an_import_of_the_big_number_surface() {
+    let directory = TestDirectory::create();
+    for (name, text) in [
+        (
+            "plain.ko",
+            "fun main(): Unit {\n    val x = BigInt.fromLong(1L)\n}\n",
+        ),
+        (
+            "abs_only.ko",
+            "import koven.math.abs\nfun main(): Unit {\n    val y = abs(-1)\n    val x = BigInt.fromLong(1L)\n}\n",
+        ),
+    ] {
+        let path = directory.join(name);
+        fs::write(&path, text).unwrap();
+        let codes = json_codes(&[OsStr::new("check"), path.as_os_str()]);
+        assert_eq!(codes, ["L0080"], "{name}");
+    }
+}
+
+#[test]
+fn exact_big_number_imports_load_the_source_on_both_entries() {
+    assert_both_native_entries(
+        "import koven.math.BigInt\nimport koven.math.abs\n\nfun main(): Unit {\n    println(BigInt.fromLong(-9223372036854775807L - 1L).abs().toString())\n    println(\"${abs(-2)}\")\n}\n",
+        b"9223372036854775808\n2\n",
+    );
 }
