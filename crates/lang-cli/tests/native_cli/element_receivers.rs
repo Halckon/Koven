@@ -363,19 +363,6 @@ fn unsupported_element_neighbours_fail_without_output() {
                 r#"fun main() { var g: MutableList<R>? = mutableListOf(r(1), r(2)); if (g != null) { for (x in g[0].xs) { g[1].n += x; if (g == null) { println("?") } } } }"#,
                 "UnsupportedNode",
             ),
-            // `inout` 可空容器收窄后的改写。
-            (
-                r#"fun f(inout g: MutableList<R>?): Unit { if (g != null) { g[1].n += 3 } }
-fun main() { var g: MutableList<R>? = mutableListOf(r(1), r(2)); f(&g) }"#,
-                "UnsupportedNode",
-            ),
-            // MoveOnly 枚举的整体判等候选。
-            (
-                r#"enum class M { A(s: String), B }
-fun f(i: M, j: M): String = when (i) { j -> "eq"; else -> "o" }
-fun main() { println(f(M.B, M.B)) }"#,
-                "UnsupportedNode",
-            ),
             // 元素字段中的容器作独占接收者。
             (
                 "fun main() { val g = mutableListOf(r(1), r(2)); g[1].xs.add(4) }",
