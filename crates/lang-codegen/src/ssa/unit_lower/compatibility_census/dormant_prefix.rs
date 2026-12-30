@@ -293,6 +293,7 @@ fn original_dormant_prefix_observes_first_gate_and_operand_frontier() {
     assert!(owned.call_argument_completed(tick));
     assert!(!owned.call_argument_completed(exit));
     assert!(!owned.call_argument_completed(dead));
+    assert!(!owned.lambda_was_entered(dead));
     eprintln!(
         "dormant-prefix exact typed mappings={:?} completed=[true,false,false] call-dispatch=false",
         descriptor.arguments()
