@@ -1,0 +1,188 @@
+//! 可空 MoveOnly `enum class` 非空收窄后的 `when`/`is`/`&& is`，以及分支内移动按变体细化的自有枚举（SPEC-1335 G5）。
+use super::assert_both_native_entries;
+
+#[test]
+fn nullable_move_only_enum_narrowed_when_and_is() {
+    assert_both_native_entries(
+        r#"
+class Payload(val s: String) {
+    deinit() { println("drop:" + this.s) }
+}
+
+enum class E {
+    A(p: Payload),
+    B
+}
+
+enum class Res<T> {
+    Ok(v: T),
+    Err(msg: String)
+}
+
+fun mk(flag: Int): E? =
+    if (flag == 1) E.A(Payload("opt")) else if (flag == 2) E.B else null
+
+fun show_when(e: E?): Unit {
+    if (e != null) {
+        when (e) {
+            is E.A -> println("param:" + e.p.s)
+            E.B -> println("param:b")
+        }
+    } else {
+        println("param:null")
+    }
+}
+
+fun show_and_is(e: E?): Unit {
+    if (e != null && e is E.A) {
+        println("and:" + e.p.s)
+    } else {
+        println("and:no")
+    }
+}
+
+fun mk_res(): Res<Payload>? = Res.Ok<Payload>(Payload("gen"))
+
+fun main(): Unit {
+    val e1 = mk(1)
+    if (e1 != null) {
+        when (e1) {
+            is E.A -> println("local:" + e1.p.s)
+            E.B -> println("local:b")
+        }
+    }
+
+    val e2 = mk(2)
+    if (e2 != null) {
+        when (e2) {
+            is E.A -> println("local2:" + e2.p.s)
+            E.B -> println("local2:b")
+        }
+    }
+
+    val e3 = mk(1)
+    if (e3 != null && e3 is E.A) {
+        println("local_and:" + e3.p.s)
+    }
+
+    show_when(E.A(Payload("p1")))
+    show_when(E.B)
+    show_when(null)
+
+    show_and_is(E.A(Payload("p2")))
+    show_and_is(E.B)
+    show_and_is(null)
+
+    val xs = listOf<E?>(E.A(Payload("l1")), null, E.B)
+    for (item in xs) {
+        if (item != null) {
+            when (item) {
+                is E.A -> println("for:" + item.p.s)
+                E.B -> println("for:b")
+            }
+        } else {
+            println("for:null")
+        }
+    }
+
+    val r = mk_res()
+    if (r != null) {
+        when (r) {
+            is Res.Ok -> println("res:" + r.v.s)
+            is Res.Err -> println("res:" + r.msg)
+        }
+    }
+}
+"#,
+        b"local:opt\nlocal2:b\nlocal_and:opt\nparam:p1\ndrop:p1\nparam:b\nparam:null\nand:p2\ndrop:p2\nand:no\nand:no\nfor:l1\nfor:null\nfor:b\nres:gen\ndrop:gen\ndrop:l1\ndrop:opt\ndrop:opt\n",
+    );
+}
+
+#[test]
+fn owned_move_only_enum_moved_inside_case_branch() {
+    assert_both_native_entries(
+        r#"
+class Payload(val s: String) {
+    deinit() { println("drop:" + this.s) }
+}
+
+enum class E {
+    A(p: Payload),
+    B
+}
+
+enum class Res<T> {
+    Ok(v: T),
+    Err(msg: String)
+}
+
+fun take(own e: E): Unit {
+    when (e) {
+        is E.A -> println("took:" + e.p.s)
+        E.B -> println("took:b")
+    }
+}
+
+fun keep_a(own e: E): E {
+    when (e) {
+        is E.A -> return e
+        E.B -> return E.A(Payload("fallback"))
+    }
+}
+
+fun consume_res(own r: Res<Payload>): Unit {
+    when (r) {
+        is Res.Ok -> println("ok:" + r.v.s)
+        is Res.Err -> println("err:" + r.msg)
+    }
+}
+
+fun run_when_take(): Unit {
+    val e1: E = E.A(Payload("m1"))
+    when (e1) {
+        is E.A -> take(e1)
+        E.B -> println("b")
+    }
+}
+
+fun run_when_rebind(): Unit {
+    val e2: E = keep_a(E.A(Payload("kept")))
+    when (e2) {
+        is E.A -> {
+            val moved: E = e2
+            when (moved) {
+                is E.A -> println("rebound:" + moved.p.s)
+                E.B -> println("b")
+            }
+        }
+        E.B -> println("b")
+    }
+}
+
+fun run_if_both_take(): Unit {
+    val e3: E = E.A(Payload("if_m"))
+    if (e3 is E.A) {
+        take(e3)
+    } else {
+        take(e3)
+    }
+}
+
+fun run_generic_when_take(): Unit {
+    val r = Res.Ok<Payload>(Payload("gm"))
+    when (r) {
+        is Res.Ok -> consume_res(r)
+        is Res.Err -> println(r.msg)
+    }
+}
+
+fun main(): Unit {
+    run_when_take()
+    run_when_rebind()
+    run_if_both_take()
+    run_generic_when_take()
+}
+"#,
+        b"took:m1\ndrop:m1\nrebound:kept\ndrop:kept\ntook:if_m\ndrop:if_m\nok:gm\ndrop:gm\n",
+    );
+}

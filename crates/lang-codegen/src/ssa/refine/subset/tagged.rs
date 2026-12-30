@@ -469,12 +469,33 @@ impl Checker<'_, '_> {
         (self.enum_type(operand_type) || self.box_enum_type(operand_type))
             && self.type_test_target(type_ref, operand_type)
             && (self
-                .inputs
-                .borrowed_enum_subject(operand, operand_type)
+                .borrowed_enum_subject_active(operand, operand_type)
                 .is_some()
                 || self.enum_operand(operand))
     }
 
+    pub(in crate::ssa::refine::subset) fn borrowed_enum_subject_active(
+        &self,
+        subject: ExpressionId,
+        root: UnitTypeId,
+    ) -> Option<lang_frontend::name_resolution::UnitSymbolId> {
+        let symbol = self.inputs.borrowed_enum_subject(subject, root)?;
+        if self
+            .inputs
+            .lent_enum_this(root)
+            .is_some_and(|(_, receiver)| receiver == symbol)
+        {
+            return Some(symbol);
+        }
+        if !self.known.contains(&symbol) {
+            return None;
+        }
+        if self.symbol_type(symbol) == Some(root) || self.view_symbols.contains(&symbol) {
+            Some(symbol)
+        } else {
+            None
+        }
+    }
     fn enum_operand(&mut self, expression: ExpressionId) -> bool {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
             return false;

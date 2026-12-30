@@ -921,7 +921,7 @@ impl Builder<'_, '_> {
             }
         }
         self.active_views = kept;
-        for view in ended {
+        for view in ended.into_iter().rev() {
             self.push(ROp::BorrowEnd { loan: view.slot }, Vec::new(), span)?;
         }
         Ok(())

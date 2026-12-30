@@ -9,20 +9,37 @@ impl Builder<'_, '_> {
         symbol: UnitSymbolId,
         span: Span,
     ) -> Result<(Slot, Option<Slot>), LoweringError> {
+        let target = self.ssa_type(root_ty, span)?;
+        let shared = EntityType::Loan {
+            kind: LoanKind::Shared,
+            target,
+        };
         let loan = if self
             .inputs
             .lent_enum_this(root_ty)
             .is_some_and(|(_, receiver)| receiver == symbol)
         {
             self.receiver
+        } else if let Some(slot) = self.borrowed.get(&symbol).copied().filter(|&slot| {
+            self.body.slots[slot.0] == shared
+                || (self.inputs.exclusive_formal(symbol)
+                    && matches!(
+                        self.body.slots[slot.0],
+                        EntityType::Loan {
+                            kind: LoanKind::Exclusive,
+                            target: actual,
+                        } if actual == target
+                    ))
+        }) {
+            Some(slot)
         } else {
-            self.borrowed.get(&symbol).copied()
+            self.active_views
+                .iter()
+                .rev()
+                .find(|view| view.symbol == symbol && self.body.slots[view.slot.0] == shared)
+                .map(|view| view.slot)
         }
         .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let shared = EntityType::Loan {
-            kind: LoanKind::Shared,
-            target: self.ssa_type(root_ty, span)?,
-        };
         if self.inputs.exclusive_formal(symbol) {
             let view = self.value(ROp::SharedReborrow { source: loan }, shared, span)?;
             return Ok((view, Some(view)));

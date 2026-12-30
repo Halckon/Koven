@@ -296,15 +296,41 @@ impl Checker<'_, '_> {
         {
             return self.callable_value_expr(expression);
         }
+        let enum_case_root = match self.kind(ty) {
+            Some(UnitTypeKind::EnumCase { root, .. })
+                if matches!(node.payload(), Expression::Name | Expression::Group { .. }) =>
+            {
+                let root = self.c(*root);
+                let leaf = self.ungrouped(expression);
+                let is_owned_name = self
+                    .inputs
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(leaf)
+                    .is_ok_and(|leaf_node| matches!(leaf_node.payload(), Expression::Name))
+                    && self.storage_type(root)
+                    && self
+                        .reference(leaf)
+                        .and_then(|symbol| self.symbol_type(symbol))
+                        == Some(root);
+                is_owned_name.then_some(root)
+            }
+            _ => None,
+        };
         if !(tested_field || self.unspecialized(expression))
             || !(returns
                 || self.unit(ty)
                 || self.storage_type(ty)
+                || enum_case_root.is_some()
                 || self.callable_value(expression))
         {
             return false;
         }
-        self.note_nullable(ty);
+        if enum_case_root.is_some() {
+            self.migrated = true;
+        }
+        self.note_nullable(enum_case_root.unwrap_or(ty));
         if let Some(descriptor) = self.inputs.typed.construction(id) {
             match descriptor.target() {
                 lang_frontend::type_checking::UnitConstructionTarget::EnumCase(_) => {

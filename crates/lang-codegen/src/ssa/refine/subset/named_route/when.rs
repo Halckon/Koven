@@ -340,7 +340,7 @@ impl Checker<'_, '_> {
             .inputs
             .tested_when_subject(control.expression(), subject);
         let borrowed_subject = move_enum
-            .then(|| self.inputs.borrowed_enum_subject(subject, subject_type))
+            .then(|| self.borrowed_enum_subject_active(subject, subject_type))
             .flatten();
         let subject_ok = if let Some(field) = tested {
             self.tested_field_read(subject, field.ty)
