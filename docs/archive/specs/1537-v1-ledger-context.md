@@ -26,7 +26,7 @@
 
 ## macOS ARM64 定向验收
 
-主干 fcafd69b3 对照上游 Ledger 81c26c7b。[重放命令](../../../bench/v1-repairs/README.md#ledger-表达式定位与附加原测)
+主干 fcafd69b3 对照上游 Ledger 81c26c7b。[重放命令](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#ledger-表达式定位与附加原测)
 使用原测试读取器。程序从冻结目录和校验过的独立补丁重新导出后构建。
 
 - 1,040 条主清单从 967 条匹配提升到全部匹配。863 条成功、177 条预期失败。

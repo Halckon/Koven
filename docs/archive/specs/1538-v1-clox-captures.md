@@ -26,7 +26,7 @@
 
 ## macOS ARM64 定向验收
 
-使用 fcafd69b3 的 release CLI 和固定 C 上游，按[双入口回放](../../../bench/v1-repairs/README.md#clox-会话与文件对照)
+使用 fcafd69b3 的 release CLI 和固定 C 上游，按[双入口回放](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#clox-会话与文件对照)
 区分交互、录制与原版文件结果。
 
 - SPEC-1535 固定的 285 条中匹配 279 条。125 个原文件全部通过。只有 capture/open 从差异变为匹配，

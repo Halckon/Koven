@@ -2,7 +2,7 @@
 //! rewrites or a new V1 implementation. The frozen survey source is
 //! 1acda016f2784af1ed9c27faf22a32bf3b045143:bench/v1/repro/ (including extended/);
 //! stdout is the OUTPUTS row in its bench/v1/repro_cases.py as used by
-//! main's bench/v1-repairs/recheck.py (with its final newline).
+//! 82d77fc2b:bench/v1-repairs/recheck.py (with its final newline).
 //! The old native dual-entry 94 observations remain a distinct denominator.
 use super::{Case, HEADER, Route, generated, observe_actual_case, physical};
 use lang_codegen::project_route_observation::ProjectSourceRole;

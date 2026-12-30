@@ -37,7 +37,7 @@
 
 ## 能力缺口与代价
 
-[最小复现](../../../bench/v1-repairs/ledger-probes)与[回放命令](../../../bench/v1-repairs/README.md)
+[最小复现](../../../bench/v1-repairs/ledger-probes)与[回放命令](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md)
 保留两组对照。多层集合下标的直接字段比较触发 L0164，拆成只接收当前 Entry 的辅助函数可通过。
 临时行序列与循环中的提前返回、inout 调用组合可通过 check，构建却报 UnsupportedNode。
 先绑定行序列可通过，实际标签代码将扫描与表达式求值分开。以上证据限定到触发形式和失败阶段。

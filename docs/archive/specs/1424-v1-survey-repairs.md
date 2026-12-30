@@ -110,7 +110,7 @@ python3 scripts/conformance_gate.py --cli "$CLI" --compiler-commit fd1f24972+loc
 python3 bench/v1-repairs/compare.py "$FROZEN" "$CLI" "$OUT/costs.json"
 ```
 
-[三路对照](../../../bench/v1-repairs/compare.py)复用 bench_run 的调度与逐次输出校验、bench_compare 的噪声规则。每批每种程序预热一轮，正式交替运行十轮，三批共 270 次有效样本。下表取三批墙时中位数的中位数，包含启动开销，各批墙时均未触发既有噪声门槛。右列以同一新编译器构建的绕路写法为基准。
+[三路对照](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/compare.py)复用 bench_run 的调度与逐次输出校验、bench_compare 的噪声规则。每批每种程序预热一轮，正式交替运行十轮，三批共 270 次有效样本。下表取三批墙时中位数的中位数，包含启动开销，各批墙时均未触发既有噪声门槛。右列以同一新编译器构建的绕路写法为基准。
 
 | 负载 | 冻结版绕路 ms | 新版绕路 ms | 新版直接 ms | 直接写法耗时变化 |
 |---|---:|---:|---:|---:|
@@ -134,7 +134,7 @@ Map 查询三批均较慢，实际热路径暂保留辅助函数。下一轮用�
 及 8 条日志测试通过。冻结复写仍有 5 条 Ledger 小额报价差异，专项预期中单列。Linux 的原 Map
 辅助和直接写法分别为 16.169、18.036 ms。首批结果不能推定后续提交也通过。
 
-以下为合流后的 macOS ARM64 测试。[复跑说明](../../../bench/v1-repairs/README.md)使用固定的
+以下为合流后的 macOS ARM64 测试。[复跑说明](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md)使用固定的
 验证提交组装程序副本，避免改动旧断言和原始项目。编译器代码提交 `800c27492`，
 Release SHA-256 为 `2c3b99b8fce4005ef01402538b7968cb58395f7d69d74d7fa7cacd6dcd520bd7`。
 
@@ -193,7 +193,7 @@ String? 字段时，直接调用 absent(r.error.path) 通过检查，构建报 U
 左右拼接和比较均以 L0164 拒绝，单文件及项目均不产生借用。下标字段作 Map 查询键仍有既有的
 组合缺口，特别是以带副作用的下标取字段再作索引或中缀成员判断。此次不扩展借用合同。
 
-[回放步骤及计量口径](../../../bench/v1-repairs/README.md)固定旧版和更新版的源码集合。
+[回放步骤及计量口径](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md)固定旧版和更新版的源码集合。
 macOS ARM64 的队列完成新旧交叉重启、上游四对 v7 和两对 v5 写入恢复。
 预分配失败可在线重试，但重启拒绝损坏尾段。全记录、短记录和一字节长度发布中断均不发送成功，
 重启拒绝错误长度，上游保留已确认任务。四次同步路径注错均停止应答，已写数据可能仍然可见。
@@ -223,7 +223,7 @@ Ledger 的账户与收款方改写、重音匹配、透视、成本基础与估�
 只在选中路径上换算。持仓与卖出所得能否统一计价由报告模式决定，不能直接相减时不生成该笔差额。
 固定批次和商品估值仍须遵守来源、目标与强制兑换的次序。临时账户树保留原账簿中有分录的父账户。
 
-macOS ARM64 按[回放说明](../../../bench/v1-repairs/README.md)用同一个编译器执行两轮原版断言。
+macOS ARM64 按[回放说明](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md)用同一个编译器执行两轮原版断言。
 每轮 9,936 条，6,556 条旧通过记录逐项相同。新增通过 52 条，合计 6,608。
 unrealized-basis-exchange 的三条和 unrealized-unconvertible-proceeds 的两条均按原金额通过。
 仍有 1,023 项输出差异、1,992 项未支持、272 项退出不符、41 项跳过。其中 15 项仍未通过但输出有变化。

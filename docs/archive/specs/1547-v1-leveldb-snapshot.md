@@ -27,19 +27,19 @@
 ## macOS ARM64
 
 主干 `fcafd69b3` 的 Release 编译器，冻结语料 `1acda016f` 加独立补丁。
-[定向入口](../../../bench/v1-repairs/README.md#leveldb-批次日志互操作)使用 LevelDB `29465588` 和固定的
+[定向入口](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#leveldb-批次日志互操作)使用 LevelDB `29465588` 和固定的
 GoogleTest `a35bc769`，原版关闭 Snappy 与 Zstd。C++ 仅用于生成输入和读取对照副本。
 
-- [10 个原版数据库](../../../bench/v1-repairs/programs/level_db_checks.py)共 261 行、312834 字节。
+- [10 个原版数据库](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/programs/level_db_checks.py)共 261 行、312834 字节。
   原有日志入口不支持目录。新增 `logfile.snapshot` 的输出与另一副本的原版迭代器逐字节匹配。
   检查文件内容、目录项和元数据，未见改写。覆盖空库、压实、多表、二进制、删除、旧文件及跨块长值。
-- [清单和日志](../../../bench/v1-repairs/programs/level_directory.py)37 项中 24 项要求明确拒绝。
-  [表文件](../../../bench/v1-repairs/programs/level_table_checks.py)164 项中 149 项要求拒绝且无部分输出。
+- [清单和日志](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/programs/level_directory.py)37 项中 24 项要求明确拒绝。
+  [表文件](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/programs/level_table_checks.py)164 项中 149 项要求拒绝且无部分输出。
   独立复核后补齐非规范日志别名、序号可见性、空批次、跨块内部键序、报告排他创建和链接拒绝。
 - 原版 LogTest、WriteBatchTest、FileNameTest 和 VersionEditTest 合计 46 条通过。
   另验 dump 25 条与只读输出 8 条，批次互操作 25 组、99 个截断点、4 个校验错误，
   以及 6 个日志顺序、6 种非法批次、2 次旧写入器重启、2 个非法长度、6 个冲突顺序。
-- [第 21 组](../../../bench/v1-repairs/compiler-gaps.md#第-21-组的最小复现)复现两级字段作实参时
+- [第 21 组](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/compiler-gaps.md#第-21-组的最小复现)复现两级字段作实参时
   的构建拒绝。11 份源码的单文件与项目检查均通过，10 次直接构建失败，12 次对照运行成功。
   使用局部借用，无需复制存活文件集合。原有第 13 组的 4 条观测也保持原分类。
 

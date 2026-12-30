@@ -26,7 +26,7 @@
 
 ## macOS ARM64 定向验收
 
-用主干 a7bb50f6a 的 release CLI 执行[报表及探针](../../../bench/v1-repairs/README.md#ledger-历史结算与匿名数字报表)。
+用主干 a7bb50f6a 的 release CLI 执行[报表及探针](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#ledger-历史结算与匿名数字报表)。
 只覆盖选定命令和派生输入，各组有交集，未做性能采样。
 
 - 保留 202 条通过记录的签名，补齐两条差异和七条拒绝，主表共 211/211。
