@@ -71,14 +71,7 @@ impl Builder<'_, '_> {
         expression: ExpressionId,
         span: Span,
     ) -> Result<LentArgument, LoweringError> {
-        let operand = self.shared_operand(
-            super::field::OwnerLoan {
-                loan: source,
-                scoped: false,
-                narrowed: None,
-            },
-            span,
-        )?;
+        let operand = self.shared_operand(super::field::OwnerLoan::unscoped(source), span)?;
         let created = operand.scoped.then_some(operand.loan).into_iter().collect();
         Ok((operand.loan, created, Some(expression)))
     }

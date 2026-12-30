@@ -255,7 +255,7 @@ fn unit_generic_container_direct_parameter_accepts_existing_concrete_nested_argu
 }
 
 #[test]
-fn unit_generic_container_recursive_template_stays_unsupported_with_canonical_present() {
+fn unit_generic_container_recursive_template_uses_only_the_published_canonical() {
     let mut sources = SourceMap::new();
     let (p_source, p) = parsed(
         &mut sources,
@@ -278,7 +278,7 @@ fn unit_generic_container_recursive_template_stays_unsupported_with_canonical_pr
     let (names, typed, owned) = analyze(&sources, &inputs, &name_environment, &environment);
     let int = typed.types().types().builtin(BuiltinType::Int).unwrap();
     let inner = canonical_container(&typed, IntrinsicTypeConstructor::List, int);
-    canonical_container(&typed, IntrinsicTypeConstructor::List, inner);
+    let outer = canonical_container(&typed, IntrinsicTypeConstructor::List, inner);
     let arena_len = typed.types().types().len();
     let target = declaration(&names, "nestedSize");
     let signature = callable(&typed, target);
@@ -288,18 +288,31 @@ fn unit_generic_container_recursive_template_stays_unsupported_with_canonical_pr
         "items: List<List<T>>"
     );
     let substitutions = BTreeMap::from([(signature.type_parameters()[0], int)]);
+    // SPEC-1575：嵌套模板逐层替换，但只查找 frontend 已发布的类型。
+    assert_eq!(
+        resolve_concrete_type(
+            typed.types(),
+            parameter.ty(),
+            &substitutions,
+            None,
+            parameter.span(),
+        )
+        .expect("the published canonical resolves"),
+        outer
+    );
+    let boolean = typed.types().types().builtin(BuiltinType::Boolean).unwrap();
     let error = resolve_concrete_type(
         typed.types(),
         parameter.ty(),
-        &substitutions,
+        &BTreeMap::from([(signature.type_parameters()[0], boolean)]),
         None,
         parameter.span(),
     )
-    .expect_err("canonical presence does not authorize recursive template substitution");
+    .expect_err("an unpublished nested instance is never created by lowering");
     assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
     assert_eq!(error.span, Some(parameter.span()));
     assert_eq!(typed.types().types().len(), arena_len);
-    let error = unit_lower::lower_scalar_unit_with_entry(
+    unit_lower::lower_scalar_unit_with_entry(
         &sources,
         &inputs,
         &names,
@@ -308,10 +321,7 @@ fn unit_generic_container_recursive_template_stays_unsupported_with_canonical_pr
         &owned,
         declaration(&names, "entry"),
     )
-    .err()
-    .expect("recursive template fails before a program is returned");
-    assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-    assert_eq!(error.span, Some(parameter.span()));
+    .expect("the nested template instance lowers");
     assert_eq!(typed.types().types().len(), arena_len);
 }
 

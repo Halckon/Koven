@@ -735,6 +735,33 @@ impl Builder<'_, '_> {
         )
     }
 
+    /// `inout` 主体先只读重借再判空：空值边立即归还，非空边随视图一起归还（SPEC-1575）。
+    pub(super) fn reborrowed_null_branch(
+        &mut self,
+        (tested, loan): (Slot, Slot),
+        proof: Slot,
+        (matched, next): (BlockRef, BlockRef),
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let present = self.body.block();
+        let absent = self.body.block();
+        self.body.blocks[present.0].view = Some(proof);
+        self.terminate(
+            RTerm::NullBranch {
+                owner: tested,
+                when_null: absent,
+                when_non_null: present,
+            },
+            span,
+        )?;
+        self.view_parents.insert(proof, vec![loan]);
+        self.block = Some(present);
+        self.goto(next, span)?;
+        self.block = Some(absent);
+        self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        self.goto(matched, span)
+    }
+
     pub(super) fn nullable_when_operand_drops(
         &self,
         subject: Option<WhenSubject>,

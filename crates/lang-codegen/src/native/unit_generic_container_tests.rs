@@ -571,33 +571,17 @@ fn unit_generic_container_native_rejections_preserve_outputs_and_canonical_arena
             })
             .collect::<std::collections::BTreeMap<_, _>>()
     };
-    let provider = "package p\nfun <T> nestedSize(items: List<List<T>>): Int = items.size";
+    // SPEC-1575 起嵌套容器模板可以实例化；函数类型的嵌套模板仍在边界之外。
+    let provider = "package p\nfun <T> nestedSize(items: List<(T) -> T>): Int = items.size";
     let consumer = "package q\nfun entry(): Unit {\n\
-         val values = listOf(listOf(1))\n\
+         val values = listOf<(Int) -> Int>()\n\
          val size = p.nestedSize<Int>(values)\n\
      }";
     let kind = NativeObjectErrorKind::UnsupportedSource;
     let detail = "UnsupportedNode";
-    let span_text = "items: List<List<T>>";
+    let span_text = "items: List<(T) -> T>";
     let analysis = analyze_sources(provider, consumer);
     let arena = analysis.typed.types().types();
-    let int = arena.builtin(BuiltinType::Int).unwrap();
-    let list_int = UnitTypeKind::Intrinsic {
-        constructor: IntrinsicTypeConstructor::List,
-        arguments: vec![int],
-    };
-    let inner = arena
-        .find(&list_int)
-        .expect("real call publishes List<Int>");
-    assert!(
-        arena
-            .find(&UnitTypeKind::Intrinsic {
-                constructor: IntrinsicTypeConstructor::List,
-                arguments: vec![inner],
-            })
-            .is_some(),
-        "recursive rejection must not depend on an absent canonical"
-    );
     let span = analysis
         .typed
         .types()

@@ -842,6 +842,7 @@ impl Builder<'_, '_> {
                     let active = self.receiver_at_call(receiver, span)?;
                     writebacks.extend(active.writeback);
                     narrowed_receiver = active.narrowed;
+                    field_owners.extend(active.chain);
                     (Some(active.operand), active.loans)
                 }
                 None => (None, Vec::new()),
@@ -923,9 +924,7 @@ impl Builder<'_, '_> {
             self.end_short_call_loan(loan, span)?;
             self.pending_call_loans.retain(|&active| active != loan);
         }
-        for owner in field_owners.into_iter().rev() {
-            self.end_owner_loan(owner, span)?;
-        }
+        self.end_owner_loans(field_owners, span)?;
         for loan in receiver_loans.into_iter().rev() {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
             self.pending_call_loans.retain(|&active| active != loan);

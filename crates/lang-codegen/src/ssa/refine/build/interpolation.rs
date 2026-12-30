@@ -219,14 +219,8 @@ impl Builder<'_, '_> {
             match self.display_receiver_view(root, string_receiver)? {
                 // 独占借用中的 `String` 只在追加片段期间转为共享读取。
                 Some(loan) if string_receiver => {
-                    let lent = self.shared_operand(
-                        super::field::OwnerLoan {
-                            loan,
-                            scoped: false,
-                            narrowed: None,
-                        },
-                        operand_span,
-                    )?;
+                    let lent =
+                        self.shared_operand(super::field::OwnerLoan::unscoped(loan), operand_span)?;
                     field_loans.extend(lent.scoped.then_some(lent.loan));
                     Some(lent.loan)
                 }
@@ -411,14 +405,7 @@ impl Builder<'_, '_> {
             .copied()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let loan = if borrowed {
-            self.shared_operand(
-                OwnerLoan {
-                    loan: receiver,
-                    scoped: false,
-                    narrowed: None,
-                },
-                span,
-            )?
+            self.shared_operand(OwnerLoan::unscoped(receiver), span)?
         } else {
             self.lend(receiver, LoanKind::Shared, span)?
         };

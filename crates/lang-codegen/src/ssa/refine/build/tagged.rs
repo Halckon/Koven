@@ -720,21 +720,11 @@ pub(in crate::ssa::refine::build) mod inout {
             };
             let value_ty = self.c(primitive.value_type());
             let target = self.ssa_type(value_ty, span)?;
-            if let Some(operands) = self.inputs.projected_swap(id, &arguments) {
-                return self.swap_projected(id, operands, value_ty, target, span);
-            }
-            if let Some(element) = self.inputs.inout_array_element_replace(id, &arguments) {
-                return self.replace_inout_array_element(
-                    id,
-                    element,
-                    arguments[1].value,
-                    value_ty,
-                    target,
-                    span,
-                );
-            }
-            if let Some(place) = self.inputs.borrowed_replace(id, &arguments) {
-                return self.replace_borrowed(id, place, &arguments[1], value_ty, target, span);
+            let kind = primitive.kind();
+            if let Some(result) =
+                self.projected_primitive(id, kind, &arguments, (value_ty, target), span)?
+            {
+                return Ok(result);
             }
             let copyable = !self.move_only(value_ty);
             if primitive.kind() == lang_frontend::type_checking::OwnershipPrimitiveKind::Replace

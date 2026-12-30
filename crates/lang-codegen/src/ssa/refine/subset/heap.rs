@@ -653,6 +653,9 @@ impl Checker<'_, '_> {
                 return false;
             }
         }
+        if self.inputs.placed_primitive(id, arguments) {
+            return self.placed_primitive(expression, primitive.kind(), arguments, value_ty);
+        }
         if let Some(operands) = self.inputs.projected_swap(id, arguments) {
             return self.swap_projected(&operands, value_ty);
         }

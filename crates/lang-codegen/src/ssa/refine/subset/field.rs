@@ -1,5 +1,6 @@
 //! Subset rules for local variables, assignments, field replacement (SPEC-0358), and drop facts.
 mod conditional_drop;
+pub(super) mod inline_reach;
 mod nested_owner;
 mod unused_result;
 mod value_class;
@@ -343,37 +344,10 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let (owner, is_this) = match projection.receiver() {
-            UnitAggregateProjectionReceiver::Expression(receiver) => {
-                if receiver.source_unit() != self.inputs.source_unit {
-                    return false;
-                }
-                let is_this = self
-                    .inputs
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .get(self.ungrouped(receiver.expression()))
-                    .is_ok_and(|node| matches!(node.payload(), Expression::This));
-                (Owner::Expression(receiver.expression()), is_this)
-            }
-            UnitAggregateProjectionReceiver::This(declaration) => (Owner::This(declaration), true),
-        };
         // SPEC-0952：接收者本身是字段投影链时，被赋值字段的 owner 取链末端类型。
-        let owner_ok = (self.nested_receiver_owner(projection.receiver()))
-            .or_else(|| self.owner_type(owner, ParameterMode::Inout))
-            .is_some_and(|owner| {
-                self.class_field(owner, projection.field())
-                    || (is_this
-                        && (self.value_class(owner) || self.move_value_class(owner))
-                        && self.value_signature(owner).is_some_and(|(nominal, args)| {
-                            args.is_empty()
-                                && nominal
-                                    .fields()
-                                    .iter()
-                                    .any(|field| field.symbol() == projection.field())
-                        }))
-            });
+        let owner_ok = self
+            .assigned_owner(projection.receiver())
+            .is_some_and(|owner| self.nominal_field(owner, projection.field()));
         if !owner_ok || !self.delivered(value) {
             return false;
         }

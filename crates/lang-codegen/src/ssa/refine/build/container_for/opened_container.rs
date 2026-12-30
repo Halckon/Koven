@@ -27,7 +27,11 @@ impl Builder<'_, '_> {
             .typed
             .non_null_use(self.unit(root))
             .map(|fact| fact.symbol())
-            .filter(|symbol| self.bindings.contains_key(symbol))
+            .filter(|&symbol| {
+                self.bindings.contains_key(&symbol)
+                    // 返回借用的函数从借用本身收尾，不经过放回载荷的出口。
+                    || self.inout_loan(symbol).is_some() && self.inputs.borrow_return.is_none()
+            })
         else {
             return Ok(None);
         };
@@ -38,19 +42,28 @@ impl Builder<'_, '_> {
         if owner.nullable.is_none() {
             return Ok(None);
         }
+        if self.borrowed.remove(&symbol).is_some() {
+            self.opened_lent.push(owner);
+        }
         self.bindings.insert(symbol, owner.slot);
         Ok(Some(owner))
     }
 
     /// 循环出口：绑定重新指向可空存储，载荷放回并重新取得判空视图。循环内离开函数的路径
-    /// 已按绑定析构载荷，不经过这里。
+    /// 不经过这里：自有载荷已按绑定析构，`inout` 形参的载荷在返回前放回调用方。
     pub(super) fn close_iterated_container(
         &mut self,
         owner: MutationOwner,
         span: Span,
     ) -> Result<(), LoweringError> {
         if let Some((symbol, binding, _)) = owner.nullable {
-            self.bindings.insert(symbol, binding);
+            if matches!(self.body.slots[binding.0], EntityType::Loan { .. }) {
+                self.opened_lent.pop();
+                self.bindings.remove(&symbol);
+                self.borrowed.insert(symbol, binding);
+            } else {
+                self.bindings.insert(symbol, binding);
+            }
         }
         if self.block.is_some() {
             self.finish_mutation(owner, span)?;
