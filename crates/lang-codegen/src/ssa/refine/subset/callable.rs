@@ -991,13 +991,4 @@ impl Checker<'_, '_> {
                 || (!self.migrated && self.direct_companion_factory_call(expression)));
         ok
     }
-
-    pub(super) fn wraps_string_borrow_argument(
-        &self,
-        value: ExpressionId,
-        parameter: UnitTypeId,
-    ) -> bool {
-        self.inputs
-            .string_borrow_adaptation(self.id(value), parameter)
-    }
 }

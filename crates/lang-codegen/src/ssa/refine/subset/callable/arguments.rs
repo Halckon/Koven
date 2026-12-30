@@ -290,4 +290,13 @@ impl Checker<'_, '_> {
         }
         admitted
     }
+
+    pub(in crate::ssa::refine::subset) fn wraps_string_borrow_argument(
+        &self,
+        value: ExpressionId,
+        parameter: UnitTypeId,
+    ) -> bool {
+        self.inputs
+            .string_borrow_adaptation(self.id(value), parameter)
+    }
 }
