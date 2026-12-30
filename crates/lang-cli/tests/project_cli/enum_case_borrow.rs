@@ -333,7 +333,7 @@ fun main(): Unit { val message: Message = Message.Text("text"); inspect(message)
 "#;
     let project = TestProject::create("borrowed-enum-reject");
     for (fixture, text, code, fragment) in [
-        ("wrong-case.ko", WRONG_CASE, "L0165", "message.text"),
+        ("wrong-case.ko", WRONG_CASE, "L0113", "text"),
         ("move-out.ko", MOVE_OUT, "L0133", "text"),
     ] {
         project.write(fixture, text);
@@ -361,7 +361,58 @@ fun main(): Unit { val message: Message = Message.Text("text"); inspect(message)
         let start = primary["byte_start"].as_u64().unwrap() as usize;
         let end = primary["byte_end"].as_u64().unwrap() as usize;
         assert_eq!(&text[start..end], fragment);
+        if code == "L0113" {
+            assert_inactive_enum_payload(&diagnostic, source.to_str().unwrap(), text);
+        }
     }
+
+    // Keep the same source under a Project entry as well. The inactive case
+    // must not produce an executable in either entry shape.
+    let manifest = project.manifest(&["src"]);
+    let text = format!("package app\n{WRONG_CASE}");
+    project.write("src/app/Main.ko", &text);
+    let executable = project.join("wrong-case-project.bin");
+    let result = run([
+        OsStr::new("--message-format=json"),
+        OsStr::new("build"),
+        OsStr::new("--project"),
+        manifest.as_os_str(),
+        OsStr::new("--entry"),
+        OsStr::new("app.main"),
+        OsStr::new("-o"),
+        executable.as_os_str(),
+    ]);
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert!(
+        result.stdout.is_empty() && !executable.exists(),
+        "{result:?}"
+    );
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    let [line] = stderr.lines().collect::<Vec<_>>()[..] else {
+        panic!("one structured diagnostic: {stderr}");
+    };
+    let diagnostic: serde_json::Value = serde_json::from_str(line).unwrap();
+    assert_inactive_enum_payload(&diagnostic, "src/app/Main.ko", &text);
+}
+
+fn assert_inactive_enum_payload(diagnostic: &serde_json::Value, source: &str, text: &str) {
+    assert_eq!(diagnostic["code"], "L0113");
+    assert_eq!(diagnostic["severity"], "error");
+    let start = text.find("message.text").unwrap() + "message.".len();
+    let primary = &diagnostic["primary"];
+    assert_eq!(primary["source"], source);
+    assert_eq!(primary["byte_start"], start);
+    assert_eq!(primary["byte_end"], start + "text".len());
+    let [label] = diagnostic["details"].as_array().unwrap().as_slice() else {
+        panic!("one declaring case label: {diagnostic}");
+    };
+    assert_eq!(label["kind"], "label");
+    assert_eq!(label["message"], "payload is declared by this case");
+    let case_start = text.find("Text(text: String)").unwrap();
+    let location = &label["location"];
+    assert_eq!(location["source"], source);
+    assert_eq!(location["byte_start"], case_start);
+    assert_eq!(location["byte_end"], case_start + "Text".len());
 }
 
 #[test]
