@@ -5,6 +5,7 @@ use crate::ssa::{
     model::{BlockId, EntityType, Origin, ScalarConstant},
 };
 use lang_frontend::parser::{Expression, Item, NameMarker, ParameterModeMarker};
+mod ordinary;
 
 #[test]
 fn paired_zero_and_multiple_normal_exits_preserve_string_return_owners() {
@@ -93,7 +94,7 @@ fn paired_pending_value_joins_compare_complete_incoming_signatures() {
                        kind,
                        modes: Option<&[ParameterMode]>| {
             kinds.borrow_mut().push(kind);
-            scalar_join(sources, parsed, program, entry, modes, same);
+            scalar_join(sources, parsed, program, entry, modes, same, false);
         };
         // This retirement requires the separate Stage A CI baseline. Both
         // original sources and their Unit relation oracle stay unchanged.
@@ -186,7 +187,7 @@ fn original_pending_value_joins_observe_ordinary_routes_and_structure() {
                         products::unit_product(&sources, &inputs, false)
                     }))
                 });
-                let Ok((program, entry, modes)) = result else {
+                let Ok((mut program, entry, modes)) = result else {
                     eprintln!(
                         "{label} FAIL: original product admission/lowering/SSA assertion (see panic)"
                     );
@@ -241,33 +242,31 @@ fn original_pending_value_joins_observe_ordinary_routes_and_structure() {
                         assert_eq!(baseline_events.as_ref(), Some(&observed));
                         assert_eq!(baseline_relations.as_ref(), Some(&relations));
                     }
-                    scalar_join(&sources, &parsed, &program, entry, modes.as_deref(), same);
+                    scalar_join(
+                        &sources,
+                        &parsed,
+                        &program,
+                        entry,
+                        modes.as_deref(),
+                        same,
+                        true,
+                    );
                 }));
-                // The old forced-parity oracle compares raw incoming IDs. If
-                // ordinary Refine differs, retain its actual SSA and source
-                // definitions before deciding whether the transport is legal.
                 if structural.is_err() {
-                    eprintln!(
-                        "{label} actual source {source:?} {:?}: {text:?}",
-                        sources.source_name(source)
-                    );
-                    eprintln!(
-                        "{label} actual SSA:\n{}",
-                        crate::ssa::render_program(&program)
-                    );
-                    for function in &module.functions {
-                        for block in &function.blocks {
-                            for parameter in &block.parameters {
-                                eprintln!(
-                                    "{label} actual parameter function={:?} block={:?} entity={parameter:?} data={:?}",
-                                    function.id(),
-                                    block.id,
-                                    function.entity(*parameter),
-                                );
-                            }
-                        }
-                    }
+                    ordinary::report_failed(&label, &sources, source, &text, &program);
                 }
+                let structural = structural.and_then(|_| {
+                    catch_unwind(AssertUnwindSafe(|| {
+                        ordinary::reject_mutations(
+                            &sources,
+                            &parsed,
+                            &mut program,
+                            entry,
+                            modes.as_deref(),
+                            same,
+                        );
+                    }))
+                });
                 if !identity_ok {
                     eprintln!("{label} FAIL: exact source instance/entry identity");
                     failures.push(label);
@@ -487,6 +486,7 @@ fn scalar_join(
     entry: FunctionId,
     modes: Option<&[ParameterMode]>,
     same: bool,
+    ordinary: bool,
 ) {
     let module = &program.modules[0];
     let function = module.function(entry).unwrap();
@@ -621,6 +621,19 @@ fn scalar_join(
         pending.iter().map(|(from, _)| *from).collect::<Vec<_>>(),
         signature.iter().map(|(from, _)| *from).collect::<Vec<_>>()
     );
+    if ordinary {
+        ordinary::assert_lineage(
+            sources,
+            parsed,
+            module,
+            &graph,
+            [when_true, when_false],
+            &calls,
+            &arguments,
+            same,
+        );
+        return;
+    }
     for ((from, value), (_, prior)) in signature.iter().zip(&pending) {
         graph.anchored(*prior, &[parameters[0]]).unwrap();
         if same || *from == when_true {
