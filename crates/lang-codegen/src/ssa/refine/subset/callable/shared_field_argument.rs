@@ -107,6 +107,9 @@ impl Checker<'_, '_> {
             current = self.ungrouped(receiver.expression());
         }
         fields.reverse();
+        if fields.is_empty() {
+            return false;
+        }
         let Some(owner) = self.reference(current) else {
             return false;
         };
