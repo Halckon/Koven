@@ -513,7 +513,7 @@ pub(in crate::ssa) mod map_loop_unit_contract {
             name: &str,
             after_use: bool,
             named: bool,
-            mut mutations: Option<&mut transport::Mutations>,
+            mutations: &mut transport::Mutations,
         ) {
             let scope = declaration_span(unit, name);
             let function = function_at(program, scope);
@@ -737,14 +737,8 @@ pub(in crate::ssa) mod map_loop_unit_contract {
                 Operation::Constant(ScalarConstant::Integer(0))
             );
             let slots = [owner_slot, loan_slot, length_slot, cursor_slot];
-            let step = if let Some(queued) = mutations.as_deref_mut() {
-                Some(transport::assert_ordinary_guard(
-                    queued, function, &cfg, loop_span, slots,
-                ))
-            } else {
-                transport::assert_legacy_edges(&cfg, slots);
-                None
-            };
+            let step =
+                transport::assert_ordinary_guard(mutations, function, &cfg, loop_span, slots);
             let body_block = function.block(cfg.body.target).unwrap();
             let element_places = body_block
                 .instructions
@@ -776,16 +770,14 @@ pub(in crate::ssa) mod map_loop_unit_contract {
                 0,
             );
             let continue_span = expression_span(unit, continue_expression);
-            if let Some(queued) = mutations.as_deref_mut() {
-                transport::assert_ordinary_continue(
-                    unit.sources(),
-                    queued,
-                    function,
-                    &cfg,
-                    (loop_span, continue_span),
-                    element_loan,
-                );
-            }
+            transport::assert_ordinary_continue(
+                unit.sources(),
+                mutations,
+                function,
+                &cfg,
+                (loop_span, continue_span),
+                element_loan,
+            );
             let mut continue_edges = 0;
             for (block, edge) in &cfg.backedges {
                 continue_edges += usize::from(
@@ -815,17 +807,13 @@ pub(in crate::ssa) mod map_loop_unit_contract {
                     panic!("provider cursor advances by one")
                 };
                 transported(function, EntityId::Value(left), cursor);
-                if let (Some(step), Some(queued)) = (step, mutations.as_deref_mut()) {
-                    transport::assert_ordinary_step(
-                        queued,
-                        function,
-                        increment,
-                        step,
-                        EntityId::Value(right),
-                    );
-                } else {
-                    transport::assert_legacy_step(function, &cfg, EntityId::Value(right));
-                }
+                transport::assert_ordinary_step(
+                    mutations,
+                    function,
+                    increment,
+                    step,
+                    EntityId::Value(right),
+                );
                 let ends = block
                     .instructions
                     .iter()
@@ -922,9 +910,7 @@ pub(in crate::ssa) mod map_loop_unit_contract {
             }
         }
 
-        pub(in crate::ssa) fn source_functions(
-            scenario: SourceScenario,
-        ) -> &'static [&'static str] {
+        fn source_functions(scenario: SourceScenario) -> &'static [&'static str] {
             if matches!(scenario, SourceScenario::Providers) {
                 &[
                     "main",
@@ -941,29 +927,30 @@ pub(in crate::ssa) mod map_loop_unit_contract {
         }
 
         pub(in crate::ssa) fn check_source(text: &str, scenario: SourceScenario) {
-            let text = &crate::test_support::per_family_source(text);
-            let (unit, mut program, _) =
-                crate::ssa::with_per_family_lowering(|| lower(text, source_functions(scenario)));
-            assert_source_product(&unit, &mut program, scenario, false);
+            use crate::ssa::unit_lower::compatibility_census::observe;
+            use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+            let functions = source_functions(scenario);
+            transport::assert_raw_source(text, scenario, functions.len());
+            let (lowered, routes) =
+                observe(|| catch_unwind(AssertUnwindSafe(|| lower(text, functions))));
+            let (unit, mut program, _) = lowered.unwrap_or_else(|error| resume_unwind(error));
+            assert_eq!(
+                unit.sources().source_text(unit.parsed().source_id()),
+                Ok(text)
+            );
+            transport::assert_raw_routes(&unit, &program, functions, &routes);
+            assert_source_product(&unit, &mut program, scenario);
         }
 
-        pub(in crate::ssa) fn assert_source_product(
+        fn assert_source_product(
             unit: &UnitSource,
             program: &mut Program,
             scenario: SourceScenario,
-            ordinary: bool,
         ) {
             let cases = transport::source_cases(scenario);
             let mut mutations = transport::Mutations::new();
             for (name, after_use, has_map, named) in cases {
-                source_protocol(
-                    unit,
-                    program,
-                    name,
-                    *after_use,
-                    *named,
-                    ordinary.then_some(&mut mutations),
-                );
+                source_protocol(unit, program, name, *after_use, *named, &mut mutations);
                 if *has_map {
                     map_contract::map_protocol(
                         unit,

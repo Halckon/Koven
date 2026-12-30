@@ -1,11 +1,10 @@
-//! Bounded actual-route diagnosis for the eight remaining original legal
-//! Map/source and Rc presence consumers. No per-family source rewrite, native
-//! replay, or retirement assertion. The historical physical oracle is reused.
+//! Bounded actual-route diagnosis for the four remaining original legal
+//! Rc presence consumers. No per-family source rewrite, native replay,
+//! or retirement assertion. The historical physical oracle is reused.
 use super::{Counts, SymbolKind, UnitSource, observe};
 use crate::ssa::{
     lower_frontend_tests::map_result_tests::loop_owner_tests::unit_identity::{
-        declaration_span, function_at, lower,
-        source_contract::{SourceScenario, assert_source_product, source_functions},
+        declaration_span, function_at,
     },
     model::Program,
     rc_nullable_while_bounded_tests::{
@@ -22,20 +21,6 @@ fn fingerprint(text: &str) -> u64 {
     text.bytes().fold(0xcbf29ce484222325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
     })
-}
-
-fn map_literal(test: &str) -> String {
-    include_str!("../../lower_frontend_map_continue_source_tests.rs")
-        .split_once(test)
-        .expect("original exact test")
-        .1
-        .split_once("check(\n        \"")
-        .expect("original raw source literal")
-        .1
-        .split_once("\",\n")
-        .expect("original literal terminator")
-        .0
-        .replace("\\\"", "\"")
 }
 
 fn panic_message(error: Box<dyn Any + Send>) -> String {
@@ -170,72 +155,6 @@ fn diagnose(
             }
         }
     }
-}
-
-#[test]
-#[ignore = "four exact RAW Map/source Unit route and physical diagnostics"]
-fn original_raw_map_continue_source_actual_routes_and_physical_contract() {
-    let cases = [
-        (
-            "NamedAfterUse",
-            map_literal("fn map_continue_source_owned_after_use_without_map_now_lowers()"),
-            SourceScenario::NamedAfterUse,
-            109,
-            0x505756d5b18e7774,
-        ),
-        (
-            "NamedLoopExit",
-            map_literal("fn map_continue_source_owned_without_after_use_with_map_now_lowers()"),
-            SourceScenario::NamedLoopExit,
-            220,
-            0xf415d263924c04ef,
-        ),
-        (
-            "Temporary",
-            map_literal("fn map_continue_source_temporary_with_map_lowers()"),
-            SourceScenario::Temporary,
-            203,
-            0xba973b1075087096,
-        ),
-        (
-            "Providers",
-            include_str!(
-                "../../../../tests/fixtures/map-conditional-continue-0311/providers-cleanup.ko"
-            )
-            .to_owned(),
-            SourceScenario::Providers,
-            2605,
-            0x2963adfea219092a,
-        ),
-    ];
-    let mut failures = Vec::new();
-    let mut actors = 0;
-    for (case, text, scenario, bytes, identity) in cases {
-        assert_eq!(text.len(), bytes);
-        assert_eq!(fingerprint(&text), identity);
-        let functions = source_functions(scenario);
-        actors += functions.len();
-        diagnose(
-            case,
-            || lower(&text, functions),
-            |unit, program, _, routes| {
-                assert_eq!(
-                    unit.sources().source_text(unit.parsed().source_id()),
-                    Ok(text.as_str())
-                );
-                let refined = report_routes(case, unit, program, functions, routes);
-                assert_source_product(unit, program, scenario, refined);
-                refined
-            },
-            false,
-            &mut failures,
-        );
-    }
-    assert_eq!(
-        actors, 10,
-        "fixed authored Map actor denominator, not pass count"
-    );
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]

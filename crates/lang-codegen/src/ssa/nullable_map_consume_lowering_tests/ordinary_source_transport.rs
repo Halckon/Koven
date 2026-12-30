@@ -1,7 +1,7 @@
 //! Ordinary Refine's compact provider exhaustion on exact raw fixtures.
 use crate::ssa::{
     lower_frontend_tests::map_result_tests::loop_owner_tests::unit_identity::{
-        LoopEdges, column, transport_roots, transported,
+        LoopEdges, column, declaration_span, function_at, transport_roots, transported,
     },
     model::{
         BinaryOperator, BlockId, ComparisonOperator, Definition, EntityId, Function, Instruction,
@@ -44,29 +44,6 @@ fn queue(
         verified.expect(label);
         assert!(rejected, "ordinary physical provenance accepted {label}");
     }));
-}
-
-pub(super) fn assert_legacy_edges(cfg: &LoopEdges<'_>, slots: [usize; 4]) {
-    for edge in [cfg.body, cfg.exhaustion] {
-        for slot in slots {
-            assert_eq!(edge.arguments[slot], cfg.header.parameters[slot]);
-        }
-    }
-}
-
-pub(super) fn assert_legacy_step(function: &Function, cfg: &LoopEdges<'_>, right: EntityId) {
-    let Definition::InstructionResult {
-        instruction: step,
-        index: 0,
-    } = function.entity(right).unwrap().definition
-    else {
-        panic!("fixed step");
-    };
-    assert_eq!(
-        function.instruction(step).unwrap().operation,
-        Operation::Constant(ScalarConstant::Integer(1))
-    );
-    assert_eq!(function.instruction(step).unwrap().block, cfg.preheader.id);
 }
 
 // Exact true edge: all current provider columns; exact false edge: all
@@ -457,5 +434,50 @@ pub(super) fn source_cases(
             ("namedMutableList", true, true, true),
             ("temporaryMutableList", false, true, false),
         ],
+    }
+}
+
+// Frozen raw identities are the original four SPEC-0311 default tests, not
+// the former synthetic per-family clone-to-concatenation transformation.
+pub(super) fn assert_raw_source(
+    text: &str,
+    scenario: super::map_loop_unit_contract::source_contract::SourceScenario,
+    actors: usize,
+) {
+    use super::map_loop_unit_contract::source_contract::SourceScenario;
+    let (bytes, fingerprint, expected) = match scenario {
+        SourceScenario::NamedAfterUse => (109, 0x505756d5b18e7774, 1),
+        SourceScenario::NamedLoopExit => (220, 0xf415d263924c04ef, 1),
+        SourceScenario::Temporary => (203, 0xba973b1075087096, 1),
+        SourceScenario::Providers => (2605, 0x2963adfea219092a, 7),
+    };
+    assert_eq!(text.len(), bytes);
+    let actual = text.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    });
+    assert_eq!(actual, fingerprint);
+    assert_eq!(actors, expected);
+}
+
+pub(super) fn assert_raw_routes(
+    unit: &crate::native_tests::boxed_enum_tests::unit_source::UnitSource,
+    program: &Program,
+    functions: &[&str],
+    routes: &crate::ssa::unit_lower::compatibility_census::Counts,
+) {
+    for &name in functions {
+        let span = declaration_span(unit, name);
+        let actor = function_at(program, span);
+        let key = (actor.name.clone(), span.start(), span.end());
+        let completed = routes
+            .iter()
+            .filter_map(|(&route, rows)| rows.contains(&key).then_some(route))
+            .collect::<Vec<_>>();
+        println!("original raw Map {name} source={span:?} actual={key:?} routes={completed:?}");
+        assert_eq!(
+            completed,
+            ["refine"],
+            "exact original source must emit through Refine"
+        );
     }
 }
