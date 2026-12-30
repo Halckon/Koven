@@ -8,25 +8,9 @@
 
 ## 循环
 
-### 经字段或 `inout` 容器，在遍历一个元素时整体替换另一个元素
-
-```koven limit-replace-sibling-element
-class H(val g: MutableList<MutableList<Int>>)
-fun main(): Unit { val h = H(mutableListOf(mutableListOf(1), mutableListOf(2)))
-    for (x in h.g[0]) { h.g[1] = mutableListOf(x, 9) }
-    println("${h.g[1].size}") }
-```
-
-绕行：
-
-```koven fix-replace-sibling-element
-class H(val g: MutableList<MutableList<Int>>)
-fun main(): Unit { val h = H(mutableListOf(mutableListOf(1), mutableListOf(2)))
-    var n = 0
-    for (x in h.g[0]) { n = x }
-    h.g[1] = mutableListOf(n, 9)
-    println("${h.g[1].size}") }
-```
+已解除：经字段（自有类、嵌套字段、`inout` 形参或接收者）以及 `inout` 容器形参，
+在遍历容器的一个常量下标元素时整体替换另一个常量下标元素，现已全部支持原生构建运行。
+本节只保留供旧链接定位，不再有限制条目。
 
 ## 不在本页实测范围内的边界
 

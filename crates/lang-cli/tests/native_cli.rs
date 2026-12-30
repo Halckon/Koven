@@ -30,6 +30,8 @@ mod enum_case_borrow;
 mod first_last_or_null;
 #[path = "native_cli/generic_own_callable.rs"]
 mod generic_own_callable;
+#[path = "native_cli/generic_scalar_inout.rs"]
+mod generic_scalar_inout;
 #[path = "native_cli/loop_binding_narrowing.rs"]
 mod loop_binding_narrowing;
 #[path = "native_cli/mixed_nullable_nominal_equality.rs"]
@@ -113,6 +115,10 @@ mod enum_equality;
 mod hashable_map_keys;
 #[path = "native_cli/inout_lambda_parameters.rs"]
 mod inout_lambda_parameters;
+#[path = "native_cli/inout_move_only_enum.rs"]
+mod inout_move_only_enum;
+#[path = "native_cli/inout_string_reads.rs"]
+mod inout_string_reads;
 #[path = "native_cli/integer_map_keys.rs"]
 mod integer_map_keys;
 #[path = "native_cli/integer_range.rs"]
@@ -152,6 +158,8 @@ mod container_get_or_null_copyable_nullable;
 
 #[path = "native_cli/mutable_list_delivery.rs"]
 mod mutable_list_delivery;
+#[path = "native_cli/mutating_closure_non_scalar.rs"]
+mod mutating_closure_non_scalar;
 
 #[path = "native_cli/everyday_reads.rs"]
 mod everyday_reads;
@@ -945,3 +953,6 @@ mod v1_lines_provider_1499;
 
 #[path = "native_cli/v1_join_terminal_regression.rs"]
 mod v1_join_terminal_regression;
+
+#[path = "native_cli/replace_sibling_element.rs"]
+mod replace_sibling_element;

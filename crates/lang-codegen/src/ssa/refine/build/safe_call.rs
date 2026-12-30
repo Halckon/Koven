@@ -532,8 +532,8 @@ impl Builder<'_, '_> {
         if non_null {
             let raw = if builtin == BuiltinType::String {
                 let (source, created_loans, view_reads) =
-                    if let Some(loan) = self.borrowed_string_loan(receiver)? {
-                        (loan, Vec::new(), vec![receiver])
+                    if let Some((loan, created)) = self.shared_borrowed_string_loan(receiver)? {
+                        (loan, created.into_iter().collect(), vec![receiver])
                     } else if let Some(view) = self.narrowed_view(receiver)? {
                         (view, Vec::new(), vec![receiver])
                     } else {

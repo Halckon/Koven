@@ -28,8 +28,8 @@ impl Builder<'_, '_> {
         condition: ExpressionId,
         span: Span,
     ) -> Result<(Slot, Option<Slot>), LoweringError> {
-        if let Some(loan) = self.borrowed_string_loan(condition)? {
-            return Ok((loan, None));
+        if let Some((loan, created)) = self.shared_borrowed_string_loan(condition)? {
+            return Ok((loan, created));
         }
         let owner = self.owner_loan(OwnerRef::Expression(condition), LoanKind::Shared, span)?;
         Ok((owner.loan, owner.scoped.then_some(owner.loan)))
