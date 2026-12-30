@@ -62,7 +62,19 @@ impl Checker<'_> {
         });
         let mut flows = if element_assignment {
             // Evaluate receiver and index once, without acquiring an element loan.
-            self.check_element_assignment_value(target, value, state)?
+            let flows = self.check_element_assignment_value(target, value, state)?;
+            if self.diagnostics.len() == diagnostic_count
+                && flows.next.is_some()
+                && self.borrowed_operand_place(target)?.is_none()
+                && self.projects_into_element(target)?
+            {
+                self.emit_borrow_binding_diagnostic(
+                    crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                    "writing inside a container element without a named owner is not yet supported",
+                    self.parsed.ast().expressions().get(target)?.span(),
+                )?;
+            }
+            flows
         } else if element_field {
             self.check_element_field_value(assignment, target, value, state)?
         } else if caller_storage {

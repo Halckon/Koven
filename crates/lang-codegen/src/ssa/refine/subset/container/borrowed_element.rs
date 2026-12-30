@@ -1,22 +1,29 @@
 //! Admit shared container element reads using their exact operand loan place.
 use super::*;
+use crate::ssa::refine::element_field_path::ElementFieldStep;
 
 impl Checker<'_, '_> {
-    /// `xs[i]` 的下标位置。
-    fn element_index_span(&self, value: ExpressionId) -> Option<Span> {
-        let element = self
+    /// `xs[i]` 的下标位置；`ps[i].rs[j]` 还包括沿途各层的下标。
+    fn element_index_spans(&self, value: ExpressionId) -> Vec<Span> {
+        let mut indices = Vec::new();
+        if self.inputs.is_element_within_field(value)
+            && let Some(path) = self.inputs.element_path(value)
+        {
+            indices.extend(path.steps.iter().filter_map(|step| match step {
+                ElementFieldStep::Element(element) => Some(element.index().expression()),
+                ElementFieldStep::Field(_) => None,
+            }));
+        } else if let Some(element) = self
             .inputs
-            .borrowed_element(self.id(self.ungrouped(value)))?;
-        let index = element.index.expression();
-        Some(
-            self.inputs
-                .parsed
-                .ast()
-                .expressions()
-                .get(index)
-                .ok()?
-                .span(),
-        )
+            .borrowed_element(self.id(self.ungrouped(value)))
+        {
+            indices.push(element.index.expression());
+        }
+        let expressions = self.inputs.parsed.ast().expressions();
+        indices
+            .into_iter()
+            .filter_map(|index| Some(expressions.get(index).ok()?.span()))
+            .collect()
     }
 
     /// `f(xs[i])` borrows the element place, including zero-sized elements.
@@ -33,10 +40,10 @@ impl Checker<'_, '_> {
             .inputs
             .shared_display_receiver(self.id(call), self.id(value));
         // 下标在借出元素之前求值，其中的提前退出不越过任何元素借用（SPEC-1563）。
-        let index_span = self.element_index_span(value);
+        let index_spans = self.element_index_spans(value);
         if display_target.is_none()
             && self.span_has_unhandled_control_transfer(call_node.span(), None, |id| {
-                index_span.is_some_and(|index| {
+                index_spans.iter().any(|index| {
                     self.inputs
                         .parsed
                         .ast()
