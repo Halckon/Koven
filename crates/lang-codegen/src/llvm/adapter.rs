@@ -4,6 +4,7 @@
 pub(crate) use module_lowering::abort;
 #[allow(unused_imports)]
 pub(crate) use module_lowering::borrowed_generate;
+mod c_library_lowering;
 pub(crate) mod call;
 mod capture_slot;
 mod debug_locals;
@@ -89,6 +90,9 @@ fn local_value_type<'ctx>(
     }
 }
 
+pub(super) use c_library_lowering::emit_verified_library_object;
+#[cfg(test)]
+pub(super) use c_library_lowering::render_verified_library_program_with_debug;
 pub(super) use module_lowering::emit_verified_object;
 #[cfg(test)]
 pub(super) use module_lowering::render_verified_program;
@@ -135,6 +139,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
     fn lower(
         mut self,
         native_entry: Option<entry::NativeEntryPlan>,
+        c_exports: Option<&crate::c_abi::CLibraryExportPlan>,
         copy_relays: &VerifiedCopyRelays,
     ) -> Result<(), LlvmAdapterError> {
         self.declare_functions()?;
@@ -185,6 +190,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 &self.type_map,
                 &self.runtime,
             )?;
+        }
+        if let Some(c_exports) = c_exports {
+            self.define_c_export_wrappers(c_exports)?;
         }
         if let Some(debug) = &self.debug {
             debug.finalize();

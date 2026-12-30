@@ -62,6 +62,7 @@ mod element_operand;
 mod get_or_null;
 mod iteration_source;
 mod runtime_statement;
+mod span_query;
 mod standalone_array_for;
 mod swap;
 
@@ -100,7 +101,7 @@ impl Checker<'_, '_> {
         typed.container_construction(id).is_some()
             || typed.container_size(id).is_some()
             || typed.container_get_or_null(id).is_some()
-            || typed.element_place(id).is_some()
+            || self.inputs.value_element(id).is_some()
             || typed.container_append(id).is_some()
             || typed.container_clear(id).is_some()
             || typed.container_remove_at(id).is_some()
@@ -123,7 +124,7 @@ impl Checker<'_, '_> {
         if typed.container_get_or_null(id).is_some() {
             return self.container_get_or_null(expression);
         }
-        if typed.element_place(id).is_some() {
+        if self.inputs.value_element(id).is_some() {
             return self.container_index(expression);
         }
         if typed.container_append(id).is_some() {
@@ -315,6 +316,7 @@ impl Checker<'_, '_> {
             .named_container_binding(receiver, container_ty)
             .is_some()
             || self.narrowed_container(receiver, container_ty)
+            || self.nested_element_container(receiver)
             || self.nested_container(receiver)
             || self.expression(receiver))
             && self
@@ -373,7 +375,7 @@ impl Checker<'_, '_> {
 
     fn container_index(&mut self, expression: ExpressionId) -> bool {
         let id = self.id(expression);
-        let Some(descriptor) = self.inputs.typed.element_place(id) else {
+        let Some((descriptor, range)) = self.inputs.value_element(id) else {
             return false;
         };
         let Some(container_ty) = self.expression_type_of(descriptor.receiver()) else {
@@ -385,10 +387,15 @@ impl Checker<'_, '_> {
             Copyability::MoveOnly => self.inputs.index_diverges(descriptor),
             Copyability::Unknown | Copyability::Error => false,
         };
+        let container_element = if range {
+            self.range_view_element(container_ty)
+        } else {
+            self.container_element(container_ty)
+        };
         if descriptor.expression() != id
             || descriptor.receiver().source_unit() != self.inputs.source_unit
             || descriptor.index().source_unit() != self.inputs.source_unit
-            || self.container_element(container_ty) != Some(element_ty)
+            || container_element != Some(element_ty)
             || self.expression_type(expression) != Some(element_ty)
             || !supported
         {
@@ -407,6 +414,7 @@ impl Checker<'_, '_> {
                 || self
                     .named_container_binding(receiver, container_ty)
                     .is_some_and(|symbol| self.parameter_mode(symbol) == Some(ParameterMode::Inout))
+                || self.nested_element_container(receiver)
                 || (self.copyability_of(element_ty) == Copyability::Copyable
                     && (self.nested_container(receiver)
                         || (self.inputs.typed.expression_category(descriptor.receiver())
@@ -731,7 +739,8 @@ impl Checker<'_, '_> {
             && self.scope_has_potentially_repeating_while()
             && !self.inert_prefix_projection_array(statement, plan)
             && if is_temporary {
-                !self.scope_requires_refine_without_when()
+                !self.constructs_nullable_elements(source)
+                    && !self.scope_requires_refine_without_when()
             } else {
                 !self.scope_requires_refine()
             };
@@ -856,6 +865,8 @@ impl Checker<'_, '_> {
         }
         // A reachable `?` needs Refine for this provider's own return cleanup.
         // A propagation in a sibling loop or nested callable cannot qualify it.
+        let nullable_elements = is_temporary && self.constructs_nullable_elements(source);
+        self.has_nullable_element_for |= ok && nullable_elements;
         // 经 Elvis、`if`、`when` 或 `!!` 选出的来源，以及含插值或 lambda 的函数里的
         // 调用结果，只有 Refine 能降级，不需要其他依据。退出登记有副作用，必须先求值。
         self.has_temporary_for_requiring_anchor |=
@@ -873,6 +884,7 @@ impl Checker<'_, '_> {
                             self.record_lines_explicit_returns(statement, plan)
                         )
                 )
+                && !nullable_elements
                 && !observed_array_gate!(
                     self,
                     source,
@@ -892,6 +904,19 @@ impl Checker<'_, '_> {
         }
         self.migrated |= ok;
         ok
+    }
+
+    /// 就地构造的可空元素容器要先把元素转换为可空表示，旧循环路线没有这一步。
+    fn constructs_nullable_elements(&self, source: ExpressionId) -> bool {
+        self.inputs
+            .typed
+            .container_construction(self.id(self.ungrouped(source)))
+            .is_some_and(|construction| {
+                matches!(
+                    self.kind(self.c(construction.element_type())),
+                    Some(UnitTypeKind::Nullable(_))
+                )
+            })
     }
 
     pub(super) fn span_has_control_transfer(&self, span: Span) -> bool {
@@ -955,39 +980,5 @@ impl Checker<'_, '_> {
                     )
             })
             .any(|(_, candidate)| !self.inside_enclosing_lambda(span, candidate.span()))
-    }
-
-    pub(super) fn span_has_result_propagation(&self, span: Span) -> bool {
-        self.inputs
-            .parsed
-            .ast()
-            .expressions()
-            .iter()
-            .any(|(id, candidate)| {
-                let target = candidate.span();
-                span.source_id() == target.source_id()
-                    && span.start() <= target.start()
-                    && target.end() <= span.end()
-                    && self.inputs.typed.result_propagation(self.id(id)).is_some()
-                    && !self.inside_enclosing_lambda(span, target)
-            })
-    }
-
-    fn inside_enclosing_lambda(&self, span: Span, target: Span) -> bool {
-        self.inputs
-            .parsed
-            .ast()
-            .expressions()
-            .iter()
-            .any(|(_, boundary)| {
-                let bspan = boundary.span();
-                matches!(boundary.payload(), Expression::Lambda { .. })
-                    && bspan != target
-                    && span.source_id() == bspan.source_id()
-                    && span.start() <= bspan.start()
-                    && bspan.end() <= span.end()
-                    && bspan.start() <= target.start()
-                    && target.end() <= bspan.end()
-            })
     }
 }

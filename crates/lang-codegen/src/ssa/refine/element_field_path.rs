@@ -92,7 +92,8 @@ impl RefineInputs<'_> {
             .is_some_and(|path| path.ends_at_element() && !path.only_elements())
     }
 
-    /// 字段容器 `k.g` 从根到容器的字段链；根不是具名位置或 `this` 时返回 `None`。
+    /// 字段容器 `k.g` 从根到容器的字段链；根不是具名位置或 `this` 时返回 `None`。判空后的具名容器
+    /// 同样须整体取出，因此也计入，链上只有它自己。
     fn field_container(&self, container: ExpressionId) -> Option<Vec<UnitSymbolId>> {
         let mut fields = Vec::new();
         let mut current = container;
@@ -118,7 +119,23 @@ impl RefineInputs<'_> {
             ),
             _ => return None,
         }
-        (fields.len() > 1 || matches!(root.payload(), Expression::This)).then_some(fields)
+        (fields.len() > 1
+            || matches!(root.payload(), Expression::This)
+            || self.is_narrowed_name(current))
+        .then_some(fields)
+    }
+
+    /// 判空后的具名绑定。
+    pub(super) fn is_narrowed_name(&self, expression: ExpressionId) -> bool {
+        self.step_id(expression).is_some_and(|root| {
+            self.typed.non_null_use(root).is_some()
+                && self
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(root.expression())
+                    .is_ok_and(|node| matches!(node.payload(), Expression::Name))
+        })
     }
 
     /// 两个位置是否位于同一字段容器的元素之内。

@@ -4,12 +4,18 @@ use std::{error::Error, fmt};
 
 use lang_frontend::{
     analysis::{
-        UnitNameAnalysisError, UnitRecoveryAnalysisError, UnitSourceDescriptor, analyze_unit_names,
-        analyze_unit_recovery, append_builtin_display,
+        UnitNameAnalysisError, UnitNameSnapshot, UnitRecoveryAnalysisError, UnitSourceDescriptor,
+        analyze_unit_names, analyze_unit_recovery, append_builtin_display,
     },
+    diagnostic::Diagnostic,
     name_resolution::UnitDiagnosticOrderError,
+    parser::Expression,
     source::{SourceError, SourceId, SourceMap},
-    type_checking::{check_compilation_unit_types, standard_environments},
+    type_checking::{
+        CompilationUnitTypes, DeferredReason, FinalTypeAdmissionError, TypeEnvironment,
+        UnitExpressionId, UnitTypeKind, check_compilation_unit_types,
+        complete_compilation_unit_types, standard_environments,
+    },
 };
 
 use crate::{
@@ -17,11 +23,19 @@ use crate::{
     unit_analysis_snapshot::{UnitAnalysisSnapshot, UnitAnalysisSnapshotError},
 };
 
+/// 测试缝：文本含此注释时分析确定性失败，使状态机测试不依赖某个真实的前端内部错误。
+#[cfg(test)]
+pub(crate) const INJECTED_FAILURE: &str = "//@inject-analysis-failure";
+
 /// 保留原 SourceId 与共同 snapshot；无旧 checker fallback 或成功文档专用分支。
 pub(crate) fn analyze(
     source_name: &str,
     text: &str,
 ) -> Result<(SourceId, UnitAnalysisSnapshot), AnalysisError> {
+    #[cfg(test)]
+    if text.contains(INJECTED_FAILURE) {
+        return Err(AnalysisError::OutOfSync("injected failure".to_owned()));
+    }
     let mut sources = SourceMap::new();
     let source = sources
         .add_source(source_name, text)
@@ -66,6 +80,7 @@ pub(crate) fn analyze(
     // names 已聚合 lexer/parser/index/import/name；每个阶段仅加入一次。
     let mut diagnostics = names.names().diagnostics().to_vec();
     diagnostics.extend_from_slice(typed.diagnostics());
+    diagnostics.extend(bare_function_diagnostics(&names, &type_environment, &typed));
     if let Some(owned) = &owned {
         diagnostics.extend_from_slice(owned.diagnostics());
     }
@@ -79,6 +94,60 @@ pub(crate) fn analyze(
     Ok((source, snapshot))
 }
 
+/// 裸写函数名（如 `println`）只记录未完成类型，由最终准入报告；取回 `kovenc check` 的同一条诊断。
+/// 主体已有诊断时它只是级联，不追加；准入的内部失败不影响编辑器功能。
+/// 最终准入的其他诊断不在此发布。
+pub(crate) fn bare_function_diagnostics(
+    names: &UnitNameSnapshot,
+    environment: &TypeEnvironment,
+    typed: &CompilationUnitTypes,
+) -> Vec<Diagnostic> {
+    let Some(validated) = names.validated_names() else {
+        return Vec::new();
+    };
+    if !typed.diagnostics().is_empty() {
+        return Vec::new();
+    }
+    let Err(FinalTypeAdmissionError::Diagnostics(mut diagnostics)) =
+        complete_compilation_unit_types(
+            names.sources(),
+            &names.inputs(),
+            validated,
+            environment,
+            typed,
+        )
+    else {
+        return Vec::new();
+    };
+    let units = names.names().index().source_units();
+    diagnostics.retain(|diagnostic| {
+        let span = diagnostic.primary_span();
+        let file = names
+            .parsed_files()
+            .iter()
+            .find(|file| file.source_id() == span.source_id());
+        let unit = units
+            .iter()
+            .find(|unit| unit.source_id() == span.source_id());
+        file.zip(unit).is_some_and(|(file, unit)| {
+            file.ast().expressions().iter().any(|(id, node)| {
+                node.span() == span
+                    && matches!(node.payload(), Expression::Name)
+                    && typed
+                        .expression_type(UnitExpressionId::new(unit.id(), id))
+                        .and_then(|ty| typed.types().get(ty))
+                        .is_some_and(|kind| {
+                            matches!(
+                                kind,
+                                UnitTypeKind::Deferred(DeferredReason::OverloadSelection)
+                            )
+                        })
+            })
+        })
+    });
+    diagnostics
+}
+
 /// 单文档 Unit 编排的内部失败。
 #[derive(Debug)]
 pub(crate) enum AnalysisError {
@@ -87,6 +156,8 @@ pub(crate) enum AnalysisError {
     Recovery(UnitRecoveryAnalysisError),
     Diagnostic(UnitDiagnosticOrderError),
     Definition(DefinitionIndexError),
+    /// 客户端文本未知，等待全文替换。
+    OutOfSync(String),
 }
 
 impl fmt::Display for AnalysisError {
@@ -101,6 +172,12 @@ impl fmt::Display for AnalysisError {
                 write!(formatter, "diagnostic ordering failed internally: {error}")
             }
             Self::Definition(error) => write!(formatter, "definition indexing failed: {error}"),
+            Self::OutOfSync(reason) => {
+                write!(
+                    formatter,
+                    "document text is out of sync until fully replaced: {reason}"
+                )
+            }
         }
     }
 }

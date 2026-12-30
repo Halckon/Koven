@@ -1,4 +1,4 @@
-//! Real same-object Project link/execution for the two exact retained R06 neighbors.
+//! Real same-object Project link/execution for exact retained R06 source neighbors.
 use super::{Case, Route, observe_actual_case, physical};
 use lang_codegen::project_route_observation::{ProjectRoute, ProjectSourceRole};
 
@@ -145,6 +145,54 @@ fn original_nonempty_false_prefix_projection_project() {
         &driver,
         b"same\n",
         r#"fun f(): Unit { while (false) { println("x") };"#,
+        Route::Refine,
+    );
+}
+
+#[test]
+#[ignore = "D10-R06 observed interpolation neighbor with literal-false header; exact same-object Project"]
+fn original_interpolated_false_prefix_projection_project() {
+    use sha2::{Digest, Sha256};
+    let sha = |bytes: &[u8]| {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let source = raw(
+        ROUTING,
+        "fn array_for_nullable_text_projection_retires_children_before_dropping_the_root() {",
+        "let source = r#\"",
+    );
+    assert_eq!(source.matches("{ println(label) }").count(), 1);
+    assert_eq!(source.matches("fun f(): Unit {").count(), 1);
+    let original = source
+        .replace("{ println(label) }", "{ println(label) }; break")
+        .replace("fun f(): Unit {", "fun f(): Unit { while (false) {};");
+    assert_eq!(original.matches("{}").count(), 1);
+    // Match the actual, newly observed positive CG neighbor exactly; the
+    // nonterminating true-header control remains compile-only.
+    let original = original.replace("{}", r#"{ println("${1}") }"#);
+    assert_eq!(original.len(), 344);
+    assert_eq!(
+        sha(original.as_bytes()),
+        "023899b73e4056a1f5cd24433887a194864d94f41e74a0eae4f5808a10686005"
+    );
+    let driver = format!("{original}\nfun main(): Unit {{ f() }}");
+    assert_eq!(driver.len(), 369);
+    assert_eq!(
+        sha(driver.as_bytes()),
+        "c334afd568c0962f0c79d51686d36ecc99c9310521fc81a6c1f338643110f2cd"
+    );
+    assert_eq!(
+        sha(&[super::HEADER, driver.as_bytes()].concat()),
+        "f9fbc621a19600b95e8b193f7b1117c5e780c5699c90ca754bc491b46b953798"
+    );
+    observe(
+        "r06-interpolated-false-prefix",
+        &driver,
+        b"same\n",
+        r#"fun f(): Unit { while (false) { println("${1}") };"#,
         Route::Refine,
     );
 }

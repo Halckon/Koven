@@ -1550,3 +1550,4 @@
 - [SPEC-1572](1572-v1-element-receivers.md)：元素作接收者、收窄后的读取与可空候选
 - [SPEC-1573](1573-v1-loop-closures.md)：循环内的可写闭包、判空后的 inout 改写与 MoveOnly 枚举候选
 - [SPEC-1574](1574-v1-element-inner-containers.md)：元素之内的容器与对象
+- [SPEC-1575](1575-v1-nullable-value-places.md)：值类字段、元素交换与可空主体

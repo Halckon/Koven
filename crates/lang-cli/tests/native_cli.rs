@@ -12,6 +12,8 @@ mod bound_mutating_closures;
 mod bounded_iteration_run;
 #[path = "support/build_outputs.rs"]
 mod build_outputs;
+#[path = "native_cli/build_parity.rs"]
+mod build_parity;
 #[path = "native_cli/builtin_members.rs"]
 mod builtin_members;
 #[path = "native_cli/callable_join_argument.rs"]
@@ -294,8 +296,12 @@ mod element_place_internal_errors;
 mod equality_capability;
 #[path = "native_cli/field_containers.rs"]
 mod field_containers;
+#[path = "native_cli/file_private_names.rs"]
+mod file_private_names;
 #[path = "native_cli/float_conversion.rs"]
 mod float_conversion;
+#[path = "native_cli/generic_enum_case_value.rs"]
+mod generic_enum_case_value;
 #[path = "native_cli/guide_box_case.rs"]
 mod guide_box_case;
 #[path = "native_cli/io_directory.rs"]
@@ -451,6 +457,9 @@ mod channel_frontend;
 mod channel_native;
 #[path = "native_cli/collection_algorithms_value_class.rs"]
 mod collection_algorithms_value_class;
+#[cfg(unix)]
+#[path = "native_cli/concurrent_output.rs"]
+mod concurrent_output;
 #[path = "native_cli/enum_payload_consume.rs"]
 mod enum_payload_consume;
 #[path = "native_cli/enum_unit_case_when.rs"]
@@ -950,6 +959,12 @@ fn assert_build_entry_count(
 
 #[path = "native_cli/v1_indexed_shared_member_1498.rs"]
 mod v1_indexed_shared_member_1498;
+
+#[path = "native_cli/value_class_places.rs"]
+mod value_class_places;
+
+#[path = "native_cli/value_place_primitives.rs"]
+mod value_place_primitives;
 
 #[path = "native_cli/v1_lines_provider_1499.rs"]
 mod v1_lines_provider_1499;

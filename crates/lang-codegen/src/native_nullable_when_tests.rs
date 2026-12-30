@@ -900,6 +900,7 @@ fn nullable_when_out_of_slice_sources_keep_exact_boundaries() {
                 if matches!(
                     fixture.name,
                     "inline-nullable"
+                        | "inout-root"
                         | "container-element"
                         | "return-extraction"
                         | "local-extraction"
@@ -908,7 +909,7 @@ fn nullable_when_out_of_slice_sources_keep_exact_boundaries() {
                         | "active-proof-loop"
                 ) {
                     // SPEC-1141：可复制值类；SPEC-1376：非空分支里的移走、方法调用与循环；
-                    // SPEC-1523：容器元素作主体；SPEC-1561：分支尾值移走主体。
+                    // SPEC-1523：容器元素作主体；SPEC-1561：分支尾值移走主体；SPEC-1575：`inout` 主体。
                     let (program, _) = source
                         .lower_entry(source.declaration("entry", SymbolKind::Function))
                         .unwrap_or_else(|error| panic!("{}: {error:?}", fixture.name));

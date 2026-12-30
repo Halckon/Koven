@@ -26,6 +26,13 @@ call结果另核Owned和Int/Boolean/Unit。Nothing、嵌套控制、lambda、赋
 [定向回归](../../crates/lang-codegen/src/ssa/range_lowering_tests/local_control_abort_evidence.rs)
 在 Rooted Unit 两种源码输入顺序核对普通 lowering、SSA 验证及 LLVM 生成；未运行原生程序。
 
+函数体内以下标读取 `View` 元素时，该函数的局部视图绑定及其别名不再套用上述语法门
+（[SPEC-1336](../specs/active/1336-view-copyable-index.md)）：来源仍须是具名根或字段路径，
+描述符、来源借用与清理由 Refine 路径随基本块传递，并由 SSA 校验器逐边核对。
+没有元素读取的函数维持原边界。
+`for` 直接遍历 `borrow val` 绑定并从循环体 `return` 时，先归还元素与来源借用，再结束该绑定及其父视图，
+最后析构来源 owner。只把视图传给调用、自身不读元素的函数仍受语法门约束。
+
 真实CFG继续由原single linear-binding slots与unit carried-control运输descriptor Value、
 protecting Loan、source loans及root owner，分支各自重绑定，合流显式核对slots。
 verifier逐边核对精确descriptor/source配对和实际root能力；不存在按同类型猜来源的捷径。

@@ -235,4 +235,17 @@ impl Builder<'_, '_> {
         }
         Ok(result.map_or(Lowered::Unit, Lowered::Value))
     }
+
+    pub(in crate::ssa::refine::build) fn boolean_type(
+        &self,
+        span: Span,
+    ) -> Result<SsaTypeId, LoweringError> {
+        let boolean = self
+            .inputs
+            .typed
+            .types()
+            .builtin(BuiltinType::Boolean)
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        self.ssa_type(boolean, span)
+    }
 }

@@ -184,7 +184,9 @@ impl Builder<'_, '_> {
                     crate::ssa::model::SsaTypeKind::NullableHandle { inner: actual }
                         | crate::ssa::model::SsaTypeKind::InlineNullable { inner: actual, .. }
                 ) if *actual == inner
-            ) || self.types.nullable_maps.get(&wrapper) == Some(&inner);
+            ) || self.types.nullable_maps.get(&wrapper) == Some(&inner)
+                // 同程序任一处实例化 Map 查询后，同型可空值统一采用 MapResult 表示。
+                || self.types.map_results.get(&wrapper) == Some(&inner);
             if !valid_wrapper {
                 return Err(reject());
             }

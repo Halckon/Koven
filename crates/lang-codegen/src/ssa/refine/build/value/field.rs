@@ -28,6 +28,8 @@ pub(in crate::ssa::refine::build) struct OwnerLoan {
     pub(in crate::ssa::refine::build) scoped: bool,
     /// 借的是判空后取出的载荷：归还借用后要装回原绑定。
     pub(in crate::ssa::refine::build) narrowed: Option<MutationOwner>,
+    /// 归还借用后对值类字段的后续动作（SPEC-1575）。
+    pub(in crate::ssa::refine::build) undo: Option<super::super::inline_place::Undo>,
 }
 
 impl Builder<'_, '_> {
@@ -60,6 +62,7 @@ impl Builder<'_, '_> {
                                     loan: view,
                                     scoped: false,
                                     narrowed: None,
+                                    undo: None,
                                 });
                             }
                             let symbol = self.reference(expression_span)?;
@@ -115,6 +118,7 @@ impl Builder<'_, '_> {
                     loan,
                     scoped: false,
                     narrowed: None,
+                    undo: None,
                 })
             }
             (EntityType::Value(_), LoanKind::Shared) => self.lend(loan, LoanKind::Shared, span),
@@ -142,6 +146,7 @@ impl Builder<'_, '_> {
             loan,
             scoped: true,
             narrowed: None,
+            undo: None,
         })
     }
 
@@ -170,6 +175,7 @@ impl Builder<'_, '_> {
             loan: reborrow,
             scoped: true,
             narrowed: None,
+            undo: None,
         })
     }
 
@@ -181,6 +187,9 @@ impl Builder<'_, '_> {
     ) -> Result<(), LoweringError> {
         if loan.scoped {
             self.push(ROp::BorrowEnd { loan: loan.loan }, Vec::new(), span)?;
+        }
+        if let Some(undo) = loan.undo {
+            self.undo_inline(undo, span)?;
         }
         loan.narrowed
             .map_or(Ok(()), |owner| self.finish_mutation(owner, span))

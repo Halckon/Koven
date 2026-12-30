@@ -1,6 +1,7 @@
 //! Source-qualified closure formation、逃逸与跨线程交付。
 
 mod call_cleanup;
+mod cross_thread;
 
 use crate::{
     ast::{ExpressionId, StatementId},
@@ -131,12 +132,19 @@ impl Checker<'_> {
         let lambda_id = self.unit_expression(lambda);
         let captures = self.captures_of(lambda).collect::<Vec<_>>();
         for capture in &captures {
-            if let UnitClosureCaptureSource::Symbol(symbol) = capture.source()
+            let message = if let UnitClosureCaptureSource::Symbol(symbol) = capture.source()
                 && state.borrow_bindings.contains_key(&symbol)
             {
+                Some("borrow result capture continuation is not yet proven")
+            } else if self.captures_view_parameter(capture)? {
+                Some("capturing a `View` parameter in a closure is not yet supported")
+            } else {
+                None
+            };
+            if let Some(message) = message {
                 self.emit_borrow_binding_diagnostic(
                     crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
-                    "borrow result capture continuation is not yet proven",
+                    message,
                     capture.reference_span(),
                 )?;
             }
@@ -353,16 +361,12 @@ impl Checker<'_> {
             .expression_type(lambda_id)
             .and_then(|ty| self.typed.types().get(ty))
             .and_then(|ty| match ty {
-                crate::type_checking::UnitTypeKind::Function { return_type, .. } => {
-                    Some(*return_type)
-                }
+                UnitTypeKind::Function { return_type, .. } => Some(*return_type),
                 _ => None,
             });
         let body_result = if let Some(ty) = result_type
-            && self.typed.types().get(ty)
-                != Some(&crate::type_checking::UnitTypeKind::Builtin(
-                    crate::type_checking::BuiltinType::Unit,
-                )) {
+            && self.typed.types().get(ty) != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+        {
             // A MoveOnly tail transfers its result just like an explicit return.
             // Reading it would let a borrowed place leave the lambda as an owner.
             let usage = if self.typed.copyability(ty) == Copyability::MoveOnly {
@@ -891,100 +895,6 @@ impl Checker<'_> {
         diagnostic.add_label(self.sources, lambda_span, "borrowed closure formed here")?;
         self.diagnostics.push(diagnostic);
         Ok(())
-    }
-
-    pub(super) fn check_cross_thread_delivery(
-        &mut self,
-        expression: ExpressionId,
-        state: &State,
-    ) -> Result<(), OwnershipCheckingError> {
-        let origins = self.closure_origins(expression, state)?;
-        let closure = (origins.len() == 1).then(|| *origins.first().unwrap());
-        let transferability = closure
-            .and_then(|lambda| {
-                self.closures
-                    .iter()
-                    .find(|descriptor| descriptor.expression() == lambda)
-                    .map(|descriptor| descriptor.transferability())
-            })
-            .or_else(|| {
-                self.typed
-                    .expression_type(self.unit_expression(expression))
-                    .and_then(|ty| self.transferabilities.get(ty.index()).copied())
-            });
-        if transferability == Some(Transferability::Transferable)
-            || self.is_known_function_value(expression, state)?
-        {
-            return Ok(());
-        }
-        let primary = self.parsed.ast().expressions().get(expression)?.span();
-        let mut diagnostic = Diagnostic::new(
-            self.sources,
-            Severity::Error,
-            self.codes.non_transferable_delivery,
-            "cross-thread delivery requires a Transferable value",
-            primary,
-        )?;
-        let label = if let Some(lambda) = closure {
-            self.capture_index
-                .for_lambda(lambda)
-                .find(|(_, capture)| {
-                    capture.mode() == ClosureCaptureMode::Shared
-                        || self.transferabilities.get(capture.ty().index()).copied()
-                            != Some(Transferability::Transferable)
-                })
-                .map(|(_, capture)| capture.reference_span())
-                .unwrap_or(
-                    self.parsed
-                        .ast()
-                        .expressions()
-                        .get(lambda.expression())?
-                        .span(),
-                )
-        } else if let Some(symbol) = self.expression_root_symbol(expression)? {
-            self.symbol_span(symbol)?
-        } else {
-            primary
-        };
-        diagnostic.add_label(
-            self.sources,
-            label,
-            "non-Transferable source originates here",
-        )?;
-        self.diagnostics.push(diagnostic);
-        Ok(())
-    }
-
-    /// 静态函数类型不能证明环境可转移；`::name` 及其 `val` 别名已知没有环境（Guide 07）。
-    fn is_known_function_value(
-        &self,
-        mut expression: ExpressionId,
-        state: &State,
-    ) -> Result<bool, OwnershipCheckingError> {
-        while let Expression::Group { expression: inner } =
-            self.parsed.ast().expressions().get(expression)?.payload()
-        {
-            expression = *inner;
-        }
-        if self.named_callable(expression).is_some() {
-            return Ok(true);
-        }
-        let Some(symbol) = self
-            .expression_root_symbol(expression)?
-            .filter(|symbol| self.variable_kinds.get(symbol) == Some(&VariableKind::Val))
-        else {
-            return Ok(false);
-        };
-        let origin = self
-            .callable_sources
-            .arena
-            .borrow()
-            .solve(|_| true)
-            .get(state.origins.binding(symbol));
-        Ok(matches!(
-            origin,
-            Some(crate::ownership_checking::UnitCallableOrigin::KnownFunction(_))
-        ))
     }
 
     pub(super) fn captures_of(

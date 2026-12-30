@@ -231,6 +231,9 @@ impl Checker<'_> {
             Copyability::Error if self.typed.copyability_error_is_diagnostic(ty) => {
                 return Ok(None);
             }
+            Copyability::Unknown | Copyability::Error if self.typed.has_rejected_signatures() => {
+                return Ok(None);
+            }
             Copyability::Unknown | Copyability::Error => {
                 return Err(OwnershipCheckingError::InvalidUnitArgumentType {
                     source_unit: self.source_unit.index(),
@@ -618,6 +621,14 @@ impl Checker<'_> {
         if let Some(descriptor) = self.typed.element_place(self.unit_expression(expression)) {
             return Ok(Some(descriptor));
         }
+        // Copyable 元素按 `List` 的规则取得副本；MoveOnly 元素仍只有就地借用（见 `element_read`）。
+        if let Some(range) = self
+            .typed
+            .range_element_place(self.unit_expression(expression))
+            && self.typed.copyability(range.element_type()) == Copyability::Copyable
+        {
+            return Ok(Some(range.as_list_element()));
+        }
         match self.parsed.ast().expressions().get(expression)?.payload() {
             Expression::Group { expression } => self.element_place_descriptor(*expression),
             _ => Ok(None),
@@ -840,20 +851,6 @@ impl Checker<'_> {
             }
             _ => Ok(None),
         }
-    }
-
-    /// 枚举成员内省略 `this` 的 case 载荷；名称阶段只留候选，字段身份取自类型检查，
-    /// 与 `this.item` 是同一位置。
-    fn implicit_payload(&self, name: ExpressionId) -> Option<UnitSymbolId> {
-        let projection = self
-            .typed
-            .aggregate_projection(self.unit_expression(name))?;
-        (projection.kind() == UnitAggregateProjectionKind::Field
-            && matches!(
-                projection.receiver(),
-                crate::type_checking::UnitAggregateProjectionReceiver::This(_)
-            ))
-        .then(|| projection.field())
     }
 
     pub(super) fn is_mutable_place(

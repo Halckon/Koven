@@ -40,17 +40,20 @@ impl Checker<'_, '_> {
         let index_spans = self.element_index_spans(value);
         if display_target.is_none()
             && self.span_has_unhandled_control_transfer(call_node.span(), None, |id| {
-                index_spans.iter().any(|index| {
-                    self.inputs
-                        .parsed
-                        .ast()
-                        .expressions()
-                        .get(id)
-                        .is_ok_and(|node| {
-                            let span = node.span();
-                            index.start() <= span.start() && span.end() <= index.end()
-                        })
-                })
+                self.inputs
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(id)
+                    .is_ok_and(|node| {
+                        let span = node.span();
+                        // 其余实参提前退出时，先归还本次调用已取得的借用（SPEC-1575）。
+                        !matches!(node.payload(), Expression::Call { .. })
+                            && self.pending_call_loans_end_on(id)
+                            || index_spans.iter().any(|index| {
+                                index.start() <= span.start() && span.end() <= index.end()
+                            })
+                    })
             })
         {
             return false;
@@ -108,20 +111,31 @@ impl Checker<'_, '_> {
         // no additional field step before the terminal element.
         let current = self.current_container_field(receiver, container_ty);
         let symbol = symbol.or(current);
+        // `f(xss[i][j])`：外层元素只借用，地址事实须从同一具名根逐层到达该元素。
+        let nested = if symbol.is_none() && projected.is_none() {
+            self.nested_element_root(receiver)
+        } else {
+            None
+        };
+        if nested.is_some() && !self.nested_element_container(receiver) {
+            return false;
+        }
         let index = descriptor.index.expression();
         if projected.is_some() || current.is_some() {
             // 提前退出先归还为求下标而借用的字段；下标本身须能正常完成。
             if self.inputs.typed.expression_falls_through(self.id(index)) != Some(true) {
                 return false;
             }
-        } else if symbol.is_none() && (receiver != inner || !self.expression(receiver)) {
+        } else if symbol.is_none()
+            && (receiver != inner || nested.is_none() && !self.expression(receiver))
+        {
             return false;
         }
         if receiver != inner && !self.nested_container(inner) {
             return false;
         }
         let rooted = |place: &lang_frontend::ownership_checking::UnitOwnershipPlace| {
-            let Some((fields, _)) = place.as_terminal_element_path() else {
+            let Some((fields, elements)) = place.as_terminal_element_path() else {
                 // Borrow bindings carry the origin of the whole container. The
                 // element index is supplied by the checked descriptor above.
                 return symbol.is_some_and(|binding| {
@@ -132,15 +146,18 @@ impl Checker<'_, '_> {
                         })
                 });
             };
+            if let Some((root, depth)) = nested {
+                return place.root() == root && fields.is_empty() && elements.len() == depth + 1;
+            }
             match (symbol, projected) {
                 (Some(root), None) => place.root() == root && fields.is_empty(),
                 (None, Some((root, field))) => place.root() == root && fields == [field],
                 _ => false,
             }
         };
-        let is_temporary = symbol.is_none() && projected.is_none();
-        let receiver_target = display_target
-            .or_else(|| self.shared_text_element_receiver(self.id(call), self.id(value)));
+        let is_temporary = symbol.is_none() && projected.is_none() && nested.is_none();
+        let receiver_target =
+            display_target.or_else(|| self.shared_element_receiver(self.id(call), self.id(value)));
         let loan_ok = self.inputs.owned.loans().iter().any(|loan| {
             loan.call() == self.id(call)
                 && (loan.argument() == self.id(value) || loan.argument() == id)
@@ -213,15 +230,19 @@ impl Checker<'_, '_> {
         &mut self,
         expression: ExpressionId,
     ) -> Option<UnitTypeId> {
-        let descriptor = self
+        let (descriptor, range) = self
             .inputs
-            .typed
-            .element_place(self.id(self.ungrouped(expression)))?;
+            .value_element(self.id(self.ungrouped(expression)))?;
         let container_ty = self.expression_type_of(descriptor.receiver())?;
         let element_ty = self.c(descriptor.element_type());
+        let expected = if range {
+            self.range_view_element(container_ty)
+        } else {
+            self.container_element(container_ty)
+        };
         if descriptor.receiver().source_unit() != self.inputs.source_unit
             || descriptor.index().source_unit() != self.inputs.source_unit
-            || self.container_element(container_ty) != Some(element_ty)
+            || expected != Some(element_ty)
             || self.expression_type(expression) != Some(element_ty)
         {
             return None;
@@ -254,7 +275,8 @@ impl Checker<'_, '_> {
         .then_some(element_ty)
     }
 
-    fn shared_text_element_receiver(
+    /// 元素作共享接收者时登记的来源：内建文本扩展，或元素类型的成员（SPEC-1575）。
+    fn shared_element_receiver(
         &self,
         call: lang_frontend::type_checking::UnitExpressionId,
         operand: lang_frontend::type_checking::UnitExpressionId,
@@ -264,15 +286,18 @@ impl Checker<'_, '_> {
             type_checking::{UnitCallReceiverOrigin, UnitCallTarget},
         };
         let descriptor = self.inputs.typed.call(call)?;
-        let UnitCallTarget::Declaration(declaration) = descriptor.target() else {
-            return None;
-        };
-        self.inputs
-            .typed
-            .signatures()
-            .declaration(declaration)?
-            .callable()?
-            .trusted_extension()?;
+        match descriptor.target() {
+            UnitCallTarget::Declaration(declaration) => {
+                self.inputs
+                    .typed
+                    .signatures()
+                    .declaration(declaration)?
+                    .callable()?
+                    .trusted_extension()?;
+            }
+            UnitCallTarget::Symbol(_) => {}
+            _ => return None,
+        }
         let receiver = descriptor.receiver()?;
         let source = UnitCallReceiverOrigin::Expression(operand);
         let fact = self.inputs.owned.receiver_fact(call)?;

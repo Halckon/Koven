@@ -513,9 +513,11 @@ fn run_marked(ir: &str) {
     assert!(ir.contains("@malloc(") && ir.contains("@free(") && ir.contains("@write("));
     std::fs::write(
         &input,
-        ir.replace("@malloc(", "@observed_malloc(")
-            .replace("@free(", "@observed_free(")
-            .replace("@write(", "@observed_write("),
+        crate::test_support::hook_writes(
+            &ir.replace("@malloc(", "@observed_malloc(")
+                .replace("@free(", "@observed_free("),
+            "observed_write",
+        ),
     )
     .unwrap();
     std::fs::write(

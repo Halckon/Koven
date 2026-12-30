@@ -6,8 +6,10 @@ use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
+    name_resolution::SourceUnitId,
     parser::{BinaryOperator, Expression, LiteralKind, ParsedFile, PrefixOperator, Statement},
     source::{SourceId, SourceMap, Span},
+    type_checking::{BuiltinType, CompilationUnitTypes, UnitExpressionId, UnitTypeKind},
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
@@ -25,8 +27,10 @@ use super::{
 /// 为与 `requested_range` 重叠的 `if` 或 `if ... else if` 链生成转 `when` 重构。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_if_to_when_refactors(
+    typed: &CompilationUnitTypes,
     parsed: &ParsedFile,
     sources: &SourceMap,
+    source_unit: SourceUnitId,
     source_id: SourceId,
     text: &str,
     uri: &Uri,
@@ -76,7 +80,9 @@ pub(super) fn add_if_to_when_refactors(
     let Ok(root_node) = exprs.get(root_if) else {
         return Ok(());
     };
-    let Some((when_text, branch_count)) = render_if_chain_as_when(parsed, root_if, text) else {
+    let Some((when_text, branch_count)) =
+        render_if_chain_as_when(typed, parsed, source_unit, root_if, text)
+    else {
         return Ok(());
     };
     let edit = build_single_file_edit(
@@ -102,7 +108,9 @@ pub(super) fn add_if_to_when_refactors(
 const MAX_IF_TO_WHEN_BRANCHES: usize = 64;
 
 fn render_if_chain_as_when(
+    typed: &CompilationUnitTypes,
     parsed: &ParsedFile,
+    source_unit: SourceUnitId,
     root_if: ExpressionId,
     text: &str,
 ) -> Option<(String, usize)> {
@@ -153,6 +161,17 @@ fn render_if_chain_as_when(
     let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
 
     if has_duplicate_branch_conditions(parsed, &branches, text) {
+        return None;
+    }
+    if early_exit_narrows_following_code(
+        typed,
+        parsed,
+        source_unit,
+        root_span,
+        &branches,
+        final_else,
+        text,
+    ) {
         return None;
     }
     // Try extracting a shared equality subject (`x == v1`, `x == v2`, ...).
@@ -419,11 +438,16 @@ pub(super) fn line_indent(text: &str, offset: usize) -> &str {
 #[derive(Default)]
 struct BranchNarrowingGuards {
     names: BTreeSet<String>,
+    /// 直接受测试的名字；字段与调用结果在 `if` 分支体内本来就不收窄。
+    direct: BTreeSet<String>,
+    /// `this` 直接受测试；分支体可以裸写收窄后的载荷名，无法按名字判断是否依赖收窄。
+    direct_this: bool,
     has_unknown_or_this: bool,
 }
 
 /// 无主题 `when` 不会把前驱分支的否定判空/类型收窄传播到后续分支条件或分支体，
 /// 因此只要前驱条件对某绑定执行判空或 `is`/`!is` 测试且后续分支引用该绑定，便禁止转换。
+/// 它同样不在分支体内收窄自身条件测试过的名字；条件内部的后续合取项不受影响。
 fn subjectless_when_breaks_branch_narrowing(
     parsed: &ParsedFile,
     branches: &[(ExpressionId, StatementId)],
@@ -444,7 +468,23 @@ fn subjectless_when_breaks_branch_narrowing(
                 return true;
             }
         }
-        collect_narrowing_guards(parsed, cond_id, text, 0, &mut accumulated);
+        let mut own = BranchNarrowingGuards::default();
+        collect_narrowing_guards(parsed, cond_id, text, 0, &mut own);
+        if own.direct_this {
+            return true;
+        }
+        let direct = BranchNarrowingGuards {
+            names: own.direct,
+            ..Default::default()
+        };
+        if stmts
+            .get(body_stmt)
+            .is_ok_and(|node| span_references_guarded(parsed, node.span(), text, &direct))
+        {
+            return true;
+        }
+        accumulated.names.extend(own.names);
+        accumulated.has_unknown_or_this |= own.has_unknown_or_this;
     }
 
     if let Some(else_stmt) = final_else
@@ -454,6 +494,143 @@ fn subjectless_when_breaks_branch_narrowing(
         return true;
     }
     false
+}
+
+/// 可能不正常完成的分支使其后代码只在条件的另一侧可达，被测试的绑定因此收窄；`when` 不保证
+/// 传播该事实。其后（直到所在函数体末尾）仍引用这些绑定时禁止转换。
+fn early_exit_narrows_following_code(
+    typed: &CompilationUnitTypes,
+    parsed: &ParsedFile,
+    source_unit: SourceUnitId,
+    root_span: Span,
+    branches: &[(ExpressionId, StatementId)],
+    final_else: Option<StatementId>,
+    text: &str,
+) -> bool {
+    let exits = branches
+        .iter()
+        .map(|&(_, body)| body)
+        .chain(final_else)
+        .any(|body| {
+            contains_exit(typed, parsed, source_unit, body)
+                || branch_never_completes(typed, parsed, source_unit, body)
+        });
+    if !exits {
+        return false;
+    }
+    let mut guards = BranchNarrowingGuards::default();
+    for &(condition, _) in branches {
+        collect_narrowing_guards(parsed, condition, text, 0, &mut guards);
+    }
+    // 收窄可穿过内层块继续生效，因此取包含该 `if` 的最外层函数体。
+    let body_end = parsed
+        .ast()
+        .statements()
+        .iter()
+        .map(|(_, node)| node.span())
+        .filter(|span| {
+            span.source_id() == root_span.source_id()
+                && span.start() <= root_span.start()
+                && root_span.end() <= span.end()
+        })
+        .map(|span| span.end())
+        .max()
+        .unwrap_or(root_span.end());
+    if !guards.has_unknown_or_this && guards.names.is_empty() {
+        return false;
+    }
+    parsed.ast().expressions().iter().any(|(_, node)| {
+        let span = node.span();
+        if span.source_id() != root_span.source_id()
+            || span.start() < root_span.end()
+            || span.end() > body_end
+        {
+            return false;
+        }
+        if guards.has_unknown_or_this {
+            return true;
+        }
+        matches!(node.payload(), Expression::Name)
+            && text
+                .get(span.start()..span.end())
+                .map(str::trim)
+                .is_some_and(|name| guards.names.contains(name))
+    })
+}
+
+/// 分支内（不含嵌套 lambda 自身）是否有跳转、`Nothing` 表达式或 `loop`。
+/// 它们可以藏在 initializer、实参或嵌套 `when` 中，逐一证明是否必经不值得，一律视为可能退出。
+fn contains_exit(
+    typed: &CompilationUnitTypes,
+    parsed: &ParsedFile,
+    source_unit: SourceUnitId,
+    branch: StatementId,
+) -> bool {
+    let ast = parsed.ast();
+    let Ok(branch) = ast.statements().get(branch) else {
+        return true;
+    };
+    let branch = branch.span();
+    let within = |outer: Span, inner: Span| {
+        outer.source_id() == inner.source_id()
+            && outer.start() <= inner.start()
+            && inner.end() <= outer.end()
+    };
+    let mut exits: Vec<_> = ast
+        .statements()
+        .iter()
+        .filter(|(_, node)| matches!(node.payload(), Statement::Loop { .. }))
+        .map(|(_, node)| node.span())
+        .filter(|&span| within(branch, span))
+        .collect();
+    let mut lambdas = Vec::new();
+    for (id, node) in ast.expressions().iter() {
+        if !within(branch, node.span()) {
+            continue;
+        }
+        match node.payload() {
+            Expression::Return { .. } | Expression::Break { .. } | Expression::Continue { .. } => {
+                exits.push(node.span());
+            }
+            Expression::Lambda { .. } => lambdas.push(node.span()),
+            _ if typed
+                .expression_type(UnitExpressionId::new(source_unit, id))
+                .is_some_and(|ty| {
+                    typed.types().get(ty) == Some(&UnitTypeKind::Builtin(BuiltinType::Nothing))
+                }) =>
+            {
+                exits.push(node.span());
+            }
+            _ => {}
+        }
+    }
+    exits
+        .iter()
+        .any(|&exit| !lambdas.iter().any(|&lambda| within(lambda, exit)))
+}
+
+/// 分支顺序执行时是否会在某个元素处离开；类型未知时保守返回 `true`。
+fn branch_never_completes(
+    typed: &CompilationUnitTypes,
+    parsed: &ParsedFile,
+    source_unit: SourceUnitId,
+    statement: StatementId,
+) -> bool {
+    let Ok(node) = parsed.ast().statements().get(statement) else {
+        return true;
+    };
+    match node.payload() {
+        Statement::Expression { expression } => matches!(
+            typed
+                .expression_type(UnitExpressionId::new(source_unit, *expression))
+                .and_then(|ty| typed.types().get(ty)),
+            None | Some(UnitTypeKind::Builtin(BuiltinType::Nothing) | UnitTypeKind::Error)
+        ),
+        Statement::Block { elements } | Statement::ControlBody { elements } => elements
+            .iter()
+            .any(|&element| branch_never_completes(typed, parsed, source_unit, element)),
+        _ => false,
+    }
 }
 
 fn span_references_guarded(
@@ -545,6 +722,7 @@ fn record_guard_root(
     depth: usize,
     out: &mut BranchNarrowingGuards,
 ) {
+    let mut through_member = false;
     for _ in depth..32 {
         let Ok(node) = parsed.ast().expressions().get(expr_id) else {
             out.has_unknown_or_this = true;
@@ -552,16 +730,23 @@ fn record_guard_root(
         };
         match *node.payload() {
             Expression::Group { expression } => expr_id = expression,
-            Expression::Member { receiver, .. } => expr_id = receiver,
+            Expression::Member { receiver, .. } => {
+                through_member = true;
+                expr_id = receiver;
+            }
             Expression::Name => {
                 if let Some(name) = text.get(node.span().start()..node.span().end()) {
                     out.names.insert(name.trim().to_owned());
+                    if !through_member {
+                        out.direct.insert(name.trim().to_owned());
+                    }
                 } else {
                     out.has_unknown_or_this = true;
                 }
                 return;
             }
-            _ => {
+            ref other => {
+                out.direct_this |= !through_member && matches!(other, Expression::This);
                 out.has_unknown_or_this = true;
                 return;
             }

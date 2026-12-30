@@ -24,6 +24,10 @@ impl BodyChecker<'_> {
             )?;
             return Ok(self.error_type());
         }
+        if let Some(member) = self.missing_associated_member(source, span) {
+            self.emit(codes::UNRESOLVED_NAME, "unresolved qualified name", member)?;
+            return Ok(self.error_type());
+        }
         let references = self.names.references_at(source, span);
         if references
             .iter()
@@ -32,7 +36,55 @@ impl BodyChecker<'_> {
         {
             return Ok(self.error_type());
         }
+        // 重载组作值没有唯一目标，与 `::name` 相同，由最终准入拒绝。
+        if matches!(
+            self.reference(source, span, Namespace::Value),
+            Some(UnitReferenceTarget::OverloadSet(_) | UnitReferenceTarget::ExternalOverloadSet(_))
+        ) {
+            return Ok(self.deferred_type(DeferredReason::OverloadSelection));
+        }
         Err(CompilationUnitTypeError::UnsupportedBody(span))
+    }
+
+    /// 内建类型与类型参数没有源码声明，名称阶段不检查它们的关联成员；合法用法在此之前都已
+    /// 选定，所以仍作为值求值的 `Int.X`、`T.x` 一定缺成员。返回应报告的成员名位置。
+    fn missing_associated_member(&self, source: SourceUnitId, span: Span) -> Option<Span> {
+        let names_a_type = self
+            .names
+            .references_at(source, span)
+            .iter()
+            .any(|reference| {
+                reference.namespace() == Some(Namespace::Type)
+                    && match reference.target() {
+                        UnitReferenceTarget::External(_) => true,
+                        UnitReferenceTarget::Symbol(symbol) => self.names.source_units()
+                            [symbol.source_unit().index()]
+                        .resolution()
+                        .symbols()
+                        .get(symbol.symbol().index())
+                        .is_some_and(|symbol| symbol.kind() == SymbolKind::TypeParameter),
+                        _ => false,
+                    }
+            });
+        if !names_a_type {
+            return None;
+        }
+        let expressions = self.file(source).ast().expressions();
+        expressions
+            .iter()
+            .find_map(|(_, node)| match node.payload() {
+                Expression::Member {
+                    receiver,
+                    name_span,
+                    ..
+                } => expressions
+                    .get(*receiver)
+                    .is_ok_and(|receiver| {
+                        receiver.span() == span && matches!(receiver.payload(), Expression::Name)
+                    })
+                    .then_some(*name_span),
+                _ => None,
+            })
     }
 
     pub(super) fn diagnosed_missing_name(&self, source: SourceUnitId, name: NameMarker) -> bool {

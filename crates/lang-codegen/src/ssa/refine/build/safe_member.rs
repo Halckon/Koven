@@ -454,6 +454,7 @@ impl Builder<'_, '_> {
             target: inner,
         });
         self.body.blocks[present.0].view = Some(view);
+        let (owner, reborrow) = self.shared_test_source(owner, span)?;
         self.terminate(
             RTerm::NullBranch {
                 owner,
@@ -478,6 +479,9 @@ impl Builder<'_, '_> {
         self.push(ROp::Alias { source: null }, vec![result], span)?;
         self.goto(join, span)?;
         self.enter(join);
+        if let Some(loan) = reborrow {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
         self.receiver_drops(fact.receiver().expression(), projection, span)?;
         Ok(Some(Lowered::Value(result)))
     }

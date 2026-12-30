@@ -7,6 +7,7 @@ mod bootstrap_tests;
 mod frozen_project_routes;
 
 mod build_artifacts;
+mod c_library_command;
 mod check_command;
 mod diagnostic_renderer;
 mod doc;
@@ -41,8 +42,11 @@ commands:
   kovenc check --project <project.toml>
   kovenc check --workspace <project.toml> [--member <name>]
   kovenc build <source.ko> [--source-root <dir>] [--entry <name>] -o <executable>
+  kovenc build <source.ko> [--source-root <dir>] --lib-kind <static|shared> --lib-name <name> --export <fn[:c_name]>... [--header-name <name.h>] --out-dir <dir>
   kovenc build --project <project.toml> --entry <qualified-name> -o <executable>
+  kovenc build --project <project.toml> --lib-kind <static|shared> --lib-name <name> --export <qualified-name[:c_name]>... [--header-name <name.h>] --out-dir <dir>
   kovenc build --workspace <project.toml> --member <name> --entry <qualified-name> -o <executable>
+  kovenc build --workspace <project.toml> --member <name> --lib-kind <static|shared> --lib-name <name> --export <qualified-name[:c_name]>... [--header-name <name.h>] --out-dir <dir>
   kovenc run <source.ko> [--source-root <dir>] [--entry <name>] [-- <program-arg>...]
   kovenc run --project <project.toml> --entry <qualified-name> [-- <program-arg>...]
   kovenc run --workspace <project.toml> --member <name> --entry <qualified-name> [-- <program-arg>...]
@@ -107,7 +111,9 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
     };
     let selected;
     let rest = if matches!(route, Check | Build | Run | SourceSet | Test)
-        && rest.first().is_some_and(|s| s == "--workspace")
+        && rest
+            .first()
+            .is_some_and(|s| s == "--workspace" || s.to_string_lossy().starts_with("--workspace="))
     {
         match workspace_command::select(route, rest, message_format, stderr) {
             Ok(workspace_command::Selection::Project(args)) => {

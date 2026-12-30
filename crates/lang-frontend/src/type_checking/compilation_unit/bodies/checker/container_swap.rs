@@ -146,11 +146,7 @@ impl BodyChecker<'_> {
                     "expression type does not match the expected type",
                     primary,
                     None,
-                    format!(
-                        "expected {}, found {}",
-                        self.type_name(int_type),
-                        self.type_name(index_result.ty)
-                    ),
+                    self.mismatch_label(int_type, index_result.ty),
                 )?;
             }
         }

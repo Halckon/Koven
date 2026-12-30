@@ -888,6 +888,8 @@ fn authenticated_result_short_circuit_rhs_has_the_unique_remaining_payload() {
 #[test]
 fn result_rhs_complement_keeps_adjacent_rejections() {
     // Keep the unimplemented neighbors as boundary witnesses, not new Guide rules.
+    // Collect failures so every authored boundary runs independently.
+    let mut failures = Vec::new();
     for text in [
         "fun rejected(probe: Result<Int, Int>?): Boolean =
             probe is Ok || probe.error != 1",
@@ -912,7 +914,17 @@ fn result_rhs_complement_keeps_adjacent_rejections() {
          fun rejected(probe: Choice): Boolean =
             probe is Choice.First || probe.error != 1",
     ] {
-        let fixture = Fixture::new(&[("Main.ko", text)]);
-        assert_eq!(fixture.type_diagnostics(), ["L0113"], "{text}");
+        for (path, prefix) in [("Main.ko", ""), ("app/Main.ko", "package app\n")] {
+            let text = format!("{prefix}{text}");
+            let fixture = Fixture::new(&[(path, &text)]);
+            let actual = fixture.type_diagnostics();
+            if actual != ["L0113"] {
+                failures.push(format!("{path}: {text}: {actual:?}"));
+            }
+        }
     }
+    assert!(failures.is_empty(), "{failures:#?}");
 }
+
+#[path = "builtin_result/wrong_narrowed_payload.rs"]
+mod wrong_narrowed_payload;

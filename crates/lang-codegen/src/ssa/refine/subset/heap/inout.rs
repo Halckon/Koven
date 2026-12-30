@@ -5,7 +5,11 @@ use lang_frontend::{
         LoanKind, UnitLoanFact, UnitLoanTarget, UnitOwnershipPlace, UnitReceiverOwnershipFact,
         UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
     },
-    type_checking::{UnitAggregateProjectionReceiver, UnitCallReceiverOrigin, UnitExpressionId},
+    parser::CallArgument,
+    type_checking::{
+        OwnershipPrimitiveKind, UnitAggregateProjectionReceiver, UnitCallReceiverOrigin,
+        UnitExpressionId,
+    },
 };
 
 impl Checker<'_, '_> {
@@ -18,12 +22,14 @@ impl Checker<'_, '_> {
         parameter: UnitTypeId,
     ) -> bool {
         self.migrated = true;
-        if let Some(element) =
-            self.inputs
-                .inout_array_element_argument(self.id(call), value, parameter)
+        if let Some(element) = self
+            .inputs
+            .inout_element_argument(self.id(call), value, parameter)
         {
-            return self.named_container_binding(element.receiver, element.container)
-                == Some(element.owner)
+            return self.storage_type(parameter)
+                && self.parameter_mode(element.owner) != Some(ParameterMode::Borrow)
+                && self.named_container_binding(element.receiver, element.container)
+                    == Some(element.owner)
                 && self.is_int_index(element.index)
                 && self.expression(element.index);
         }
@@ -83,6 +89,39 @@ impl Checker<'_, '_> {
                     && matches!(fact.target(), lang_frontend::ownership_checking::UnitReceiverOwnershipTarget::Place(place)
                         if place.is_root() && place.root() == symbol)
             }))
+    }
+
+    /// SPEC-1575：`replace`、`swap` 的操作数按 `inout` 实参的同一规则独占各自的位置。
+    pub(in crate::ssa::refine::subset) fn placed_primitive(
+        &mut self,
+        call: ExpressionId,
+        kind: OwnershipPrimitiveKind,
+        arguments: &[CallArgument],
+        value_type: UnitTypeId,
+    ) -> bool {
+        let [first, second] = arguments else {
+            return false;
+        };
+        if !self.storage_type(value_type) || !self.inout_argument(call, first.value, value_type) {
+            return false;
+        }
+        let ok = match kind {
+            OwnershipPrimitiveKind::Replace => {
+                self.adaptable_element(second.value, value_type) && self.delivered(second.value)
+            }
+            // 判空后的对象须整体取出，两个操作数不能各取一次。
+            OwnershipPrimitiveKind::Swap => {
+                let narrowed = |argument: &CallArgument| {
+                    self.inputs
+                        .owned_inout_field(self.id(call), argument.value, value_type)
+                        .and_then(|field| field.narrowed.map(|_| field.owner))
+                };
+                let shared = narrowed(first).is_some_and(|owner| narrowed(second) == Some(owner));
+                !shared && self.inout_argument(call, second.value, value_type)
+            }
+        };
+        self.migrated |= ok;
+        ok
     }
 
     /// SPEC-1571、SPEC-1572、SPEC-1574：`&xs[i]`、`&k.g[i].f` 与 `inout` 方法的接收者 `xs[i]`、
@@ -171,7 +210,11 @@ impl Checker<'_, '_> {
     }
 
     /// `outer` 是 `call` 本身，或在 `call` 执行期间仍未完成的外层表达式。
-    fn covers_call(&self, outer: UnitExpressionId, call: UnitExpressionId) -> bool {
+    pub(in crate::ssa::refine::subset) fn covers_call(
+        &self,
+        outer: UnitExpressionId,
+        call: UnitExpressionId,
+    ) -> bool {
         let expressions = self.inputs.parsed.ast().expressions();
         outer.source_unit() == call.source_unit()
             && match (
@@ -186,7 +229,7 @@ impl Checker<'_, '_> {
             }
     }
 
-    fn covering_receivers(
+    pub(in crate::ssa::refine::subset) fn covering_receivers(
         &self,
         call: UnitExpressionId,
     ) -> impl Iterator<Item = &UnitReceiverOwnershipFact> {
@@ -263,6 +306,14 @@ impl Checker<'_, '_> {
                 None => break self.reference(self.ungrouped(owner)),
             }
         };
+        // 值类的根已由 `exclusive_field` 核对过全部同时有效的借用。
+        if root.is_some()
+            && self
+                .expression_type(owner)
+                .is_some_and(|ty| self.value_class(ty) || self.move_value_class(ty))
+        {
+            return true;
+        }
         // 判空后的 `inout` 形参须整体取出载荷，与自有绑定一样独占根。
         let lent_root = root.is_none_or(|root| {
             self.parameter_mode(root) == Some(ParameterMode::Inout)

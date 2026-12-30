@@ -138,7 +138,7 @@ SourceUnitInput
 
 `SourceRootIdentity + LogicalSourcePath` 构成稳定 source key；package、可见性、exact/alias/wildcard import
 和限定名都在共同 index 上解析。`DeclarationId` 标识 unit declaration，`UnitSymbolId` 标识局部或成员
-binding。稳定产物按逻辑 source key 和源码身份排序，不以 `SourceId` 或调用方输入顺序为语义。 `receiver.name` 不做普通值名称查询。名称阶段只按成员名收集可见扩展，发布 `UnitExtensionLookup`（显式来源与 wildcard 来源两层），不判歧义；类型阶段得到 receiver 类型后逐层筛选，显式层有匹配者就不看 wildcard 层，选择结果只由调用描述符给出。同 package 可见的扩展与 exact import 同属显式层，二者同名本来就是 L0150。
+binding。稳定产物按逻辑 source key 和源码身份排序，不以 `SourceId` 或调用方输入顺序为语义。 `receiver.name` 不做普通值名称查询。名称阶段只按成员名收集可见扩展，发布 `UnitExtensionLookup`（显式来源与 wildcard 来源两层），不判歧义；类型阶段得到 receiver 类型后逐层筛选，显式层有匹配者就不看 wildcard 层，选择结果只由调用描述符给出。同 package 可见的扩展与 exact import 同属显式层，二者同名本来就是 L0150。同 package 的两个声明只在能被同一文件看见时才判 L0147/L0097；不同文件的同名 `private` 声明各有自己的 `DeclarationId`，限定访问也只在可见声明中选择。诊断里的类型名只在重名时加包名；同包重名再附逻辑路径，如 `app.X (app/a.ko)`。
 
 validated wrapper 只在对应阶段无诊断且身份链一致时产生。混用另一份 index、names、SourceMap 或
 environment 会在遍历前返回内部错误。
@@ -148,11 +148,11 @@ environment 会在遍历前返回内部错误。
 ## Compilation-unit 类型链
 `type_checking::compilation_unit` 保留原身份门，按稳定 root/path 对齐一次 AST 借用供签名与 body 共享；先冻结全 unit 签名图，再检查 body：
 1. 收集 classifier、type parameter、field、variant、top-level/member/companion callable 与常量签名；
-2. 建立 canonical unit type table、能力图和 owner/callable generic 参数环境。`Equatable` 与 `Hashable` 用同一套结构规则：内建叶子、满足时的 `T?`，以及全部字段或载荷满足的 value class 与 enum；`Equatable` 的叶子另含浮点（[SPEC-1388](../archive/specs/1388-v1-hashable-map-keys.md)）。泛型声明只把要求传给自身存储真正用到的形参所对应的实参，未使用的形参不参与。`Equatable` 还经 `Box` 与顺序容器传到元素（[SPEC-1397](../archive/specs/1397-v1-container-equality.md)）；`Hashable` 不接纳它们，`Rc` 两者都不满足。先比较变体，再按字段类型比较活动载荷。object 与 View 的值比较报 L0085，判空单独处理。有主体的 `when` 逐个检查普通条件的可比性，L0107 以条件为主范围，标签指向主体。
+2. 建立 canonical unit type table、能力图和 owner/callable generic 参数环境。`Equatable` 与 `Hashable` 用同一套结构规则：内建叶子、满足时的 `T?`，以及全部字段或载荷满足的 value class 与 enum；`Equatable` 的叶子另含浮点（[SPEC-1388](../archive/specs/1388-v1-hashable-map-keys.md)）。泛型声明只把要求传给自身存储真正用到的形参所对应的实参，未使用的形参不参与。`Equatable` 还经 `Box` 与顺序容器传到元素（[SPEC-1397](../archive/specs/1397-v1-container-equality.md)）；`Hashable` 不接纳它们，`Rc` 两者都不满足。先比较变体，再按字段类型比较活动载荷。object 与 View 的值比较报 L0085，判空单独处理。有主体的 `when` 逐个检查普通条件的可比性，L0107 以条件为主范围，标签指向主体。泛型枚举的值条件 `G.N` 以主体的枚举类型作 expected 取得类型实参（含主体中的类型参数）；case 不属于主体时不提供 expected，保留 L0144。值条件是等值比较，确定不可判等的载荷仍报 L0107。
 3. 按稳定 source/declaration 顺序检查 initializer 和 callable body；
 4. 发布 source-qualified call、construction、projection、container、Rc、nullable、assignment、lambda、
    receiver、control-flow 和插值计划，计划保留文本、标准 Display 转换与提前退出步骤，供所有权清理消费；
-5. 无类型诊断且无阻塞 deferred fact 时产生 validated typed unit。
+5. 无类型诊断且无阻塞 deferred fact 时产生 validated typed unit。没有调用的有副作用内建函数名、intrinsic 工厂名和重载组名记为 deferred（OverloadSelection），由最终准入报 L0165；同一 unit 的其他诊断照常产生。
 callable 选择使用冻结签名并隔离候选。[String checkedPlus](../archive/specs/0903-text-checked-plus-collision.md) 经已定型接收者回到普通成员查找，沿受信文本签名和显式导入选择。接口上界提供签名和继承替换，调用事实保留真实参数类型与接收者模式。实例队列将具体 `StaticSelf` 传到默认体及委托端点。隐式 Display 的额外实例按所有权确认的调用路径补齐，补齐后的 typed 产物重新配对所有权事实。值语义能力 `Equatable`、`Hashable`、`Comparable` 是预声明能力名，可作泛型上界；不满足时报 L0161（[SPEC-0896](../archive/specs/0896-equatable-bound.md)、[SPEC-0900](../archive/specs/0900-comparable-bound.md)）。Comparable 覆盖整数、`Char`、浮点、`String` 与同上界类型参数，并蕴含 Equatable；`String` 的 `< > <= >=` 两侧只读，沿用 `==`/`+` 的 String 操作数 drop 规划（[SPEC-0962](../archive/specs/0962-comparable-char-float-string.md)）。`==`/`!=` 对确定不满足 Equatable 的操作数（普通 class、函数、`Rc`、Map、无相应上界的类型参数）报 L0085，与 `Nothing?` 比较除外（[SPEC-0897](../archive/specs/0897-equality-capability.md)）。结构类型沿实际字段、载荷及元素传递不可判等的结论，未使用的类型参数不参与。能力查询集中在 `bodies/checker/value_capabilities.rs` 与 `compilation_unit/hashability.rs`。
 签名表发布默认体覆盖和委托祖先目标，显式 `super<I>` 有独立接收者标记。名义类型、泛型、接口、静态委托、能力、String、Box/Rc 和顺序容器共享
 canonical type identity；Unit 签名和 body 的结构能力保留确定否决，泛型调用与名义构造在字段能力待定时延迟发布描述符；构造的部分推断仅用于诊断。名义与 intrinsic 构造完成性继承实参的正常后继，保留静态结果类型并继续检查不可达后缀诊断；仅在存在正常后继时执行最终构造结果适配，终止实参不抹除泛型推导或参数检查；nominal推导预检查缓存的实参也仅在正常完成时补充适配，显式与推导均保静态身份；对应 `construction_completion` 双布局回归。已完成实参检查后若构造失败，保留已计算的完成性与后缀诊断，仍返回 Error、不发布构造描述符或 ownership 资格；不会因诊断把终止前缀恢复成普通后继。 单独的 E3-01 构造事实仅用于两个 Int 实参的非泛型 class：后一个 if 实参的每臂都须拥有同一 Unit 函数中精确的 `while (true) { return }` 闭合证明；普通完成性不变。nominal参数的推导预检查与最终检查复用源码顺序的普通/pending可达状态，不可达后缀仍检查诊断但不污染外层loop退出；恢复检查复用普通调用的顺序检查器；存储拒绝分支保Error expected并复用同一双状态隔离不可达退出。Box 签名仅接受 value/enum 名义 kind，实参根错误不追加 kind 诊断。ordinary class、value class、enum、interface 与 intrinsic 身份保持区分；顺序容器和 Rc 的签名存储校验保留重载形状。泛型调用签名、成员与顶层函数体的有界实例化拒绝不可存储的具体实参；名义字段、payload 与接口上界通过有限参数义务传播至类型引用及构造入口，失败候选撤回本轮新增类型。[泛型body需求](unit-container-storage.md#普通泛型body的具体需求)仍由frontend发布。

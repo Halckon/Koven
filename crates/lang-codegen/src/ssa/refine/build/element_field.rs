@@ -10,7 +10,7 @@ use lang_frontend::{
 };
 
 use super::{
-    Builder, IndexReceiver, Lowered, container::narrowed_owner::MutationOwner,
+    Builder, IndexReceiver, Lowered, container::narrowed_owner::MutationOwner, inline_place::Reach,
     rc::receiver::Receiver, value::field::OwnerLoan,
 };
 use crate::ssa::{
@@ -43,7 +43,7 @@ pub(super) struct TakenElement {
 
 /// 路径末端对象的借用；`loans` 须逆序归还，随后放回判空后取出的容器。
 struct ElementAccess {
-    object: Slot,
+    reach: Reach,
     object_type: UnitTypeId,
     loans: Vec<OwnerLoan>,
     narrowed: Option<MutationOwner>,
@@ -85,9 +85,9 @@ impl Builder<'_, '_> {
             self.deliver(value);
             replacement
         };
-        let access = self.element_access(&path.object, &indices, LoanKind::Exclusive, span)?;
+        let mut access = self.element_access(&path.object, &indices, LoanKind::Exclusive, span)?;
         let field = self.element_leaf_field(&access, path, span)?;
-        let receiver = access.object;
+        let receiver = self.lend_element_access(&mut access, span)?;
         let operation = if self.is_value_class(access.object_type) {
             ROp::InlineFieldReplace {
                 receiver,
@@ -177,6 +177,38 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Vec<OwnerLoan>, LoweringError> {
         let mut access = self.element_access(path, indices, kind, span)?;
+        self.lend_element_access(&mut access, span)?;
+        self.element_access_loans(access)
+    }
+
+    /// 同上，但值类之内的容器由当前路径拥有时，末项是容器自身的值（SPEC-1575）。
+    pub(super) fn receiver_container(
+        &mut self,
+        (path, indices): &(ElementPath, Vec<Slot>),
+        span: Span,
+    ) -> Result<Vec<OwnerLoan>, LoweringError> {
+        let mut access = self.element_access(path, indices, LoanKind::Exclusive, span)?;
+        if let Reach::Owned(slot) = access.reach {
+            access.loans.push(OwnerLoan::unscoped(slot));
+        }
+        self.element_access_loans(access)
+    }
+
+    /// 独占元素之内的一个位置，供 `replace` 与 `swap` 交换其中的值。
+    pub(super) fn element_place(
+        &mut self,
+        (path, indices): &(ElementPath, Vec<Slot>),
+        span: Span,
+    ) -> Result<(Vec<OwnerLoan>, Reach), LoweringError> {
+        let access = self.element_access(path, indices, LoanKind::Exclusive, span)?;
+        let reach = access.reach;
+        Ok((self.element_access_loans(access)?, reach))
+    }
+
+    fn element_access_loans(
+        &mut self,
+        mut access: ElementAccess,
+    ) -> Result<Vec<OwnerLoan>, LoweringError> {
         if let (Some(owner), Some(first)) = (access.narrowed, access.loans.first_mut()) {
             // 归还首个借用之后再把判空后取出的容器放回。
             first.narrowed = Some(owner);
@@ -197,7 +229,7 @@ impl Builder<'_, '_> {
             ParameterMode::Inout => (self.inputs.element_path(argument).is_some()
                 && self
                     .inputs
-                    .inout_array_element_argument(call, argument, parameter)
+                    .inout_element_argument(call, argument, parameter)
                     .is_none())
             .then_some(LoanKind::Exclusive),
             ParameterMode::Borrow => (self.move_only(self.c(parameter))
@@ -266,7 +298,7 @@ impl Builder<'_, '_> {
             let span = self.span(*element);
             containers.extend(self.hold_call_container(address.0.container, span)?);
             let path = self.receiver_loans(address, LoanKind::Exclusive, span)?;
-            *receiver = Some(Receiver::lent(&path, span)?);
+            *receiver = Some(Receiver::Lent(path));
         }
         self.held_containers.truncate(outer);
         Ok((owners, containers))
@@ -323,8 +355,12 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Slot, LoweringError> {
         let target = element.target;
-        let loan =
-            self.borrow_exclusive_element(element.access.object, element.index, target, span)?;
+        let loan = self.borrow_exclusive_element(
+            element.access.reach.slot(),
+            element.index,
+            target,
+            span,
+        )?;
         self.value(
             ROp::InoutExchange { loan, replacement },
             EntityType::Value(target),
@@ -340,7 +376,7 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Vec<OwnerLoan>, LoweringError> {
         match &address.0 {
-            Some(address) => self.receiver_loans(address, LoanKind::Exclusive, span),
+            Some(address) => self.receiver_container(address, span),
             None => self.nested_owner_loans(receiver, span),
         }
     }
@@ -356,65 +392,69 @@ impl Builder<'_, '_> {
         let mut access = self.element_container_access(path.container, kind, span)?;
         let mut indices = indices.iter();
         for step in &path.steps {
-            let (loan, ty) = match step {
-                ElementFieldStep::Element(element) => {
-                    let Some(&index) = indices.next() else {
-                        break;
-                    };
-                    let ty = self.c(element.element_type());
-                    let target = self.ssa_type(ty, span)?;
-                    let place = self.value(
-                        ROp::ContainerElementPlace {
-                            owner: access.object,
-                            index,
-                        },
-                        EntityType::Place(target),
-                        span,
-                    )?;
-                    let loan = self.value(
-                        ROp::BorrowBegin { place, kind },
-                        EntityType::Loan { kind, target },
-                        span,
-                    )?;
-                    (loan, ty)
-                }
-                ElementFieldStep::Field(field) => {
-                    let ty = self.c(field.ty());
-                    let target = self.ssa_type(ty, span)?;
-                    let loan = if kind == LoanKind::Exclusive {
-                        self.borrow_exclusive_heap_field(
-                            access.object,
-                            access.object_type,
-                            field.field(),
-                            target,
-                            span,
-                        )?
+            let index = match step {
+                ElementFieldStep::Element(_) => match indices.next() {
+                    Some(&index) => Some(index),
+                    None => break,
+                },
+                ElementFieldStep::Field(_) => None,
+            };
+            let owner_type = access.object_type;
+            access.object_type = match step {
+                ElementFieldStep::Element(element) => self.c(element.element_type()),
+                ElementFieldStep::Field(field) => self.c(field.ty()),
+            };
+            if kind == LoanKind::Exclusive {
+                access.reach = match (step, index) {
+                    (ElementFieldStep::Field(field), _) => {
+                        self.reach_field(&mut access.loans, access.reach, owner_type, *field, span)?
+                    }
+                    (ElementFieldStep::Element(_), Some(index)) => {
+                        let target = self.ssa_type(access.object_type, span)?;
+                        self.reach_element(&mut access.loans, access.reach, index, target, span)?
+                    }
+                    (ElementFieldStep::Element(_), None) => {
+                        return Err(error(LoweringErrorKind::InvalidModel, span));
+                    }
+                };
+                continue;
+            }
+            let target = self.ssa_type(access.object_type, span)?;
+            let owner = access.reach.slot();
+            let loan = match (step, index) {
+                (ElementFieldStep::Field(field), _) => {
+                    let field = *self
+                        .types
+                        .field_indices
+                        .get(&(owner_type, field.field()))
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                    if self.is_value_class(owner_type) {
+                        self.shared_inline_field(owner, field, target, span)?
                     } else {
-                        let field = self
-                            .types
-                            .field_indices
-                            .get(&(access.object_type, field.field()))
-                            .copied()
-                            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
                         self.value(
-                            ROp::SharedHeapFieldLoan {
-                                base: access.object,
-                                field,
-                            },
+                            ROp::SharedHeapFieldLoan { base: owner, field },
                             EntityType::Loan { kind, target },
                             span,
                         )?
-                    };
-                    (loan, ty)
+                    }
+                }
+                (ElementFieldStep::Element(_), index) => {
+                    let index =
+                        index.ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
+                    let place = self.value(
+                        ROp::ContainerElementPlace { owner, index },
+                        EntityType::Place(target),
+                        span,
+                    )?;
+                    self.value(
+                        ROp::BorrowBegin { place, kind },
+                        EntityType::Loan { kind, target },
+                        span,
+                    )?
                 }
             };
-            access.object = loan;
-            access.object_type = ty;
-            access.loans.push(OwnerLoan {
-                loan,
-                scoped: true,
-                narrowed: None,
-            });
+            access.reach = Reach::Lent { loan, source: None };
+            access.loans.push(OwnerLoan::scoped(loan));
         }
         Ok(access)
     }
@@ -435,11 +475,13 @@ impl Builder<'_, '_> {
         let mut narrowed = None;
         let object = if self.field_projection(container).is_some() {
             // 自有对象只借这个字段，同一调用仍可借用它的其他字段。
-            loans = self.field_owner_loans(container, span)?;
+            loans = self.container_owner_loans(container, span)?;
             loans
                 .last()
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
                 .loan
+        } else if let Some(held) = self.held_container(container)? {
+            held
         } else {
             let symbol = self.named_container_symbol(container, span)?;
             if let Some(loan) = self.writable_loan(container, symbol)? {
@@ -454,12 +496,28 @@ impl Builder<'_, '_> {
                 owner.slot
             }
         };
+        let reach = match self.body.slots[object.0] {
+            EntityType::Value(_) => Reach::Owned(object),
+            _ => Reach::Lent {
+                loan: object,
+                source: None,
+            },
+        };
         Ok(ElementAccess {
-            object,
+            reach,
             object_type,
             loans,
             narrowed,
         })
+    }
+
+    /// 路径末端对象自身的独占借用。
+    fn lend_element_access(
+        &mut self,
+        access: &mut ElementAccess,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        self.lend_reach(&mut access.loans, access.reach, access.object_type, span)
     }
 
     fn end_element_access(
@@ -467,9 +525,7 @@ impl Builder<'_, '_> {
         access: ElementAccess,
         span: Span,
     ) -> Result<(), LoweringError> {
-        for loan in access.loans.into_iter().rev() {
-            self.end_owner_loan(loan, span)?;
-        }
+        self.end_owner_loans(access.loans, span)?;
         access
             .narrowed
             .map_or(Ok(()), |owner| self.finish_mutation(owner, span))
@@ -500,26 +556,13 @@ impl Builder<'_, '_> {
         if !self.is_value_class(access.object_type) {
             return self.value(
                 ROp::HeapFieldRead {
-                    receiver: access.object,
+                    receiver: access.reach.slot(),
                     field,
                 },
                 EntityType::Value(target),
                 span,
             );
         }
-        let loan = self.value(
-            ROp::SharedFieldLoan {
-                base: access.object,
-                field,
-            },
-            EntityType::Loan {
-                kind: LoanKind::Shared,
-                target,
-            },
-            span,
-        )?;
-        let value = self.value(ROp::ReadLoan { loan }, EntityType::Value(target), span)?;
-        self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
-        Ok(value)
+        self.shared_field_copy(access.reach.slot(), field, target, span)
     }
 }

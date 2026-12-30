@@ -50,7 +50,6 @@ impl Checker<'_, '_> {
         matches!(self.kind(ty), Some(UnitTypeKind::Function { .. }))
             && self.inputs.views.contains_key(&ty)
     }
-
     /// A Borrow parameter of function type: a callable view.
     pub(super) fn view_parameter(&self, symbol: UnitSymbolId) -> bool {
         self.parameter_mode(symbol) == Some(ParameterMode::Borrow)

@@ -307,7 +307,9 @@ impl Checker<'_, '_> {
             });
         self.migrated |= supported
             && (checked_arms
-                || (!self.migrated && self.direct_companion_factory_construction(expression)));
+                || (!self.migrated
+                    && (self.direct_companion_factory_construction(expression)
+                        || self.direct_plain_long_factory_construction(expression, &descriptor))));
         supported
     }
 
@@ -411,7 +413,7 @@ impl Checker<'_, '_> {
                     return admitted;
                 }
                 let constructor = self.ungrouped(receiver_expression);
-                if typed.element_place(self.id(constructor)).is_some() {
+                if self.inputs.value_element(self.id(constructor)).is_some() {
                     let admitted = self.shared_field_read_type(expression, None)
                         == Some(self.c(projection.ty()));
                     self.migrated |= admitted;
@@ -553,7 +555,8 @@ impl Checker<'_, '_> {
             Expression::Index { .. }
                 if category == NullableWhenSubjectCategory::ContainerElement =>
             {
-                copy && self.is_element_target(root) && self.expression_type(root) == Some(nullable)
+                copy && self.inputs.value_element(self.id(root)).is_some()
+                    && self.expression_type(root) == Some(nullable)
             }
             Expression::Call { .. }
             | Expression::If { .. }
@@ -654,6 +657,9 @@ impl Checker<'_, '_> {
             {
                 return false;
             }
+        }
+        if self.inputs.placed_primitive(id, arguments) {
+            return self.placed_primitive(expression, primitive.kind(), arguments, value_ty);
         }
         if let Some(operands) = self.inputs.projected_swap(id, arguments) {
             return self.swap_projected(&operands, value_ty);

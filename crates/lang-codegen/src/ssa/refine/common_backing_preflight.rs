@@ -320,7 +320,7 @@ fn common_backing_native_keeps_one_list_live_for_both_calls() {
         "must exercise the native output ABI"
     );
     write_counted_allocations(
-        &ir.replace("@write(", "@counted_write("),
+        &crate::test_support::hook_writes(&ir, "counted_write"),
         2,
         Some(&[0, 1]),
         &ir_path,

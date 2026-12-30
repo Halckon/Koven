@@ -116,6 +116,8 @@ pub(super) fn build_inner<'a>(
         break_views: BTreeMap::new(),
         iteration_parents: BTreeMap::new(),
         held_containers: Vec::new(),
+        opened_values: Vec::new(),
+        opened_lent: Vec::new(),
         lends_exclusive: false,
         entry_this_dead: BTreeSet::new(),
         exit_this_dead: BTreeSet::new(),

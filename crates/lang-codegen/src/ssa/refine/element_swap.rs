@@ -1,5 +1,7 @@
 //! Typed direct swap operands and their exact ownership receipts.
-use super::{RefineInputs, inout_field::InoutField, receiver_field_replace::ReceiverField};
+use super::{
+    RefineBody, RefineInputs, inout_field::InoutField, receiver_field_replace::ReceiverField,
+};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
@@ -7,8 +9,9 @@ use lang_frontend::{
     parser::{CallArgument, Expression},
     source::Span,
     type_checking::{
-        BuiltinType, IntrinsicTypeConstructor, OwnershipPrimitiveKind, ParameterMode,
-        UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
+        IntrinsicTypeConstructor, NominalKind, OwnershipPrimitiveKind, ParameterMode,
+        UnitAggregateProjectionReceiver, UnitCallTarget, UnitExpressionId, UnitTypeId,
+        UnitTypeKind,
     },
 };
 
@@ -286,36 +289,111 @@ impl RefineInputs<'_> {
         Some(operands)
     }
 
-    /// Ordinary Unit call with a single Copyable fixed-Array element reborrow.
-    /// The checker publishes the same precise call-site place receipt as swap.
-    pub(super) fn inout_array_element_argument(
+    /// SPEC-1575：操作数含元素、元素之内的字段、多层字段或值类字段，且不属于已有的专用形状。
+    pub(super) fn placed_primitive(
+        &self,
+        call: UnitExpressionId,
+        arguments: &[CallArgument],
+    ) -> bool {
+        let Some(primitive) = self.typed.ownership_primitive(call) else {
+            return false;
+        };
+        let projected = |argument: &CallArgument| {
+            self.element_path(argument.value).is_some() || self.is_field_projection(argument.value)
+        };
+        match primitive.kind() {
+            OwnershipPrimitiveKind::Swap => {
+                arguments.iter().any(projected) && self.projected_swap(call, arguments).is_none()
+            }
+            OwnershipPrimitiveKind::Replace => {
+                arguments
+                    .first()
+                    .is_some_and(|place| projected(place) && !self.direct_class_field(place.value))
+                    && self.inout_array_element_replace(call, arguments).is_none()
+                    && self.borrowed_replace(call, arguments).is_none()
+                    && self.receiver_field_replace(call, arguments).is_none()
+            }
+        }
+    }
+
+    /// `o.f`：`o` 是具名绑定，其声明类型为非泛型普通类。
+    fn direct_class_field(&self, place: ExpressionId) -> bool {
+        let nominal = || {
+            let id = |expression| UnitExpressionId::new(self.source_unit, expression);
+            let root = crate::ssa::borrow_result_support::ungroup(self.parsed, place, self.span);
+            let field = self.typed.aggregate_projection(id(root.ok()?))?;
+            let UnitAggregateProjectionReceiver::Expression(owner) = field.receiver() else {
+                return None;
+            };
+            let owner = self.argument_root(owner.expression())?;
+            let UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            } = self
+                .typed
+                .types()
+                .get(self.concrete(self.typed.symbol_type(owner)?)?)?
+            else {
+                return None;
+            };
+            let kind = self
+                .typed
+                .signatures()
+                .declaration(*declaration)?
+                .nominal()?
+                .kind();
+            Some(kind == NominalKind::Class && arguments.is_empty())
+        };
+        nominal() == Some(true)
+    }
+
+    /// 声明调用中的 `&xs[i]` 实参：独占借用自有或 `inout` 具名 `Array` / `MutableList` 的
+    /// 元素槽，被调方原地改写，调用后无需读回。只用于没有接收者的单实参调用：还有其他操作数时，
+    /// 元素须等它们就绪后才借出，同一容器也只能独占一次，由 `reserved_element` 处理。
+    pub(super) fn inout_element_argument(
         &self,
         call: UnitExpressionId,
         argument: ExpressionId,
         parameter: UnitTypeId,
     ) -> Option<ElementOperand> {
+        let nodes = self.parsed.ast().expressions();
         let descriptor = self.typed.call(call)?;
-        let [mapping] = descriptor.arguments() else {
+        let Expression::Call { arguments, .. } = nodes.get(call.expression()).ok()?.payload()
+        else {
             return None;
         };
-        if !matches!(descriptor.target(), UnitCallTarget::Declaration(_))
-            || descriptor.receiver().is_some()
-            || mapping.mode() != ParameterMode::Inout
-            || self.concrete(mapping.parameter_type())? != self.concrete(parameter)?
-            || self
-                .typed
-                .types()
-                .get(self.concrete(descriptor.return_type())?)
-                != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
-            || !matches!(
-                self.typed.types().get(self.concrete(parameter)?),
-                Some(UnitTypeKind::Builtin(BuiltinType::Int | BuiltinType::UByte))
-            )
+        let ([only], [mapping]) = (arguments.as_slice(), descriptor.arguments()) else {
+            return None;
+        };
+        if only.value != argument || descriptor.receiver().is_some() {
+            return None;
+        }
+        let parameter = self.concrete(parameter)?;
+        // 顶层函数与成员方法都以源码声明体降级；函数值与外部目标没有元素借用合同。
+        if !matches!(
+            descriptor.target(),
+            UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+        ) || mapping.mode() != ParameterMode::Inout
+            || self.concrete(mapping.parameter_type())? != parameter
         {
             return None;
         }
-
-        self.checked_inout_array_element(call, argument, mapping.parameter_type())
+        let operand = self.checked_element_operand(call, argument, mapping.parameter_type())?;
+        let receiver = UnitExpressionId::new(self.source_unit, operand.receiver);
+        let UnitTypeKind::Intrinsic {
+            constructor: IntrinsicTypeConstructor::Array | IntrinsicTypeConstructor::MutableList,
+            arguments,
+        } = self.typed.types().get(operand.container)?
+        else {
+            return None;
+        };
+        // 闭包捕获的容器只有环境借用，没有可独占借用的元素来源。
+        let captured = matches!(&self.body, RefineBody::Lambda(thunk)
+            if thunk.captures.iter().any(|capture| capture.symbol == operand.owner));
+        (arguments.as_slice() == [parameter]
+            && !captured
+            && self.typed.non_null_use(receiver).is_none())
+        .then_some(operand)
     }
 
     /// Reuse normal call-site place and value-delivery facts; indexed places
@@ -414,6 +492,8 @@ impl RefineInputs<'_> {
             || element.element_type() != value_type
             || receiver.source_unit() != self.source_unit
             || index.source_unit() != self.source_unit
+            || self.is_narrowed_name(receiver.expression())
+            || self.is_field_projection(receiver.expression())
         {
             return None;
         }

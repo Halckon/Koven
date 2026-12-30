@@ -5,7 +5,9 @@
 //!   成功返回描述符。任一步失败都先取 errno 再关闭尚未发布的描述符，返回负状态码；
 //!   connect 遇 EINTR 同样关闭并返回 Other，不重连。
 //! - `i64 koven.net.accept(i64 fd)`：只在 EINTR 时重试；Linux 用 `accept4(SOCK_CLOEXEC)`，
-//!   macOS 用 accept 后补 `FD_CLOEXEC` 与 `SO_NOSIGPIPE`，配置失败先取 errno 再关闭新描述符。
+//!   macOS 用 accept 后补 `FD_CLOEXEC`，配置失败先取 errno 再关闭新描述符。`SO_NOSIGPIPE` 从监听器
+//!   继承，不在 accept 之后设置：对端此时可能已重置连接，macOS 对这种描述符的 setsockopt 报 EINVAL，
+//!   连接会被误当作 accept 失败丢弃；重置应由随后的读写报告（SPEC-1335）。
 //!   不取对端地址（step 2 的 `peerAddr` 另行读取）。
 //!
 //! - SPEC-1034：`i64 koven.net.tcp_connect_timed(i64 high, i64 low, i64 family_port, i64 deadline)`：
@@ -21,7 +23,7 @@
 //!   监听器的 `O_NONBLOCK`，发布前清除（Linux 的 accept4 不继承）。
 //!
 //! 两个 helper 都不改进程信号状态：Linux 的 SIGPIPE 屏蔽在 step 2 的 send 上用 `MSG_NOSIGNAL`，
-//! macOS 在每个流描述符上设 `SO_NOSIGPIPE`。
+//! macOS 在 connect 的描述符与监听器上设 `SO_NOSIGPIPE`，accept 得到的流继承后者。
 
 use inkwell::basic_block::BasicBlock;
 
@@ -47,10 +49,10 @@ impl<'ctx> Natives<'ctx> {
         Ok(b.build_load(self.int, address, "errno")?.into_int_value())
     }
 
-    /// 发布前配置新流描述符：macOS 设 `FD_CLOEXEC` 与 `SO_NOSIGPIPE`，任一失败跳到 `failed`；
-    /// Linux 已由 socket/accept4 原子设定 CLOEXEC，此处不生成代码。返回时 builder 位于成功路径。
+    /// macOS 给新流描述符设 `FD_CLOEXEC`，失败跳到 `failed`；Linux 已由 socket/accept4 原子设定，
+    /// 此处不生成代码。返回时 builder 位于成功路径。
     #[cfg_attr(target_os = "linux", allow(unused_variables))]
-    fn configure_stream(
+    fn set_stream_cloexec(
         &self,
         b: &Builder<'ctx>,
         function: FunctionValue<'ctx>,
@@ -75,6 +77,23 @@ impl<'ctx> Natives<'ctx> {
                 b.build_int_compare(IntPredicate::SLT, set, self.constant(0), "fcntl_error")?;
             b.build_conditional_branch(error, failed, cloexec_ok)?;
             b.position_at_end(cloexec_ok);
+        }
+        Ok(())
+    }
+
+    /// macOS 设 `SO_NOSIGPIPE`，失败跳到 `failed`；Linux 在每次 send 上用 `MSG_NOSIGNAL`，此处不生成
+    /// 代码。只用于尚未连接的描述符（connect 之前的流、监听器）。返回时 builder 位于成功路径。
+    #[cfg_attr(target_os = "linux", allow(unused_variables))]
+    pub(super) fn set_nosigpipe(
+        &self,
+        b: &Builder<'ctx>,
+        function: FunctionValue<'ctx>,
+        descriptor: IntValue<'ctx>,
+        failed: BasicBlock<'ctx>,
+    ) -> Result<(), LlvmAdapterError> {
+        #[cfg(target_os = "macos")]
+        {
+            let block = |name| self.context.append_basic_block(function, name);
             let flag = entry_alloca(b, self.int, "nosigpipe_flag")?;
             b.build_store(flag, self.constant(1))?;
             let quiet = self.set_option(
@@ -193,7 +212,8 @@ impl<'ctx> Natives<'ctx> {
         b.build_return(Some(&b.build_int_s_extend(status, long, "status")?))?;
 
         b.position_at_end(created);
-        self.configure_stream(b, function, descriptor, failed)?;
+        self.set_stream_cloexec(b, function, descriptor, failed)?;
+        self.set_nosigpipe(b, function, descriptor, failed)?;
         #[cfg(target_os = "macos")]
         if timed {
             self.set_nonblocking(b, function, descriptor, true, failed)?;
@@ -363,7 +383,7 @@ impl<'ctx> Natives<'ctx> {
         b.build_return(Some(&b.build_int_s_extend(status, long, "status")?))?;
 
         b.position_at_end(accepted);
-        self.configure_stream(b, function, descriptor, failed)?;
+        self.set_stream_cloexec(b, function, descriptor, failed)?;
         // macOS 的 accept 让新描述符继承监听器的 O_NONBLOCK；流必须是阻塞的。
         #[cfg(target_os = "macos")]
         self.set_nonblocking(b, function, descriptor, false, failed)?;

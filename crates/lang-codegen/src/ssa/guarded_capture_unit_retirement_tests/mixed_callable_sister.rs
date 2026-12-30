@@ -210,7 +210,7 @@ fn mixed_arm_native_releases_the_original_list_once_after_its_real_reads() {
         let counter = directory.join("mixed-callable-sister.c");
         let executable = directory.join("mixed-callable-sister");
         write_counted_allocations(
-            &llvm.replace("@write(", "@counted_write("),
+            &crate::test_support::hook_writes(&llvm, "counted_write"),
             2,
             Some(&[0, 1]),
             &ir,

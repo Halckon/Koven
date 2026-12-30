@@ -1,6 +1,13 @@
 //! Exact approved nonempty false-prefix Refine route and physical cleanup.
 use super::*;
 use crate::ssa::model::BlockId;
+use lang_frontend::{
+    ownership_checking::{
+        LoanKind as SourceLoanKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget,
+    },
+    parser::{Expression, StringPart},
+    type_checking::{BuiltinType, ParameterMode, UnitDisplayTarget, UnitInterpolationPart},
+};
 use std::collections::BTreeSet;
 
 fn reached(function: &Function, start: BlockId, stop: BlockId) -> BTreeSet<BlockId> {
@@ -98,7 +105,11 @@ fn exact_print_tape(unit: &UnitSource, rows: &[&crate::ssa::model::Instruction])
         && print.results.is_empty() && end.results.is_empty() && drop.results.is_empty()).then_some(())
 }
 
-fn validate_prefix(unit: &UnitSource, function: &Function) -> Option<()> {
+fn prefix_tape<'a>(
+    unit: &UnitSource,
+    function: &'a Function,
+    printed: &str,
+) -> Option<Vec<&'a crate::ssa::model::Instruction>> {
     let sources = unit.sources();
     let prefix = unique_instruction(function, |row| {
         matches!(
@@ -125,10 +136,9 @@ fn validate_prefix(unit: &UnitSource, function: &Function) -> Option<()> {
         matches!(
             row.operation,
             Operation::PrintLiteral { .. } | Operation::PrintString { .. }
-        ) && sources.slice(row.origin.span()) == Ok(r#"println("x")"#)
+        ) && sources.slice(row.origin.span()) == Ok(printed)
     })?;
     let tape = true_arm(function, when_true.target, prefix.block)?;
-    exact_print_tape(unit, &tape)?;
     let false_path = reached(function, when_false.target, prefix.block);
     let provider = unique_instruction(function, |row| {
         matches!(row.operation, Operation::ContainerConstruct { .. })
@@ -139,7 +149,138 @@ fn validate_prefix(unit: &UnitSource, function: &Function) -> Option<()> {
         && false_path.contains(&provider.block)
         && tape.iter().any(|row| row.id == output.id)
         && tape.iter().all(|row| row.id != provider.id))
+    .then_some(tape)
+}
+
+fn validate_prefix(unit: &UnitSource, function: &Function) -> Option<()> {
+    exact_print_tape(unit, &prefix_tape(unit, function, r#"println("x")"#)?)
+}
+
+/// The broader SPEC-1563 route recognizes a real non-Char Format part. The
+/// old R06 independent literal-output proof still excludes every non-Text
+/// part; authenticate that distinction from the same authored/typed operand.
+fn interpolation_source(unit: &UnitSource, function: &Function) -> Option<()> {
+    let scope = function.origin.span();
+    let scalar = expression(unit, scope, "1");
+    let string = expression(unit, scope, r#""${1}""#);
+    let output = expression(unit, scope, r#"println("${1}")"#);
+    let typed = unit.types();
+    let node = unit
+        .parsed()
+        .ast()
+        .expressions()
+        .get(string.expression())
+        .ok()?;
+    let Expression::String { parts } = node.payload() else {
+        return None;
+    };
+    let call = typed.call(output)?;
+    let arguments = call.source_arguments(unit.parsed())?;
+    let [argument] = arguments.as_slice() else {
+        return None;
+    };
+    let [formal] = call.arguments() else {
+        return None;
+    };
+    let owned = unit.ownership();
+    let loans = owned
+        .loans()
+        .iter()
+        .filter(|row| row.call() == output)
+        .collect::<Vec<_>>();
+    let [loan] = loans.as_slice() else {
+        return None;
+    };
+    let drops = owned
+        .drops()
+        .iter()
+        .filter(|row| row.point() == UnitDropPoint::CallReturn(output))
+        .collect::<Vec<_>>();
+    let [drop] = drops.as_slice() else {
+        return None;
+    };
+    (matches!(parts.as_slice(), [StringPart::Interpolation { expression, .. }] if *expression == scalar.expression())
+        && typed.interpolation_plan(string)
+            == Some(&[UnitInterpolationPart::Format {
+                operand: scalar,
+                target: UnitDisplayTarget::Builtin(BuiltinType::Int),
+            }])
+        && typed.expression_type(scalar) == typed.types().builtin(BuiltinType::Int)
+        && typed.expression_type(string) == typed.types().builtin(BuiltinType::String)
+        && call.expression() == output
+        && matches!(call.target(), UnitCallTarget::External(_))
+        && call.prints_line()
+        && call.receiver().is_none()
+        && formal.argument_index() == 0
+        && formal.parameter_index() == 0
+        && formal.mode() == ParameterMode::Borrow
+        && Some(formal.parameter_type()) == typed.types().builtin(BuiltinType::String)
+        && !formal.crosses_thread()
+        && argument.value == string.expression()
+        && loan.argument() == string
+        && loan.kind() == SourceLoanKind::Shared
+        && loan.target() == &UnitLoanTarget::Temporary(string)
+        && loan.begin_span() == node.span()
+        && loan.end_span() == unit.parsed().ast().expressions().get(output.expression()).ok()?.span()
+        && drop.target() == UnitDropTarget::Temporary(string)
+        && drop.value_origin() == node.span()
+        && !drop.is_conditional_temporary())
     .then_some(())
+}
+
+fn validate_interpolation_prefix(unit: &UnitSource, function: &Function) -> Option<()> {
+    interpolation_source(unit, function)?;
+    let rows = prefix_tape(unit, function, r#"println("${1}")"#)?;
+    let [
+        constant,
+        format,
+        empty,
+        append,
+        drop_fragment,
+        root,
+        begin,
+        print,
+        end,
+        drop_result,
+    ] = rows.as_slice()
+    else {
+        return None;
+    };
+    let [EntityId::Value(scalar)] = constant.results.as_slice() else {
+        return None;
+    };
+    let [EntityId::Value(fragment)] = format.results.as_slice() else {
+        return None;
+    };
+    let [EntityId::Value(seed)] = empty.results.as_slice() else {
+        return None;
+    };
+    let [EntityId::Value(result)] = append.results.as_slice() else {
+        return None;
+    };
+    let [EntityId::Place(place)] = root.results.as_slice() else {
+        return None;
+    };
+    let [EntityId::Loan(loan)] = begin.results.as_slice() else {
+        return None;
+    };
+    let sources = unit.sources();
+    (matches!(constant.operation, Operation::Constant(ScalarConstant::Integer(1)))
+        && sources.slice(constant.origin.span()) == Ok("1")
+        && matches!(format.operation, Operation::StringFromScalar { scalar: input } if input == *scalar)
+        && sources.slice(format.origin.span()) == Ok("1")
+        && matches!(&empty.operation, Operation::StringLiteral { bytes, .. } if bytes.is_empty())
+        && sources.slice(empty.origin.span()) == Ok(r#""${1}""#)
+        && matches!(append.operation, Operation::StringAppend { owner, fragment: input } if owner == *seed && input == EntityId::Value(*fragment))
+        && matches!(drop_fragment.operation, Operation::Drop { owner } if owner == *fragment)
+        && matches!(root.operation, Operation::RootPlace { owner } if owner == *result)
+        && matches!(begin.operation, Operation::BorrowBegin { place: input, kind: LoanKind::Shared } if input == *place)
+        && matches!(print.operation, Operation::PrintString { value } if value == *loan)
+        && sources.slice(print.origin.span()) == Ok(r#"println("${1}")"#)
+        && matches!(end.operation, Operation::BorrowEnd { loan: input } if input == *loan)
+        && matches!(drop_result.operation, Operation::Drop { owner } if owner == *result)
+        && [drop_fragment, print, end, drop_result].into_iter().all(|row| row.results.is_empty()))
+        .then_some(())
 }
 
 fn assert_prefix_mutation(
@@ -147,6 +288,7 @@ fn assert_prefix_mutation(
     program: &mut Program,
     changed: Function,
     label: &str,
+    validate: fn(&UnitSource, &Function) -> Option<()>,
 ) {
     let id = changed.id;
     let slot = program
@@ -156,7 +298,7 @@ fn assert_prefix_mutation(
         .unwrap();
     let saved = std::mem::replace(slot, changed);
     let verified = verify_program(program);
-    let rejected = validate_prefix(
+    let rejected = validate(
         unit,
         program.module(id.module()).unwrap().function(id).unwrap(),
     )
@@ -191,7 +333,7 @@ fn prefix_physical(unit: &UnitSource, program: &mut Program, function: &Function
         Operation::PrintLiteral { bytes } => *bytes = b"y\n".to_vec(),
         _ => unreachable!(),
     }
-    assert_prefix_mutation(unit, program, wrong, "wrong prefix text");
+    assert_prefix_mutation(unit, program, wrong, "wrong prefix text", validate_prefix);
     let output = unique_instruction(function, |row| {
         matches!(
             row.operation,
@@ -213,7 +355,62 @@ fn prefix_physical(unit: &UnitSource, program: &mut Program, function: &Function
         )
         .unwrap();
     extra.blocks[block.index()].terminator = Some(saved);
-    assert_prefix_mutation(unit, program, extra, "extra true-arm output");
+    assert_prefix_mutation(
+        unit,
+        program,
+        extra,
+        "extra true-arm output",
+        validate_prefix,
+    );
+}
+
+fn interpolation_physical(unit: &UnitSource, program: &mut Program, function: &Function) {
+    assert!(
+        interpolation_source(unit, function).is_some(),
+        "actual one typed Int format and exact print temporary receipt"
+    );
+    let tape = prefix_tape(unit, function, r#"println("${1}")"#)
+        .expect("literal false structural loop and distinct reachable provider");
+    assert!(
+        validate_interpolation_prefix(unit, function).is_some(),
+        "exact format/cleanup tape: {tape:#?}"
+    );
+    let mut wrong = function.clone();
+    wrong
+        .instructions
+        .iter_mut()
+        .find(|row| row.id == tape[0].id)
+        .unwrap()
+        .operation = Operation::Constant(ScalarConstant::Integer(2));
+    assert_prefix_mutation(
+        unit,
+        program,
+        wrong,
+        "wrong formatted scalar",
+        validate_interpolation_prefix,
+    );
+    let block = tape[7].block;
+    let mut extra = function.clone();
+    let saved = extra.blocks[block.index()].terminator.take().unwrap();
+    extra
+        .append_instruction(
+            block,
+            Operation::PrintLiteral {
+                bytes: b"extra\n".to_vec(),
+            },
+            vec![],
+            function.origin.clone(),
+        )
+        .unwrap();
+    extra.blocks[block.index()].terminator = Some(saved);
+    assert_prefix_mutation(
+        unit,
+        program,
+        extra,
+        "extra interpolated true-arm output",
+        validate_interpolation_prefix,
+    );
+    projection(unit, program, function);
 }
 
 #[test]
@@ -253,7 +450,7 @@ fn nonempty_false_prefix_reports_actual_refine_and_cleanup() {
 }
 
 #[test]
-fn nonempty_false_prefix_wider_neighbors_stay_outside_refine() {
+fn nonempty_false_prefix_wider_neighbors_follow_actual_spec1563_route() {
     let [(label, original), _] = originals();
     assert_eq!(label, "prefixed-projection-break");
     assert_eq!(original.matches("{}").count(), 1);
@@ -288,24 +485,99 @@ fn nonempty_false_prefix_wider_neighbors_stay_outside_refine() {
                 ),
         ),
     ];
+    // Retain four old negative global-route expectations. The interpolation
+    // neighbor now follows SPEC-1563, not an enlargement of the R06 proof.
+    // Collect all real observations before the stricter physical checks.
+    let mut visited = BTreeSet::new();
+    let mut failures = Vec::new();
+    let mut interpolation = Vec::new();
     for (label, source) in variants {
-        for analyze in [UnitSource::analyze_rooted, UnitSource::analyze] {
-            let unit = analyze("p/main.ko", &source).expect("legal neighboring source");
-            unit.assert_frontend_clean();
-            let decl = unit.declaration("f", SymbolKind::Function);
-            let span = unit.declaration_span(decl);
-            let (lowered, routes) = observe(|| unit.lower_entry(decl));
-            let (program, entry) = lowered.expect("legal compatibility neighbor");
-            verify_program(&program).expect("verified neighbor SSA");
-            crate::llvm::render_verified_program(&program).expect("verified neighbor LLVM");
-            let function = actual_function(&program, &unit, "f");
-            assert_eq!(function.id, entry);
-            let key = (function.name.clone(), span.start(), span.end());
-            let matching = routes
-                .iter()
-                .filter_map(|(&route, rows)| rows.contains(&key).then_some(route))
-                .collect::<Vec<_>>();
-            assert_eq!(matching, ["compatibility"], "wider neighbor: {label}");
+        for (ordinal, analyze) in [UnitSource::analyze_rooted, UnitSource::analyze]
+            .into_iter()
+            .enumerate()
+        {
+            let layout = ["rooted", "memory"][ordinal];
+            assert!(visited.insert((label, layout)), "duplicate R06 neighbor");
+            println!("R06 neighbor={label} layout={layout} source={source:?}");
+            let observed = (|| {
+                let unit = analyze("p/main.ko", &source)
+                    .map_err(|error| format!("frontend: {error:?}"))?;
+                unit.assert_frontend_clean();
+                let decl = unit.declaration("f", SymbolKind::Function);
+                let span = unit.declaration_span(decl);
+                let (lowered, routes) = observe(|| unit.lower_entry(decl));
+                let (program, entry) =
+                    lowered.map_err(|error| format!("lowering: {error:?}; observed={routes:?}"))?;
+                // Keep the original product-verification order even if
+                // the authored actor cannot be found or the route changes.
+                // Never render invalid SSA or count a completed route alone.
+                verify_program(&program)
+                    .map_err(|error| format!("SSA: {error:?}; observed={routes:?}"))?;
+                crate::llvm::render_verified_program(&program).map_err(|error| {
+                    format!("LLVM: {error:?}; SSA verified; observed={routes:?}")
+                })?;
+                // Exactly the same authored function identity required by
+                // actual_function(), but a failure here must not hide the
+                // remaining neighbor observations.
+                let [function] = program
+                    .modules
+                    .iter()
+                    .flat_map(|module| &module.functions)
+                    .filter(|function| function.origin == Origin::Source(span))
+                    .collect::<Vec<_>>()[..]
+                else {
+                    return Err(format!(
+                        "missing/ambiguous authored f {span:?}; SSA+LLVM verified; observed={routes:?}"
+                    ));
+                };
+                let key = (function.name.clone(), span.start(), span.end());
+                let matching = routes
+                    .iter()
+                    .filter_map(|(&route, rows)| rows.contains(&key).then_some(route))
+                    .collect::<Vec<_>>();
+                let identity = format!(
+                    "source={span:?} name={:?} function={:?} entry={entry:?} routes={matching:?}",
+                    function.name, function.id
+                );
+                if function.id != entry {
+                    return Err(format!(
+                        "entry identity mismatch; SSA+LLVM verified; {identity}"
+                    ));
+                }
+                println!("R06 neighbor={label} layout={layout} SSA+LLVM verified; {identity}");
+                let expected = if label == "interpolation" {
+                    "refine"
+                } else {
+                    "compatibility"
+                };
+                if matching != [expected] {
+                    return Err(format!(
+                        "expected {expected}; SSA+LLVM verified; {identity}"
+                    ));
+                }
+                if label == "interpolation" {
+                    let function = function.clone();
+                    interpolation.push((unit, program, function));
+                }
+                Ok(())
+            })();
+            if let Err(error) = observed {
+                println!("R06 neighbor={label} layout={layout} nonpass: {error}");
+                failures.push((label, layout, error));
+            }
         }
+    }
+    assert_eq!(
+        visited.len(),
+        10,
+        "all five neighbors in both actual layouts"
+    );
+    assert!(
+        failures.is_empty(),
+        "R06 wider neighbors require their exact classified routes and valid SSA+LLVM: {failures:#?}"
+    );
+    assert_eq!(interpolation.len(), 2, "both actual interpolation layouts");
+    for (unit, mut program, function) in interpolation {
+        interpolation_physical(&unit, &mut program, &function);
     }
 }

@@ -40,7 +40,10 @@ impl Builder<'_, '_> {
         &self,
         container: ExpressionId,
     ) -> Result<Option<Slot>, LoweringError> {
-        if self.held_containers.is_empty() || !self.inputs.is_field_projection(container) {
+        if self.held_containers.is_empty()
+            || !self.inputs.is_field_projection(container)
+                && !self.inputs.is_narrowed_name(container)
+        {
             return Ok(None);
         }
         let (path, rooted) = self.field_chain(container)?;
@@ -149,7 +152,10 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
         let loans = self.chain_owner_loans(container, true, span)?;
-        if loans.iter().any(|loan| loan.narrowed.is_some()) {
+        if loans
+            .iter()
+            .any(|loan| loan.narrowed.is_some() || loan.undo.is_some())
+        {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
         if let Some(leaf) = loans.last() {
@@ -175,7 +181,16 @@ impl Builder<'_, '_> {
         if self.held_container(container)?.is_some() {
             return Ok(Vec::new());
         }
-        let loans = self.chain_owner_loans(container, true, span)?;
+        let loans = if self.inputs.is_field_projection(container) {
+            self.chain_owner_loans(container, true, span)?
+        } else {
+            let symbol = self.named_container_symbol(container, span)?;
+            let owner = self.mutation_owner(container, symbol, span)?;
+            vec![OwnerLoan {
+                narrowed: Some(owner),
+                ..OwnerLoan::unscoped(owner.slot)
+            }]
+        };
         if let Some(leaf) = loans.last() {
             self.held_containers.push(HeldContainer {
                 path: self.field_chain(container)?.0,

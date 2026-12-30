@@ -645,6 +645,7 @@ fn build_index_diagnostics(
         let conflicting = prior.iter().copied().find(|&prior_index| {
             let candidate = &declarations[prior_index];
             candidate.source_unit() != declaration.source_unit()
+                && candidate.visible_together_with(declaration)
                 && !(candidate.kind() == SymbolKind::Function
                     && declaration.kind() == SymbolKind::Function)
         });

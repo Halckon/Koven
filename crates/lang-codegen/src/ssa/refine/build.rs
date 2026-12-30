@@ -35,6 +35,7 @@ mod expression;
 mod field_assignment;
 mod guarded_capture;
 mod indexed_copy_field;
+mod inline_place;
 mod interpolation;
 mod named_callable;
 pub(super) mod named_rotation;
@@ -42,6 +43,7 @@ pub(in crate::ssa) use named_rotation::direct_shared::emit_direct_shared;
 pub(in crate::ssa) use named_rotation::nested_scope;
 pub(in crate::ssa) use named_rotation::nullable_recurrence;
 mod lexical_borrows;
+mod placed_primitive;
 mod previous_pick;
 mod receiver_field_replace;
 mod receiver_join;
@@ -194,6 +196,10 @@ pub(super) struct Builder<'i, 'a> {
     iteration_parents: BTreeMap<UnitStatementId, Vec<Slot>>,
     /// 外围循环独占的字段容器，循环体从同一借用访问其他元素。
     held_containers: Vec<container_for::HeldContainer>,
+    /// 为改写字段而拆开的值类，见 `inline_place`。
+    opened_values: Vec<inline_place::OpenedValue>,
+    /// 外围循环从 `inout` 形参取出、尚未放回的载荷。
+    opened_lent: Vec<container::narrowed_owner::MutationOwner>,
     /// 本函数曾把 `inout` 借用再借给闭包；此后标量字段经只读重借读取，两份共享借用可以并存。
     lends_exclusive: bool,
     entry_this_dead: BTreeSet<BlockRef>,
@@ -568,6 +574,9 @@ impl Builder<'_, '_> {
             Some(result.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?)
         };
         self.end_all_views(span)?;
+        for owner in self.opened_lent.clone().into_iter().rev() {
+            self.store_lent_payload(owner, span)?;
+        }
         for loan in self.capture_loans.clone().into_iter().rev() {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
         }

@@ -81,6 +81,24 @@ pub(crate) fn emit_project_object(
     .map_err(ProjectBuildError::Unit)
 }
 
+/// 加载显式 project、完成 validated unit frontend，并生成多根导出的 C ABI 库 object。
+pub(crate) fn emit_project_c_library_object(
+    manifest: &Path,
+    exports: &[(Vec<String>, String)],
+    object: &Path,
+    protected_outputs: &[&Path],
+) -> Result<lang_codegen::c_abi::CLibraryExportPlan, ProjectBuildError> {
+    let prepared = prepare_project_unit(manifest, protected_outputs, false)?;
+    crate::unit_build::emit_project_c_library_object(
+        &prepared.snapshot,
+        &prepared.types,
+        &prepared.root_sources,
+        exports,
+        object,
+    )
+    .map_err(ProjectBuildError::Unit)
+}
+
 pub(crate) struct PreparedProjectUnit {
     pub(crate) root_sources: Vec<SourceId>,
     pub(crate) snapshot: UnitNameSnapshot,

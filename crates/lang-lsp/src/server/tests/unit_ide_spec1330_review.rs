@@ -280,6 +280,292 @@ fn spec1330_if_to_when_keeps_null_narrowing() {
     )]);
 }
 
+/// SPEC-1335 F4：提前退出的分支会收窄其后代码，`when` 不保证传播，有后续引用时不得转换。
+#[test]
+fn spec1335_if_to_when_keeps_early_exit_narrowing() {
+    assert_never_rewritten(&[
+        (
+            "null guard",
+            "fun f(s: String?): Unit {\n    if (s == null) return\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s == null -> return",
+        ),
+        (
+            "negated type guard",
+            "enum class S { A(n: Int), B }\nfun f(s: S): Int {\n    if (!(s is S.A)) { return 0 }\n    return s.n\n}\n",
+            "if (",
+            false,
+            "!(s is S.A) ->",
+        ),
+        (
+            "exiting else",
+            "fun f(s: String?): Unit {\n    if (s != null) { println(\"x\") } else { return }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s != null ->",
+        ),
+        (
+            "else-if chain",
+            "fun f(s: String?, n: Int): Unit {\n    if (s == null) { return } else if (n > 3) { println(\"b\") } else { println(\"c\") }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s == null -> return",
+        ),
+        (
+            "loop exit inside nested block",
+            "fun f(s: String?): Unit {\n    while (true) {\n        if (s == null) { println(\"x\"); break }\n        println(s)\n        break\n    }\n}\n",
+            "if (",
+            false,
+            "s == null ->",
+        ),
+        (
+            "nested when statement",
+            "fun f(s: String?, n: Int): Unit {\n    if (s == null) {\n        when {\n            n > 1 -> return\n            else -> return\n        }\n    }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s == null ->",
+        ),
+        (
+            "else holding an exiting when",
+            "fun f(s: String?, n: Int): Unit {\n    if (s != null) { println(\"a\") } else { when (n) { 1 -> return\n else -> return } }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s != null ->",
+        ),
+        (
+            "initializer return",
+            "fun f(s: String?, n: Int): Unit {\n    if (s == null) { val q: Int = return }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s == null ->",
+        ),
+        (
+            "argument return",
+            "fun f(s: String?, n: Int): Unit {\n    if (s == null) { println(return) }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s == null ->",
+        ),
+        (
+            "initializer abort",
+            "fun f(s: String?): Unit {\n    if (s == null) { val q: Int = error(\"x\") }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s == null ->",
+        ),
+        (
+            "argument abort",
+            "fun f(s: String?): Unit {\n    if (s == null) { println(error(\"x\")) }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s == null ->",
+        ),
+        (
+            "endless loop",
+            "fun f(s: String?): Unit {\n    if (s == null) { loop { } }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s == null ->",
+        ),
+    ]);
+}
+
+/// 无主语 `when` 不在分支体内收窄条件测试过的名字；分支体依赖该收窄时不得转换。
+#[test]
+fn spec1335_if_to_when_keeps_own_branch_narrowing() {
+    assert_never_rewritten(&[
+        (
+            "return value",
+            "fun f(s: Int?): Int {\n    if (s != null) return s\n    return 0\n}\n",
+            "if (",
+            false,
+            "s != null ->",
+        ),
+        (
+            "conjunction",
+            "fun f(s: Int?, n: Int): Int {\n    if (s != null && n > 1) return s\n    return 0\n}\n",
+            "if (",
+            false,
+            "s != null && n > 1 ->",
+        ),
+        (
+            "later conjunct",
+            "fun f(s: Int?, n: Int): Int = if (n > 1 && s != null) s else 0\n",
+            "if (",
+            false,
+            "n > 1 && s != null ->",
+        ),
+        (
+            "interpolated",
+            "fun f(s: Int?, n: Int): Unit {\n    if (s != null && n > 1) { println(\"${s + 1}\") }\n}\n",
+            "if (",
+            false,
+            "s != null && n > 1 ->",
+        ),
+        (
+            "grouped",
+            "fun f(s: Int?): Int = if ((s != null)) s else 0\n",
+            "if (",
+            false,
+            "(s != null) ->",
+        ),
+        (
+            "negated",
+            "fun f(s: Int?): Int = if (!(s == null)) s else 0\n",
+            "if (",
+            false,
+            "!(s == null) ->",
+        ),
+        (
+            "negated disjunction",
+            "fun f(s: Int?, n: Int): Int = if (!(s == null || n > 1)) s else 0\n",
+            "if (",
+            false,
+            "!(s == null || n > 1) ->",
+        ),
+        (
+            "two names",
+            "fun f(s: Int?, t: Int?): Int = if (s != null && t != null) s + t else 0\n",
+            "if (",
+            false,
+            "s != null && t != null ->",
+        ),
+        (
+            "type test",
+            "enum class S { A(n: Int), B }\nclass P(val x: Int, val y: Int?)\nfun f(s: S): Int {\n    if (s is S.A) { return s.n }\n    return 0\n}\n",
+            "if (",
+            false,
+            "s is S.A ->",
+        ),
+        (
+            "member in body",
+            "enum class S { A(n: Int), B }\nclass P(val x: Int, val y: Int?)\nfun f(p: P?): Int {\n    if (p != null && p.x > 1) { return p.x }\n    return 0\n}\n",
+            "if (",
+            false,
+            "p != null && p.x > 1 ->",
+        ),
+        (
+            "middle of a chain",
+            "fun f(s: Int?, n: Int): Int {\n    return if (n > 3) 1 else if (s != null && n > 1) s else 0\n}\n",
+            "if (",
+            false,
+            "s != null && n > 1 ->",
+        ),
+        (
+            "this member",
+            "enum class S {\n    A(n: Int), B;\n    fun g(): Unit {\n        if (this is A) { println(\"${this.n}\") }\n    }\n}\n",
+            "if (",
+            false,
+            "this is A ->",
+        ),
+        (
+            "bare payload under this",
+            "enum class S {\n    A(n: Int), B;\n    fun g(): Unit {\n        if (this is S.A) { println(\"${n}\") }\n    }\n}\n",
+            "if (",
+            false,
+            "this is S.A ->",
+        ),
+        (
+            "grouped this",
+            "enum class S {\n    A(n: Int), B;\n    fun g(): Unit {\n        if ((this) is A) { println(\"${this.n}\") }\n    }\n}\n",
+            "if (",
+            false,
+            "(this) is A ->",
+        ),
+    ]);
+    assert_rewritten(&[
+        (
+            "body does not use the name",
+            "fun f(s: Int?): Int = if (s != null) 1 else 0\n",
+            "if (",
+            false,
+            "Replace 'if' with 'when'",
+            "s != null -> 1",
+        ),
+        (
+            "conjunct inside the condition",
+            "enum class S { A(n: Int), B }\nclass P(val x: Int, val y: Int?)\nfun f(p: P?): Unit {\n    if (p != null && p.x > 1) println(\"a\")\n}\n",
+            "if (",
+            false,
+            "Replace 'if' with 'when'",
+            "p != null && p.x > 1 -> println(\"a\")",
+        ),
+        (
+            "call operand",
+            "fun nx(): Int? = 1\nfun f(s: Int): Unit {\n    if (nx() == null) println(\"${s}\")\n}\n",
+            "if (",
+            false,
+            "Replace 'if' with 'when'",
+            "nx() == null -> println(\"${s}\")",
+        ),
+        (
+            "field operand never narrows",
+            "enum class S { A(n: Int), B }\nclass P(val x: Int, val y: Int?)\nfun f(p: P): Unit {\n    if (p.y == null) println(\"${p.x}\")\n}\n",
+            "if (",
+            false,
+            "Replace 'if' with 'when'",
+            "p.y == null -> println(\"${p.x}\")",
+        ),
+        (
+            "shared subject keeps narrowing",
+            "fun f(s: Int?): Int = if (s == null) 0 else if (s == 1) 5 else s + 1\n",
+            "if (",
+            false,
+            "Convert 'if' to 'when'",
+            "when (s) {",
+        ),
+        (
+            "field of this never narrows",
+            "class P(val x: Int, val y: Int?) {\n    fun g(): Unit {\n        if (this.y == null) println(\"${this.x}\")\n    }\n}\n",
+            "if (",
+            false,
+            "Replace 'if' with 'when'",
+            "this.y == null -> println(\"${this.x}\")",
+        ),
+    ]);
+}
+
+/// 没有提前退出，或其后不再引用被收窄的名字时，转换仍然可用。
+#[test]
+fn spec1335_if_to_when_stays_available_without_flow_narrowing() {
+    let title = "Replace 'if' with 'when'";
+    assert_rewritten(&[
+        (
+            "guarded name unused afterwards",
+            "fun f(s: String?, n: Int): Unit {\n    if (s == null) return\n    println(\"${n}\")\n}\n",
+            "if (",
+            false,
+            title,
+            "s == null -> return",
+        ),
+        (
+            "every branch completes",
+            "fun f(s: String?): Boolean {\n    if (s == null) println(\"none\")\n    return s == null\n}\n",
+            "if (",
+            false,
+            title,
+            "s == null -> println(\"none\")",
+        ),
+        (
+            "name reused in another function",
+            "fun f(s: String?): Unit {\n    if (s == null) return\n}\nfun g(s: String): Unit {\n    println(s)\n}\n",
+            "if (",
+            false,
+            title,
+            "s == null -> return",
+        ),
+        (
+            "return belongs to a nested lambda",
+            "fun use(f: () -> Int): Unit { println(\"${f()}\") }\nfun f(s: String?): Boolean {\n    if (s == null) use({ return 1 })\n    return s == null\n}\n",
+            "if (",
+            false,
+            title,
+            "s == null -> use({ return 1 })",
+        ),
+    ]);
+}
+
 /// 内联不能改变求值次数、次序、析构时机或 abort 可达性。
 #[test]
 fn spec1330_inline_preserves_evaluation() {

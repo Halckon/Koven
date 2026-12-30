@@ -222,11 +222,9 @@ impl Checker<'_, '_> {
         if self.symbol_type(symbol) != Some(receiver_type) || !self.known.contains(&symbol) {
             return false;
         }
-        let mode_ok = match self.parameter_mode(symbol) {
-            None | Some(ParameterMode::Value) | Some(ParameterMode::Borrow) => true,
-            Some(ParameterMode::Inout) => false,
-        };
-        if !mode_ok {
+        // `inout` 形参判空前先只读重借（SPEC-1575）。
+        if self.parameter_mode(symbol) == Some(ParameterMode::Inout) && receiver_type == inner_type
+        {
             return false;
         }
         self.note_nullable(receiver_type);
