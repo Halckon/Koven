@@ -62,7 +62,6 @@ pub(crate) use callable_instances::UnitCallablePlan;
 pub(in crate::ssa) use callable_instances::ordinary_identity_candidate;
 pub(in crate::ssa) use callable_instances::{
     BorrowedCallbackCustody, NonLastBorrowSuffix, ThinOwnedExit, ThinOwnedWorker,
-    is_scalar_value_class,
 };
 use concrete_types::contains_type_parameter;
 pub(crate) use concrete_types::{resolve_concrete_type, resolve_enum_runtime_payload_types};

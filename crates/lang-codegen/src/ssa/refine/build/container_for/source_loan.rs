@@ -19,6 +19,13 @@ pub(super) struct SourceLoan {
     pub(super) view: Option<Slot>,
 }
 
+struct ExclusiveIterationElementLoan {
+    loan: Slot,
+    created: Vec<Slot>,
+    field_loan: Slot,
+    path: Vec<UnitSymbolId>,
+}
+
 impl Builder<'_, '_> {
     /// 来源表达式只求值一次；求值提前离开时返回 `None`。字段或元素的父借用登记在
     /// `iteration_parents`，由 [`Self::end_iteration_source`] 在每个出口归还。
@@ -32,6 +39,24 @@ impl Builder<'_, '_> {
     ) -> Result<Option<SourceLoan>, LoweringError> {
         let container = self.ssa_type(container_ty, span)?;
         if access != UnitIterationSourceAccess::Temporary {
+            if self.is_element_target(source)
+                && let Some(ExclusiveIterationElementLoan {
+                    loan,
+                    mut created,
+                    field_loan,
+                    path,
+                }) = self.exclusive_iteration_element_loan(source, container_ty, span)?
+            {
+                if created.pop() != Some(loan) {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                }
+                let seed = created.first().copied().unwrap_or(loan);
+                self.iteration_parents.insert(statement, created);
+                self.iteration_exclusive_fields
+                    .insert(statement, (path, field_loan));
+                let view = self.iteration_root_view(source)?;
+                return Ok(Some(SourceLoan { loan, seed, view }));
+            }
             let projected = if self.inputs.is_field_projection(source) {
                 Some(self.borrowed_string_field_loan(source, container_ty, span)?)
             } else if self.is_element_target(source) {
@@ -286,6 +311,206 @@ impl Builder<'_, '_> {
         }
         path.reverse();
         Ok((path, rooted))
+    }
+
+    /// 若当前正处于某个对 `expression` 持有独占字段借用的 `for` 循环体内，返回该独占字段借用。
+    pub(in crate::ssa::refine::build) fn active_exclusive_iteration_field(
+        &self,
+        expression: ExpressionId,
+    ) -> Result<Option<Slot>, LoweringError> {
+        if self.iteration_exclusive_fields.is_empty() {
+            return Ok(None);
+        }
+        let (path, rooted) = self.field_chain(expression)?;
+        if !rooted {
+            return Ok(None);
+        }
+        Ok(self.loops.iter().rev().find_map(|frame| {
+            self.iteration_exclusive_fields
+                .get(&frame.statement)
+                .filter(|(held, _)| *held == path)
+                .map(|(_, loan)| *loan)
+        }))
+    }
+
+    /// 检查 `loop_span` 之内（不含嵌套 lambda）是否存在对同一字段链 `path` 的容器元素赋值。
+    fn loop_assigns_element_of(&self, loop_span: Span, path: &[UnitSymbolId]) -> bool {
+        for (_, node) in self.inputs.parsed.ast().expressions().iter() {
+            let expr_span = node.span();
+            if loop_span.source_id() != expr_span.source_id()
+                || expr_span.start() < loop_span.start()
+                || expr_span.end() > loop_span.end()
+                || self.inside_lambda(expr_span)
+            {
+                continue;
+            }
+            let Expression::Assignment { target, .. } = node.payload() else {
+                continue;
+            };
+            let Ok(root_target) = self.ungrouped_expr(*target) else {
+                continue;
+            };
+            let Some(descriptor) = self.inputs.typed.element_place(self.unit(root_target)) else {
+                continue;
+            };
+            let receiver = descriptor.receiver().expression();
+            if self.inputs.is_field_projection(receiver)
+                && let Ok((target_path, true)) = self.field_chain(receiver)
+                && target_path == path
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// 当 `for` 循环遍历字段容器的某个元素且循环体内原地替换该容器的兄弟元素时，
+    /// 为该字段容器取得（或沿用外层循环已持有的）独占字段借用，再从中投影出共享元素借用。
+    fn exclusive_iteration_element_loan(
+        &mut self,
+        source: ExpressionId,
+        container_ty: UnitTypeId,
+        loop_span: Span,
+    ) -> Result<Option<ExclusiveIterationElementLoan>, LoweringError> {
+        let root = self.ungrouped_expr(source)?;
+        let Some(descriptor) = self.inputs.borrowed_element(self.unit(root)) else {
+            return Ok(None);
+        };
+        if descriptor.range || self.c(descriptor.element) != container_ty {
+            return Ok(None);
+        }
+        let receiver = descriptor.receiver.expression();
+        let receiver_root = self.ungrouped_expr(receiver)?;
+        if !self.inputs.is_field_projection(receiver) || self.is_enum_projection(receiver_root) {
+            return Ok(None);
+        }
+        let (path, rooted) = self.field_chain(receiver)?;
+        if !rooted || !self.loop_assigns_element_of(loop_span, &path) {
+            return Ok(None);
+        }
+        let (field_loan, mut created) = if let Some(existing) =
+            self.active_exclusive_iteration_field(receiver)?
+        {
+            (existing, Vec::new())
+        } else if self.iterates_inside(receiver)? {
+            return Ok(None);
+        } else {
+            let Some(acquired) = self.exclusive_iteration_field_loans(receiver, loop_span)? else {
+                return Ok(None);
+            };
+            acquired
+        };
+        let Some(index) = self.lower_index_with_receiver(
+            descriptor.index.expression(),
+            &created,
+            crate::ssa::refine::build::IndexReceiver::Other,
+        )?
+        else {
+            return Ok(None);
+        };
+        let element = self.ssa_type(container_ty, loop_span)?;
+        let arg_span = self.span(source);
+        let place = self.value(
+            ROp::ContainerElementPlace {
+                owner: field_loan,
+                index,
+            },
+            EntityType::Place(element),
+            arg_span,
+        )?;
+        let loan = self.value(
+            ROp::BorrowBegin {
+                place,
+                kind: LoanKind::Shared,
+            },
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: element,
+            },
+            arg_span,
+        )?;
+        created.push(loan);
+        Ok(Some(ExclusiveIterationElementLoan {
+            loan,
+            created,
+            field_loan,
+            path,
+        }))
+    }
+
+    /// 递归为字段链 `receiver` 取得独占字段借用链。自有局部堆类直接借用目标字段而不占用根，
+    /// 以保持兄弟字段在循环体内仍可读写。
+    fn exclusive_iteration_field_loans(
+        &mut self,
+        receiver: ExpressionId,
+        span: Span,
+    ) -> Result<Option<(Slot, Vec<Slot>)>, LoweringError> {
+        let Some(projection) = self.field_projection(receiver) else {
+            return Ok(None);
+        };
+        let inner = match projection.receiver() {
+            UnitAggregateProjectionReceiver::Expression(inner)
+                if self.field_projection(inner.expression()).is_some() =>
+            {
+                Some(inner.expression())
+            }
+            _ => None,
+        };
+        let (base_loan, mut created, owner_type) = if let Some(inner) = inner {
+            let Some((base_loan, created)) = self.exclusive_iteration_field_loans(inner, span)?
+            else {
+                return Ok(None);
+            };
+            let owner_type = self.expression_type(inner)?;
+            if !self.is_class(owner_type) {
+                return Ok(None);
+            }
+            (base_loan, created, owner_type)
+        } else {
+            let (owner, owner_type, _) = self.projection_owner(projection.receiver(), span)?;
+            if !self.is_class(owner_type) {
+                return Ok(None);
+            }
+            if let crate::ssa::refine::build::field::OwnerRef::Expression(expression) = owner
+                && let Ok(symbol) = self.named_container_symbol(expression, span)
+                && !self.borrowed.contains_key(&symbol)
+                && self.narrowed_view(expression)?.is_none()
+                && let Some(&owner_slot) = self.bindings.get(&symbol)
+                && matches!(
+                    self.body.slots[owner_slot.0],
+                    EntityType::Value(ty) if self.types.heap_payloads.contains_key(&ty)
+                )
+            {
+                let field = *self
+                    .types
+                    .field_indices
+                    .get(&(owner_type, projection.field()))
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                let target = self.ssa_type(self.c(projection.ty()), span)?;
+                let loan = self.borrow_owned_heap_field(owner_slot, field, target, span)?;
+                return Ok(Some((loan, vec![loan])));
+            }
+            let owner_loan = self.owner_loan(owner, LoanKind::Exclusive, span)?;
+            if owner_loan.narrowed.is_some() {
+                return Ok(None);
+            }
+            let created = if owner_loan.scoped {
+                vec![owner_loan.loan]
+            } else {
+                Vec::new()
+            };
+            (owner_loan.loan, created, owner_type)
+        };
+        let target = self.ssa_type(self.c(projection.ty()), span)?;
+        let loan = self.borrow_exclusive_heap_field(
+            base_loan,
+            owner_type,
+            projection.field(),
+            target,
+            span,
+        )?;
+        created.push(loan);
+        Ok(Some((loan, created)))
     }
 
     /// 先归还来源，再按建立的相反次序归还它的父借用。

@@ -59,13 +59,13 @@ impl Builder<'_, '_> {
         self.sync_dead();
         for (symbol, permission) in permissions {
             let ty = self.symbol_type(symbol).ok_or_else(missing)?;
-            if self.move_only(ty)
-                || self.inputs.parameters.contains(&symbol)
+            if self.inputs.parameters.contains(&symbol)
                 || self.dead.contains(&symbol)
                 || self.borrowed.contains_key(&symbol)
             {
                 return Err(unsupported());
             }
+            let move_only = self.move_only(ty);
             let target = self.ssa_type(ty, span)?;
             let owner = *self.bindings.get(&symbol).ok_or_else(missing)?;
             if self.body.slots.get(owner.0) != Some(&EntityType::Value(target)) {
@@ -75,9 +75,11 @@ impl Builder<'_, '_> {
                 CheckedLoanKind::Shared => LoanKind::Shared,
                 CheckedLoanKind::Exclusive => {
                     self.end_views_of(symbol, span)?;
-                    // Distinct Copyable bindings may currently name one SSA value.
-                    // Address each writable binding separately before lending it.
-                    self.push(ROp::Copy { source: owner }, vec![owner], span)?;
+                    if !move_only {
+                        // Distinct Copyable bindings may currently name one SSA value.
+                        // Address each writable binding separately before lending it.
+                        self.push(ROp::Copy { source: owner }, vec![owner], span)?;
+                    }
                     LoanKind::Exclusive
                 }
             };
@@ -89,7 +91,7 @@ impl Builder<'_, '_> {
             )?;
             slots.push(slot);
             if kind == LoanKind::Exclusive {
-                writebacks.push(Writeback::new(symbol, place, false, span));
+                writebacks.push(Writeback::new(symbol, place, move_only, span));
             }
         }
         Ok(OpenDirectCapture {

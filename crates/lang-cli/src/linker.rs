@@ -93,7 +93,8 @@ fn link_with_driver(
 mod c_library;
 
 pub(crate) use c_library::{
-    LibraryKind, LibraryPackageRequest, c_library_artifact_file_name, package_c_library,
+    LibraryKind, LibraryPackageRequest, c_library_artifact_file_name,
+    c_library_pkg_config_file_name, package_c_library,
 };
 #[cfg(test)]
 use c_library::{safe_tool_path, shell_quote_if_needed};
@@ -358,6 +359,7 @@ int32_t demo_first(int32_t a, int32_t b) { return hidden_helper(a, b); }
                 header_guard: "KOVEN_DEMO_C_ABI_H",
                 output_dir: &dist,
                 kind: LibraryKind::StaticArchive,
+                emit_pkg_config: false,
             },
             None,
         )
@@ -374,6 +376,7 @@ int32_t demo_first(int32_t a, int32_t b) { return hidden_helper(a, b); }
                 header_guard: "KOVEN_DEMO_C_ABI_H",
                 output_dir: &dist,
                 kind: LibraryKind::SharedLibrary,
+                emit_pkg_config: false,
             },
             None,
         )
@@ -398,6 +401,7 @@ int32_t demo_first(int32_t a, int32_t b) { return hidden_helper(a, b); }
                 header_guard: "KOVEN_DEMO_C_ABI_H",
                 output_dir: &dist,
                 kind: LibraryKind::SharedLibrary,
+                emit_pkg_config: false,
             },
             None,
         );
@@ -481,6 +485,7 @@ int32_t demo_first(int32_t a, int32_t b) { return hidden_helper(a, b); }
                 header_guard: "KOVEN_HYGIENE_H",
                 output_dir: &nested_out,
                 kind: LibraryKind::StaticArchive,
+                emit_pkg_config: false,
             },
             None,
         )
@@ -504,6 +509,7 @@ int32_t demo_first(int32_t a, int32_t b) { return hidden_helper(a, b); }
                 header_guard: "KOVEN_HYGIENE_H",
                 output_dir: &nested_out,
                 kind: LibraryKind::SharedLibrary,
+                emit_pkg_config: false,
             },
             None,
         )
@@ -530,6 +536,7 @@ int32_t demo_first(int32_t a, int32_t b) { return hidden_helper(a, b); }
                 header_guard: "KOVEN_HYGIENE_H",
                 output_dir: &nested_out,
                 kind: LibraryKind::SharedLibrary,
+                emit_pkg_config: false,
             },
             None,
         );
@@ -618,6 +625,7 @@ int32_t demo_first(int32_t a, int32_t b) { return hidden_helper(a, b); }
                 header_guard: "KOVEN_COMMA_LIB_H",
                 output_dir: &comma_out,
                 kind: LibraryKind::SharedLibrary,
+                emit_pkg_config: false,
             },
             None,
         )
@@ -684,6 +692,7 @@ int32_t demo_first(int32_t a, int32_t b) { return hidden_helper(a, b); }
                 header_guard: "KOVEN_BLOCKED_H",
                 output_dir: &dist,
                 kind: LibraryKind::StaticArchive,
+                emit_pkg_config: false,
             },
             None,
         )

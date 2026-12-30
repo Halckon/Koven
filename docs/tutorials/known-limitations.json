@@ -1,10 +1,4 @@
 {
   "version": 1,
-  "limitations": [
-    {
-      "id": "replace-sibling-element",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "2\n"
-    }
-  ]
+  "limitations": []
 }

@@ -11,7 +11,10 @@ use crate::{
     MessageFormat,
     bootstrap::{BootstrapError, prepare_single_source},
     format::CommandOutput,
-    linker::{LibraryKind, LibraryPackageRequest, c_library_artifact_file_name, package_c_library},
+    linker::{
+        LibraryKind, LibraryPackageRequest, c_library_artifact_file_name,
+        c_library_pkg_config_file_name, package_c_library,
+    },
     project_build::{ProjectBuildError, emit_project_c_library_object},
     project_command::{TemporaryDirectory, parse_selector},
     unit_build::{UnitBuildError, emit_c_library_object},
@@ -19,11 +22,11 @@ use crate::{
 
 const LIB_BUILD_USAGE: &str = "\
 usage: kovenc build <source.ko> [--source-root <dir>] --lib-kind <static|shared> \
---lib-name <name> --export <fn[:c_name]>... [--header-name <name.h>] --out-dir <dir>
-       kovenc build --project <project.toml> --lib-kind <static|shared> \
---lib-name <name> --export <qualified-name[:c_name]>... [--header-name <name.h>] --out-dir <dir>
-       kovenc build --workspace <project.toml> --member <name> --lib-kind <static|shared> \
---lib-name <name> --export <qualified-name[:c_name]>... [--header-name <name.h>] --out-dir <dir>\n";
+--lib-name <name> --export <fn[:c_name]>... [--header-name <name.h>] [--emit-pkg-config] --out-dir <dir>
+       kovenc build --project <project.toml> [--c-library] [--lib-kind <static|shared>] \
+[--lib-name <name>] [--export <qualified-name[:c_name]>...] [--header-name <name.h>] [--emit-pkg-config] [--out-dir <dir>]
+       kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kind <static|shared>] \
+[--lib-name <name>] [--export <qualified-name[:c_name]>...] [--header-name <name.h>] [--emit-pkg-config] [--out-dir <dir>]\n";
 
 enum LibraryInput {
     SingleFile {
@@ -42,6 +45,7 @@ struct LibraryBuildArgs {
     header_name: String,
     exports: Vec<(String, String)>,
     out_dir: PathBuf,
+    emit_pkg_config: bool,
 }
 
 pub(super) fn execute_library_build(
@@ -93,6 +97,19 @@ pub(super) fn execute_library_build(
             artifact_output.display()
         ));
     }
+    let pkg_config_output = parsed.emit_pkg_config.then(|| {
+        parsed
+            .out_dir
+            .join(c_library_pkg_config_file_name(&parsed.lib_name))
+    });
+    if let Some(pc_path) = pkg_config_output.as_ref()
+        && pc_path.is_dir()
+    {
+        return CommandOutput::error(format!(
+            "error: pkg-config output path `{}` points to an existing directory\n",
+            pc_path.display()
+        ));
+    }
 
     let temp_dir = match TemporaryDirectory::create() {
         Ok(dir) => dir,
@@ -111,6 +128,9 @@ pub(super) fn execute_library_build(
         } => {
             if paths_overlap_existing_input(source, &header_output)
                 || paths_overlap_existing_input(source, &artifact_output)
+                || pkg_config_output
+                    .as_deref()
+                    .is_some_and(|pc| paths_overlap_existing_input(source, pc))
             {
                 return CommandOutput::error(format!(
                     "error: library output path would overwrite source file `{}`\n",
@@ -141,11 +161,14 @@ pub(super) fn execute_library_build(
                 };
                 project_exports.push((selector, c_name.clone()));
             }
-            let protected = [
+            let mut protected = vec![
                 object_path.as_path(),
                 header_output.as_path(),
                 artifact_output.as_path(),
             ];
+            if let Some(pc_path) = pkg_config_output.as_deref() {
+                protected.push(pc_path);
+            }
             match emit_project_c_library_object(
                 manifest,
                 &project_exports,
@@ -168,6 +191,7 @@ pub(super) fn execute_library_build(
             header_guard: &header_guard,
             output_dir: &parsed.out_dir,
             kind: parsed.kind,
+            emit_pkg_config: parsed.emit_pkg_config,
         },
         None,
     ) {
@@ -177,15 +201,16 @@ pub(super) fn execute_library_build(
         }
     };
 
-    CommandOutput::success(
-        format!(
-            "artifact: {}\nheader: {}\nlink: {}\n",
-            packaged.artifact_path.display(),
-            packaged.header_path.display(),
-            packaged.link_instructions
-        )
-        .into_bytes(),
-    )
+    let mut stdout = format!(
+        "artifact: {}\nheader: {}\n",
+        packaged.artifact_path.display(),
+        packaged.header_path.display(),
+    );
+    if let Some(pc_path) = packaged.pkg_config_path.as_ref() {
+        stdout.push_str(&format!("pkg_config: {}\n", pc_path.display()));
+    }
+    stdout.push_str(&format!("link: {}\n", packaged.link_instructions));
+    CommandOutput::success(stdout.into_bytes())
 }
 
 fn split_flag_and_inline_value(arg: &OsString) -> (String, Option<OsString>) {
@@ -220,6 +245,8 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
     };
 
     let mut source_root = None;
+    let mut c_library_flag = false;
+    let mut emit_pkg_config = false;
     let mut kind = None;
     let mut lib_name = None;
     let mut header_name = None;
@@ -247,6 +274,37 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
             }
         };
         match flag.as_str() {
+            "--c-library" => {
+                if !is_project {
+                    return Err(format!(
+                        "`--c-library` can only be used with `--project` or `--workspace --member`\n{LIB_BUILD_USAGE}"
+                    ));
+                }
+                if inline_value.is_some() {
+                    return Err(format!(
+                        "option `--c-library` does not take a value\n{LIB_BUILD_USAGE}"
+                    ));
+                }
+                if c_library_flag {
+                    return Err(format!("duplicate option `--c-library`\n{LIB_BUILD_USAGE}"));
+                }
+                c_library_flag = true;
+                index += 1;
+            }
+            "--emit-pkg-config" => {
+                if inline_value.is_some() {
+                    return Err(format!(
+                        "option `--emit-pkg-config` does not take a value\n{LIB_BUILD_USAGE}"
+                    ));
+                }
+                if emit_pkg_config {
+                    return Err(format!(
+                        "duplicate option `--emit-pkg-config`\n{LIB_BUILD_USAGE}"
+                    ));
+                }
+                emit_pkg_config = true;
+                index += 1;
+            }
             "--source-root" => {
                 if is_project {
                     return Err(format!(
@@ -271,16 +329,7 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
                     return Err(format!("duplicate option `--lib-kind`\n{LIB_BUILD_USAGE}"));
                 }
                 let value = take_value("--lib-kind")?;
-                let raw = value.to_string_lossy();
-                kind = Some(match raw.as_ref() {
-                    "static" => LibraryKind::StaticArchive,
-                    "shared" => LibraryKind::SharedLibrary,
-                    other => {
-                        return Err(format!(
-                            "unsupported --lib-kind `{other}`; expected `static` or `shared`\n{LIB_BUILD_USAGE}"
-                        ));
-                    }
-                });
+                kind = Some(parse_library_kind(&value.to_string_lossy())?);
             }
             "--lib-name" => {
                 if lib_name.is_some() {
@@ -308,39 +357,52 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
             }
             "--export" => {
                 let value = take_value("--export")?;
-                let raw = value.to_string_lossy();
-                let (koven_fn, c_name) = match raw.split_once(':') {
-                    Some((k, c)) if !k.is_empty() && !c.is_empty() => (k.to_owned(), c.to_owned()),
-                    Some(_) => {
-                        return Err(format!(
-                            "invalid --export `{raw}`; expected `<fn>` or `<fn>:<c_name>`\n{LIB_BUILD_USAGE}"
-                        ));
-                    }
-                    None if !raw.is_empty() => {
-                        if raw.contains('.') {
-                            return Err(format!(
-                                "qualified export `{raw}` requires an explicit C symbol name (`--export {raw}:<c_name>`)\n{LIB_BUILD_USAGE}"
-                            ));
-                        }
-                        (raw.clone().into_owned(), raw.into_owned())
-                    }
-                    None => {
-                        return Err(format!("empty --export value\n{LIB_BUILD_USAGE}"));
-                    }
-                };
-                if let Err(err) = lang_codegen::c_abi::validate_c_export_symbol_name(&c_name) {
-                    return Err(format!("{err}\n{LIB_BUILD_USAGE}"));
-                }
-                if !seen_c_names.insert(c_name.clone()) {
-                    return Err(format!(
-                        "duplicate C export symbol `{c_name}`\n{LIB_BUILD_USAGE}"
-                    ));
-                }
+                let (koven_fn, c_name) =
+                    parse_export_spec(&value.to_string_lossy(), &mut seen_c_names)?;
                 exports.push((koven_fn, c_name));
             }
             other => {
                 return Err(format!("unknown option `{other}`\n{LIB_BUILD_USAGE}"));
             }
+        }
+    }
+
+    if is_project && (c_library_flag || manifest_or_source.exists()) {
+        let manifest_cfg = crate::project::load_c_library_manifest(&manifest_or_source)
+            .map_err(|error| format!("project library build failed: {error}\n"))?;
+        if let Some(cfg) = manifest_cfg {
+            if kind.is_none()
+                && let Some(raw_kind) = cfg.kind.as_deref()
+            {
+                kind = Some(parse_library_kind(raw_kind)?);
+            }
+            if lib_name.is_none() {
+                lib_name = cfg.name;
+            }
+            if header_name.is_none() {
+                header_name = cfg.header_name;
+            }
+            if out_dir.is_none()
+                && let Some(rel_out_dir) = cfg.out_dir
+            {
+                let base = manifest_or_source
+                    .parent()
+                    .filter(|dir| !dir.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."));
+                out_dir = Some(base.join(rel_out_dir));
+            }
+            if exports.is_empty() {
+                for raw_export in &cfg.exports {
+                    let (koven_fn, c_name) = parse_export_spec(raw_export, &mut seen_c_names)?;
+                    exports.push((koven_fn, c_name));
+                }
+            }
+            emit_pkg_config |= cfg.pkg_config;
+        } else if c_library_flag {
+            return Err(format!(
+                "manifest `{}` does not declare a `[c-library]` section\n{LIB_BUILD_USAGE}",
+                manifest_or_source.display()
+            ));
         }
     }
 
@@ -360,6 +422,14 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
         return Err(format!(
             "invalid --header-name `{header_name}`; collides with library artifact `{artifact_file_name}`\n{LIB_BUILD_USAGE}"
         ));
+    }
+    if emit_pkg_config {
+        let pc_file_name = c_library_pkg_config_file_name(&lib_name);
+        if header_name.eq_ignore_ascii_case(&pc_file_name) {
+            return Err(format!(
+                "invalid --header-name `{header_name}`; collides with pkg-config file `{pc_file_name}`\n{LIB_BUILD_USAGE}"
+            ));
+        }
     }
     let header_guard = lang_codegen::c_abi::sanitize_library_header_guard(&lib_name);
     if seen_c_names.contains(&header_guard) {
@@ -386,7 +456,52 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
         header_name,
         exports,
         out_dir,
+        emit_pkg_config,
     })
+}
+
+fn parse_library_kind(raw: &str) -> Result<LibraryKind, String> {
+    match raw {
+        "static" => Ok(LibraryKind::StaticArchive),
+        "shared" => Ok(LibraryKind::SharedLibrary),
+        other => Err(format!(
+            "unsupported --lib-kind `{other}`; expected `static` or `shared`\n{LIB_BUILD_USAGE}"
+        )),
+    }
+}
+
+fn parse_export_spec(
+    raw: &str,
+    seen_c_names: &mut BTreeSet<String>,
+) -> Result<(String, String), String> {
+    let (koven_fn, c_name) = match raw.split_once(':') {
+        Some((k, c)) if !k.is_empty() && !c.is_empty() => (k.to_owned(), c.to_owned()),
+        Some(_) => {
+            return Err(format!(
+                "invalid --export `{raw}`; expected `<fn>` or `<fn>:<c_name>`\n{LIB_BUILD_USAGE}"
+            ));
+        }
+        None if !raw.is_empty() => {
+            if raw.contains('.') {
+                return Err(format!(
+                    "qualified export `{raw}` requires an explicit C symbol name (`--export {raw}:<c_name>`)\n{LIB_BUILD_USAGE}"
+                ));
+            }
+            (raw.to_owned(), raw.to_owned())
+        }
+        None => {
+            return Err(format!("empty --export value\n{LIB_BUILD_USAGE}"));
+        }
+    };
+    if let Err(err) = lang_codegen::c_abi::validate_c_export_symbol_name(&c_name) {
+        return Err(format!("{err}\n{LIB_BUILD_USAGE}"));
+    }
+    if !seen_c_names.insert(c_name.clone()) {
+        return Err(format!(
+            "duplicate C export symbol `{c_name}`\n{LIB_BUILD_USAGE}"
+        ));
+    }
+    Ok((koven_fn, c_name))
 }
 
 fn validate_library_name(name: &str) -> Result<(), String> {
@@ -430,6 +545,15 @@ fn validate_header_name(name: &str) -> Result<(), String> {
     {
         return Err(format!(
             "invalid --header-name `{name}`; must not use the Koven source extension `.ko`\n{LIB_BUILD_USAGE}"
+        ));
+    }
+    const RESERVED_STANDARD_HEADERS: &[&str] = &["stdint.h", "stdbool.h", "stddef.h"];
+    if RESERVED_STANDARD_HEADERS
+        .iter()
+        .any(|reserved| name.eq_ignore_ascii_case(reserved))
+    {
+        return Err(format!(
+            "invalid --header-name `{name}`; must not shadow required C standard header `{name}`\n{LIB_BUILD_USAGE}"
         ));
     }
     Ok(())
@@ -494,506 +618,5 @@ fn render_unit_error(error: UnitBuildError, message_format: MessageFormat) -> Co
 }
 
 #[cfg(test)]
-mod tests {
-    use std::ffi::OsString;
-
-    use super::parse_library_build_args;
-    use lang_codegen::c_abi::sanitize_library_header_guard;
-
-    fn os(args: &[&str]) -> Vec<OsString> {
-        args.iter().map(OsString::from).collect()
-    }
-
-    #[test]
-    fn header_guard_sanitizes_hyphens_into_valid_c_macro_identifier() {
-        let math = sanitize_library_header_guard("my-math-2");
-        assert!(math.starts_with("KOVEN_MY_MATH_2_") && math.ends_with("_H"));
-        assert_ne!(
-            sanitize_library_header_guard("foo-bar"),
-            sanitize_library_header_guard("foo_bar")
-        );
-    }
-
-    #[test]
-    fn duplicate_single_value_library_flags_are_rejected() {
-        let base = [
-            "a.ko",
-            "--lib-kind",
-            "static",
-            "--lib-name",
-            "demo",
-            "--export",
-            "f",
-            "--out-dir",
-            "dist",
-        ];
-        for (extra, expected) in [
-            (
-                &["--lib-kind", "shared"][..],
-                "duplicate option `--lib-kind`",
-            ),
-            (
-                &["--lib-name", "other"][..],
-                "duplicate option `--lib-name`",
-            ),
-            (&["-o", "dist2"][..], "duplicate option `--out-dir`"),
-            (
-                &["--header-name", "a.h", "--header-name", "b.h"][..],
-                "duplicate option `--header-name`",
-            ),
-            (
-                &["--source-root", "r1", "--source-root", "r2"][..],
-                "duplicate option `--source-root`",
-            ),
-        ] {
-            let mut full = base.to_vec();
-            full.extend_from_slice(extra);
-            let err = parse_library_build_args(&os(&full))
-                .err()
-                .expect("duplicate flag must fail");
-            assert!(err.contains(expected), "got: {err}");
-        }
-    }
-
-    #[test]
-    fn missing_required_flags_and_invalid_names_are_rejected() {
-        for (args, expected) in [
-            (
-                &[
-                    "a.ko",
-                    "--lib-name",
-                    "demo",
-                    "--export",
-                    "f",
-                    "--out-dir",
-                    "dist",
-                ][..],
-                "missing --lib-kind",
-            ),
-            (
-                &[
-                    "a.ko",
-                    "--lib-kind",
-                    "static",
-                    "--export",
-                    "f",
-                    "--out-dir",
-                    "dist",
-                ][..],
-                "missing --lib-name",
-            ),
-            (
-                &[
-                    "a.ko",
-                    "--lib-kind",
-                    "static",
-                    "--lib-name",
-                    "demo",
-                    "--export",
-                    "f",
-                ][..],
-                "missing --out-dir",
-            ),
-            (
-                &[
-                    "a.ko",
-                    "--lib-kind",
-                    "static",
-                    "--lib-name",
-                    "demo",
-                    "--out-dir",
-                    "dist",
-                ][..],
-                "at least one --export is required",
-            ),
-            (
-                &[
-                    "a.ko",
-                    "--lib-kind",
-                    "static",
-                    "--lib-name",
-                    "bad name",
-                    "--export",
-                    "f",
-                    "--out-dir",
-                    "dist",
-                ][..],
-                "invalid --lib-name",
-            ),
-            (
-                &[
-                    "a.ko",
-                    "--lib-kind",
-                    "static",
-                    "--lib-name",
-                    "demo",
-                    "--header-name",
-                    "sub/bad.h",
-                    "--export",
-                    "f",
-                    "--out-dir",
-                    "dist",
-                ][..],
-                "invalid --header-name",
-            ),
-            (
-                &[
-                    "a.ko",
-                    "--lib-kind",
-                    "static",
-                    "--lib-name",
-                    "demo",
-                    "--header-name",
-                    ".",
-                    "--export",
-                    "f",
-                    "--out-dir",
-                    "dist",
-                ][..],
-                "invalid --header-name",
-            ),
-        ] {
-            let err = parse_library_build_args(&os(args))
-                .err()
-                .expect("invalid invocation must fail");
-            assert!(err.contains(expected), "args={args:?}, got: {err}");
-        }
-    }
-
-    #[test]
-    fn rejects_leading_dash_or_dot_and_whitespace_in_lib_and_header_names() {
-        for bad_lib in ["-evil", "---", "bad name", ""] {
-            let args = [
-                "a.ko",
-                "--lib-kind",
-                "static",
-                "--lib-name",
-                bad_lib,
-                "--export",
-                "f",
-                "--out-dir",
-                "dist",
-            ];
-            let err = parse_library_build_args(&os(&args))
-                .err()
-                .expect("invalid --lib-name must fail");
-            assert!(
-                err.contains("invalid --lib-name"),
-                "lib={bad_lib:?}, got: {err}"
-            );
-        }
-
-        for bad_header in [
-            "-flag.h",
-            ".hidden.h",
-            "a..b.h",
-            "space name.h",
-            "sub/a.h",
-            "sub\\a.h",
-            "api.ko",
-            "API.KO",
-            "api.",
-        ] {
-            let args = [
-                "a.ko",
-                "--lib-kind",
-                "static",
-                "--lib-name",
-                "demo",
-                "--header-name",
-                bad_header,
-                "--export",
-                "f",
-                "--out-dir",
-                "dist",
-            ];
-            let err = parse_library_build_args(&os(&args))
-                .err()
-                .expect("invalid --header-name must fail");
-            assert!(
-                err.contains("invalid --header-name"),
-                "header={bad_header:?}, got: {err}"
-            );
-        }
-
-        // Valid names with internal hyphens, underscores, digits, and dots remain accepted.
-        let ok = parse_library_build_args(&os(&[
-            "a.ko",
-            "--lib-kind",
-            "static",
-            "--lib-name",
-            "my-math_2",
-            "--header-name",
-            "api.v1-rc.h",
-            "--export",
-            "f",
-            "--out-dir",
-            "dist",
-        ]))
-        .expect("valid hyphenated lib and dotted header names must parse");
-        assert_eq!(ok.lib_name, "my-math_2");
-        assert_eq!(ok.header_name, "api.v1-rc.h");
-    }
-
-    #[test]
-    fn equals_syntax_flags_parse_and_enforce_duplicates_and_non_empty_values() {
-        let single = parse_library_build_args(&os(&[
-            "src/a.ko",
-            "--source-root=src",
-            "--lib-kind=shared",
-            "--lib-name=eq_demo",
-            "--header-name=eq_api.h",
-            "--export=add:eq_add",
-            "--export=sub",
-            "--out-dir=rel_dist",
-        ]))
-        .expect("single-file --flag=value invocation must parse");
-        assert_eq!(single.lib_name, "eq_demo");
-        assert_eq!(single.header_name, "eq_api.h");
-        assert_eq!(
-            single.exports,
-            vec![
-                ("add".to_owned(), "eq_add".to_owned()),
-                ("sub".to_owned(), "sub".to_owned())
-            ]
-        );
-
-        let project = parse_library_build_args(&os(&[
-            "--project=project.toml",
-            "--lib-kind=static",
-            "--lib-name=proj_eq",
-            "--export=api.add:proj_add",
-            "--out-dir=dist",
-        ]))
-        .expect("--project=... invocation must parse");
-        assert_eq!(project.lib_name, "proj_eq");
-
-        // Mixed space and equals duplicate must still be rejected.
-        let dup_err = parse_library_build_args(&os(&[
-            "a.ko",
-            "--lib-kind=static",
-            "--lib-name",
-            "a",
-            "--lib-name=b",
-            "--export=f",
-            "--out-dir=dist",
-        ]))
-        .err()
-        .expect("mixed duplicate --lib-name must fail");
-        assert!(
-            dup_err.contains("duplicate option `--lib-name`"),
-            "{dup_err}"
-        );
-
-        // Empty inline values must fail cleanly.
-        for (args, expected) in [
-            (
-                &[
-                    "--project=",
-                    "--lib-kind=static",
-                    "--lib-name=a",
-                    "--export=f",
-                    "--out-dir=d",
-                ][..],
-                "missing value for `--project`",
-            ),
-            (
-                &[
-                    "a.ko",
-                    "--lib-kind=",
-                    "--lib-name=a",
-                    "--export=f",
-                    "--out-dir=d",
-                ][..],
-                "missing value for `--lib-kind`",
-            ),
-            (
-                &[
-                    "a.ko",
-                    "--lib-kind=static",
-                    "--lib-name=a",
-                    "--export=",
-                    "--out-dir=d",
-                ][..],
-                "missing value for `--export`",
-            ),
-        ] {
-            let err = parse_library_build_args(&os(args))
-                .err()
-                .expect("empty inline flag value must fail");
-            assert!(err.contains(expected), "args={args:?}, got: {err}");
-        }
-    }
-
-    #[test]
-    fn rejects_invalid_reserved_and_duplicate_c_export_names_early() {
-        let demo_guard = format!("f:{}", sanitize_library_header_guard("demo"));
-        for (export_arg, expected) in [
-            ("f:123bad", "invalid C export identifier"),
-            ("f:my-bad", "invalid C export identifier"),
-            ("f:int", "invalid C export identifier"),
-            ("f:return", "invalid C export identifier"),
-            ("f:class", "invalid C export identifier"),
-            ("f:namespace", "invalid C export identifier"),
-            ("f:nullptr", "invalid C export identifier"),
-            ("f:main", "conflicts with process entry"),
-            ("f:koven_rt", "conflicts with Koven runtime"),
-            ("f:malloc", "conflicts with Koven runtime"),
-            ("f:KOVEN_API", "conflicts with Koven runtime"),
-            ("f:int32_t", "conflicts with Koven runtime"),
-            ("f:intmax_t", "conflicts with Koven runtime"),
-            ("f:INT32_MAX", "conflicts with Koven runtime"),
-            (
-                demo_guard.as_str(),
-                "collides with generated header guard macro",
-            ),
-        ] {
-            let err = parse_library_build_args(&os(&[
-                "a.ko",
-                "--lib-kind=static",
-                "--lib-name=demo",
-                "--export",
-                export_arg,
-                "--out-dir=dist",
-            ]))
-            .err()
-            .expect("invalid or reserved C export symbol must fail early");
-            assert!(
-                err.contains(expected),
-                "export={export_arg}, expected `{expected}`, got: {err}"
-            );
-        }
-
-        let dup_err = parse_library_build_args(&os(&[
-            "a.ko",
-            "--lib-kind=static",
-            "--lib-name=demo",
-            "--export=f1:shared_sym",
-            "--export=f2:shared_sym",
-            "--out-dir=dist",
-        ]))
-        .err()
-        .expect("duplicate C export symbol must fail early");
-        assert!(
-            dup_err.contains("duplicate C export symbol `shared_sym`"),
-            "{dup_err}"
-        );
-    }
-
-    #[test]
-    fn rejects_header_name_colliding_with_library_artifact_filename() {
-        for static_header in ["libdemo.a", "LIBDEMO.A"] {
-            let static_err = parse_library_build_args(&os(&[
-                "a.ko",
-                "--lib-kind=static",
-                "--lib-name=demo",
-                &format!("--header-name={static_header}"),
-                "--export=f",
-                "--out-dir=dist",
-            ]))
-            .err()
-            .expect("static header collision must fail");
-            assert!(
-                static_err.contains("collides with library artifact `libdemo.a`"),
-                "header={static_header}, got: {static_err}"
-            );
-        }
-
-        let shared_artifact = if cfg!(target_os = "macos") {
-            "libdemo.dylib"
-        } else {
-            "libdemo.so"
-        };
-        for shared_header in [
-            shared_artifact.to_owned(),
-            shared_artifact.to_ascii_uppercase(),
-        ] {
-            let shared_err = parse_library_build_args(&os(&[
-                "a.ko",
-                "--lib-kind=shared",
-                "--lib-name=demo",
-                &format!("--header-name={shared_header}"),
-                "--export=f",
-                "--out-dir=dist",
-            ]))
-            .err()
-            .expect("shared header collision must fail");
-            assert!(
-                shared_err.contains(&format!(
-                    "collides with library artifact `{shared_artifact}`"
-                )),
-                "header={shared_header}, got: {shared_err}"
-            );
-        }
-    }
-
-    #[test]
-    fn rejects_empty_space_separated_project_source_root_and_out_dir_values() {
-        for (args, expected) in [
-            (
-                &[
-                    "",
-                    "--lib-kind",
-                    "static",
-                    "--lib-name",
-                    "demo",
-                    "--export",
-                    "f",
-                    "--out-dir",
-                    "dist",
-                ][..],
-                "usage: kovenc build",
-            ),
-            (
-                &[
-                    "--project",
-                    "",
-                    "--lib-kind",
-                    "static",
-                    "--lib-name",
-                    "demo",
-                    "--export",
-                    "f",
-                    "--out-dir",
-                    "dist",
-                ][..],
-                "missing value for `--project`",
-            ),
-            (
-                &[
-                    "a.ko",
-                    "--source-root",
-                    "",
-                    "--lib-kind",
-                    "static",
-                    "--lib-name",
-                    "demo",
-                    "--export",
-                    "f",
-                    "--out-dir",
-                    "dist",
-                ][..],
-                "missing value for `--source-root`",
-            ),
-            (
-                &[
-                    "a.ko",
-                    "--lib-kind",
-                    "static",
-                    "--lib-name",
-                    "demo",
-                    "--export",
-                    "f",
-                    "--out-dir",
-                    "",
-                ][..],
-                "missing value for `--out-dir`",
-            ),
-        ] {
-            let err = parse_library_build_args(&os(args))
-                .err()
-                .expect("empty path flag value must fail");
-            assert!(err.contains(expected), "args={args:?}, got: {err}");
-        }
-    }
-}
+#[path = "c_library_command_tests.rs"]
+mod tests;

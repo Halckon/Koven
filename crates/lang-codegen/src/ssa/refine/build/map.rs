@@ -406,7 +406,10 @@ impl Builder<'_, '_> {
         if self.expression_type(key)? != self.c(key_ty) {
             return self.lent_nullable_key(key, key_ty);
         }
-        if let Some(loan) = self.borrowed_string_loan(key)? {
+        if let Some((loan, created)) = self.shared_borrowed_string_loan(key)? {
+            if let Some(child) = created {
+                self.pending_call_loans.push(child);
+            }
             return Ok(Some(loan));
         }
         let key_ty = self.c(key_ty);

@@ -138,3 +138,40 @@ fun entry(): Unit {
     let run = run_counted_allocations_in_order(&llvm, &[1, 0]);
     assert_success(&run, b"zero\ndone\ndrop\n");
 }
+
+#[test]
+fn value_class_and_box_move_only_field_borrow_arguments_run_with_exact_drops() {
+    use crate::native_tests::{boxed_enum_tests::assert_success, emit_link_and_run};
+    let source = r#"class Tok(val n: Int) { deinit() { println("drop ${this.n}") } }
+value class Wrap(val tok: Tok)
+value class Pair(val s: String, val k: Int)
+class Inner(val tok: Tok)
+class Outer(val inner: Inner)
+
+fun showTok(t: Tok) { println("tok=${t.n}") }
+fun showStr(s: String) { println("str=${s}") }
+fun fromOwnWrap(own w: Wrap) { showTok(w.tok) }
+fun fromBorrowBox(b: Box<Pair>) { showStr(b.value.s) }
+
+fun entry(): Unit {
+    val w = Wrap(Tok(7))
+    showTok(w.tok)
+    fromOwnWrap(Wrap(Tok(8)))
+
+    val b = Box(Pair("boxed", 3))
+    showStr(b.value.s)
+    fromBorrowBox(b)
+
+    val b2 = Box(Wrap(Tok(9)))
+    showTok(b2.value.tok)
+
+    val o = Outer(Inner(Tok(5)))
+    showTok(o.inner.tok)
+}
+"#;
+    let run = emit_link_and_run("b12-field-borrow.ko", source, "entry");
+    assert_success(
+        &run,
+        b"tok=7\ntok=8\ndrop 8\nstr=boxed\nstr=boxed\ntok=9\ntok=5\ndrop 5\ndrop 9\ndrop 7\n",
+    );
+}

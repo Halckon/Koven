@@ -77,19 +77,29 @@ impl Checker<'_, '_> {
             _ => None,
         };
         let scope = self.inputs.scope_span();
-        self.inputs.callables.keys().any(|lambda| {
-            Some(*lambda) != current
-                && self
-                    .inputs
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .get(lambda.expression())
-                    .is_ok_and(|node| {
-                        let span = node.span();
-                        scope.is_none_or(|outer| strictly_contains(outer, span))
-                            && strictly_contains(span, origin)
-                    })
-        })
+        self.inputs
+            .callables
+            .keys()
+            .copied()
+            .chain(
+                self.inputs
+                    .direct_capture_calls
+                    .into_iter()
+                    .flat_map(|calls| calls.values().map(|route| route.formation)),
+            )
+            .any(|lambda| {
+                Some(lambda) != current
+                    && self
+                        .inputs
+                        .parsed
+                        .ast()
+                        .expressions()
+                        .get(lambda.expression())
+                        .is_ok_and(|node| {
+                            let span = node.span();
+                            scope.is_none_or(|outer| strictly_contains(outer, span))
+                                && strictly_contains(span, origin)
+                        })
+            })
     }
 }

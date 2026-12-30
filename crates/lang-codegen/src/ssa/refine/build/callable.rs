@@ -374,14 +374,12 @@ impl Builder<'_, '_> {
                 || capture.storage != capture.target
                 || self.symbol_type(expected) != Some(capture.ty)
                 || self.ssa_type(capture.ty, capture.span)? != capture.target
-                || !matches!(
+                || matches!(
                     self.types.ssa_types.get(capture.target.index()),
-                    Some(
-                        SsaTypeKind::Boolean
-                            | SsaTypeKind::Char
-                            | SsaTypeKind::Integer { .. }
-                            | SsaTypeKind::Float32
-                            | SsaTypeKind::Float64
+                    None | Some(
+                        SsaTypeKind::FunctionPointer { .. }
+                            | SsaTypeKind::CallableView { .. }
+                            | SsaTypeKind::ConcreteClosure { .. }
                     )
                 )
             {
@@ -540,27 +538,37 @@ impl Builder<'_, '_> {
             _ => None,
         };
         let scope = self.inputs.scope_span();
-        self.inputs.callables.keys().any(|lambda| {
-            Some(*lambda) != current
-                && self
-                    .inputs
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .get(lambda.expression())
-                    .is_ok_and(|node| {
-                        let span = node.span();
-                        scope.is_none_or(|outer| {
-                            outer != span
-                                && outer.source_id() == span.source_id()
-                                && outer.start() <= span.start()
-                                && span.end() <= outer.end()
-                        }) && origin != span
-                            && origin.source_id() == span.source_id()
-                            && span.start() <= origin.start()
-                            && origin.end() <= span.end()
-                    })
-        })
+        self.inputs
+            .callables
+            .keys()
+            .copied()
+            .chain(
+                self.inputs
+                    .direct_capture_calls
+                    .into_iter()
+                    .flat_map(|calls| calls.values().map(|route| route.formation)),
+            )
+            .any(|lambda| {
+                Some(lambda) != current
+                    && self
+                        .inputs
+                        .parsed
+                        .ast()
+                        .expressions()
+                        .get(lambda.expression())
+                        .is_ok_and(|node| {
+                            let span = node.span();
+                            scope.is_none_or(|outer| {
+                                outer != span
+                                    && outer.source_id() == span.source_id()
+                                    && outer.start() <= span.start()
+                                    && span.end() <= outer.end()
+                            }) && origin != span
+                                && origin.source_id() == span.source_id()
+                                && span.start() <= origin.start()
+                                && origin.end() <= span.end()
+                        })
+            })
     }
 
     /// The view argument for a Borrow function parameter whose view target is `view`, the
