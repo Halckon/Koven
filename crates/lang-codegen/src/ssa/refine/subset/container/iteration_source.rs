@@ -31,12 +31,17 @@ impl Checker<'_, '_> {
             return place.element().is_some()
                 && self.element_field_parent(source) == Some(container_ty);
         };
+        let borrowed_case = self
+            .inputs
+            .borrowed_case_field(self.id(self.ungrouped(source)))
+            .is_some_and(|case_field| self.active_borrowed_case(&case_field));
         place.elements().is_empty()
             && place
                 .fields()
                 .last()
                 .is_none_or(|&last| last == field.field())
-            && (self.borrowed_enum_payload(field) == Some(true)
+            && (borrowed_case
+                || self.borrowed_enum_payload(field) == Some(true)
                 || self.stable_index_field_type(source) == Some(container_ty))
     }
 
