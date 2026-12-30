@@ -223,6 +223,12 @@ pub(in crate::ssa) fn write_type_kind(output: &mut String, kind: &SsaTypeKind) -
             output.push('>');
             Ok(())
         }
+        SsaTypeKind::ExclusiveReference { target } => {
+            output.write_str("exclusive_ref<")?;
+            write_type_id(output, *target)?;
+            output.push('>');
+            Ok(())
+        }
         SsaTypeKind::FunctionPointer { signature } => {
             output.write_str("function_pointer ")?;
             write_callable_signature(output, signature)
@@ -247,6 +253,7 @@ pub(in crate::ssa) fn write_type_kind(output: &mut String, kind: &SsaTypeKind) -
                 output.write_str(match capture.mode {
                     ClosureCaptureMode::Shared => "shared ",
                     ClosureCaptureMode::Owned => "owned ",
+                    ClosureCaptureMode::Exclusive => "exclusive ",
                 })?;
                 write_type_id(output, capture.ty)?;
             }

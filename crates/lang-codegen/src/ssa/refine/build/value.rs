@@ -549,7 +549,7 @@ impl Builder<'_, '_> {
         };
         self.push(op, results.clone(), span)?;
         for (component, slot) in descriptor.components().iter().zip(results) {
-            self.bindings.insert(component.symbol(), slot);
+            self.bind_owned(component.symbol(), slot, span)?;
         }
         Ok(Lowered::Unit)
     }
@@ -799,6 +799,13 @@ impl Builder<'_, '_> {
         self.deliver(value);
         if let Some(loan) = self.inout_loan(symbol) {
             self.end_views_of(symbol, span)?;
+            self.sync_dead();
+            if self.dead.remove(&symbol) {
+                // 根槽里的旧值已移走或析构，重新初始化。
+                self.bind_owned(symbol, slot, span)?;
+                self.forget_narrowing(symbol);
+                return Ok(Lowered::Unit);
+            }
             let op = if self.move_only(declared) {
                 let assignment = self.unit(assignment);
                 let facts = self.collect_drops(UnitDropPoint::BeforeReplacement(assignment));

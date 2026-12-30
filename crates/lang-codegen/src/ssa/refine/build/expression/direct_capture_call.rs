@@ -59,7 +59,12 @@ impl Builder<'_, '_> {
         for (symbol, permission) in permissions {
             let ty = self.symbol_type(symbol).ok_or_else(missing)?;
             let target = self.ssa_type(ty, span)?;
-            // 借用形参、`for` 绑定等已是借用：只读捕获从它再借出，独占捕获由前端拒绝。
+            // 根槽、`inout` 形参与外层可写捕获：独占捕获从它再借出整个存储。
+            if permission == CheckedLoanKind::Exclusive && self.inout_loan(symbol).is_some() {
+                slots.push(self.lend_capture_slot(symbol, span)?);
+                continue;
+            }
+            // 借用形参、`for` 绑定等已是借用：只读捕获从它再借出。
             if let Some(&source) = self.borrowed.get(&symbol) {
                 if permission != CheckedLoanKind::Shared
                     || !matches!(self.body.slots[source.0],

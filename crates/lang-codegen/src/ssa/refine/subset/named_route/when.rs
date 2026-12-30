@@ -176,12 +176,13 @@ impl Checker<'_, '_> {
                 self.known.contains(&symbol)
                     && match self.inputs.typed.non_null_use(receiver) {
                         None => {
-                            matches!(
+                            (matches!(
                                 self.parameter_mode(symbol),
                                 None | Some(ParameterMode::Value | ParameterMode::Borrow)
-                            ) && self
-                                .symbol_type(symbol)
-                                .is_some_and(|ty| self.rc_payload(ty) == Some(payload_ty))
+                            ) || self.inputs.lends_exclusive_storage(symbol))
+                                && self
+                                    .symbol_type(symbol)
+                                    .is_some_and(|ty| self.rc_payload(ty) == Some(payload_ty))
                         }
                         Some(fact) => {
                             fact.symbol() == symbol

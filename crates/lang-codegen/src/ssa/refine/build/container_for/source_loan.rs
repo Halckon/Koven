@@ -75,11 +75,20 @@ impl Builder<'_, '_> {
             }
             UnitIterationSourceAccess::Owned => {
                 let symbol = self.named_container_symbol(source, span)?;
-                let owner = *self
-                    .bindings
-                    .get(&symbol)
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                (owner, view)
+                match self.inout_loan(symbol) {
+                    // 根槽绑定（ADR-0036）从槽再借，与借用来源相同。
+                    Some(slot) => {
+                        let lent = view.unwrap_or(slot);
+                        (lent, Some(lent))
+                    }
+                    None => {
+                        let owner = *self
+                            .bindings
+                            .get(&symbol)
+                            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                        (owner, view)
+                    }
+                }
             }
             UnitIterationSourceAccess::Temporary => {
                 let Some(owner) = self.temporary_iteration_owner(source, target, span)? else {

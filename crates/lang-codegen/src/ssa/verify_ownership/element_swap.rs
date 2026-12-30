@@ -185,11 +185,12 @@ fn check_root_reborrow(
     let kind = if !state.loans.contains(&parent) {
         VerifyErrorKind::LoanInactive { loan: parent }
     } else if !inout::is_parameter_loan(function, dependencies, parent)
-        || dependencies
+        || (dependencies
             .flows
             .origins
             .get(&parent)
             .is_none_or(|origins| origins.len() != 1)
+            && !capture_slot::is_open_slot(function, dependencies, parent))
     {
         VerifyErrorKind::OperationContract {
             reason: "exclusive root reborrow requires an exact Inout parameter",
@@ -209,7 +210,7 @@ fn check_root_reborrow(
     ));
 }
 
-fn is_root_reborrow(function: &Function, loan: LoanId) -> bool {
+pub(super) fn is_root_reborrow(function: &Function, loan: LoanId) -> bool {
     matches!(
         operation_of(function, EntityId::Loan(loan)),
         Some(Operation::ExclusiveRootReborrow { .. })

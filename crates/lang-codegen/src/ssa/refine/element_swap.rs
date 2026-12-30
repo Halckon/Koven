@@ -55,11 +55,9 @@ impl RefineInputs<'_> {
         }
     }
 
+    /// 经独占借用原地改写的根：`inout` 形参、根槽绑定或闭包的可写捕获。
     pub(super) fn is_inout_parameter(&self, symbol: UnitSymbolId) -> bool {
-        self.parameters
-            .iter()
-            .zip(&self.modes)
-            .any(|(parameter, mode)| *parameter == symbol && *mode == ParameterMode::Inout)
+        self.lends_exclusive_storage(symbol)
     }
 
     /// Find the exact Inout formal for a supported fixed Array element place.

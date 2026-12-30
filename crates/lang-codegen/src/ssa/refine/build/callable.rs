@@ -279,7 +279,10 @@ impl Builder<'_, '_> {
             });
             self.body.parameters.push(env_slot);
             for (field, capture) in thunk.captures.iter().enumerate() {
-                // This entry ABI follows only shared reference storage. Do not
+                if self.project_capture_slot(env_slot, field, capture)? {
+                    continue;
+                }
+                // The remaining captures follow only shared reference storage. Do not
                 // turn a writable capture into a read-only loan by accident.
                 if !matches!(
                     (capture.mode, capture.borrow_kind),
@@ -374,7 +377,7 @@ impl Builder<'_, '_> {
                 || capture.storage != capture.target
                 || self.symbol_type(expected) != Some(capture.ty)
                 || self.ssa_type(capture.ty, capture.span)? != capture.target
-                || !crate::ssa::unit_lower::closure::direct_borrowed::lendable_capture(
+                || !crate::ssa::capture_slot::stores_in_slot(
                     |ty| self.types.ssa_types.get(ty.index()),
                     capture.target,
                 )
@@ -613,23 +616,7 @@ impl Builder<'_, '_> {
             let EntityType::Value(callable) = self.body.slots[owner.0] else {
                 return Err(error(LoweringErrorKind::InvalidModel, root_span));
             };
-            let place = self.value(
-                ROp::RootPlace { owner },
-                EntityType::Place(callable),
-                root_span,
-            )?;
-            let loan = self.value(
-                ROp::BorrowBegin {
-                    place,
-                    kind: LoanKind::Shared,
-                },
-                EntityType::Loan {
-                    kind: LoanKind::Shared,
-                    target: callable,
-                },
-                root_span,
-            )?;
-            let lent = self.value(ROp::CallableViewOf { source: loan }, view_loan, span)?;
+            let (lent, loan) = self.lend_callable_owner(owner, callable, view, root_span, span)?;
             return Ok((lent, vec![loan, lent], Some(value)));
         }
         let (owner, callable, read_arg) = if matches!(payload, Expression::Lambda { .. }) {
@@ -668,6 +655,9 @@ impl Builder<'_, '_> {
         root_span: Span,
         span: Span,
     ) -> Result<(Slot, Slot), LoweringError> {
+        if crate::ssa::capture_slot::may_reenter(self.types.ssa_types, callable) {
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        }
         let view_loan = EntityType::Loan {
             kind: LoanKind::Shared,
             target: view,
@@ -771,6 +761,13 @@ impl Builder<'_, '_> {
                     let source = *self
                         .bindings
                         .get(&capture.symbol)
+                        .filter(|_| {
+                            // 经外层闭包延长的独占使用权没有不重叠的证明（ADR-0036 决策 3）。
+                            !crate::ssa::capture_slot::holds_exclusive_capture(
+                                self.types.ssa_types,
+                                capture.ty,
+                            )
+                        })
                         .ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
                     let (view, loan) =
                         self.lend_callable_owner(source, capture.ty, view, span, span)?;
@@ -838,7 +835,7 @@ impl Builder<'_, '_> {
             (ClosureCaptureMode::Shared, _) => {
                 if capture.borrow_kind != Some(lang_frontend::ownership_checking::LoanKind::Shared)
                 {
-                    return Err(error(LoweringErrorKind::UnsupportedNode, span));
+                    return self.lend_capture_slot(symbol, span);
                 }
                 let (held, owner) = if self.inputs.is_receiver_capture(symbol) {
                     // `own` 接收者由本体持有，与自有局部一样就地借出。
@@ -889,12 +886,12 @@ impl Builder<'_, '_> {
             (ClosureCaptureMode::Owned, ClosureCaptureEffect::Move) => {
                 // 收窄后的 owner 整体移入环境，条件打开的内值视图必须先结束。
                 self.end_views_of(symbol, span)?;
+                let owner = self
+                    .close_slot(symbol, span)?
+                    .or_else(|| self.bindings.get(&symbol).copied());
                 self.sync_dead();
                 self.dead.insert(symbol);
-                self.bindings
-                    .get(&symbol)
-                    .copied()
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
+                owner.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
             }
             _ => Err(error(LoweringErrorKind::UnsupportedNode, span)),
         }

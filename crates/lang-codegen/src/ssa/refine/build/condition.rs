@@ -651,15 +651,8 @@ impl Builder<'_, '_> {
                 control,
                 branch: index,
             };
-            let entry_point = UnitDropPoint::BranchEntry {
-                control,
-                branch: index,
-            };
             if !self.body.blocks[block.0].has_predecessor {
-                if self.if_entry_drops.contains_key(&(control, index)) {
-                    self.unreachable_drop_points.push(entry_point);
-                }
-                self.unreachable_drop_points.push(exit_point);
+                self.skip_branch_drops(control, index);
                 if let Some(branch) = branch {
                     let span = self.statement_span(branch)?;
                     self.unreachable_drop_scopes.push(span);
@@ -688,19 +681,7 @@ impl Builder<'_, '_> {
             self.mixed_header_arm(control, index, block, span)?;
             self.cb_arm(control, index, block, span)?;
             self.cr_arm(control, index, block, span)?;
-            if let Some(ordinals) = self.if_entry_drops.get(&(control, index)) {
-                let facts = ordinals
-                    .iter()
-                    .copied()
-                    .filter(|ordinal| !self.consumed_drops.contains(ordinal))
-                    .map(|ordinal| {
-                        let fact = &self.inputs.owned.drops()[ordinal];
-                        (ordinal, fact.target(), fact.value_origin())
-                    })
-                    .collect::<Vec<_>>();
-                self.emit_drops(&facts)?;
-                self.finish_drops(&facts);
-            }
+            self.branch_entry_drops(control, index)?;
             #[cfg(test)]
             super::v1_1501_observation::arm(self, control, index, None);
             let value = match branch {

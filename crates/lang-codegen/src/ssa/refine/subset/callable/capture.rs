@@ -31,13 +31,16 @@ impl Checker<'_, '_> {
         };
         if !matches!(
             (capture.mode, capture.borrow_kind),
-            (
-                ClosureCaptureMode::Shared,
-                Some(lang_frontend::ownership_checking::LoanKind::Shared)
-            ) | (ClosureCaptureMode::Owned, None)
+            (ClosureCaptureMode::Shared, Some(_)) | (ClosureCaptureMode::Owned, None)
         ) || !self.known.contains(&symbol)
         {
             return false;
+        }
+        if capture.borrow_kind == Some(lang_frontend::ownership_checking::LoanKind::Exclusive) {
+            // ADR-0036：独占捕获只取自根槽、`inout` 形参或外层闭包的独占捕获。
+            return capture.effect == ClosureCaptureEffect::Borrow
+                && self.storage_type(ty)
+                && self.parameter_mode(symbol) == Some(ParameterMode::Inout);
         }
         if self.relays_captured_view(capture) {
             return true;
@@ -63,11 +66,9 @@ impl Checker<'_, '_> {
             (ClosureCaptureMode::Shared, _) => true,
             (ClosureCaptureMode::Owned, ClosureCaptureEffect::Copy) => {
                 self.copyability_of(ty) == Copyability::Copyable
-                    && mode != Some(ParameterMode::Inout)
+                    && (mode != Some(ParameterMode::Inout) || self.inputs.lives_in_slot(symbol))
             }
-            (ClosureCaptureMode::Owned, ClosureCaptureEffect::Move) => {
-                matches!(mode, None | Some(ParameterMode::Value))
-            }
+            (ClosureCaptureMode::Owned, ClosureCaptureEffect::Move) => self.owned_proof(symbol),
             _ => false,
         }
     }

@@ -734,10 +734,7 @@ impl Checker<'_, '_> {
         self.reference(root) == Some(symbol)
             && self.known.contains(&symbol)
             && !self.callables.contains(&symbol)
-            && !matches!(
-                self.parameter_mode(symbol),
-                Some(ParameterMode::Borrow | ParameterMode::Inout)
-            )
+            && self.owned_proof(symbol)
             && self.view_symbols.contains(&symbol)
             && self.copyability_of(self.c(fact.narrowed_type())) == Copyability::MoveOnly
     }
@@ -780,12 +777,10 @@ impl Checker<'_, '_> {
                 .is_none();
         }
         // A loan parameter is read by copy, so only a Copyable one is a value here.
-        if matches!(
-            self.parameter_mode(symbol),
-            Some(ParameterMode::Borrow | ParameterMode::Inout)
-        ) && self
-            .symbol_type(symbol)
-            .is_none_or(|ty| self.copyability_of(ty) != Copyability::Copyable)
+        if !self.owned_proof(symbol)
+            && self
+                .symbol_type(symbol)
+                .is_none_or(|ty| self.copyability_of(ty) != Copyability::Copyable)
         {
             return false;
         }

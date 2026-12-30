@@ -330,7 +330,7 @@ impl Builder<'_, '_> {
         self.bridge_entry_emitted(entry, binding, span)?;
         self.scoped_snapshots
             .bind(symbol, self.unit(initializer), kind, value, binding, span)?;
-        self.bindings.insert(symbol, binding);
+        self.bind_owned(symbol, binding, span)?;
         if crate::ssa::refine::elvis::initialized_int_val(self.inputs, kind, declared, initializer)
         {
             self.initialized_int_vals.insert(symbol);

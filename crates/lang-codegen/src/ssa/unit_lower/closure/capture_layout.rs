@@ -267,6 +267,20 @@ pub(super) fn shared_capture_storage(
         .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))
 }
 
+/// ADR-0036：环境只保存根槽指针；函数值与借用描述符没有根槽表示。
+pub(super) fn exclusive_capture_storage(
+    module: &mut Module,
+    target: SsaTypeId,
+    span: Span,
+) -> Result<SsaTypeId, LoweringError> {
+    if !crate::ssa::capture_slot::stores_in_slot(|ty| module.type_kind(ty), target) {
+        return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+    }
+    module
+        .add_exclusive_reference_type(target)
+        .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))
+}
+
 #[cfg(test)]
 mod tests {
     //! Synthetic invalid SSA identities only run in official CI; old witnesses remain.

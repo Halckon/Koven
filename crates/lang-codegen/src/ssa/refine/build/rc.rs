@@ -201,6 +201,11 @@ impl Builder<'_, '_> {
             .or_else(|| self.bindings.get(&symbol))
             .copied()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        if self.inout_loan(symbol) == Some(slot) {
+            // 独占借用的句柄先转为共享再借用，与其余读取一起归还。
+            let lent = self.shared_test_source(slot, span)?;
+            return Ok((lent.0, lent.1.into_iter().collect(), Vec::new()));
+        }
         Ok((slot, Vec::new(), Vec::new()))
     }
 

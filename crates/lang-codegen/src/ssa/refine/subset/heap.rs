@@ -581,15 +581,17 @@ impl Checker<'_, '_> {
                 .find(|capture| capture.symbol == symbol)
         {
             return Some(
-                if thunk.direct_capture_call.is_some()
-                    && capture.borrow_kind
-                        == Some(lang_frontend::ownership_checking::LoanKind::Exclusive)
+                if capture.borrow_kind
+                    == Some(lang_frontend::ownership_checking::LoanKind::Exclusive)
                 {
                     ParameterMode::Inout
                 } else {
                     ParameterMode::Borrow
                 },
             );
+        }
+        if self.inputs.lives_in_slot(symbol) {
+            return Some(ParameterMode::Inout);
         }
         let index = self
             .inputs

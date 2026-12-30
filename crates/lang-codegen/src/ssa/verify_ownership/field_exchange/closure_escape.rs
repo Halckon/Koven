@@ -177,7 +177,9 @@ pub(in crate::ssa) mod proof {
                 Operation::FunctionAddress { .. } | Operation::NullableNull { .. } => Some(false),
                 Operation::ClosureConstruct { captures, .. } => {
                     Some(captures.iter().any(|capture| match capture {
-                        ClosureCaptureOperand::Shared(_) => true,
+                        ClosureCaptureOperand::Shared(_) | ClosureCaptureOperand::Exclusive(_) => {
+                            true
+                        }
                         ClosureCaptureOperand::Owned(value) => may(*value),
                     }))
                 }
@@ -584,7 +586,7 @@ impl TypeCaptures {
                 SsaTypeKind::ConcreteClosure { captures, .. } => {
                     if captures
                         .iter()
-                        .any(|capture| capture.mode == ClosureCaptureMode::Shared)
+                        .any(|capture| capture.mode != ClosureCaptureMode::Owned)
                     {
                         may_contain[index] = true;
                         pending.push_back(index);

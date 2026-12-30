@@ -21,7 +21,10 @@ impl Builder<'_, '_> {
                         continue;
                     }
                     self.end_views_of(*symbol, *span)?;
-                    self.bindings.get(symbol).copied()
+                    match self.close_slot(*symbol, *span)? {
+                        Some(owner) => Some(owner),
+                        None => self.bindings.get(symbol).copied(),
+                    }
                 }
                 // ADR-0009: a closure's drop glue releases its owned captures; the fact is
                 // satisfied by the closure's own drop at the same point.

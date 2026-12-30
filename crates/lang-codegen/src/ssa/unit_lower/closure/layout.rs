@@ -102,17 +102,6 @@ pub(in crate::ssa) fn declare(
                 nested::thin_child(owned, typed, parsed, id, parent, (names, &references))
                     .map(|shape| (span, shape))
             });
-            // 修改外部变量的闭包降为没有环境的私有 worker，内层闭包没有可取用的外层环境。
-            if thin_parent.is_none()
-                && enclosing.is_some_and(|parent| {
-                    owned.captures_of(parent).any(|capture| {
-                        capture.borrow_kind()
-                            == Some(lang_frontend::ownership_checking::LoanKind::Exclusive)
-                    })
-                })
-            {
-                return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-            }
             let node = parsed
                 .ast()
                 .expressions()
@@ -394,6 +383,10 @@ pub(in crate::ssa) fn declare(
                 && let Some((call, custody)) = source_plan
                     .and_then(|plan| plan.direct_capture_formation(instance.source_token(), id))
                 && enclosing.is_none()
+                // 私有 worker 没有环境可供内层闭包取用；含内层闭包的改走根槽（ADR-0036）。
+                && !lambdas
+                    .iter()
+                    .any(|(_, inner)| strictly_contains(span, *inner))
                 && instance.substitutions().is_empty()
                 && !instance.key().is_specialized()
                 && typed.call(call).is_some_and(|descriptor| {
@@ -426,14 +419,8 @@ pub(in crate::ssa) fn declare(
             }
             let capture_count = capture_facts.len();
             for capture in capture_facts {
-                if capture.borrow_kind()
-                    == Some(lang_frontend::ownership_checking::LoanKind::Exclusive)
-                {
-                    return Err(lowering_error(
-                        LoweringErrorKind::UnsupportedNode,
-                        capture.reference_span(),
-                    ));
-                }
+                let exclusive = capture.borrow_kind()
+                    == Some(lang_frontend::ownership_checking::LoanKind::Exclusive);
                 let (symbol, borrow_kind) = match capture.source() {
                     UnitClosureCaptureSource::Symbol(symbol) => (symbol, capture.borrow_kind()),
                     // The frontend rejects writes through a captured receiver.
@@ -715,6 +702,10 @@ pub(in crate::ssa) fn declare(
                 };
                 let (mode, storage) = match capture.mode() {
                     ClosureCaptureMode::Owned => (SsaCaptureMode::Owned, ty),
+                    ClosureCaptureMode::Shared if exclusive => (
+                        SsaCaptureMode::Exclusive,
+                        capture_layout::exclusive_capture_storage(module, ty, capture_span)?,
+                    ),
                     ClosureCaptureMode::Shared => (
                         SsaCaptureMode::Shared,
                         capture_layout::shared_capture_storage(module, ty, span)?,

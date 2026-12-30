@@ -380,12 +380,13 @@ impl Checker<'_, '_> {
     }
 
     /// 证明来自自有局部或 `own` 形参，而不是调用方保活的借用。
+    /// 可以整体移走的自有绑定；根槽绑定（ADR-0036）移走时归还槽。
     pub(in crate::ssa::refine::subset) fn owned_proof(&self, symbol: UnitSymbolId) -> bool {
         !self.for_borrowed.contains(&symbol)
-            && matches!(
+            && (matches!(
                 self.parameter_mode(symbol),
                 None | Some(ParameterMode::Value)
-            )
+            ) || self.inputs.lives_in_slot(symbol))
     }
 
     /// 判空后可以取出载荷就地改写再放回：自有绑定，或经独占借用访问的 `inout` 形参。

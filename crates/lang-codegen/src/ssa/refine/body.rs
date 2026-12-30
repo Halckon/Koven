@@ -300,11 +300,24 @@ pub(super) enum ROp {
         source: Slot,
         boxed: bool,
     },
-    /// Narrows an active exclusive loan to a call-scoped shared loan.
+    /// ADR-0036：以 `value` 初始化一个根槽，结果是槽的根借用。
+    SlotOpen {
+        value: Slot,
+    },
+    /// 归还根借用并取出槽中的当前值。
+    SlotClose {
+        slot: Slot,
+    },
+    /// thunk 入口取得环境第 `field` 个独占捕获。
+    SlotProject {
+        environment: Slot,
+        field: usize,
+    },
     /// Temporary exclusive access to the entire storage of a declared Inout parameter.
     ExclusiveRootReborrow {
         source: Slot,
     },
+    /// Narrows an active exclusive loan to a call-scoped shared loan.
     SharedReborrow {
         source: Slot,
     },

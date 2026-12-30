@@ -1,13 +1,6 @@
 //! SSA operation 与显式 operand 枚举合同。
 use super::*;
 
-/// Only the verifier-sealed nested worker can construct this one-field wrapper.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ScopedOwningBody {
-    Empty { callable: ValueId },
-    Capture { inner: ValueId },
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Operation {
     Constant(ScalarConstant),
@@ -539,11 +532,13 @@ pub(crate) enum Operation {
         base: LoanId,
         field: usize,
     },
-    /// Reborrow the same storage as shared. A String may also use its niche String? view.
+    /// ADR-0036：独占闭包捕获的持久根槽。
+    CaptureSlot(CaptureSlot),
     /// Temporary exclusive access to the entire storage of a declared Inout parameter.
     ExclusiveRootReborrow {
         source: LoanId,
     },
+    /// Reborrow the same storage as shared. A String may also use its niche String? view.
     SharedReborrow {
         source: LoanId,
     },
@@ -700,6 +695,7 @@ impl Operation {
                 .chain(arguments.iter().copied())
                 .collect(),
             Self::FunctionAddress { .. } => Vec::new(),
+            Self::CaptureSlot(slot) => vec![slot.operand()],
             Self::BorrowCall {
                 arguments, source, ..
             }
@@ -727,17 +723,13 @@ impl Operation {
             Self::ClosureConstruct { captures, .. } => captures
                 .iter()
                 .map(|capture| match capture {
-                    ClosureCaptureOperand::Shared(loan) => EntityId::Loan(*loan),
+                    ClosureCaptureOperand::Shared(loan)
+                    | ClosureCaptureOperand::Exclusive(loan) => EntityId::Loan(*loan),
                     ClosureCaptureOperand::Owned(value) => EntityId::Value(*value),
                 })
                 .collect(),
-            Self::PackScopedOwningCallable { payload }
-            | Self::WrapScopedOwningCallable {
-                body: ScopedOwningBody::Empty { callable: payload },
-            }
-            | Self::WrapScopedOwningCallable {
-                body: ScopedOwningBody::Capture { inner: payload },
-            } => vec![EntityId::Value(*payload)],
+            Self::PackScopedOwningCallable { payload } => vec![EntityId::Value(*payload)],
+            Self::WrapScopedOwningCallable { body } => vec![EntityId::Value(body.payload())],
             Self::CallableInvoke {
                 callable,
                 arguments,

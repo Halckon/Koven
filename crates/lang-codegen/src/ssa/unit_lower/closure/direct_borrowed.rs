@@ -169,32 +169,6 @@ impl Declaration {
     }
 }
 
-/// 直接传入 worker 的捕获借用覆盖任意完整存储的值；函数值另有自己的表示，不在此列。
-pub(in crate::ssa) fn lendable_capture<'m>(
-    kind: impl Fn(SsaTypeId) -> Option<&'m SsaTypeKind>,
-    target: SsaTypeId,
-) -> bool {
-    let target = match kind(target) {
-        Some(SsaTypeKind::InlineNullable { inner, .. } | SsaTypeKind::NullableHandle { inner }) => {
-            *inner
-        }
-        _ => target,
-    };
-    !matches!(
-        kind(target),
-        None | Some(
-            SsaTypeKind::Unit
-                | SsaTypeKind::Uninhabited
-                | SsaTypeKind::SharedReference { .. }
-                | SsaTypeKind::RangeView { .. }
-                | SsaTypeKind::FunctionPointer { .. }
-                | SsaTypeKind::CallableView { .. }
-                | SsaTypeKind::ScopedOwningCallable
-                | SsaTypeKind::ConcreteClosure { .. }
-        )
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
     module: &mut Module,
@@ -254,7 +228,7 @@ pub(super) fn prepare(
             return Err(missing());
         }
         let target = types.intern(module, typed, capture.ty(), at)?;
-        if !lendable_capture(|ty| module.type_kind(ty), target) {
+        if !crate::ssa::capture_slot::stores_in_slot(|ty| module.type_kind(ty), target) {
             return Err(lowering_error(LoweringErrorKind::UnsupportedNode, at));
         }
         let kind = match permission {

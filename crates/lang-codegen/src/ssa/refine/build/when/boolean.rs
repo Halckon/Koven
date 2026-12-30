@@ -48,6 +48,7 @@ impl Builder<'_, '_> {
         self.active_views = outer_views;
         self.short_ranges = outer_short_ranges.clone();
         let mark = self.enter(arm_block);
+        self.branch_entry_drops(control, 0)?;
         let saved_expected = self.expected_nullable;
         if let Some(res) = result
             && matches!(
@@ -82,6 +83,7 @@ impl Builder<'_, '_> {
         }
         self.pending_call_loans = outer_pending_loans;
         self.short_ranges = outer_short_ranges;
+        self.skip_branch_drops(control, 1);
         let fallthrough = self.collect_drops(UnitDropPoint::BranchExit { control, branch: 1 });
         self.finish_drops(&fallthrough);
         let reached = self.join_views(predecessors, join, span)?;
@@ -179,6 +181,7 @@ impl Builder<'_, '_> {
             self.short_ranges = outer_short_ranges.clone();
             self.temporaries.clone_from(&outer_temporaries);
             let mark = self.enter(block);
+            self.branch_entry_drops(control, index)?;
             let saved_expected = self.expected_nullable;
             if let Some(res) = result
                 && matches!(
@@ -220,6 +223,7 @@ impl Builder<'_, '_> {
         self.pending_call_loans = outer_pending_loans;
         self.short_ranges = outer_short_ranges;
         self.temporaries = continuing_temporaries.unwrap_or_default();
+        self.skip_branch_drops(control, 2);
         let fallthrough = self.collect_drops(UnitDropPoint::BranchExit { control, branch: 2 });
         self.finish_drops(&fallthrough);
         let reached = self.join_views(predecessors, join, span)?;

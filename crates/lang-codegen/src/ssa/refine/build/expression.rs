@@ -484,6 +484,9 @@ impl Builder<'_, '_> {
                 return self.value(ROp::Alias { source: slot }, self.body.slots[slot.0], span);
             }
             let narrowed = self.c(fact.narrowed_type());
+            if self.move_only(narrowed) && self.inputs.lives_in_slot(symbol) {
+                return self.take_slot_payload(symbol, narrowed, span);
+            }
             if self.move_only(narrowed)
                 && let Some(proof) = self.active_view(symbol)
                 && let Some(&owner) = self.bindings.get(&symbol)
@@ -495,11 +498,7 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
         if let Some(loan) = self.borrowed.get(&symbol).copied() {
-            // Copyable Borrow parameter: read the value through the caller's loan.
-            let EntityType::Loan { target, .. } = self.body.slots[loan.0] else {
-                return Err(error(LoweringErrorKind::InvalidModel, span));
-            };
-            return self.value(ROp::ReadLoan { loan }, EntityType::Value(target), span);
+            return self.read_lent_name(symbol, loan, span);
         }
         self.bindings
             .get(&symbol)

@@ -199,13 +199,11 @@ impl LayoutCalculator<'_, '_> {
                 | SsaTypeKind::SharedOwner { .. }
                 | SsaTypeKind::NullableHandle { .. }
                 | SsaTypeKind::SharedReference { .. }
+                | SsaTypeKind::ExclusiveReference { .. }
                 | SsaTypeKind::FunctionPointer { .. },
             ) => self.pointer_layout,
             Some(SsaTypeKind::InlineNullable { inner, niche: true }) => self.dependency(*inner)?,
-            Some(SsaTypeKind::InlineNullable {
-                inner,
-                niche: false,
-            }) => {
+            Some(SsaTypeKind::InlineNullable { inner, .. }) => {
                 let present = self.llvm_layout(self.context.bool_type().into());
                 let payload = self.dependency(*inner)?;
                 self.record(ty, &[present, payload])?
@@ -574,9 +572,9 @@ pub(crate) mod type_map {
                         shared_controls.insert(id, control);
                         Some(pointer.into())
                     }
-                    SsaTypeKind::SharedReference { .. } | SsaTypeKind::FunctionPointer { .. } => {
-                        Some(pointer.into())
-                    }
+                    SsaTypeKind::SharedReference { .. }
+                    | SsaTypeKind::ExclusiveReference { .. }
+                    | SsaTypeKind::FunctionPointer { .. } => Some(pointer.into()),
                     // ADR-0034 view descriptor `{code, environment}`; loans of it are pointers.
                     SsaTypeKind::CallableView { .. } => Some(
                         context

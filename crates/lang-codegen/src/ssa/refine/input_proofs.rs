@@ -240,7 +240,7 @@ impl RefineInputs<'_> {
         self.callables.keys().copied().chain(direct)
     }
 
-    /// 经独占借用改写 MoveOnly 根时，被替换的旧值在所有权事实中的身份：直接传入闭包的捕获由
+    /// 经独占借用改写 MoveOnly 根时，被替换的旧值在所有权事实中的身份：闭包的可写捕获由
     /// 闭包登记，其余是 `inout` 形参。
     pub(super) fn replaced_through_loan(
         &self,
@@ -249,11 +249,10 @@ impl RefineInputs<'_> {
     ) -> UnitDropTarget {
         match &self.body {
             RefineBody::Lambda(thunk)
-                if thunk.direct_capture_call.is_some()
-                    && thunk
-                        .captures
-                        .iter()
-                        .any(|capture| capture.symbol == symbol) =>
+                if thunk
+                    .captures
+                    .iter()
+                    .any(|capture| capture.symbol == symbol) =>
             {
                 UnitDropTarget::ReplacedCapture {
                     closure: thunk.expression,
@@ -443,18 +442,18 @@ impl RefineInputs<'_> {
             || self.loop_lent_binding(symbol)
     }
 
-    /// 经调用方独占借用访问的存储：`inout` 形参，或直接传入闭包可改写的捕获。
+    /// 经独占借用访问的存储：`inout` 形参、闭包可改写的捕获，或本函数的根槽绑定（ADR-0036）。
     pub(super) fn lends_exclusive_storage(&self, symbol: UnitSymbolId) -> bool {
         self.parameters
             .iter()
             .zip(&self.modes)
             .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Inout)
             || matches!(&self.body, RefineBody::Lambda(thunk)
-            if thunk.direct_capture_call.is_some()
-                && thunk.captures.iter().any(|capture| {
-                    capture.symbol == symbol
-                        && capture.borrow_kind == Some(LoanKind::Exclusive)
-                }))
+            if thunk.captures.iter().any(|capture| {
+                capture.symbol == symbol
+                    && capture.borrow_kind == Some(LoanKind::Exclusive)
+            }))
+            || self.lives_in_slot(symbol)
     }
 
     /// 顺序容器或 Map 循环引入的绑定：元素、分量在循环体内以共享借用交付，与借用形参等价。

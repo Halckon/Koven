@@ -280,6 +280,8 @@ impl Checker<'_, '_> {
                 self.migrated = true;
                 self.copyability_of(target_ty) == Copyability::Copyable
                     || !descriptor.falls_through()
+                    // 根槽绑定的旧值在下一次赋值前已移走或析构，由重新初始化核对。
+                    || self.inputs.lives_in_slot(symbol)
                     || self.inputs.owned.drops().iter().any(|fact| {
                         fact.point() == UnitDropPoint::BeforeReplacement(assignment_id)
                             && fact.target()
@@ -406,7 +408,7 @@ impl Checker<'_, '_> {
                     {
                         return true;
                     }
-                    let direct = self.shared_if_entry_drop(control, branch, fact.target());
+                    let direct = self.callable_entry_drop(control, branch, fact.target());
                     if let UnitDropTarget::Named(symbol) = fact.target()
                         && self.fact_in_function(fact.value_origin())
                         && !self.inside_lambda(fact.value_origin())
@@ -462,8 +464,7 @@ impl Checker<'_, '_> {
                 | UnitDropTarget::ReplacedField { .. }
                 | UnitDropTarget::ReplacedInout { .. } => true,
                 UnitDropTarget::ReplacedCapture { closure, .. } => matches!(&self.inputs.body,
-                    RefineBody::Lambda(thunk) if thunk.expression == closure
-                        && thunk.direct_capture_call.is_some()),
+                    RefineBody::Lambda(thunk) if thunk.expression == closure),
                 UnitDropTarget::This(owner) => self.inputs.receiver.is_some_and(|receiver| {
                     receiver.owner == owner && receiver.mode == ParameterMode::Value
                 }),

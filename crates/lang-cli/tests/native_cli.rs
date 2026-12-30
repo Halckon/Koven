@@ -6,6 +6,8 @@ mod adjacent_gaps;
 mod borrow_aliases;
 #[path = "native_cli/borrowed_class_field_argument.rs"]
 mod borrowed_class_field_argument;
+#[path = "native_cli/bound_mutating_closures.rs"]
+mod bound_mutating_closures;
 #[path = "support/numeric_iteration_run.rs"]
 mod bounded_iteration_run;
 #[path = "support/build_outputs.rs"]

@@ -79,13 +79,9 @@ impl RefineInputs<'_> {
             )))
     }
 
-    /// `inout` 形参与 `inout fun` 的接收者：调用者交付独占借用，读取时须先再借出共享借用并立即归还，
-    /// 不跨语句持有。
+    /// 独占借用访问的存储与 `inout fun` 的接收者：读取时须先再借出共享借用并立即归还，不跨语句持有。
     pub(super) fn exclusive_formal(&self, symbol: UnitSymbolId) -> bool {
-        self.parameters
-            .iter()
-            .zip(&self.modes)
-            .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Inout)
+        self.lends_exclusive_storage(symbol)
             || self
                 .receiver
                 .is_some_and(|receiver| receiver.mode == ParameterMode::Inout)

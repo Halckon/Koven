@@ -9,6 +9,7 @@ mod box_value;
 mod builder_input;
 mod callable;
 mod callback_prefix;
+mod capture_slot;
 mod checked_edge_receipt;
 mod child_receipt;
 mod comma_when;
@@ -523,7 +524,7 @@ impl Builder<'_, '_> {
                 (crate::ssa::model::EntityId::Value(_), None) => {
                     let slot = self.body.slot(EntityType::Value(ty));
                     self.body.parameters.push(slot);
-                    self.bindings.insert(*symbol, slot);
+                    self.bind_owned(*symbol, slot, self.inputs.span)?;
                     if let Some((name, param_span)) =
                         crate::ssa::debug_locals::symbol_debug_info(self.inputs.names, *symbol)
                     {

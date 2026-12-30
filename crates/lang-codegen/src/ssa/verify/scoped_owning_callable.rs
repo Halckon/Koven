@@ -244,7 +244,8 @@ pub(in crate::ssa) fn verify_scopes(
         | SsaTypeKind::InlineNullable { inner, .. }
         | SsaTypeKind::SequentialContainer { element: inner, .. }
         | SsaTypeKind::RangeView { source: inner }
-        | SsaTypeKind::SharedReference { target: inner } => ct(*inner),
+        | SsaTypeKind::SharedReference { target: inner }
+        | SsaTypeKind::ExclusiveReference { target: inner } => ct(*inner),
         SsaTypeKind::MapContainer { key, value, .. } => ct(*key) || ct(*value),
         SsaTypeKind::ConcreteClosure {
             signature,

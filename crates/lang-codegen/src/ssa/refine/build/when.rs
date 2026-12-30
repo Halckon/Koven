@@ -202,7 +202,7 @@ impl Builder<'_, '_> {
             };
             if index >= reachable_entries || self.block.is_none() {
                 self.unreachable_drop_scopes.push(entry.span);
-                self.unreachable_drop_points.push(exit_point);
+                self.skip_branch_drops(control, index);
                 for alternative in 0..entry.conditions.len() {
                     self.skip_when_alternative(control, index, alternative);
                 }
@@ -422,7 +422,7 @@ impl Builder<'_, '_> {
             if !self.body.blocks[body.0].has_predecessor {
                 let span = self.statement_span(entry.body)?;
                 self.unreachable_drop_scopes.push(span);
-                self.unreachable_drop_points.push(exit_point);
+                self.skip_branch_drops(control, index);
                 continue;
             }
             let unmatched_temporaries = std::mem::replace(
@@ -430,6 +430,7 @@ impl Builder<'_, '_> {
                 matched_temporaries.unwrap_or_default(),
             );
             let mark = self.enter(body);
+            self.branch_entry_drops(control, index)?;
             self.pending_call_loans = outer_pending_loans.clone();
             let case_mark = self.borrowed_cases.len();
             if let Some(borrow) = string_borrow.as_ref().filter(|_| narrows(index)) {
@@ -508,6 +509,7 @@ impl Builder<'_, '_> {
                         || self.inputs.typed.expression_falls_through(control) == Some(false)))
         {
             // The finite subject domain leaves no value on the remaining miss edge.
+            self.skip_branch_drops(control, entries.len());
             let fallthrough = self.collect_drops(UnitDropPoint::BranchExit {
                 control,
                 branch: entries.len(),
@@ -522,6 +524,7 @@ impl Builder<'_, '_> {
             if subjectless {
                 self.leave_continuing_branch(&outer_views, span, true)?;
             }
+            self.branch_entry_drops(control, entries.len())?;
             self.drops(UnitDropPoint::BranchExit {
                 control,
                 branch: entries.len(),
@@ -538,11 +541,7 @@ impl Builder<'_, '_> {
             }
         }
         if !falls_through {
-            self.unreachable_drop_points
-                .push(UnitDropPoint::BranchExit {
-                    control,
-                    branch: entries.len(),
-                });
+            self.skip_branch_drops(control, entries.len());
         }
         self.pending_call_loans = outer_pending_loans;
         self.short_ranges = outer_short_ranges;
