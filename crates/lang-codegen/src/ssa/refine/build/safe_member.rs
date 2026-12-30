@@ -149,6 +149,7 @@ impl Builder<'_, '_> {
             target: inner,
         });
         self.body.blocks[present.0].view = Some(view);
+        let (owner, reborrow) = self.shared_test_source(owner, span)?;
         self.terminate(
             RTerm::NullBranch {
                 owner,
@@ -160,12 +161,17 @@ impl Builder<'_, '_> {
 
         self.enter(present);
         let value = self.read_field_through(view, inner, field, field_value, span)?;
-        self.push(ROp::BorrowEnd { loan: view }, Vec::new(), span)?;
+        for loan in [view].into_iter().chain(reborrow) {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
         let wrapped = self.wrap_safe_result(value, field_value, nullable, span)?;
         self.push(ROp::Alias { source: wrapped }, vec![result], span)?;
         self.goto(join, span)?;
 
         self.enter(absent);
+        if let Some(loan) = reborrow {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
         let null = self.value(
             ROp::NullableNull { nullable },
             EntityType::Value(nullable),

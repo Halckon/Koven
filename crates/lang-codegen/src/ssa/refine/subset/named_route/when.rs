@@ -413,9 +413,10 @@ impl Checker<'_, '_> {
                                 self.string_when_candidate(*condition, nullable_string)
                             }
                             WhenCondition::Expression(condition) if tagged => {
-                                // MoveOnly 枚举只比较判别值；整体判等的候选仍不支持。
                                 self.case_value_condition(*condition, subject_type)
                                     || copy_enum && self.enum_candidate(*condition, subject_type)
+                                    || move_enum
+                                        && self.owner_candidate(subject, *condition, subject_type)
                             }
                             WhenCondition::Expression(condition) if nullable_enum => {
                                 matches!(

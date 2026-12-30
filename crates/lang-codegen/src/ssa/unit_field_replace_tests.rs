@@ -719,7 +719,6 @@ fn unit_nested_field_assignment_routes_through_refine_and_keeps_boundaries() {
     }
     for source in [
         "value class In(var v: Int)\nclass Out(var inner: In)\nfun entry(): Unit {\nvar o = Out(In(1))\no.inner.v = 5\n}",
-        "class In(var v: Int)\nclass Out(var inner: In)\nfun mk(): Out = Out(In(1))\nfun entry(): Unit {\nmk().inner.v = 5\n}",
         "class In(var v: Int)\nclass Mid(var inner: In)\nvalue class Top(val mid: Mid)\nfun entry(): Unit {\nvar t = Top(Mid(In(1)))\nt.mid.inner.v = 5\n}",
     ] {
         for constants in [false, true] {

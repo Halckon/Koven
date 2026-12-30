@@ -439,6 +439,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                 || checker.has_local_destructuring
                 || checker.has_refine_only_when
                 || checker.has_function_value_call
+                || inputs.direct_capture_calls.is_some()
                 || matches!(inputs.body, RefineBody::Lambda(_))
                 || checker.scope_requires_refine_without_when()
         )

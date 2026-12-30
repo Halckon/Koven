@@ -369,7 +369,7 @@ impl Builder<'_, '_> {
                 if let OwnerRef::Expression(expression) = owner
                     && self.field_projection(expression).is_some()
                 {
-                    let chain = self.nested_owner_loans(expression, span)?;
+                    let chain = self.field_owner_loans(expression, span)?;
                     return ActiveReceiver::chain(&chain, span);
                 }
                 let loan = self.owner_loan(owner, LoanKind::Exclusive, span)?;

@@ -394,6 +394,34 @@ impl Checker<'_, '_> {
                 && ValueEquality::nominal(self.inputs, inner, inner).is_some()
     }
 
+    /// MoveOnly 枚举主体按借用比较整个值，两侧都不移动。候选不得再提到主体：求值它时主体
+    /// 只被 `when` 借用。`inout` 主体进入时只读出判别值，没有可比较的借用。
+    pub(super) fn owner_candidate(
+        &mut self,
+        subject: ExpressionId,
+        candidate: ExpressionId,
+        root: UnitTypeId,
+    ) -> bool {
+        let symbol = self.reference(self.ungrouped(subject));
+        let Ok(node) = self.inputs.parsed.ast().expressions().get(candidate) else {
+            return false;
+        };
+        let span = node.span();
+        let mentions_subject = symbol.is_some_and(|symbol| {
+            self.inputs
+                .references
+                .range((span.start(), span.start())..=(span.end(), span.end()))
+                .any(|(_, reference)| *reference == symbol)
+        });
+        !mentions_subject
+            && symbol.is_none_or(|symbol| self.parameter_mode(symbol) != Some(ParameterMode::Inout))
+            && self
+                .expression_type(candidate)
+                .is_some_and(|ty| ValueEquality::storage(self.inputs, ty) == root)
+            && ValueEquality::comparison(self.inputs, root, root).is_some()
+            && self.nominal_equality_operand(candidate, candidate, true)
+    }
+
     /// 可复制主体的候选与主体的非空类型相同，或是它的可空形式。
     pub(super) fn compared_candidate(
         &mut self,

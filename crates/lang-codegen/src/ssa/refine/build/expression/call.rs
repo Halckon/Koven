@@ -726,7 +726,7 @@ impl Builder<'_, '_> {
                 continue;
             }
             if self.inputs.is_field_projection(expression) {
-                let path = self.nested_owner_loans(expression, self.span(expression))?;
+                let path = self.field_owner_loans(expression, self.span(expression))?;
                 lowered_slots[param_slot] = path.last().map(|leaf| leaf.loan);
                 field_owners.extend(path);
                 continue;

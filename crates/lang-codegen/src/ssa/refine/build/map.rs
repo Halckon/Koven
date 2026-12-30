@@ -745,6 +745,11 @@ impl Builder<'_, '_> {
             ) {
                 return Ok(None);
             }
+            if let Some(symbol) = self.inputs.unproven_null_root(expression, operand) {
+                let result =
+                    self.unproven_null_comparison(expression, (symbol, operand), operator, span)?;
+                return Ok(Some(result));
+            }
             if let Some(lowered) =
                 self.element_null_comparison(expression, operand, operator, span)?
             {

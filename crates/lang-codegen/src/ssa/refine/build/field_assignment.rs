@@ -386,6 +386,18 @@ impl Builder<'_, '_> {
         self.chain_owner_loans(receiver, false, span)
     }
 
+    /// 同上，但自有对象只借首个字段：同一次调用的实参仍可借用它的其他字段。
+    pub(in crate::ssa::refine::build) fn field_owner_loans(
+        &mut self,
+        receiver: ExpressionId,
+        span: Span,
+    ) -> Result<Vec<OwnerLoan>, LoweringError> {
+        if self.held_container(receiver)?.is_some() {
+            return self.nested_owner_loans(receiver, span);
+        }
+        self.chain_owner_loans(receiver, true, span)
+    }
+
     /// `leaf_only`：根为自有的类局部时不借整个对象，只借链上首个字段，兄弟字段仍可读写。
     pub(in crate::ssa::refine::build) fn chain_owner_loans(
         &mut self,

@@ -737,14 +737,18 @@ impl Builder<'_, '_> {
                         });
                     } else {
                         // The RHS invalidated this proof. Its skipped predecessor still owns it.
-                        self.body.blocks[skip.0].statements.push(RStmt {
-                            loop_tag: None,
-                            fresh_loop_tag: None,
-                            loan_tag: None,
-                            op: ROp::BorrowEnd { loan: view.slot },
-                            results: Vec::new(),
-                            span,
-                        });
+                        // 视图先归还，它所依赖的独占借用再借用随后归还。
+                        let parents = self.view_parents.get(&view.slot).cloned();
+                        for loan in [view.slot].into_iter().chain(parents.into_iter().flatten()) {
+                            self.body.blocks[skip.0].statements.push(RStmt {
+                                loop_tag: None,
+                                fresh_loop_tag: None,
+                                loan_tag: None,
+                                op: ROp::BorrowEnd { loan },
+                                results: Vec::new(),
+                                span,
+                            });
+                        }
                     }
                 }
             }
@@ -902,7 +906,8 @@ impl Builder<'_, '_> {
         };
         let mut bindings = BTreeMap::new();
         for view in &first.views {
-            if self.shared_nullable_proof(view) {
+            // 从独占借用再借出的视图各有自己的上级，不合并；汇合处归还，之后的读取重新判空。
+            if self.shared_nullable_proof(view) && !self.view_parents.contains_key(&view.slot) {
                 bindings.insert(
                     (view.symbol, view.borrowed_source),
                     self.body.slots[view.slot.0],

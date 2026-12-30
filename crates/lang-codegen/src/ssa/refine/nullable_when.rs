@@ -262,10 +262,11 @@ pub(super) fn source<'i, 'a>(
                                 ..
                             }
                     )
-                ) || descriptor
-                    .stable_symbol()
-                    .and_then(|root| inputs.borrowed_nullable_class_inner(root))
-                    == Some(inner)
+                ) || category == BorrowRoot
+                    && descriptor
+                        .stable_symbol()
+                        .and_then(|root| inputs.borrowed_nullable_class_inner(root))
+                        == Some(inner)
             })
             || plan
                 .uses()

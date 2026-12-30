@@ -101,8 +101,8 @@ impl Checker<'_, '_> {
             _ => None,
         };
         let scope = self.inputs.scope_span();
-        self.inputs.callables.keys().any(|lambda| {
-            Some(*lambda) != current
+        self.inputs.formed_lambdas().any(|lambda| {
+            Some(lambda) != current
                 && self
                     .inputs
                     .parsed

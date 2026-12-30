@@ -806,6 +806,14 @@ impl Checker<'_, '_> {
                 self.note_nullable(ty);
                 return ok;
             }
+            if let Some(symbol) = self.inputs.unproven_null_root(expression, operand) {
+                let ok = self.known.contains(&symbol)
+                    && self.symbol_type(symbol) == Some(ty)
+                    && self.view_inner(inner);
+                self.note_nullable(ty);
+                self.migrated |= ok;
+                return ok;
+            }
             if self.string(inner) {
                 #[cfg(test)]
                 field_presence_work::probe();

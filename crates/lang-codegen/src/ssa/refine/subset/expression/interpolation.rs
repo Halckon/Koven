@@ -25,6 +25,7 @@ impl Checker<'_, '_> {
             }
             Some(BuiltinType::String) => {
                 self.borrowed_string_name(expression)
+                    || self.borrowed_move_only_name(expression, ty)
                     || (self.inputs.interpolated_class_string_field(operand)
                         && self.interpolated_string_field(expression, ty))
                     || (target == UnitDisplayTarget::Builtin(BuiltinType::String)

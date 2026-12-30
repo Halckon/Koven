@@ -283,10 +283,7 @@ impl Checker<'_, '_> {
                     || self.inputs.owned.drops().iter().any(|fact| {
                         fact.point() == UnitDropPoint::BeforeReplacement(assignment_id)
                             && fact.target()
-                                == UnitDropTarget::ReplacedInout {
-                                    assignment: assignment_id,
-                                    symbol,
-                                }
+                                == self.inputs.replaced_through_loan(assignment_id, symbol)
                     })
             }
             None => {
@@ -439,6 +436,7 @@ impl Checker<'_, '_> {
                         && matches!(fact.target(),
                             UnitDropTarget::ReplacedField { assignment: replaced, .. }
                             | UnitDropTarget::ReplacedInout { assignment: replaced, .. }
+                            | UnitDropTarget::ReplacedCapture { assignment: replaced, .. }
                                 if replaced == assignment)
                 }
                 UnitDropPoint::LambdaEntry(lambda) => {
@@ -463,7 +461,9 @@ impl Checker<'_, '_> {
                 | UnitDropTarget::Temporary(_)
                 | UnitDropTarget::ReplacedField { .. }
                 | UnitDropTarget::ReplacedInout { .. } => true,
-                UnitDropTarget::ReplacedCapture { .. } => false,
+                UnitDropTarget::ReplacedCapture { closure, .. } => matches!(&self.inputs.body,
+                    RefineBody::Lambda(thunk) if thunk.expression == closure
+                        && thunk.direct_capture_call.is_some()),
                 UnitDropTarget::This(owner) => self.inputs.receiver.is_some_and(|receiver| {
                     receiver.owner == owner && receiver.mode == ParameterMode::Value
                 }),

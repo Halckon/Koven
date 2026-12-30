@@ -574,7 +574,7 @@ impl Checker<'_, '_> {
         self.inputs.scoped_when_use(id).is_none()
             && self.inputs.typed.non_null_use(id).is_some_and(|proof| {
                 self.view_symbols.contains(&proof.symbol())
-                    && self.owned_proof(proof.symbol())
+                    && self.writable_proof(proof.symbol())
                     && self.c(proof.narrowed_type()) == container_ty
             })
     }

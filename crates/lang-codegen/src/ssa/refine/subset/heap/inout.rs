@@ -36,7 +36,7 @@ impl Checker<'_, '_> {
         {
             let owner_ready = if field.narrowed.is_some() {
                 self.view_symbols.contains(&field.owner)
-                    && self.owned_proof(field.owner)
+                    && self.writable_proof(field.owner)
                     && !self.owner_lent_across(self.id(call), field.owner)
             } else {
                 matches!(
@@ -201,7 +201,7 @@ impl Checker<'_, '_> {
             .filter_map(move |outer| self.inputs.owned.receiver_fact(outer))
     }
 
-    /// 容器元素所在的字段容器：自有类局部的直接字段单独借出，不借整个对象。
+    /// 容器元素所在的字段容器：自有类局部只借出字段链的首个字段，不借整个对象。
     fn element_path_unshared(
         &self,
         call: UnitExpressionId,
@@ -233,8 +233,8 @@ impl Checker<'_, '_> {
                 .is_some_and(|ty| self.class(ty))
     }
 
-    /// `this` 或 `inout` 形参的直接字段只借出该字段，与同一对象的其他字段互不影响。其余字段链须
-    /// 独占借用根或中间对象，因此覆盖该调用的借用除它自己外都不得经过同一个根。
+    /// `this` 或 `inout` 形参的直接字段只借出该字段，与同一对象的其他字段互不影响。较长的字段链
+    /// 从根的首个字段逐层独占，覆盖该调用的借用除它自己外都不得经过同一个首字段。
     /// `path` 是 `argument` 所在的字段链；实参为容器元素时，它是容器自身。
     fn field_path_unshared(
         &self,
@@ -243,6 +243,7 @@ impl Checker<'_, '_> {
         path: ExpressionId,
     ) -> bool {
         let mut depth = 0;
+        let mut first = None;
         let mut owner = path;
         // `None` 表示根是当前接收者；它的字段在所有权事实中直接以字段符号为根。
         let root = loop {
@@ -250,6 +251,7 @@ impl Checker<'_, '_> {
                 .inputs
                 .typed
                 .aggregate_projection(self.id(self.ungrouped(owner)));
+            first = step.map(|step| step.field()).or(first);
             match step.map(|step| step.receiver()) {
                 Some(UnitAggregateProjectionReceiver::Expression(receiver)) => {
                     depth += 1;
@@ -262,13 +264,28 @@ impl Checker<'_, '_> {
                 None => break self.reference(self.ungrouped(owner)),
             }
         };
-        let lent_root =
-            root.is_none_or(|root| self.parameter_mode(root) == Some(ParameterMode::Inout));
+        // 判空后的 `inout` 形参须整体取出载荷，与自有绑定一样独占根。
+        let lent_root = root.is_none_or(|root| {
+            self.parameter_mode(root) == Some(ParameterMode::Inout)
+                && self
+                    .inputs
+                    .typed
+                    .non_null_use(self.id(self.ungrouped(owner)))
+                    .is_none()
+        });
         if depth == 1 && lent_root {
             return true;
         }
+        let by_field = root.is_some() && (lent_root || self.owned_class_local(owner));
         let shares = |place: &UnitOwnershipPlace| match root {
-            Some(root) => place.root() == root,
+            Some(root) => {
+                place.root() == root
+                    && !(by_field
+                        && place
+                            .fields()
+                            .first()
+                            .is_some_and(|field| Some(*field) != first))
+            }
             None => !self.known.contains(&place.root()),
         };
         // 同一调用从同一容器借出的其他元素共用一份容器借用。

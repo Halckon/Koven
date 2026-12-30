@@ -754,6 +754,12 @@ impl Builder<'_, '_> {
                     span,
                 );
             }
+            (
+                Some(WhenSubject::Value(subject) | WhenSubject::BorrowedTag { loan: subject, .. }),
+                WhenCondition::Expression(condition),
+            ) if let Some(root) = root.filter(|root| self.move_only(*root)) => {
+                return self.owner_candidate(subject, root, *condition, edges);
+            }
             (Some(WhenSubject::Value(subject)), WhenCondition::Expression(condition)) => {
                 (subject, *condition)
             }

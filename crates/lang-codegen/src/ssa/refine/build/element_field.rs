@@ -422,17 +422,14 @@ impl Builder<'_, '_> {
         let mut narrowed = None;
         let object = if self.field_projection(container).is_some() {
             // 自有对象只借这个字段，同一调用仍可借用它的其他字段。
-            loans = match self.held_container(container)? {
-                Some(_) => self.nested_owner_loans(container, span)?,
-                None => self.chain_owner_loans(container, true, span)?,
-            };
+            loans = self.field_owner_loans(container, span)?;
             loans
                 .last()
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
                 .loan
         } else {
             let symbol = self.named_container_symbol(container, span)?;
-            if let Some(loan) = self.inout_loan(symbol) {
+            if let Some(loan) = self.writable_loan(container, symbol)? {
                 loan
             } else if kind == LoanKind::Shared
                 && let Some(view) = self.narrowed_view(container)?

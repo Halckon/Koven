@@ -445,28 +445,25 @@ fun main(): Unit {
     }
 
     #[test]
-    fn enum_candidates_compare_values_except_whole_move_only_owners() {
-        // SPEC-1572：可复制枚举按值比较，MoveOnly 枚举只比较无载荷 case 的判别值；整体判等仍不支持。
-        for (source, condition, supported) in [
+    fn enum_candidates_compare_whole_values() {
+        // SPEC-1572：可复制枚举按值比较，MoveOnly 枚举对无载荷 case 只比较判别值。
+        // SPEC-1573：MoveOnly 枚举的其他候选借用两侧比较整个值。
+        for (source, condition) in [
             (
                 "enum class Flag { On, Off }\nfun score(s: Flag, other: Flag): Int = when (s) { other -> 1; else -> 0 }",
                 "other",
-                true,
             ),
             (
                 "enum class Flag { On(item: Int), Off }\nfun score(s: Flag): Int = when (s) { Flag.On(1) -> 1; else -> 0 }",
                 "Flag.On(1)",
-                true,
             ),
             (
                 "enum class Flag { On(text: String), Off }\nfun score(own s: Flag): Int = when (s) { Flag.Off -> 1; else -> 0 }",
                 "Flag.Off",
-                true,
             ),
             (
                 "enum class Flag { On(text: String), Off }\nfun score(s: Flag, other: Flag): Int = when (s) { other -> 1; else -> 0 }",
                 "other",
-                false,
             ),
         ] {
             let analysis = UnitSource::analyze("lowering.ko", source)
@@ -530,26 +527,8 @@ fun main(): Unit {
                     .slice(analysis.declaration_span(declaration)),
                 Ok(&source[source.find("fun score").unwrap()..])
             );
-            if supported {
-                let (program, _) = analysis.lower_entry(declaration).expect(source);
-                crate::ssa::verify::verify_program(&program).expect(source);
-                continue;
-            }
-            let error = analysis
-                .lower_entry(declaration)
-                .err()
-                .expect("whole MoveOnly enum equality must fail explicitly");
-            assert_eq_diagnostic!(
-                error.kind,
-                LoweringErrorKind::UnsupportedNode,
-                "{source}: {error:?}"
-            );
-            let span = error.span.expect("source range");
-            assert_eq!(span.source_id(), analysis.parsed().source_id());
-            assert_eq!(analysis.sources().slice(span), Ok(condition), "{source}");
-            let start = source.find(&format!("{condition} ->")).unwrap();
-            assert_eq!(span.start(), start, "{source}");
-            assert_eq!(span.end(), start + condition.len(), "{source}");
+            let (program, _) = analysis.lower_entry(declaration).expect(source);
+            crate::ssa::verify::verify_program(&program).expect(source);
         }
     }
 }

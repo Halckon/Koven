@@ -1,6 +1,7 @@
 //! SPEC-1572：可复制主体的普通条件按 `subject == candidate` 比较，候选可以是可空的。
 use lang_frontend::{
     ast::ExpressionId,
+    ownership_checking::UnitDropPoint,
     parser::{WhenCondition, WhenEntry},
     source::Span,
     type_checking::{UnitExpressionId, UnitTypeId},
@@ -12,8 +13,11 @@ use super::{
 };
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::SsaTypeId,
-    refine::body::BlockRef,
+    model::{EntityType, LoanKind, SsaTypeId},
+    refine::{
+        body::{BlockRef, ROp, RTerm},
+        value_equality::ValueEquality,
+    },
 };
 
 impl Builder<'_, '_> {
@@ -44,6 +48,50 @@ impl Builder<'_, '_> {
             _ => return Err(error(LoweringErrorKind::UnsupportedNode, span)),
         };
         self.variant_tag_test(tag, variant, false, span)
+    }
+
+    /// MoveOnly 枚举主体与候选各借用一次并逐项比较；两条边都归还借用并析构候选临时值。
+    pub(super) fn owner_candidate(
+        &mut self,
+        subject: Slot,
+        root: UnitTypeId,
+        candidate: ExpressionId,
+        (matched, next): (BlockRef, BlockRef),
+    ) -> Result<(), LoweringError> {
+        let span = self.span(candidate);
+        let plan = ValueEquality::comparison(self.inputs, root, root)
+            .ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
+        let boundary = self.pending_call_loans.len();
+        let subject = if matches!(self.body.slots[subject.0], EntityType::Loan { .. }) {
+            subject
+        } else {
+            let loan = self.lend(subject, LoanKind::Shared, span)?.loan;
+            self.pending_call_loans.push(loan);
+            loan
+        };
+        let Some(operand) = self.equality_operand_loan(candidate, candidate, span)? else {
+            return Ok(());
+        };
+        let boolean = self.boolean_type(span)?;
+        let result = self.body.slot(EntityType::Value(boolean));
+        let loans = self.pending_call_loans.split_off(boundary);
+        self.equality_result(&plan, (subject, operand.loan), &loans, (result, true), span)?;
+        for receiver in operand.receivers {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(receiver)))?;
+        }
+        self.finish_tested_read(candidate)?;
+        if let Some((expression, owner)) = operand.temporary {
+            self.deliver(expression);
+            self.push(ROp::Drop { owner }, Vec::new(), span)?;
+        }
+        self.terminate(
+            RTerm::Branch {
+                condition: result,
+                when_true: matched,
+                when_false: next,
+            },
+            span,
+        )
     }
 
     /// 可复制枚举主体是否有须求值的条件：求值期间主体的绑定可能被改写，先取得原值。

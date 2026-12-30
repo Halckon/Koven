@@ -230,6 +230,41 @@ impl RefineInputs<'_> {
         )
     }
 
+    /// 在本函数体内形成、另行生成 thunk 的 lambda。直接传入的可写闭包没有环境，只登记在
+    /// `direct_capture_calls`。
+    pub(super) fn formed_lambdas(&self) -> impl Iterator<Item = UnitExpressionId> + '_ {
+        let direct = self
+            .direct_capture_calls
+            .into_iter()
+            .flat_map(|calls| calls.values().map(|route| route.formation));
+        self.callables.keys().copied().chain(direct)
+    }
+
+    /// 经独占借用改写 MoveOnly 根时，被替换的旧值在所有权事实中的身份：直接传入闭包的捕获由
+    /// 闭包登记，其余是 `inout` 形参。
+    pub(super) fn replaced_through_loan(
+        &self,
+        assignment: UnitExpressionId,
+        symbol: UnitSymbolId,
+    ) -> UnitDropTarget {
+        match &self.body {
+            RefineBody::Lambda(thunk)
+                if thunk.direct_capture_call.is_some()
+                    && thunk
+                        .captures
+                        .iter()
+                        .any(|capture| capture.symbol == symbol) =>
+            {
+                UnitDropTarget::ReplacedCapture {
+                    closure: thunk.expression,
+                    assignment,
+                    symbol,
+                }
+            }
+            _ => UnitDropTarget::ReplacedInout { assignment, symbol },
+        }
+    }
+
     pub(super) fn is_nullable_string(&self, ty: UnitTypeId) -> bool {
         crate::ssa::lowering_support::is_nullable_string(self.typed, ty)
     }
@@ -408,6 +443,20 @@ impl RefineInputs<'_> {
             || self.loop_lent_binding(symbol)
     }
 
+    /// 经调用方独占借用访问的存储：`inout` 形参，或直接传入闭包可改写的捕获。
+    pub(super) fn lends_exclusive_storage(&self, symbol: UnitSymbolId) -> bool {
+        self.parameters
+            .iter()
+            .zip(&self.modes)
+            .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Inout)
+            || matches!(&self.body, RefineBody::Lambda(thunk)
+            if thunk.direct_capture_call.is_some()
+                && thunk.captures.iter().any(|capture| {
+                    capture.symbol == symbol
+                        && capture.borrow_kind == Some(LoanKind::Exclusive)
+                }))
+    }
+
     /// 顺序容器或 Map 循环引入的绑定：元素、分量在循环体内以共享借用交付，与借用形参等价。
     pub(super) fn loop_lent_binding(&self, symbol: UnitSymbolId) -> bool {
         use lang_frontend::{
@@ -444,7 +493,7 @@ impl RefineInputs<'_> {
     // contribute this view. Owned and Inout roots stay separate.
     pub(super) fn borrowed_nullable_class_inner(&self, symbol: UnitSymbolId) -> Option<UnitTypeId> {
         use lang_frontend::type_checking::{IntrinsicTypeConstructor, NominalKind};
-        if !self.lends_shared_storage(symbol) {
+        if !self.lends_shared_storage(symbol) && !self.lends_exclusive_storage(symbol) {
             return None;
         }
         let nullable = self.concrete(self.typed.symbol_type(symbol)?)?;
@@ -474,7 +523,7 @@ impl RefineInputs<'_> {
         symbol: UnitSymbolId,
     ) -> Option<UnitTypeId> {
         use lang_frontend::type_checking::{IntrinsicTypeConstructor, NominalKind};
-        if !self.lends_shared_storage(symbol) {
+        if !self.lends_shared_storage(symbol) && !self.lends_exclusive_storage(symbol) {
             return None;
         }
         let nullable = self.concrete(self.typed.symbol_type(symbol)?)?;

@@ -77,7 +77,10 @@ impl Checker<'_, '_> {
                             let exclusive_ok = self.class(narrowed)
                                 && mode == ParameterMode::Inout
                                 && self.view_symbols.contains(&symbol)
-                                && self.parameter_mode(symbol).is_none();
+                                && matches!(
+                                    self.parameter_mode(symbol),
+                                    None | Some(ParameterMode::Inout)
+                                );
                             let copy_ok = self.value_class(narrowed)
                                 && matches!(mode, ParameterMode::Borrow | ParameterMode::Value);
                             return (fact.symbol() == symbol

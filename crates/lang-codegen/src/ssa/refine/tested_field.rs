@@ -2,6 +2,8 @@
 //! 判定只读取字段的空标记与 case 标签，字段仍归原所有者。
 use lang_frontend::{
     ast::ExpressionId,
+    name_resolution::UnitSymbolId,
+    parser::Expression,
     type_checking::{
         BuiltinType, Copyability, NominalKind, UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
@@ -32,6 +34,27 @@ impl RefineInputs<'_> {
             field.nullable && field.root.is_some()
                 || self.typed.copyability(field.ty) == Copyability::MoveOnly
         })
+    }
+
+    /// `p == null` 的 `p` 是 MoveOnly 可空绑定，且没有非空证明：被直接传入的闭包改写的 `var`
+    /// 不会收窄，比较只读取空标记。
+    pub(super) fn unproven_null_root(
+        &self,
+        comparison: ExpressionId,
+        operand: ExpressionId,
+    ) -> Option<UnitSymbolId> {
+        let id = |expression| UnitExpressionId::new(self.source_unit, expression);
+        let root =
+            crate::ssa::borrow_result_support::ungroup(self.parsed, operand, self.span).ok()?;
+        let node = self.parsed.ast().expressions().get(root).ok()?;
+        let ty = self.concrete_expression_type(id(root))?;
+        let span = node.span();
+        (matches!(node.payload(), Expression::Name)
+            && self.typed.null_comparison(id(comparison)).is_none()
+            && matches!(self.typed.types().get(ty), Some(UnitTypeKind::Nullable(_)))
+            && self.typed.copyability(ty) == Copyability::MoveOnly)
+            .then(|| self.references.get(&(span.start(), span.end())).copied())
+            .flatten()
     }
 
     fn tested_place(&self, operand: ExpressionId) -> Option<TestedField> {

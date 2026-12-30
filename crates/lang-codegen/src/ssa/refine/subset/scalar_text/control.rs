@@ -388,6 +388,11 @@ impl Checker<'_, '_> {
             )
     }
 
+    /// 判空后可以取出载荷就地改写再放回：自有绑定，或经独占借用访问的 `inout` 形参。
+    pub(in crate::ssa::refine::subset) fn writable_proof(&self, symbol: UnitSymbolId) -> bool {
+        self.owned_proof(symbol) || self.inputs.lends_exclusive_storage(symbol)
+    }
+
     pub(in crate::ssa::refine::subset) fn note_else_view(&mut self, condition: ExpressionId) {
         let root = self.ungrouped(condition);
         let id = self.id(root);

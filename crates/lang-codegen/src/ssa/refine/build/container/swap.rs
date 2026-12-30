@@ -52,7 +52,7 @@ impl Builder<'_, '_> {
                 .loan;
             (leaf, loans)
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
-            let owner = if let Some(loan) = self.inout_loan(symbol) {
+            let owner = if let Some(loan) = self.writable_loan(receiver, symbol)? {
                 self.end_views_of(symbol, span)?;
                 loan
             } else {

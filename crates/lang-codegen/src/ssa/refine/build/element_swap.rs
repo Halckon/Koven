@@ -205,7 +205,7 @@ impl Builder<'_, '_> {
             (None, None)
         } else {
             let symbol = self.named_container_symbol(receiver_expr, span)?;
-            let parent = if let Some(parent) = self.inout_loan(symbol) {
+            let parent = if let Some(parent) = self.writable_loan(receiver_expr, symbol)? {
                 if self
                     .inputs
                     .inout_mutable_element_formal(self.unit(root_target))

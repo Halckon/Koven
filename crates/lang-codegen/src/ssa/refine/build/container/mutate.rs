@@ -73,7 +73,7 @@ impl Builder<'_, '_> {
             return Ok(MutateTarget::Inout { loan, field_loans });
         }
         if let Ok(symbol) = self.named_container_symbol(expr, span) {
-            if let Some(loan) = self.inout_loan(symbol) {
+            if let Some(loan) = self.writable_loan(expr, symbol)? {
                 self.end_views_of(symbol, span)?;
                 Ok(MutateTarget::Inout {
                     loan,

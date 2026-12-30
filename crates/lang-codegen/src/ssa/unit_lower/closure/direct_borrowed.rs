@@ -169,23 +169,28 @@ impl Declaration {
     }
 }
 
-/// 直接传入 worker 的捕获借用只覆盖没有析构义务的内联值：标量，或 SPEC-1572 起的可空标量。
+/// 直接传入 worker 的捕获借用覆盖任意完整存储的值；函数值另有自己的表示，不在此列。
 pub(in crate::ssa) fn lendable_capture<'m>(
     kind: impl Fn(SsaTypeId) -> Option<&'m SsaTypeKind>,
     target: SsaTypeId,
 ) -> bool {
     let target = match kind(target) {
-        Some(SsaTypeKind::InlineNullable { inner, .. }) => *inner,
+        Some(SsaTypeKind::InlineNullable { inner, .. } | SsaTypeKind::NullableHandle { inner }) => {
+            *inner
+        }
         _ => target,
     };
-    matches!(
+    !matches!(
         kind(target),
-        Some(
-            SsaTypeKind::Boolean
-                | SsaTypeKind::Char
-                | SsaTypeKind::Integer { .. }
-                | SsaTypeKind::Float32
-                | SsaTypeKind::Float64
+        None | Some(
+            SsaTypeKind::Unit
+                | SsaTypeKind::Uninhabited
+                | SsaTypeKind::SharedReference { .. }
+                | SsaTypeKind::RangeView { .. }
+                | SsaTypeKind::FunctionPointer { .. }
+                | SsaTypeKind::CallableView { .. }
+                | SsaTypeKind::ScopedOwningCallable
+                | SsaTypeKind::ConcreteClosure { .. }
         )
     )
 }

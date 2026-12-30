@@ -396,6 +396,7 @@ impl Builder<'_, '_> {
             }
         }
         self.bind_parameters(parameter_entities, &[])?;
+        self.narrow_captures(thunk)?;
         self.drops(UnitDropPoint::LambdaEntry(thunk.expression))
     }
 
@@ -534,8 +535,8 @@ impl Builder<'_, '_> {
             _ => None,
         };
         let scope = self.inputs.scope_span();
-        self.inputs.callables.keys().any(|lambda| {
-            Some(*lambda) != current
+        self.inputs.formed_lambdas().any(|lambda| {
+            Some(lambda) != current
                 && self
                     .inputs
                     .parsed
