@@ -1,4 +1,4 @@
-"""Distinguish known conditional String lowering failures from successful native execution."""
+"""Guard conditional arguments and Nothing exits by checking both output streams and status."""
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -38,10 +38,6 @@ def probe(cli, path, project, work):
         raise ValueError((case, checked, code, out, err))
     if checked != (0, b"", b""):
         raise ValueError((path, checked))
-    if (case in ("arith_direct", "second_empty", "arg_last", "error_detail", "usage_prefix", "detail", "assign_exit") and code == (1 if project else 2) and not app.exists() and not out
-            and err == (b"error: project build failed: " if project else b"error: native build failed: ")
-            + b"native object InvalidModel: frontend lowering failed with InvalidModel\n"):
-        return dict(result, result="InvalidModel")
     if code or out or err or not app.is_file():
         raise ValueError((path, code, out, err))
     if case in ("detail", "detail_alt"):

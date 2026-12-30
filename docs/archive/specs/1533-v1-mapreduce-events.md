@@ -27,7 +27,7 @@ Guide 或冻结程序。只跑定向验证，不计时。
 
 ## macOS ARM64 定向验收
 
-用主干 a7bb50f6a 的 release CLI，按[并发事件](../../../bench/v1-repairs/README.md#map-reduce-并发事件)
+用主干 a7bb50f6a 的 release CLI，按[并发事件](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#map-reduce-并发事件)
 回放 Rust 原例、相同数据的标准输入及十组派生数据。每种模式每组八次。
 
 - 同组旧版 266/288，22 次长行交错均出现在默认模式。合流版 288/288。

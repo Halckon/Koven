@@ -26,8 +26,8 @@ jq 使用 1.7.1 的原版 CLI 和脚本，分开核对命名文件、过滤器�
 
 ## macOS ARM64 定向验收
 
-使用 main 5fb316e3d 构建的 CLI。按[历史估值](../../../bench/v1-repairs/README.md#ledger-中间报价转账和零分量)
-和 [jq 文件参数](../../../bench/v1-repairs/README.md#jq-命名文件与参数顺序)两组入口回放。
+使用 main 5fb316e3d 构建的 CLI。按[历史估值](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#ledger-中间报价转账和零分量)
+和 [jq 文件参数](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#jq-命名文件与参数顺序)两组入口回放。
 
 - Ledger 固定清单从 199 增至 201/211。历史换汇两项转为通过，3 项结果不同，7 项不支持。
   另验 101 项上游断言和原有报表回归。新增历史报价 89 项、批次 56 项、混合余额 104 项通过。

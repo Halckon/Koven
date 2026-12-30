@@ -1,4 +1,4 @@
-"""Record iteration lowering and two source workarounds without requiring the compiler to keep failing."""
+"""Both iteration and indexed reads must build and produce the same sum."""
 import argparse
 import hashlib
 import json
@@ -55,12 +55,7 @@ def probe(cli, root, text, project):
                   check=checked.returncode, build=built.returncode)
     if checked.returncode or checked.stderr or checked.stdout:
         raise ValueError((status, checked.stderr))
-    if built.returncode:
-        if (built.returncode != (1 if project else 2) or output.exists() or built.stdout or
-                b"frontend lowering failed with UnsupportedNode" not in built.stderr):
-            raise ValueError((status, built.stderr))
-        return dict(status, failure="UnsupportedNode")
-    if built.stdout or built.stderr:
+    if built.returncode or built.stdout or built.stderr:
         raise ValueError((status, built.stdout, built.stderr))
     result = run([output])
     if (result.returncode, result.stdout, result.stderr) != (0, b"3\n", b""):
@@ -77,12 +72,7 @@ def main(cli, path):
                 with tempfile.TemporaryDirectory() as temp:
                     row = probe(cli, Path(temp), source(kind, factory, mode), project)
                 report[case] = row
-                print(case, row.get("failure", "ok"), flush=True)
-                allowed = mode == "direct" or (mode in ("index", "read") and kind == "List")
-                if row["build"] and not allowed:
-                    raise ValueError((case, row))
-    rejected = [k for k, row in report.items() if row["build"]]
-    print("UnsupportedNode", len(rejected), "of", len(report))
+                print(case, "ok", flush=True)
     path.write_text(json.dumps(dict(compiler=hashlib.sha256(cli.read_bytes()).hexdigest(),
                                    cases=report), indent=2) + "\n")
 

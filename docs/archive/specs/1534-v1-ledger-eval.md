@@ -26,7 +26,7 @@
 
 ## macOS ARM64 定向验收
 
-使用主干 fcafd69b3 的 release CLI，按[独立表达式](../../../bench/v1-repairs/README.md#ledger-独立表达式)
+使用主干 fcafd69b3 的 release CLI，按[独立表达式](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#ledger-独立表达式)
 运行。旧版沿用 c4594a450 的 Ledger 源码与 a7bb50f6a 编译器，两组对照包含编译器版本差异。
 
 - Ledger 原测筛出 1,069 条。排除管道和重定向 12 条、显式文件 8 条、行情修改或打印 9 条。

@@ -27,7 +27,7 @@
 
 ## macOS ARM64 定向验收
 
-编译器取 main 5fb316e3d，语料基底 1acda016f。用 [Ledger 回放入口](../../../bench/v1-repairs/README.md#ledger-重估舍入与多目标汇兑)
+编译器取 main 5fb316e3d，语料基底 1acda016f。用 [Ledger 回放入口](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#ledger-重估舍入与多目标汇兑)
 核对交易、合成调整、金额、日期、退出码和双流。
 
 - 上游 211 条固定命令由 192 条通过增至 199 条。保留 192 条原有逐项摘要，新增 7 条通过。

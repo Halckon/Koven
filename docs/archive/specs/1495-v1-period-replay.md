@@ -33,16 +33,16 @@
 
 - macOS arm64，main 5fb316e3d 的 Release CLI，摘要
   `b6bd6f346b41be10c4c65f6f12ad6dbe3ab89cd09e9e7691e8e8a22ce2f2bd31`。
-  [固定导出](../../../bench/v1-repairs/stage.py) 的 281 份 Koven 源码摘要
+  [固定导出](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/stage.py) 的 281 份 Koven 源码摘要
   `1b5d97b944fe75755ba9ad704364de6e5bb8cea7f39509940a7c17d50d59044e`。
-- [Ledger 报表](../../../bench/v1-repairs/posting_reports.py) 原版 211 条由 179 提高到 180。
+- [Ledger 报表](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/posting_reports.py) 原版 211 条由 179 提高到 180。
   regress/792.test#40 通过，17 条结果不同、14 条未支持。原版额外 49 条由 44 提高到 49，
   包含宽屏、月度折叠、混合虚实分录和账户名控制字节。原 44 条、颜色 31、批次 210、
   UUID 9、排序等 879、分录日 138 均保留。未跑完整的 9936 条。
 - 派生测试按原始输入和参数去重。期间汇总从 154/588 提高到 588/588，终值等控制从
   484/506 提高到 506/506，另有 9 条预期拒绝。两组含原版样例变体，不累加为上游覆盖率。
   原始通过索引、新增目标各做一次状态篡改，门禁均拒绝。
-- [GoAWK CLI](../../../bench/v1-repairs/programs/awk_cli_upstream.py) 使用 Go 1.27.3，
+- [GoAWK CLI](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/programs/awk_cli_upstream.py) 使用 Go 1.27.3，
   保留原 goawk_test.go 的 20 条断言，17 项通过提高到 20。原始诊断对照由 9/39 提高到
   39/39。Unicode 和动态正则对照由 436/560 提高到 560/560，含原 324 项。
 - 先复现再修正独立审查发现的首报价、单笔过账日期、分组余额过滤、POSIX 命名类、
@@ -50,7 +50,7 @@
 
 ## 计量和限制
 
-[复跑方法](../../../bench/v1-repairs/README.md#期间汇总与-goawk-诊断)。
+[复跑方法](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#期间汇总与-goawk-诊断)。
 进程墙钟中位数，单位 ms，每格两批，各批 1 轮预热和 12 个有效样本。† 表示触发噪声规则。
 破折号表示旧版输出不符，不参与对应负载的计时。
 

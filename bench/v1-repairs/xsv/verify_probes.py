@@ -1,4 +1,4 @@
-"""Reproduce the SSA rejection and run the isolated helper with the same input."""
+"""Keep both Result joins buildable and compare direct and helper output."""
 import json
 from pathlib import Path
 import subprocess
@@ -33,14 +33,10 @@ def check(cli, output):
                 built = run(cli,"build",*args,*entry,"-o",exe)
                 if checked!=(0,b"",b""):
                     raise ValueError(checked)
-                reason = b"native object InvalidModel: frontend lowering failed with InvalidModel\n"
-                error = (b"error: project build failed: " if project else b"error: native build failed: ")+reason
                 if built==(0,b"",b"") and exe.is_file():
                     if name!="minimal" and run(exe)!=(0,b"e\n",b""):
                         raise ValueError(("wrong output", name))
                     outcome = "build only" if name=="minimal" else "ran"
-                elif name!="alternative" and not exe.exists() and built==(1 if project else 2,b"",error):
-                    outcome = "InvalidModel"
                 else:
                     raise ValueError((name,built))
                 key = name+("/project" if project else "/single")
