@@ -1,5 +1,7 @@
 //! Original single-file fixtures analyzed once as real MemoryDocuments, never Legacy products.
 use super::*;
+#[path = "ordinary_source_transport.rs"]
+mod ordinary_source_transport;
 
 pub(super) fn observe(case: &Case, trace: &mut Trace) -> Outcome<()> {
     unit::observe_impl(case, trace, unit::Layout::Memory, false, false)
@@ -510,7 +512,9 @@ pub(in crate::ssa) mod map_loop_unit_contract {
             name: &str,
             after_use: bool,
             named: bool,
+            ordinary: bool,
         ) {
+            use super::super::ordinary_source_transport as transport;
             let scope = declaration_span(unit, name);
             let function = function_at(program, scope);
             let plan = iteration(unit, scope);
@@ -732,12 +736,15 @@ pub(in crate::ssa) mod map_loop_unit_contract {
                 function.instruction(zero).unwrap().operation,
                 Operation::Constant(ScalarConstant::Integer(0))
             );
-            for edge in [cfg.body, cfg.exhaustion] {
-                assert_eq!(edge.arguments[owner_slot], header_owner);
-                assert_eq!(edge.arguments[loan_slot], header_loan);
-                assert_eq!(edge.arguments[length_slot], header_length);
-                assert_eq!(edge.arguments[cursor_slot], cursor);
-            }
+            let slots = [owner_slot, loan_slot, length_slot, cursor_slot];
+            let step = if ordinary {
+                Some(transport::assert_ordinary_guard(
+                    program, function, &cfg, loop_span, slots,
+                ))
+            } else {
+                transport::assert_legacy_edges(&cfg, slots);
+                None
+            };
             let body_block = function.block(cfg.body.target).unwrap();
             let element_places = body_block
                 .instructions
@@ -798,18 +805,17 @@ pub(in crate::ssa) mod map_loop_unit_contract {
                     panic!("provider cursor advances by one")
                 };
                 transported(function, EntityId::Value(left), cursor);
-                let Definition::InstructionResult {
-                    instruction: step,
-                    index: 0,
-                } = function.entity(EntityId::Value(right)).unwrap().definition
-                else {
-                    panic!("fixed step");
-                };
-                assert_eq!(
-                    function.instruction(step).unwrap().operation,
-                    Operation::Constant(ScalarConstant::Integer(1))
-                );
-                assert_eq!(function.instruction(step).unwrap().block, cfg.preheader.id);
+                if let Some(step) = step {
+                    transport::assert_ordinary_step(
+                        program,
+                        function,
+                        increment,
+                        step,
+                        EntityId::Value(right),
+                    );
+                } else {
+                    transport::assert_legacy_step(function, &cfg, EntityId::Value(right));
+                }
                 let ends = block
                     .instructions
                     .iter()
@@ -928,13 +934,14 @@ pub(in crate::ssa) mod map_loop_unit_contract {
             let text = &crate::test_support::per_family_source(text);
             let (unit, program, _) =
                 crate::ssa::with_per_family_lowering(|| lower(text, source_functions(scenario)));
-            assert_source_product(&unit, &program, scenario);
+            assert_source_product(&unit, &program, scenario, false);
         }
 
         pub(in crate::ssa) fn assert_source_product(
             unit: &UnitSource,
             program: &Program,
             scenario: SourceScenario,
+            ordinary: bool,
         ) {
             let cases: &[(&str, bool, bool, bool)] = match scenario {
                 SourceScenario::NamedAfterUse => &[("main", true, false, true)],
@@ -950,7 +957,7 @@ pub(in crate::ssa) mod map_loop_unit_contract {
                 ],
             };
             for (name, after_use, has_map, named) in cases {
-                source_protocol(unit, program, name, *after_use, *named);
+                source_protocol(unit, program, name, *after_use, *named, ordinary);
                 if *has_map {
                     map_contract::map_protocol(
                         unit,

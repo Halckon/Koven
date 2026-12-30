@@ -224,7 +224,7 @@ fn original_raw_map_continue_source_actual_routes_and_physical_contract() {
                     Ok(text.as_str())
                 );
                 let refined = report_routes(case, unit, program, functions, routes);
-                assert_source_product(unit, program, scenario);
+                assert_source_product(unit, program, scenario, refined);
                 refined
             },
             false,
