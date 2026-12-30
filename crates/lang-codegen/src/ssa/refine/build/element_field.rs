@@ -4,7 +4,7 @@
 use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::UnitDropPoint,
-    parser::AssignmentOperator,
+    parser::{AssignmentOperator, Expression},
     source::Span,
     type_checking::{ParameterMode, UnitExpressionId, UnitTypeId},
 };
@@ -119,22 +119,35 @@ impl Builder<'_, '_> {
     }
 
     /// 按源码顺序把各下标求值一次；每个下标的边界检查先于后续下标与右侧。提前退出时返回 `None`。
+    /// 后续下标为字面量或名字时没有可观察的求值动作，边界检查合并到同一次借用。
     fn element_indices(
         &mut self,
         path: &ElementPath,
         span: Span,
     ) -> Result<Option<Vec<Slot>>, LoweringError> {
         let mut indices = Vec::new();
-        for step in &path.steps {
-            let ElementFieldStep::Element(element) = step else {
-                continue;
-            };
-            let index = element.index().expression();
+        let subscripts: Vec<_> = path
+            .steps
+            .iter()
+            .filter_map(|step| match step {
+                ElementFieldStep::Element(element) => Some(element.index().expression()),
+                ElementFieldStep::Field(_) => None,
+            })
+            .collect();
+        for (position, &index) in subscripts.iter().enumerate() {
             let Some(slot) = self.lower_index_with_receiver(index, &[], IndexReceiver::Other)?
             else {
                 return Ok(None);
             };
             indices.push(self.snapshot_binding_if_name(index, slot)?);
+            if let Some(&next) = subscripts.get(position + 1)
+                && matches!(
+                    self.node(self.ungrouped_expr(next)?)?.0,
+                    Expression::Literal(_) | Expression::Name
+                )
+            {
+                continue;
+            }
             let access = self.element_access(path, &indices, LoanKind::Shared, span)?;
             self.end_element_access(access, span)?;
         }

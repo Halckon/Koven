@@ -42,7 +42,8 @@ SSA 验证器与所有权影子内核都没有放宽，Guide 没有改动。
 - 带 `deinit` 的值只在一条路径上移走，见下节；
 - 绑定到局部的 mutating closure、其中再写 lambda（[ADR-0036](../../adr/accepted/0036-exclusive-closure-capture-storage.md)，待接受）；
 - 写兄弟元素的循环体内整体使用根对象 `show(k)`、调用根对象的隐式 `this` 方法、闭包捕获根对象；
-- 元素字段中的容器作变异方法的接收者 `ps[1].xs.add(x)`、元素之内元素的来源 `ps[0].xs[0]`（L0164）。
+- 元素字段中的容器作变异方法的接收者 `ps[1].xs.add(x)`、元素之内元素的来源 `ps[0].xs[0]`，
+  已由 [SPEC-1574](1574-v1-element-inner-containers.md) 接通。
 
 以下几条已由 [SPEC-1572](1572-v1-element-receivers.md) 接通：字段容器的两个元素同时作一次调用的实参；遍历判空后的可空容器的一个元素时改写另一个；
 元素上的 `inout` 方法调用 `g[1].hit(3)`；`String?` 主体收窄后的任意读取；`(o ?: V(4)).a`；`Int?` 与枚举主体配变量或可空候选。

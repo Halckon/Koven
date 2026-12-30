@@ -745,7 +745,7 @@ impl Builder<'_, '_> {
                     } else {
                         // The write needs the receiver after the RHS. Diverging paths clear this set.
                         let mut value_after = live_after;
-                        if let Some(place) = self.checker.place(element)? {
+                        if let Some(place) = self.checker.borrowed_operand_place(element)? {
                             value_after.insert(place.root());
                         }
                         self.expression(

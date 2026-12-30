@@ -631,11 +631,11 @@ fun main() { var ps = mutableListOf(P(1, mutableListOf(1, 2)), P(10, mutableList
         (
             r#"class P(var n: Int, val xs: MutableList<MutableList<Int>>)
 fun main() { val ps = mutableListOf(P(1, mutableListOf(mutableListOf(1, 2))), P(10, mutableListOf(mutableListOf(3))))
- for (x in ps[0].xs[0]) { ps[1].n += x }
+ for (x in ps[0].xs[0]) { ps[0].n += x }
  println("${ps[1].n}") }
 "#,
-            "L0164",
-            "iterating a container",
+            "L0135",
+            "conflict",
         ),
         (
             r#"class Q(val ys: List<Int>)

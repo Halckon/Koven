@@ -376,11 +376,6 @@ fun f(i: M, j: M): String = when (i) { j -> "eq"; else -> "o" }
 fun main() { println(f(M.B, M.B)) }"#,
                 "UnsupportedNode",
             ),
-            // 元素字段中的容器作独占接收者。
-            (
-                "fun main() { val g = mutableListOf(r(1), r(2)); g[1].xs.add(4) }",
-                "L0164",
-            ),
         ],
     );
 }

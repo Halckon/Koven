@@ -138,7 +138,7 @@ impl DropPlanner<'_, '_> {
                         .get(temporary)?
                         .span(),
                 ));
-            } else if let Some(place) = self.checker.place(element)?
+            } else if let Some(place) = self.checker.borrowed_operand_place(element)?
                 && !self.liveness.expression_after[id.index()].contains(&place.root())
             {
                 self.drop_named_asap(PlannerDropPoint::AfterExpression(id), place.root(), state);

@@ -18,7 +18,10 @@ impl DropPlanner<'_, '_> {
         if !self.expression(receiver, DropExpressionUse::Place, state)? {
             return Ok(false);
         }
-        let root = self.checker.place(receiver)?.map(|place| place.root());
+        let root = self
+            .checker
+            .borrowed_operand_place(receiver)?
+            .map(|place| place.root());
         if let Some(root) = root {
             state.pending_borrows.push((target, root));
         }

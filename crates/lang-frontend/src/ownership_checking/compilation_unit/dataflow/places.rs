@@ -278,7 +278,7 @@ impl Checker<'_> {
         }
         if self.element_place_descriptor(expression)?.is_some() {
             if kind == UnitValueDeliveryKind::Move {
-                let place = self.place(expression)?;
+                let place = self.borrowed_operand_place(expression)?;
                 if let Some(place) = &place
                     && !self.access_place(
                         place,
@@ -318,7 +318,7 @@ impl Checker<'_> {
                 self.diagnostics.push(diagnostic);
                 return Ok(None);
             }
-            if let Some(place) = self.place(expression)? {
+            if let Some(place) = self.borrowed_operand_place(expression)? {
                 self.access_place(
                     &place,
                     AccessKind::Read,
@@ -948,10 +948,10 @@ impl Checker<'_> {
                 let Some(descriptor) = self.element_place_descriptor(expression)? else {
                     return Ok(false);
                 };
-                if !descriptor.is_mutable() {
+                if !descriptor.is_mutable() || !self.elements_allow_exclusive(expression)? {
                     return Ok(false);
                 }
-                let Some(place) = self.place(expression)? else {
+                let Some(place) = self.borrowed_operand_place(expression)? else {
                     return Ok(self.temporary_element_owner(expression)?.is_some());
                 };
                 Ok(self
