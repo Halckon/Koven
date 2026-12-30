@@ -259,8 +259,9 @@ impl Checker<'_> {
                                 } else {
                                     AccessKind::ExclusiveLoan
                                 };
-                                if !self.access_place(
+                                if !self.access_place_with_expression(
                                     &place,
+                                    Some(contract.argument().expression()),
                                     access,
                                     contract.loan_begin_span(),
                                     contract.parameter_span(),

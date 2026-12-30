@@ -168,7 +168,14 @@ impl Checker<'_> {
             return Ok(flows);
         }
         if let Some(place) = self.borrowed_operand_place(receiver)?
-            && self.access_place(&place, AccessKind::Mutation, span, None, state)?
+            && self.access_place_with_expression(
+                &place,
+                Some(receiver),
+                AccessKind::Mutation,
+                span,
+                None,
+                state,
+            )?
         {
             self.prove_element_field(receiver)?;
         }

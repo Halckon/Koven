@@ -170,3 +170,47 @@ fn read_only_layers_and_moves_are_rejected() {
         }
     }
 }
+
+/// 三层嵌套写入必须保护每一层外层与中间层容器，同时仍允许改写末层容器（Guide 12、SPEC-1574）。
+#[test]
+fn three_level_nested_element_writes_protect_every_enclosing_container() {
+    let helpers = r#"
+fun pushAndZero(inout xs: MutableList<Int>): Int { xs.add(9); return 0 }
+fun wipeXss(inout xss: MutableList<MutableList<Int>>): Int { xss.clear(); return 0 }
+"#;
+    let run = |body: &str| {
+        let program = format!(
+            "{PRELUDE}{helpers}fun run(b: Boolean): Unit {{\n    var hs = mutableListOf(H(mutableListOf(p(), p()), 1))\n    var ps = mutableListOf(p(), p())\n    {body}\n}}"
+        );
+        let mut found = Vec::new();
+        check_each(&program, |_, _, _, unit| {
+            assert!(unit.deferred().is_empty(), "{body}");
+            found = unit
+                .diagnostics()
+                .iter()
+                .map(|error| error.code().to_string())
+                .collect();
+        });
+        found
+    };
+    for rejected in [
+        "hs[0].ps[1].xs[0] = wipe(&hs[0].ps)",
+        "hs[0].ps[1].xs[wipe(&hs[0].ps)] = 1",
+        "hs[0].ps[1].xs[0] = if (b) { hs[0].ps.clear(); 1 } else { 2 }",
+        "hs[0].ps[1].xs[0] = if (b) { hs[0].ps[1] = p(); 1 } else { 2 }",
+        "hs[0].ps[1].xs[0] = if (b) { hs.clear(); 1 } else { 2 }",
+        "hs[0].ps[1].m[\"a\"] = wipe(&hs[0].ps)",
+        "ps[1].xss[0][0] = wipeXss(&ps[1].xss)",
+    ] {
+        assert_eq!(run(rejected), ["L0135"], "{rejected}");
+    }
+    for accepted in [
+        "hs[0].ps[1].xs[0] = pushAndZero(&hs[0].ps[1].xs)",
+        "hs[0].ps[1].xs[0] = if (b) { hs[0].ps[1].xs.add(3); 1 } else { 2 }",
+        "hs[0].ps[1].m[\"a\"] = if (b) { hs[0].ps[1].m[\"b\"] = 2; 1 } else { 2 }",
+        "ps[1].xss[0][0] = pushAndZero(&ps[1].xss[0])",
+        "hs[0].ps[1].xs[0] = if (b) { hs[0].ps.clear(); return } else { 2 }",
+    ] {
+        assert_eq!(run(accepted), Vec::<String>::new(), "{accepted}");
+    }
+}

@@ -5,12 +5,64 @@ use super::{AccessKind, ActiveLoanTarget, Checker, Flows, OwnershipCheckingError
 use crate::{
     ast::ExpressionId,
     diagnostic::{Diagnostic, Severity},
-    name_resolution::SymbolKind,
-    ownership_checking::UnitOwnershipPlace,
+    name_resolution::{SymbolKind, UnitSymbolId},
+    ownership_checking::{
+        ElementIndexIdentity, UnitOwnershipPlace, element_index::element_index_identity,
+    },
     parser::Expression,
     source::Span,
-    type_checking::{UnitElementPlaceDescriptor, UnitExpressionId},
+    type_checking::{
+        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitElementPlaceDescriptor,
+        UnitExpressionId,
+    },
 };
+
+/// 接收者路径中的单步投影，保留下标之后的字段与嵌套下标。
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ReceiverStep {
+    Field(UnitSymbolId),
+    Element(ElementIndexIdentity),
+}
+
+/// 从具名根到容器接收者或写入目标的完整字段与下标路径。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ReceiverPath {
+    root: UnitSymbolId,
+    steps: Vec<ReceiverStep>,
+}
+
+impl ReceiverPath {
+    fn from_place(place: &UnitOwnershipPlace) -> Self {
+        let mut steps = Vec::with_capacity(place.fields().len() + place.elements().len());
+        steps.extend(place.fields().iter().copied().map(ReceiverStep::Field));
+        steps.extend(place.elements().iter().copied().map(ReceiverStep::Element));
+        Self {
+            root: place.root(),
+            steps,
+        }
+    }
+
+    fn overlaps(&self, other: &Self) -> bool {
+        if self.root != other.root {
+            return false;
+        }
+        self.steps
+            .iter()
+            .zip(&other.steps)
+            .all(|(left, right)| match (left, right) {
+                (ReceiverStep::Field(left), ReceiverStep::Field(right)) => left == right,
+                (ReceiverStep::Element(left), ReceiverStep::Element(right)) => {
+                    match (left, right) {
+                        (ElementIndexIdentity::Known(left), ElementIndexIdentity::Known(right)) => {
+                            left == right
+                        }
+                        _ => true,
+                    }
+                }
+                _ => false,
+            })
+    }
+}
 
 /// 正在求值下标的接收者。改写只在下标正常完成、元素真正被访问时才构成冲突，
 /// 因此先记下位置：改写后随即 `return`、`break` 的路径仍然合法。
@@ -20,13 +72,9 @@ pub(super) struct IndexReceiver {
     place: UnitOwnershipPlace,
     origin: Span,
     write: Option<(AccessKind, Span)>,
-    /// 只防护更外层的位置：`ps[1].xs[0] = v` 的下标与右值可以改写 `ps[1].xs`，不能改写 `ps`。
-    outer_only: bool,
-}
-
-/// 从根到该位置的字段与下标步数。
-fn steps(place: &UnitOwnershipPlace) -> usize {
-    place.fields().len() + place.elements().len()
+    /// 只防护更外层的位置：`hs[0].ps[1].xs[0] = v` 的下标与右值可以改写 `hs[0].ps[1].xs`，
+    /// 不能改写 `hs`、`hs[0]`、`hs[0].ps` 或 `hs[0].ps[1]`。
+    enclosing: Option<ReceiverPath>,
 }
 
 impl State {
@@ -49,6 +97,52 @@ impl State {
 }
 
 impl Checker<'_> {
+    /// 保留每层字段与下标的完整路径，用于区分外层、中间层与末层容器。
+    pub(super) fn receiver_path(
+        &self,
+        expression: ExpressionId,
+        state: &State,
+    ) -> Result<Option<ReceiverPath>, OwnershipCheckingError> {
+        let mut current = expression;
+        let mut tail = Vec::new();
+        loop {
+            if let Some(place) = self.place(current)? {
+                let place = self.canonical_borrow_place(&place, state);
+                let mut path = ReceiverPath::from_place(&place);
+                path.steps.extend(tail.into_iter().rev());
+                return Ok(Some(path));
+            }
+            if let Expression::Group { expression } =
+                self.parsed.ast().expressions().get(current)?.payload()
+            {
+                current = *expression;
+                continue;
+            }
+            if let Some(address) = self.qualified_element_address(current)? {
+                let index = element_index_identity(
+                    self.sources,
+                    self.parsed,
+                    address.index().expression(),
+                )?;
+                tail.push(ReceiverStep::Element(index));
+                current = address.receiver().expression();
+                continue;
+            }
+            if let Some(projection) = self
+                .typed
+                .aggregate_projection(self.unit_expression(current))
+                .filter(|projection| projection.kind() == UnitAggregateProjectionKind::Field)
+                && let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()
+                && receiver.source_unit() == self.source_unit
+            {
+                tail.push(ReceiverStep::Field(projection.field()));
+                current = receiver.expression();
+                continue;
+            }
+            return Ok(None);
+        }
+    }
+
     /// 求值下标。局部容器 `xs[i]` 在下标完成后才取得元素地址，不需要保护；
     /// 整个根被移走由随后的元素访问报告 L0131。
     pub(super) fn check_index_with_receiver(
@@ -68,7 +162,7 @@ impl Checker<'_> {
                             place,
                             origin: self.parsed.ast().expressions().get(receiver)?.span(),
                             write: None,
-                            outer_only: false,
+                            enclosing: None,
                         });
                         true
                     }
@@ -89,8 +183,9 @@ impl Checker<'_> {
         Ok(flows)
     }
 
-    /// SPEC-1574：`ps[1].xs[0] = v` 与 `ps[1].m[k] = v` 的接收者先求值一次；求值其余操作数期间，
-    /// 改写 `ps` 会使 `ps[1]` 失效。不在元素之内的接收者不需要防护。
+    /// SPEC-1574：`ps[1].xs[0] = v`、`hs[0].ps[1].xs[0] = v` 与 `ps[1].m[k] = v` 的接收者先求值
+    /// 一次；求值其余操作数期间，改写任一外层或中间层容器都会使已求值的元素失效。不在元素之内的
+    /// 接收者不需要防护。
     pub(super) fn hold_enclosing_element(
         &mut self,
         owner: UnitExpressionId,
@@ -101,6 +196,9 @@ impl Checker<'_> {
         else {
             return Ok(false);
         };
+        let Some(enclosing) = self.receiver_path(receiver, state)? else {
+            return Ok(false);
+        };
         // 右值转移控制时不再有写入，接收者的地址仍已求值。
         self.prove_element_field(receiver)?;
         let place = self.canonical_borrow_place(&place, state);
@@ -109,7 +207,7 @@ impl Checker<'_> {
             place,
             origin: self.parsed.ast().expressions().get(receiver)?.span(),
             write: None,
-            outer_only: true,
+            enclosing: Some(enclosing),
         });
         Ok(true)
     }
@@ -171,6 +269,7 @@ impl Checker<'_> {
     pub(super) fn note_index_receiver_write(
         &self,
         target: &ActiveLoanTarget,
+        path: Option<&ReceiverPath>,
         access: AccessKind,
         span: Span,
         state: &mut State,
@@ -180,10 +279,21 @@ impl Checker<'_> {
         }
         for held in &mut state.index_receivers {
             let overlaps = match target {
-                ActiveLoanTarget::Place(place) => {
-                    held.place.overlaps(place)
-                        && (!held.outer_only || steps(place) < steps(&held.place))
-                }
+                ActiveLoanTarget::Place(place) => match &held.enclosing {
+                    Some(held_path) => {
+                        let fallback;
+                        let write_path = match path {
+                            Some(path) => path,
+                            None => {
+                                fallback = ReceiverPath::from_place(place);
+                                &fallback
+                            }
+                        };
+                        held_path.overlaps(write_path)
+                            && write_path.steps.len() < held_path.steps.len()
+                    }
+                    None => held.place.overlaps(place),
+                },
                 ActiveLoanTarget::This => {
                     self.symbol_kind(held.place.root()) == Some(SymbolKind::Field)
                 }

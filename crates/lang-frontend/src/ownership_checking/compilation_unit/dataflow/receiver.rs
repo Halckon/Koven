@@ -547,8 +547,9 @@ impl Checker<'_> {
                             UnitReceiverOwnershipKind::ExclusiveLoan,
                         )
                     };
-                if !self.access_place(
+                if !self.access_place_with_expression(
                     &place,
+                    Some(expression),
                     access,
                     contract.receiver_span(),
                     contract.declaration_span(),
@@ -930,6 +931,7 @@ impl Checker<'_> {
             overlaps && loan.conflicts_with(access)
         });
         let Some(conflict) = conflict else {
+            self.note_index_receiver_write(&ActiveLoanTarget::This, None, access, primary, state);
             self.record_loop_access(ActiveLoanTarget::This, access, primary, state);
             return Ok(true);
         };

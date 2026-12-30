@@ -217,7 +217,14 @@ impl Checker<'_> {
             if let Some(place) = place
                 && (operator == AssignmentOperator::Assign
                     || self.access_place(&place, AccessKind::Read, target_span, None, state)?)
-                && self.access_place(&place, AccessKind::Mutation, target_span, None, state)?
+                && self.access_place_with_expression(
+                    &place,
+                    Some(target),
+                    AccessKind::Mutation,
+                    target_span,
+                    None,
+                    state,
+                )?
             {
                 self.prove_element_field(target)?;
             }
