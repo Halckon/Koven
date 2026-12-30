@@ -78,4 +78,11 @@ fun main() { var v = C(1, 2); v.n += 1; println("${v.n}") }   // 原先输出 1�
 
 ## 本地实测
 
-@@RESULTS@@
+macOS arm64；只选相关用例，其余交给 PR 的 CI；Linux、`native_cli` 全量、`project_cli` 与 `frozen_project_routes` 未运行。前端没有改动，未运行前端测试与影子门禁。
+
+- `lang-codegen --lib`（`loan-observation-test-support`）：4636 通过，5 失败，152 忽略；失败的 5 条即 [SPEC-1569](1569-v1-adjacent-gaps.md) 所列，基点同样失败。
+- `native_cli` 两批相关过滤：895 通过、1 失败，与 612 通过、1 失败、5 忽略；失败的是上列两条旧断言，改写后与两个新文件一同重跑：27 通过。
+  `borrow_cursor_cli`：11 通过，2 忽略。
+- clippy（`-D warnings`，`lang-codegen` 与 `lang-cli` 全部目标）、`rustfmt --check`、`check_docs.py`、`check_known_limitations.py`、`check_rust_sizes.py` 通过。
+- `leaks --atExit` 抽样 55 个探针程序均为 0 泄漏。
+- 十六层嵌套与八层相比：元素接收者链的检查、构建加运行均为 1.9 秒，值类字段链为 2.7 与 2.3 秒，不随层数翻倍。
