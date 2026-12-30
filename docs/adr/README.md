@@ -69,16 +69,14 @@ scope 逃逸修复由 0363 维护，闭包家族实施由 0364 维护。
 [0049 单个 Int 快照闭包的内部同步一跳移交](accepted/0049-scoped-owned-int-snapshot-relay.md)
 于 2026-12-19 经用户明确接受，局部扩展 ADR-0034 §4.1；[SPEC-1043](../specs/active/1043-scoped-owned-int-snapshot-relay.md) 已单独批准，正式验收待完成。
 
+[0053 只在部分路径移走的资源用隐藏的可空槽析构](accepted/0053-conditional-owner-drop-slots.md)与
+[0054 `own` 函数形参按具体闭包类型实例化](accepted/0054-own-callable-parameters.md)
+按 2026-12-30 用户明确同意接受，分别局部扩展 0038 §2 与 0034 §4；accepted 不表示已实现。
+
 ## Proposed
 
 [0025 递归 closure 环境句柄](proposed/0025-recursive-closure-environment-handles.md)仍为
 native ABI 提议；SPEC-0211 的 Phase 3 事实运输不以其被接受为前提。
-
-[0053 只在部分路径移走的资源用隐藏的可空槽析构](proposed/0053-conditional-owner-drop-slots.md)
-落实 2026-11-15 的析构标志裁定，局部扩展 0038 §2，待用户确认。
-
-[0054 `own` 函数形参按具体闭包类型实例化](proposed/0054-own-callable-parameters.md)
-拟局部扩展 0034 §4，待用户确认。
 
 [0039 动态 capture 实例](proposed/0039-dynamic-capture-instance-provenance.md)仍为后续草案，
 先解决 owner/loan 依赖和阶段映射；0025 未随本次方向批准而接受。

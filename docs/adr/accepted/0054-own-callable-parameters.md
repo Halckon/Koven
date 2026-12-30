@@ -1,14 +1,14 @@
 # ADR-0054：`own` 函数形参按具体闭包类型实例化
 
-> **性质**：架构决策记录 · **状态**：proposed · **读取时机**：实现 `own` 模式的函数类型形参时 · **唯一真源**：本 ADR
+> **性质**：架构决策记录 · **状态**：accepted · **读取时机**：实现 `own` 模式的函数类型形参时 · **唯一真源**：本 ADR
 
 ## 状态
 
-proposed
+accepted
 
 ## 接受依据
 
-待用户确认。
+2026-12-30 用户审阅草稿后明确同意接受，实施排在 ADR-0053 之后。
 
 ## 背景
 
@@ -18,9 +18,9 @@ fun main() { val n = 3; println("${ap(move { n + 1 })}") }
 ```
 
 Guide 允许 `own` 函数形参，`check` 通过；基线 `091904ce6` 上 `build` 报 `UnsupportedNode`。实参是无捕获 lambda 或
-函数引用 `::one` 时同样失败。[ADR-0034 §4](../accepted/0034-refine-closures-and-callable-views.md) 把这个位置留在范围外，
+函数引用 `::one` 时同样失败。[ADR-0034 §4](0034-refine-closures-and-callable-views.md) 把这个位置留在范围外，
 要求“按 concrete callable 类型实例化，或者另立 ADR”，目前只有 §4.1 的几个封闭例外与
-[ADR-0045](../accepted/0045-thread-entry-contract.md) 的线程入口可用。
+[ADR-0045](0045-thread-entry-contract.md) 的线程入口可用。
 
 每个闭包的大小和析构都不同。被调函数取得所有权后要负责析构它，所以必须知道具体类型。
 
@@ -34,7 +34,7 @@ Guide 允许 `own` 函数形参，`check` 通过；基线 `091904ce6` 上 `build
 4. **来源必须确定。** 实参的具体类型须在编译期唯一：直接写出的 lambda、局部绑定、函数引用、返回闭包的调用、
    或调用者自己的 `own` 函数形参。两条分支给出不同布局时继续拒绝。
 5. **不允许无限实例化。** 递归地把形参包进新闭包再传给自己时，具体类型会不断增长，按
-   [ADR-0024](../accepted/0024-reject-parameter-growing-runtime-recipes.md) 的原则拒绝；原样转交给自己可用。
+   [ADR-0024](0024-reject-parameter-growing-runtime-recipes.md) 的原则拒绝；原样转交给自己可用。
 6. **借用形参不变。** 不写 `own` 的函数形参仍用 callable view，只生成一份代码。
 
 ### 不在范围内
@@ -49,7 +49,7 @@ Guide 允许 `own` 函数形参，`check` 通过；基线 `091904ce6` 上 `build
   ADR-0034 方案 B 已否决。
 - **当作借用处理，由调用方析构。** 不能返回或继续移交，析构时机也与 `own` 的含义不符。
 - **保持拒绝，并在 `check` 报错。** 成本最低，用户可去掉 `own`；但 Guide 允许的写法仍不可用。
-  若本 ADR 不被接受，应至少做这一项，避免 `check` 通过而 `build` 失败。
+  
 
 ## 后果
 
@@ -61,8 +61,8 @@ Guide 允许 `own` 函数形参，`check` 通过；基线 `091904ce6` 上 `build
 
 ## 关联
 
-- 局部扩展：[ADR-0034](../accepted/0034-refine-closures-and-callable-views.md) §4
-- 依据：[ADR-0009](../accepted/0009-concrete-closure-internal-abi.md)、[ADR-0024](../accepted/0024-reject-parameter-growing-runtime-recipes.md)、
-  [ADR-0045](../accepted/0045-thread-entry-contract.md)
+- 局部扩展：[ADR-0034](0034-refine-closures-and-callable-views.md) §4
+- 依据：[ADR-0009](0009-concrete-closure-internal-abi.md)、[ADR-0024](0024-reject-parameter-growing-runtime-recipes.md)、
+  [ADR-0045](0045-thread-entry-contract.md)
 - 取代的 ADR：无
 - 被以下 ADR 取代：无

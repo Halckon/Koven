@@ -1,14 +1,14 @@
 # ADR-0053：只在部分路径移走的资源用隐藏的可空槽析构
 
-> **性质**：架构决策记录 · **状态**：proposed · **读取时机**：实现资源类型绑定在分支合流后的条件析构时 · **唯一真源**：本 ADR
+> **性质**：架构决策记录 · **状态**：accepted · **读取时机**：实现资源类型绑定在分支合流后的条件析构时 · **唯一真源**：本 ADR
 
 ## 状态
 
-proposed
+accepted
 
 ## 接受依据
 
-待用户确认。语义不在本 ADR 决定：
+2026-12-30 用户审阅草稿后明确同意接受，实施排在 SPEC-1570 之后，并等 #1009 合入。语义不在本 ADR 决定：
 [析构义务提案 §4](../../proposals/drop-obligation-model.md) 已于 2026-11-15 裁定“用析构标志”，
 [Guide 10](../../guide/10-ownership-borrowing-drop.md) 规定资源类型在词法作用域结束时逆序析构、已移动的路径不析构。
 本 ADR 只定这个标志在编译器内部的表示。
@@ -30,15 +30,15 @@ fun f(c: Boolean): Unit {
 `val r = a ?: b`（`b` 之后还有存活资源或后续语句时）`check` 通过而 `build` 报 `UnsupportedNode`。
 
 资源类型的析构可观察，不能在未移走的分支末尾提前执行，因此合流后必须在运行时知道“是否仍拥有”。
-[ADR-0038 §2](../accepted/0038-path-qualified-owner-transport.md) 规定已移走与仍存活的 owner 不得在合流处调和，
+[ADR-0038 §2](0038-path-qualified-owner-transport.md) 规定已移走与仍存活的 owner 不得在合流处调和，
 所以需要一项明确的例外。
 
 ## 决策
 
 1. **标志就是可空值的空。** 绑定类型为 `T`，在第一个“一侧已移走、另一侧仍拥有”的合流处，槽改存隐藏的 `T?`：
    仍拥有的入边做 `NullableWrap`，已移走的入边给 `NullableNull`。原类型已是可空类型时不再包一层，已移走的入边直接给 `null`。
-   不新增 SSA 类型或操作，沿用 [ADR-0017](../accepted/0017-nullable-handle-ssa-abi.md) 与
-   [ADR-0033](../accepted/0033-inline-nullable-representation.md) 的布局、校验与析构。
+   不新增 SSA 类型或操作，沿用 [ADR-0017](0017-nullable-handle-ssa-abi.md) 与
+   [ADR-0033](0033-inline-nullable-representation.md) 的布局、校验与析构。
 2. **只有清理能用这个槽。** 它不是用户可见的可空值。合流后读取、借用或移走该绑定仍由前端报 L0131。
    这是对 ADR-0038 §2 的局部扩展：允许合流的是析构义务，不是可消费的 owner。
 3. **析构位置不变。** 仍在绑定声明所在作用域的出口，按声明逆序执行；为空时什么也不做。
@@ -74,7 +74,7 @@ fun f(c: Boolean): Unit {
 - SSA 验证器不放宽：包装消费 owner，取空不产生 owner，均由现有规则检查。
 - 影子内核已有“可能持有”状态与析构标志计划，前端投影须与之逐项一致，不得产生分歧。
 
-## 实施切片（接受后另立 Spec）
+## 实施切片（另立 Spec）
 
 1. `if`、`when` 语句与嵌套分支，作用域出口与提前离开。
 2. 作结果的分支：`if (c) b else P(3)`、`a ?: b`。
@@ -85,8 +85,8 @@ fun f(c: Boolean): Unit {
 
 ## 关联
 
-- 局部扩展：[ADR-0038](../accepted/0038-path-qualified-owner-transport.md) §2
-- 依据：[ADR-0017](../accepted/0017-nullable-handle-ssa-abi.md)、[ADR-0033](../accepted/0033-inline-nullable-representation.md)、
-  [ADR-0032](../accepted/0032-ownership-refinement-layer.md)
+- 局部扩展：[ADR-0038](0038-path-qualified-owner-transport.md) §2
+- 依据：[ADR-0017](0017-nullable-handle-ssa-abi.md)、[ADR-0033](0033-inline-nullable-representation.md)、
+  [ADR-0032](0032-ownership-refinement-layer.md)
 - 取代的 ADR：无
 - 被以下 ADR 取代：无
