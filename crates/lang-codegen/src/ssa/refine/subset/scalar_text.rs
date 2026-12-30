@@ -1,5 +1,6 @@
 //! Subset rules for integer intrinsics (`inv`, checked conversions), prefix `+`/`-`,
 //! `IntRange`/`LongRange` value operations, and `String.clone()` (SPEC-0371).
+mod abandoned_call_prefix;
 mod entry_owner_return;
 mod guarded_string_return;
 mod receiver_routes;
@@ -109,9 +110,16 @@ impl Checker<'_, '_> {
                             self.shared_string_scalar_loop_call(expression, shared)
                         }
                         ScalarBodyContext::ClosedUnusedShared => false,
-                        ScalarBodyContext::Ordinary => arguments
-                            .iter()
-                            .all(|argument| self.linear_scalar_expression(argument.value)),
+                        ScalarBodyContext::Ordinary => {
+                            match self.linear_scalar_abandoned_call_prefix(expression) {
+                                Some(prefix) => prefix
+                                    .into_iter()
+                                    .all(|operand| self.linear_scalar_expression(operand)),
+                                None => arguments
+                                    .iter()
+                                    .all(|argument| self.linear_scalar_expression(argument.value)),
+                            }
+                        }
                     }
             }
             Expression::Assignment {
