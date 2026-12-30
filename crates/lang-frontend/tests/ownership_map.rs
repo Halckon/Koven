@@ -7,6 +7,8 @@ use lang_frontend::{
 
 #[path = "ownership_map/consume.rs"]
 mod consume;
+#[path = "ownership_map/temporary_queries.rs"]
+mod temporary_queries;
 #[path = "ownership_map/unit_contract.rs"]
 mod unit_contract;
 use unit_contract::{check_each, expression};

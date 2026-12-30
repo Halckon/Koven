@@ -38,7 +38,7 @@ fn evidence(row: &FunctionReceipt) -> &SourceEvidence {
 #[ignore = "opt-in two actual Project same-object direct factory Refine observations"]
 fn original_factory_and_argument_return_observe_actual_generated_thunk() {
     let original = OLD
-        .split_once("fn temporary_factory_callee_without_cleanup_is_rejected() {")
+        .split_once("fn returned_factory_callee_is_invoked_and_retired_once() {")
         .unwrap()
         .1
         .split_once("let source = r#\"")

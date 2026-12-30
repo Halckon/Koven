@@ -8,7 +8,7 @@ use crate::ssa::{
     model::{EntityType, LoanKind},
     refine::{
         body::{ROp, Slot},
-        build::{Builder, range_borrow::BorrowCallOperand},
+        build::{Builder, Lowered, range_borrow::BorrowCallOperand},
     },
 };
 
@@ -66,6 +66,21 @@ impl Builder<'_, '_> {
         )?;
         self.pending_call_loans.push(view);
         Ok(Some(view))
+    }
+
+    /// 按值读取的查询键。`mk().n` 的父对象由查询完成点析构，这里只借用它读出字段。
+    pub(super) fn query_key_value(
+        &mut self,
+        key: ExpressionId,
+    ) -> Result<Option<Slot>, LoweringError> {
+        if self.inputs.is_temporary_field_operand(key) {
+            return match self.read_projected_field(key, self.span(key))? {
+                Lowered::Value(value) => Ok(Some(value)),
+                Lowered::Diverged => Ok(None),
+                Lowered::Unit => Err(error(LoweringErrorKind::MissingFact, self.span(key))),
+            };
+        }
+        self.required_element(key)
     }
 
     /// 查询操作已读完键，按相反次序归还本次为键新建的借用。

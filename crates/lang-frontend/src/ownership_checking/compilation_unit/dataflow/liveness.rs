@@ -655,7 +655,8 @@ impl Builder<'_, '_> {
                 } else {
                     live_after.clone()
                 };
-                let mut live = self.expression(right, ExpressionUse::Read, right_after)?;
+                let usage = self.checker.elvis_fallback_use(id);
+                let mut live = self.expression(right, usage, right_after)?;
                 live.extend(live_after);
                 self.expression(left, ExpressionUse::Read, live)
             }

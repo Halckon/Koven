@@ -504,3 +504,85 @@ fn a_merged_owner_keeps_one_identity_until_the_loop_rebinds_it() {
         );
     }
 }
+
+impl Graph {
+    /// 自有的 `MutableList<Node>`。
+    fn owned_kids(&mut self) -> ValueId {
+        let container = self.fields[KIDS];
+        let elements = vec![];
+        as_value(self.append(
+            Operation::ContainerConstruct {
+                container,
+                elements,
+            },
+            EntityType::Value(container),
+        ))
+    }
+
+    /// `owner[index]` 的借用；`None` 为运行期下标。
+    fn indexed(&mut self, owner: EntityId, index: Option<i64>, kind: LoanKind) -> LoanId {
+        let index = match index {
+            Some(index) => as_value(self.append(
+                Operation::Constant(ScalarConstant::Integer(index.into())),
+                EntityType::Value(self.fields[COUNT]),
+            )),
+            None => as_value(self.parameter(3)),
+        };
+        let place = as_place(self.append(
+            Operation::ContainerElementPlace { owner, index },
+            EntityType::Place(self.node),
+        ));
+        self.begin(place, kind, self.node)
+    }
+}
+
+/// SPEC-1563：遍历 `kids[held]` 内部时可独占 `kids[target]`，当且仅当两个外层常量下标不同。
+/// 内层 `kids[held].kids[inner]` 与外层同类型，它自己的下标不得参与比较。
+#[test]
+fn storage_inside_one_element_is_disjoint_from_another_element_only() {
+    for (held, inner, target, accepted) in [
+        (Some(0), 0, Some(1), true),
+        (Some(0), 1, Some(1), true),
+        (Some(0), 0, Some(0), false),
+        (Some(0), 1, Some(0), false),
+        (None, 0, Some(1), false),
+        (Some(0), 0, None, false),
+    ] {
+        for depth in 0..4 {
+            let mut g = Graph::new();
+            let owner = EntityId::Value(g.owned_kids());
+            let mut loan = g.indexed(owner, held, LoanKind::Shared);
+            if depth > 0 {
+                loan = g.field(loan, KIDS, LoanKind::Shared);
+            }
+            if depth > 1 {
+                loan = g.indexed(EntityId::Loan(loan), Some(inner), LoanKind::Shared);
+            }
+            if depth > 2 {
+                loan = g.field(loan, COUNT, LoanKind::Shared);
+            }
+            let replaced = g.indexed(owner, target, LoanKind::Exclusive);
+            let (disjoint, errors) = g.finish(loan, replaced);
+            let case = format!("{held:?} {inner} {target:?} depth {depth}: {errors}");
+            assert_eq!(disjoint, accepted, "{case}");
+            assert_eq!(errors.is_empty(), accepted, "{case}");
+        }
+    }
+}
+
+/// 独占一侧在元素内部时同样只看最外层下标：`kids[0].kids[1]` 位于 `kids[0]` 之内，不因 `1 != 0` 而分离。
+#[test]
+fn an_exclusive_loan_inside_an_element_keeps_the_outer_index() {
+    for (outer, inner, held, accepted) in [(0, 0, 1, true), (0, 1, 1, true), (0, 1, 0, false)] {
+        let mut g = Graph::new();
+        let owner = EntityId::Value(g.owned_kids());
+        let element = g.indexed(owner, Some(outer), LoanKind::Exclusive);
+        let kids = g.field(element, KIDS, LoanKind::Exclusive);
+        let written = g.indexed(EntityId::Loan(kids), Some(inner), LoanKind::Exclusive);
+        let shared = g.indexed(owner, Some(held), LoanKind::Shared);
+        let (disjoint, errors) = g.finish(written, shared);
+        let case = format!("{outer} {inner} {held}: {errors}");
+        assert_eq!(disjoint, accepted, "{case}");
+        assert_eq!(errors.is_empty(), accepted, "{case}");
+    }
+}

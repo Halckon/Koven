@@ -299,9 +299,10 @@ pub(super) fn source<'i, 'a>(
                 symbol.kind(),
                 SymbolKind::Variable
                     | SymbolKind::ValueParameter
+                    | SymbolKind::LambdaParameter
                     | SymbolKind::ForBinding
                     | SymbolKind::DestructuringBinding
-            ) || symbol.is_synthetic()
+            ) || (symbol.is_synthetic() && symbol.kind() != SymbolKind::LambdaParameter)
             {
                 return Err(unsupported());
             }
@@ -561,6 +562,26 @@ impl RefineInputs<'_> {
         };
         matches!(types.get(*inner), Some(UnitTypeKind::Nominal { declaration, .. })
             if self.typed.copyability(*inner) == Copyability::Copyable
+                && self
+                    .typed
+                    .signatures()
+                    .declaration(*declaration)
+                    .and_then(|sig| sig.nominal())
+                    .is_some_and(|nominal| nominal.kind() == NominalKind::EnumClass))
+        .then_some(*inner)
+    }
+
+    /// SPEC-1341：可空 MoveOnly `enum class` 主体（如 `E?`）的 inner 类型。
+    pub(super) fn nullable_move_enum_inner(&self, subject: ExpressionId) -> Option<UnitTypeId> {
+        let nullable = self
+            .typed
+            .expression_type(UnitExpressionId::new(self.source_unit, subject))?;
+        let types = self.typed.types();
+        let UnitTypeKind::Nullable(inner) = types.get(self.concrete(nullable)?)? else {
+            return None;
+        };
+        matches!(types.get(*inner), Some(UnitTypeKind::Nominal { declaration, .. })
+            if self.typed.copyability(*inner) == Copyability::MoveOnly
                 && self
                     .typed
                     .signatures()

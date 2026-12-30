@@ -12,7 +12,7 @@ const OLD: &str = include_str!(concat!(
 
 fn original() -> String {
     let source = OLD
-        .split_once("fn temporary_factory_callee_without_cleanup_is_rejected()")
+        .split_once("fn returned_factory_callee_is_invoked_and_retired_once()")
         .unwrap()
         .1
         .split_once("let source = r#\"")
@@ -100,51 +100,55 @@ fn direct_owned_factory_callee_retires_actual_temporary_on_normal_and_argument_r
     }
 }
 
+/// SPEC-1562: the callee temporary is held for exactly its own invocation, whatever the
+/// returned callable captures and whatever expression surrounds the call.
 #[test]
-fn immediate_pointer_factory_does_not_claim_owned_capturing_temporary_retirement() {
+fn every_returned_callee_retires_at_its_own_invocation() {
     let original = original();
-    let source = original.replace("move { n -> n + d.v }", "{ n -> n + 1 }");
-    assert_ne!(original, source);
-    for rooted in [false, true] {
-        let fixture = Fixture::standard_source("p/main.ko", &source, rooted);
-        let owned = fixture.shared();
-        assert!(owned.diagnostics().is_empty() && owned.deferred().is_empty());
-        let factory =
-            UnitExpressionId::new(fixture.source(0), fixture.expression(0, "make(Data(10))"));
-        assert!(
-            !owned
+    for (from, to, factory, call) in [
+        // A captureless result is still an owned callable value.
+        (
+            "move { n -> n + d.v }",
+            "{ n -> n + 1 }",
+            "make(Data(10))",
+            "make(Data(10))(4)",
+        ),
+        (
+            "val result = make(Data(10))(4)",
+            "val result = make(Data(10))(4) + 1",
+            "make(Data(10))",
+            "make(Data(10))(4)",
+        ),
+        // The authored callee, parentheses included, names the temporary.
+        (
+            "val result = make(Data(10))(4)",
+            "val result = (make(Data(10)))(4)",
+            "(make(Data(10)))",
+            "(make(Data(10)))(4)",
+        ),
+        (
+            "fun main(): Unit { val result = make(Data(10))(4)",
+            "class Maker(val k: Int) { fun make(own d: Data): (Int) -> Int = move { n -> n + d.v } }\nfun main(): Unit { val result = Maker(1).make(Data(10))(4)",
+            "Maker(1).make(Data(10))",
+            "Maker(1).make(Data(10))(4)",
+        ),
+    ] {
+        let source = original.replace(from, to);
+        assert_ne!(original, source);
+        for rooted in [false, true] {
+            let fixture = Fixture::standard_source("p/main.ko", &source, rooted);
+            let owned = fixture.shared();
+            assert!(owned.diagnostics().is_empty() && owned.deferred().is_empty());
+            let id = |spelling| {
+                UnitExpressionId::new(fixture.source(0), fixture.expression(0, spelling))
+            };
+            let points = owned
                 .drops()
                 .iter()
-                .any(|row| row.target() == UnitDropTarget::Temporary(factory)),
-            "the separate pointer factory is not a move-capture owner proof"
-        );
-    }
-}
-
-// An enclosing expression has its own temporary lifetime; this narrow
-// factory receipt cannot authorize early retirement at the nested call.
-#[test]
-fn nested_factory_invocation_does_not_inherit_standalone_initializer_retirement() {
-    let original = original();
-    let source = original.replace(
-        "val result = make(Data(10))(4)",
-        "val result = make(Data(10))(4) + 1",
-    );
-    assert_ne!(original, source);
-    for rooted in [false, true] {
-        let fixture = Fixture::standard_source("p/main.ko", &source, rooted);
-        let owned = fixture.shared();
-        assert!(owned.diagnostics().is_empty() && owned.deferred().is_empty());
-        let id =
-            |spelling| UnitExpressionId::new(fixture.source(0), fixture.expression(0, spelling));
-        let factory = id("make(Data(10))");
-        let invoke = id("make(Data(10))(4)");
-        assert!(
-            !owned
-                .drops()
-                .iter()
-                .any(|row| row.target() == UnitDropTarget::Temporary(factory)
-                    && row.point() == UnitDropPoint::CallReturn(invoke))
-        );
+                .filter(|row| row.target() == UnitDropTarget::Temporary(id(factory)))
+                .map(|row| row.point())
+                .collect::<Vec<_>>();
+            assert_eq!(points, [UnitDropPoint::CallReturn(id(call))], "{to}");
+        }
     }
 }

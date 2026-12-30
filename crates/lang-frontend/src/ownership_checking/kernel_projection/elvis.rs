@@ -11,9 +11,9 @@ use lang_frontend_kernel::input::{Edge, Op, TypeClass};
 
 impl Builder<'_> {
     /// 投影 Elvis。结果 Copyable 时两侧均按读取/复制投影（不消费借用局部或借用形参，SPEC-1121）；
-    /// 结果移动专属时只接受前端 `elvis_selection` 建立了移出的形状（左侧是移动专属、无闭包存储的
-    /// 具名 nullable 局部）；其余形状前端两侧都按读取检查，触及移动专属跟踪值时报告范围外（按
-    /// Guide 消费右侧会比前端更严）。
+    /// 结果移动专属时右侧总是移出（SPEC-1561）；左侧只接受前端 `elvis_selection` 建立了移出的形状
+    /// （移动专属、无闭包存储的具名 nullable 局部）或不触及移动专属跟踪值的临时值，其余报告范围外。
+    /// 含函数值或类型参数的类型前端仍按读取检查右侧，同样报告范围外。
     pub(super) fn elvis(
         &mut self,
         expr: ExpressionId,
@@ -39,7 +39,9 @@ impl Builder<'_> {
             return Ok(());
         }
         if !self.selected_move_only_elvis(left)?
-            && (self.touches_moved(left)? || self.touches_moved(right)?)
+            && (self.touches_moved(left)?
+                || (self.closure_storage(result) || self.src.typed.mentions_type_parameter(result))
+                    && self.touches_moved(right)?)
         {
             return Err("general: elvis outside the frontend's selection".into());
         }

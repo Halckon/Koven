@@ -179,16 +179,21 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let receiver = descriptor.receiver();
         let receiver_expr = receiver.expression();
-        // 替换需要独占整个容器；遍历它的另一个元素时，验证器还不能证明两者不相交。
-        if self.iterates_inside(receiver_expr)? {
+        let is_field = self.inputs.is_field_projection(receiver_expr);
+        // 外围循环正借着另一个元素时不能独占整个容器，改为只独占被替换的元素；两个常量下标
+        // 不相交由验证器证明。字段与 `inout` 容器须先独占容器本身，仍不支持。
+        let beside_held = self.iterates_inside(receiver_expr)?;
+        if beside_held && is_field {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
-        let is_field = self.inputs.is_field_projection(receiver_expr);
         let (symbol, inout_array) = if is_field {
             (None, None)
         } else {
             let symbol = self.named_container_symbol(receiver_expr, span)?;
             let parent = if let Some(parent) = self.inout_loan(symbol) {
+                if beside_held {
+                    return Err(error(LoweringErrorKind::UnsupportedNode, span));
+                }
                 if self
                     .inputs
                     .inout_mutable_element_formal(self.unit(root_target))
@@ -221,7 +226,13 @@ impl Builder<'_, '_> {
         let element_ty = self.c(descriptor.element_type());
         let replacement = self.adapt(replacement, value, element_ty)?;
         self.deliver(value);
-        if is_field || inout_array.is_some() {
+        let owned_beside = symbol
+            .filter(|_| beside_held)
+            .and_then(|symbol| self.bindings.get(&symbol).copied());
+        if beside_held && owned_beside.is_none() {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
+        if is_field || inout_array.is_some() || beside_held {
             // Keep no address across the RHS. Both receiver kinds borrow the
             // final slot only after the replacement value has been delivered.
             let field_loans = if is_field {
@@ -233,6 +244,7 @@ impl Builder<'_, '_> {
                 .last()
                 .map(|owner| owner.loan)
                 .or(inout_array)
+                .or(owned_beside)
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             let target = self.ssa_type(element_ty, span)?;
             let loan = self.borrow_exclusive_element(parent, index, target, span)?;

@@ -109,18 +109,32 @@ impl BodyChecker<'_> {
         match condition {
             WhenCondition::Expression(expression) => {
                 let is_null = self.is_null_comparison_literal(source, *expression)?;
-                let expected = subject.filter(|ty| {
-                    is_null
-                        && matches!(
-                            self.signatures.types().get(*ty),
-                            Some(UnitTypeKind::Nullable(_))
-                        )
-                });
+                let is_unit_enum_case = subject.is_some()
+                    && matches!(
+                        self.coverage_for_expression(source, *expression)?,
+                        Some(CoverageAtom::Case(_))
+                    );
+                let expected = if is_unit_enum_case {
+                    subject.map(|ty| match self.signatures.types().get(ty) {
+                        Some(UnitTypeKind::Nullable(inner)) => *inner,
+                        Some(UnitTypeKind::EnumCase { root, .. }) => *root,
+                        _ => ty,
+                    })
+                } else {
+                    subject.filter(|ty| {
+                        is_null
+                            && matches!(
+                                self.signatures.types().get(*ty),
+                                Some(UnitTypeKind::Nullable(_))
+                            )
+                    })
+                };
                 // 普通条件等价于 `subject == condition`，单侧整数字面量因此随主体定型
                 // （Guide 03）；主体自身也是字面量时两侧各按默认规则定型。
                 let expected = match subject_operand {
                     Some((operand, subject))
                         if !is_null
+                            && !is_unit_enum_case
                             && self.contextual_integer_types(source, operand)?.is_empty() =>
                     {
                         self.literal_operand_expected(source, *expression, subject)?
@@ -145,7 +159,9 @@ impl BodyChecker<'_> {
                 let result = result?;
                 let valid = if let Some(subject) = subject {
                     (self.assignable(result.ty, subject) || self.assignable(subject, result.ty))
-                        && (is_null || !self.signatures.rejects_equality(subject, result.ty))
+                        && (is_null
+                            || is_unit_enum_case
+                            || !self.signatures.rejects_equality(subject, result.ty))
                 } else {
                     self.is_builtin(result.ty, BuiltinType::Boolean)
                 };

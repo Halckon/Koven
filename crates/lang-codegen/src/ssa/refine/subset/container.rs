@@ -309,6 +309,9 @@ impl Checker<'_, '_> {
             self.migrated |= ok;
             return ok;
         }
+        if let Some(ok) = self.temporary_field_operand(receiver, container_ty) {
+            return ok;
+        }
         let ok = (self
             .named_container_binding(receiver, container_ty)
             .is_some()
@@ -399,7 +402,10 @@ impl Checker<'_, '_> {
             return false;
         }
         let receiver = descriptor.receiver().expression();
-        let known_receiver = if self.inputs.is_field_projection(receiver) {
+        let known_receiver = if let Some(ok) = self.temporary_field_operand(receiver, container_ty)
+        {
+            ok
+        } else if self.inputs.is_field_projection(receiver) {
             self.stable_index_field_type(receiver) == Some(container_ty)
         } else {
             self.named_container_owner(receiver, container_ty, true)

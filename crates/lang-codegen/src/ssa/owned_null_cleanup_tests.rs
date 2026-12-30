@@ -37,15 +37,10 @@ fn owned_null_cleanup_presence_precedes_unique_asap_drop() {
                 .iter()
                 .enumerate()
                 .filter_map(|(index, instruction)| match instruction.operation {
-                    Operation::NullableIsNull { owner: nullable }
-                        if payload == "String" && nullable == *owner =>
-                    {
+                    // SPEC-1560：独占值类与 String 一样使用普通可空布局。
+                    Operation::NullableIsNull { owner: nullable } if nullable == *owner => {
                         Some(index)
                     }
-                    Operation::AggregateProject {
-                        aggregate,
-                        field: 0,
-                    } if payload == "Text" && aggregate == *owner => Some(index),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
