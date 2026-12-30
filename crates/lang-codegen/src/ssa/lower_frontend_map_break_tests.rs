@@ -199,6 +199,7 @@ pub(in crate::ssa) mod loop_control {
 
     use lang_frontend::ast::StatementId;
 
+    use crate::ssa::checked_integer_conversion_contract_tests::outer_borrowed_while;
     use crate::ssa::lower_frontend::control::LinearBindings;
     use crate::ssa::model::{BlockId, Edge, LoanId, SsaTypeId, ValueId};
 
@@ -229,8 +230,7 @@ pub(in crate::ssa) mod loop_control {
     }
 
     pub(in crate::ssa) struct LoopContext {
-        pub(in crate::ssa) outer_borrowed_while:
-            Option<crate::ssa::lower_frontend::outer_borrowed_while::Relation>,
+        pub(in crate::ssa) outer_borrowed_while: Option<outer_borrowed_while::Relation>,
         pub(in crate::ssa) header: BlockId,
         pub(in crate::ssa) carried: LinearBindings,
         pub(in crate::ssa) for_loop: Option<ForLoopData>,
