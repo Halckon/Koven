@@ -414,6 +414,8 @@ fn nested_break_merges_with_the_inner_false_exit_before_outer_return() {
         )
         .expect("inner break and false exit merge before the outer body continues")
     });
+    crate::ssa::verify::verify_program(&program).expect("ordinary nested SSA verifies");
+    crate::llvm::render_verified_program(&program).expect("ordinary nested LLVM verifies");
     let nested = program.modules[0]
         .functions
         .iter()
@@ -427,7 +429,7 @@ fn nested_break_merges_with_the_inner_false_exit_before_outer_return() {
     // The first decision reached from entry must still be the authored outer loop.
     let mut outer_header = nested.entry_block().expect("nested entry exists");
     let mut visited = std::collections::BTreeSet::new();
-    loop {
+    let outer_true = loop {
         assert!(visited.insert(outer_header), "entry path must not cycle");
         let terminator = nested
             .block(outer_header)
@@ -436,16 +438,16 @@ fn nested_break_merges_with_the_inner_false_exit_before_outer_return() {
         assert!(terminator.abort.is_none());
         match &terminator.kind {
             TerminatorKind::Branch(edge) => outer_header = edge.target,
-            TerminatorKind::Conditional { .. } => {
+            TerminatorKind::Conditional { when_true, .. } => {
                 assert!(
                     matches!(terminator.origin, crate::ssa::model::Origin::Source(span)
                     if sources.slice(span) == Ok("outer"))
                 );
-                break;
+                break when_true.target;
             }
             _ => panic!("entry must reach the authored outer condition"),
         }
-    }
+    };
     let mut inner_headers = nested.blocks.iter().filter_map(|block| {
         let terminator = block.terminator.as_ref()?;
         match &terminator.kind {
@@ -458,16 +460,49 @@ fn nested_break_merges_with_the_inner_false_exit_before_outer_return() {
                     if sources.slice(span) == Ok("inner")) =>
             {
                 assert!(terminator.abort.is_none());
-                Some((when_true, when_false))
+                Some((block.id, when_true, when_false))
             }
             _ => None,
         }
     });
-    let (inner_true, inner_false) = inner_headers.next().expect("inner while header exists");
+    let (inner_header, inner_true, inner_false) =
+        inner_headers.next().expect("inner while header exists");
     assert!(
         inner_headers.next().is_none(),
         "one authored inner condition"
     );
+    let mut reached = outer_true;
+    let mut visited = std::collections::BTreeSet::new();
+    while reached != inner_header {
+        assert!(
+            visited.insert(reached),
+            "outer true edge must reach inner without cycling"
+        );
+        let terminator = nested
+            .block(reached)
+            .and_then(|block| block.terminator.as_ref())
+            .expect("outer true edge reaches inner");
+        assert!(terminator.abort.is_none());
+        let TerminatorKind::Branch(edge) = &terminator.kind else {
+            panic!("outer true edge must enter inner before another decision")
+        };
+        reached = edge.target;
+    }
+    assert_ne!(inner_true.target, inner_false.target);
+    for (edge, spelling) in [
+        (inner_true, "break"),
+        (inner_false, "while (inner) { break }"),
+    ] {
+        let terminator = nested
+            .block(edge.target)
+            .and_then(|block| block.terminator.as_ref())
+            .expect("actual authored exit branch");
+        assert!(terminator.abort.is_none());
+        assert!(
+            matches!(terminator.origin, crate::ssa::model::Origin::Source(span)
+            if sources.slice(span) == Ok(spelling))
+        );
+    }
     let true_merge = match &nested
         .block(inner_true.target)
         .and_then(|block| block.terminator.as_ref())
