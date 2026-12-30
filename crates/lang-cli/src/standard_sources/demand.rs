@@ -1,5 +1,5 @@
-//! 按需追加的标准源（SPEC-1590、SPEC-1591）。只有内建环境（result、pair、display、builtin members）与
-//! ranges 常驻；其余标准 package 只在编译单元的用户源以 import 或绝对限定名引用 `koven.<package>` 时追加，
+//! 按需追加的标准源（SPEC-1590、SPEC-1591）。只有内建环境（result、pair、display、builtin members）、
+//! ranges 与 transforms（`in` 成员关系降低为它的私有算法）常驻；其余标准 package 只在编译单元的用户源以 import 或绝对限定名引用 `koven.<package>` 时追加，
 //! 未引用的程序不为它们付出解析与检查成本。判定只看词法 token，不看注释、字符串或路径。
 use std::collections::BTreeSet;
 

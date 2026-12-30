@@ -445,6 +445,7 @@ fn standard_packages_are_demanded_by_imports_and_qualified_names() {
         DISPLAY_PATH,
         PAIR_PATH,
         MEMBERS_PATH,
+        TRANSFORMS_PATH,
     ];
     let cases: [(&str, &[&str]); 9] = [
         ("fun main(): Unit {}\n", &[]),
@@ -474,12 +475,7 @@ fn standard_packages_are_demanded_by_imports_and_qualified_names() {
         ),
         (
             "import koven.algorithms.take\nimport koven.concurrent.*\nimport koven.system.exitProcess\n",
-            &[
-                CONCURRENT_PATH,
-                SYSTEM_PATH,
-                TRANSFORMS_PATH,
-                ITERATION_PATH,
-            ],
+            &[CONCURRENT_PATH, SYSTEM_PATH, ITERATION_PATH],
         ),
         ("fun main(): Unit { val x = mykoven.io.y }\n", &[]),
     ];
@@ -513,7 +509,6 @@ fn standard_dependencies_match_sources() {
         ("concurrent", CONCURRENT_TEXT),
         ("net", NET_TEXT),
         ("system", SYSTEM_TEXT),
-        ("algorithms", TRANSFORMS_TEXT),
         ("algorithms", ITERATION_TEXT),
         ("time", TIME_TEXT),
     ];
@@ -523,6 +518,7 @@ fn standard_dependencies_match_sources() {
         (RESULT_TEXT, None),
         (PAIR_TEXT, None),
         (MEMBERS_TEXT, None),
+        (TRANSFORMS_TEXT, Some("algorithms")),
     ];
     let references = |text: &str| {
         let mut sources = SourceMap::new();

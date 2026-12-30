@@ -296,19 +296,18 @@ fn append_demanded_standard_sources(
             .map_err(UnitBuildError::StandardSource)?;
         descriptors.push(UnitSourceDescriptor::new(&root, SYSTEM_PATH, system));
     }
+    // SPEC-1591：transforms 常驻：`in`／`!in` 成员关系（无需 import）降低为它的私有算法。
     // SPEC-0980：koven.algorithms 只读集合算法追加在末尾，既有标准 descriptor 位置不变；
     // 只授予范围扩展身份（可信扩展来源），不授予范围 producer/构造原语。
-    if demand.package("algorithms") {
-        let transforms = register(sources, descriptors.len(), TRANSFORMS_PATH, TRANSFORMS_TEXT)?;
-        types
-            .authorize_range_extension_source(sources, transforms)
-            .map_err(UnitBuildError::StandardSource)?;
-        descriptors.push(UnitSourceDescriptor::new(
-            &root,
-            TRANSFORMS_PATH,
-            transforms,
-        ));
-    }
+    let transforms = register(sources, descriptors.len(), TRANSFORMS_PATH, TRANSFORMS_TEXT)?;
+    types
+        .authorize_range_extension_source(sources, transforms)
+        .map_err(UnitBuildError::StandardSource)?;
+    descriptors.push(UnitSourceDescriptor::new(
+        &root,
+        TRANSFORMS_PATH,
+        transforms,
+    ));
     // SPEC-0972：koven.algorithms 的只读高层成员追加在末尾，既有标准 descriptor 位置不变；
     // 复用范围扩展身份作为可信扩展来源，不新增第二套授权，也不授予 N1a producer 原语。
     if demand.package("algorithms") {
