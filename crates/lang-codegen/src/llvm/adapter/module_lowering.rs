@@ -147,8 +147,11 @@ pub(super) fn lower_verified_module<'ctx>(
             target_data.get_pointer_byte_size(None),
         )
     });
-    let needs_c_abi_abort =
-        c_exports.is_some_and(crate::c_abi::CLibraryExportPlan::has_inout_pointer);
+    let c_abi_needs = crate::llvm::runtime::CAbiRuntimeNeeds {
+        needs_abort: c_exports.is_some_and(crate::c_abi::CLibraryExportPlan::needs_runtime_abort),
+        needs_empty_string: c_exports
+            .is_some_and(crate::c_abi::CLibraryExportPlan::needs_empty_string_sentinel),
+    };
     ModuleLowerer::new(
         context,
         &llvm_module,
@@ -156,7 +159,7 @@ pub(super) fn lower_verified_module<'ctx>(
         &target_data,
         debug,
         native_entry,
-        needs_c_abi_abort,
+        c_abi_needs,
     )?
     .lower(native_entry, c_exports, verified.copy_relays())?;
     llvm_module

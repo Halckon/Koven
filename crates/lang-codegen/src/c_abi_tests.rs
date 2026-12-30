@@ -793,7 +793,7 @@ fn export_wrapper_and_reverse_import_are_symmetric_across_all_11_scalars_and_bot
             )
             .expect("classify");
             assert_eq!(plan.parameters.len(), 1);
-            assert_eq!(plan.parameters[0].ty, expected_scalar);
+            assert_eq!(plan.parameters[0].ty, Some(expected_scalar));
             assert_eq!(plan.parameters[0].extension, expected_ext);
             assert_eq!(
                 plan.result,
@@ -868,4 +868,92 @@ fn header_includes_stdbool_only_when_bool_is_used() {
             .render_c_header("KOVEN_BOOL_RET_H")
             .contains("#include <stdbool.h>")
     );
+}
+
+#[test]
+fn classifier_accepts_shared_string_view_expands_two_slots_and_emits_stddef() {
+    let mut program = Program::default();
+    let module_id = program.add_module("c_abi_string_view");
+    let module = program.module_mut(module_id).expect("module");
+    let str_ty = module.intern_type(SsaTypeKind::StringOwner);
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+
+    let fn_id = module
+        .add_function("check_text", vec![bool_ty], dummy_origin())
+        .expect("add_function");
+    {
+        let f = module.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: str_ty,
+                    },
+                    EntityType::Value(i32_ty),
+                ],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    // Owned (consume) StringOwner value parameter must remain rejected.
+    let owned_str_id = add_simple_fn(module, "consume_str", &[SsaTypeKind::StringOwner], None);
+
+    for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
+        let plan = plan_c_library_exports(
+            target,
+            module,
+            &[CExportSpec::renamed("check_text", "c_check_text")],
+        )
+        .expect("shared StringView plan");
+        assert!(plan.has_string_view());
+        assert!(plan.uses_stddef());
+        assert!(plan.needs_runtime_abort());
+        assert!(plan.needs_empty_string_sentinel());
+        let fn_plan = &plan.exports[0];
+        assert_eq!(fn_plan.parameters.len(), 2);
+        assert_eq!(fn_plan.parameters[0].passing, CParamPassing::StringView);
+        assert_eq!(fn_plan.parameters[0].ty, None);
+        assert_eq!(fn_plan.parameters[0].physical_slots.len(), 2);
+        assert_eq!(fn_plan.parameters[0].physical_slots[0].physical_index, 0);
+        assert_eq!(
+            fn_plan.parameters[0].physical_slots[0].kind,
+            CSlotKind::ConstBytePtr
+        );
+        assert_eq!(fn_plan.parameters[0].physical_slots[1].physical_index, 1);
+        assert_eq!(
+            fn_plan.parameters[0].physical_slots[1].kind,
+            CSlotKind::SizeT
+        );
+        assert_eq!(fn_plan.parameters[1].physical_slots[0].physical_index, 2);
+
+        let header = plan.render_c_header("KOVEN_STR_VIEW_H");
+        assert!(
+            header.contains("#include <stdint.h>\n#include <stddef.h>\n#include <stdbool.h>\n")
+        );
+        assert!(header.contains(
+            "KOVEN_API bool c_check_text(const uint8_t *arg0_ptr, size_t arg0_len, int32_t arg1);"
+        ));
+
+        assert!(matches!(
+            classify_c_fn_abi(
+                target,
+                module,
+                module.function(owned_str_id).expect("owned"),
+                "c_consume_str",
+            ),
+            Err(CAbiError::UnsupportedParameter { index: 0, .. })
+        ));
+    }
 }

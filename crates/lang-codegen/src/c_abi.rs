@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::ssa::model::{
-    EntityId, EntityType, Function, FunctionId, LoanKind, Module, SsaTypeKind,
+    EntityId, EntityType, Function, FunctionId, LoanKind, Module, SsaTypeId, SsaTypeKind,
 };
 
 /// Calling-convention family selected at a function boundary.
@@ -248,27 +248,40 @@ impl CArgExtension {
     }
 }
 
-/// How a classified scalar parameter is passed across the C ABI boundary.
+/// How a classified parameter is passed across the C ABI boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CParamPassing {
     /// Passed directly by value (`T argN`).
     ByValue,
     /// Passed by non-null mutable pointer (`T *argN`) for Koven `inout x: T`.
     InOutPointer,
+    /// Read-only UTF-8 byte slice (`const uint8_t *argN_ptr, size_t argN_len`) for `s: String`.
+    StringView,
 }
 
-/// One physical scalar slot mapped from a logical parameter.
+/// Physical C ABI representation of one argument slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CSlotKind {
+    /// Scalar passed by value (`T`).
+    Scalar(CScalarType),
+    /// Non-null mutable pointer to scalar (`T *`).
+    MutableScalarPtr(CScalarType),
+    /// Read-only byte pointer (`const uint8_t *`).
+    ConstBytePtr,
+    /// Unsigned byte length or capacity (`size_t`).
+    SizeT,
+}
+
+/// One physical argument slot mapped from a logical parameter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CPhysicalSlot {
     /// Logical parameter ordinal in the Koven signature.
     pub logical_index: usize,
     /// Physical parameter ordinal in the C ABI signature.
     pub physical_index: usize,
-    /// Scalar representation (pointee scalar when `passing == InOutPointer`).
-    pub ty: CScalarType,
-    /// By-value vs mutable `inout` pointer passing.
-    pub passing: CParamPassing,
-    /// Required narrow-integer extension attribute (always `None` for pointers).
+    /// Physical C ABI slot kind.
+    pub kind: CSlotKind,
+    /// Required narrow-integer extension attribute (`None` for pointers and `size_t`).
     pub extension: CArgExtension,
 }
 
@@ -277,18 +290,20 @@ pub struct CPhysicalSlot {
 pub struct CParamPlan {
     /// Logical parameter ordinal in the Koven signature.
     pub logical_index: usize,
-    /// Parameter name used for header emission.
+    /// Parameter name stem used for header emission.
     pub name: String,
-    /// Scalar type (or pointee scalar type for `InOutPointer`).
-    pub ty: CScalarType,
-    /// By-value vs mutable `inout` pointer passing.
+    /// Scalar type (`Some` for `ByValue`/`InOutPointer`, `None` for `StringView`).
+    pub ty: Option<CScalarType>,
+    /// By-value, mutable `inout` pointer, or read-only `StringView` passing.
     pub passing: CParamPassing,
-    /// Extension attribute for the parameter (`None` for pointers).
+    /// Extension attribute for single-slot scalar parameters (`None` for pointers / `StringView`).
     pub extension: CArgExtension,
-    /// Physical slots carrying this logical parameter (1:1 in v0.1/v0.2 scalar surface).
+    /// Physical slots carrying this logical parameter (1 for scalars, 2 for `StringView`).
     pub physical_slots: Vec<CPhysicalSlot>,
-    /// True when the internal KovenNative function expects a shared-loan pointer to a scalar slot.
+    /// True when the internal KovenNative function expects a shared-loan pointer to a stack slot.
     pub(crate) internal_shared_slot: bool,
+    /// Underlying SSA type id for non-scalar stack-slot allocation (e.g. `StringOwner`).
+    pub(crate) ssa_type: Option<SsaTypeId>,
 }
 
 /// Classified C ABI return plan.
@@ -370,9 +385,18 @@ impl CFnAbiPlan {
             self.parameters
                 .iter()
                 .map(|param| match param.passing {
-                    CParamPassing::ByValue => format!("{} {}", param.ty.c_type_name(), param.name),
-                    CParamPassing::InOutPointer => {
-                        format!("{} *{}", param.ty.c_type_name(), param.name)
+                    CParamPassing::ByValue => format!(
+                        "{} {}",
+                        param.ty.expect("scalar param").c_type_name(),
+                        param.name
+                    ),
+                    CParamPassing::InOutPointer => format!(
+                        "{} *{}",
+                        param.ty.expect("scalar inout param").c_type_name(),
+                        param.name
+                    ),
+                    CParamPassing::StringView => {
+                        format!("const uint8_t *{0}_ptr, size_t {0}_len", param.name)
                     }
                 })
                 .collect::<Vec<_>>()
@@ -467,17 +491,17 @@ impl CLibraryExportPlan {
                     CParamPlan {
                         logical_index: p_idx,
                         name: format!("arg{p_idx}"),
-                        ty,
+                        ty: Some(ty),
                         passing: CParamPassing::ByValue,
                         extension,
                         physical_slots: vec![CPhysicalSlot {
                             logical_index: p_idx,
                             physical_index: p_idx,
-                            ty,
-                            passing: CParamPassing::ByValue,
+                            kind: CSlotKind::Scalar(ty),
                             extension,
                         }],
                         internal_shared_slot: false,
+                        ssa_type: None,
                     }
                 })
                 .collect();
@@ -511,6 +535,35 @@ impl CLibraryExportPlan {
         })
     }
 
+    /// Returns true if any exported signature contains a read-only `StringView` parameter.
+    #[must_use]
+    pub fn has_string_view(&self) -> bool {
+        self.exports.iter().any(|export| {
+            export
+                .parameters
+                .iter()
+                .any(|param| param.passing == CParamPassing::StringView)
+        })
+    }
+
+    /// Returns true if any C export wrapper emits a runtime safety abort check.
+    #[must_use]
+    pub fn needs_runtime_abort(&self) -> bool {
+        self.has_inout_pointer() || self.has_string_view()
+    }
+
+    /// Returns true if any C export wrapper needs the non-null empty-String sentinel.
+    #[must_use]
+    pub fn needs_empty_string_sentinel(&self) -> bool {
+        self.has_string_view()
+    }
+
+    /// Returns true if any exported signature uses `size_t` (requiring `<stddef.h>`).
+    #[must_use]
+    pub fn uses_stddef(&self) -> bool {
+        self.has_string_view()
+    }
+
     /// Returns true if any exported signature uses `bool`.
     #[must_use]
     pub fn uses_bool(&self) -> bool {
@@ -518,7 +571,7 @@ impl CLibraryExportPlan {
             export
                 .parameters
                 .iter()
-                .any(|param| param.ty == CScalarType::Bool)
+                .any(|param| param.ty == Some(CScalarType::Bool))
                 || matches!(
                     export.result,
                     CResultPlan::Direct {
@@ -536,6 +589,9 @@ impl CLibraryExportPlan {
         let mut out = String::new();
         out.push_str(&format!("#ifndef {guard}\n#define {guard}\n\n"));
         out.push_str("#include <stdint.h>\n");
+        if self.uses_stddef() {
+            out.push_str("#include <stddef.h>\n");
+        }
         if self.uses_bool() {
             out.push_str("#include <stdbool.h>\n");
         }
@@ -685,26 +741,25 @@ pub(crate) fn classify_c_fn_abi(
         .ok_or_else(|| CAbiError::MissingEntryBlock(export_name.to_owned()))?;
 
     let mut parameters = Vec::with_capacity(entry.parameters.len());
+    let mut next_physical_index = 0usize;
     for (index, &entity_id) in entry.parameters.iter().enumerate() {
         let entity_ty = function.entity(entity_id).map(|data| data.ty);
-        let (ty_id, passing, internal_shared_slot) = match (entity_id, entity_ty) {
-            (EntityId::Value(_), Some(EntityType::Value(ty_id))) => {
-                (ty_id, CParamPassing::ByValue, false)
-            }
+        let (ty_id, is_shared_loan, is_exclusive_loan) = match (entity_id, entity_ty) {
+            (EntityId::Value(_), Some(EntityType::Value(ty_id))) => (ty_id, false, false),
             (
                 EntityId::Loan(_),
                 Some(EntityType::Loan {
                     kind: LoanKind::Shared,
                     target,
                 }),
-            ) => (target, CParamPassing::ByValue, true),
+            ) => (target, true, false),
             (
                 EntityId::Loan(_),
                 Some(EntityType::Loan {
                     kind: LoanKind::Exclusive,
                     target,
                 }),
-            ) => (target, CParamPassing::InOutPointer, false),
+            ) => (target, false, true),
             (EntityId::Place(_), _) => {
                 return Err(CAbiError::UnsupportedParameter {
                     export_name: export_name.to_owned(),
@@ -727,31 +782,68 @@ pub(crate) fn classify_c_fn_abi(
                 reason: "unknown SSA type id",
             });
         };
+        if matches!(kind, SsaTypeKind::StringOwner) && is_shared_loan {
+            let ptr_slot = CPhysicalSlot {
+                logical_index: index,
+                physical_index: next_physical_index,
+                kind: CSlotKind::ConstBytePtr,
+                extension: CArgExtension::None,
+            };
+            let len_slot = CPhysicalSlot {
+                logical_index: index,
+                physical_index: next_physical_index + 1,
+                kind: CSlotKind::SizeT,
+                extension: CArgExtension::None,
+            };
+            next_physical_index += 2;
+            parameters.push(CParamPlan {
+                logical_index: index,
+                name: format!("arg{index}"),
+                ty: None,
+                passing: CParamPassing::StringView,
+                extension: CArgExtension::None,
+                physical_slots: vec![ptr_slot, len_slot],
+                internal_shared_slot: true,
+                ssa_type: Some(ty_id),
+            });
+            continue;
+        }
         let Some(scalar) = CScalarType::from_ssa_kind(kind) else {
             return Err(CAbiError::UnsupportedParameter {
                 export_name: export_name.to_owned(),
                 index,
-                reason: "only fixed-width 8/16/32/64-bit integers, Boolean, Float, and Double are supported",
+                reason: "only fixed-width 8/16/32/64-bit integers, Boolean, Float, Double, and read-only String parameters are supported",
             });
         };
-        let extension = match passing {
-            CParamPassing::ByValue => CArgExtension::for_scalar(target, scalar),
-            CParamPassing::InOutPointer => CArgExtension::None,
+        let (passing, extension, slot_kind) = if is_exclusive_loan {
+            (
+                CParamPassing::InOutPointer,
+                CArgExtension::None,
+                CSlotKind::MutableScalarPtr(scalar),
+            )
+        } else {
+            (
+                CParamPassing::ByValue,
+                CArgExtension::for_scalar(target, scalar),
+                CSlotKind::Scalar(scalar),
+            )
         };
+        let physical_index = next_physical_index;
+        next_physical_index += 1;
         parameters.push(CParamPlan {
             logical_index: index,
             name: format!("arg{index}"),
-            ty: scalar,
+            ty: Some(scalar),
             passing,
             extension,
             physical_slots: vec![CPhysicalSlot {
                 logical_index: index,
-                physical_index: index,
-                ty: scalar,
-                passing,
+                physical_index,
+                kind: slot_kind,
                 extension,
             }],
-            internal_shared_slot,
+            internal_shared_slot: is_shared_loan,
+            ssa_type: Some(ty_id),
         });
     }
 

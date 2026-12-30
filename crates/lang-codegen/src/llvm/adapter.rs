@@ -121,7 +121,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         target: &inkwell::targets::TargetData,
         debug: Option<DebugEmitter<'ctx, 'sources>>,
         native_entry: Option<entry::NativeEntryPlan>,
-        needs_c_abi_abort: bool,
+        c_abi_needs: super::runtime::CAbiRuntimeNeeds,
     ) -> Result<Self, LlvmAdapterError> {
         let type_map = TypeMap::lower(context, ssa, target)?;
         let runtime = RuntimeAbi::lower(
@@ -131,7 +131,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             &type_map,
             target,
             native_entry,
-            needs_c_abi_abort,
+            c_abi_needs,
         )?;
         Ok(Self {
             context,

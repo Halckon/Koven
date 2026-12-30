@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use inkwell::{
-    AddressSpace,
+    AddressSpace, IntPredicate,
     attributes::{Attribute, AttributeLoc},
     context::Context,
     module::Linkage,
@@ -11,7 +11,7 @@ use inkwell::{
     types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum},
     values::{BasicMetadataValueEnum, FunctionValue, PointerValue, ValueKind},
 };
-use lang_frontend::source::SourceMap;
+use lang_frontend::{source::SourceMap, type_checking::MAX_STRING_BYTE_LENGTH};
 
 use crate::{
     c_abi::{CArgExtension, CLibraryExportPlan, CParamPassing, CResultPlan, CScalarType},
@@ -102,6 +102,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
     ) -> Result<(), LlvmAdapterError> {
         let builder = self.context.create_builder();
         let ptr_type = self.context.ptr_type(AddressSpace::default());
+        let size_type = self.runtime.size_type();
         for export in &export_plan.exports {
             let internal_id = export.internal_function.ok_or_else(|| {
                 LlvmAdapterError::Build(format!(
@@ -120,14 +121,24 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 })?
                 .value;
 
-            let param_types: Vec<BasicMetadataTypeEnum<'ctx>> = export
-                .parameters
-                .iter()
-                .map(|param| match param.passing {
-                    CParamPassing::ByValue => c_scalar_basic_type(self.context, param.ty).into(),
-                    CParamPassing::InOutPointer => ptr_type.into(),
-                })
-                .collect();
+            let mut param_types: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::new();
+            for param in &export.parameters {
+                match param.passing {
+                    CParamPassing::ByValue => {
+                        let scalar = param.ty.ok_or_else(|| {
+                            LlvmAdapterError::Build("missing scalar type for ByValue param".into())
+                        })?;
+                        param_types.push(c_scalar_basic_type(self.context, scalar).into());
+                    }
+                    CParamPassing::InOutPointer => {
+                        param_types.push(ptr_type.into());
+                    }
+                    CParamPassing::StringView => {
+                        param_types.push(ptr_type.into());
+                        param_types.push(size_type.into());
+                    }
+                }
+            }
 
             let fn_type = match export.result {
                 CResultPlan::Void => self.context.void_type().fn_type(&param_types, false),
@@ -140,18 +151,33 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 self.llvm
                     .add_function(&export.export_name, fn_type, Some(Linkage::External));
 
-            // Intentionally do NOT attach `nonnull` on InOutPointer parameters so LLVM
-            // cannot fold away our runtime null-pointer boundary check.
-            for (idx, param) in export.parameters.iter().enumerate() {
-                if let Some(llvm_param) = wrapper.get_nth_param(idx as u32) {
-                    llvm_param.set_name(&param.name);
+            // Intentionally do NOT attach `nonnull` on pointer parameters so LLVM
+            // cannot fold away our runtime null-pointer boundary checks.
+            let mut phys_idx = 0u32;
+            for param in &export.parameters {
+                match param.passing {
+                    CParamPassing::ByValue | CParamPassing::InOutPointer => {
+                        if let Some(llvm_param) = wrapper.get_nth_param(phys_idx) {
+                            llvm_param.set_name(&param.name);
+                        }
+                        apply_ext_attr(
+                            self.context,
+                            wrapper,
+                            AttributeLoc::Param(phys_idx),
+                            param.extension,
+                        );
+                        phys_idx += 1;
+                    }
+                    CParamPassing::StringView => {
+                        if let Some(ptr_param) = wrapper.get_nth_param(phys_idx) {
+                            ptr_param.set_name(&format!("{}_ptr", param.name));
+                        }
+                        if let Some(len_param) = wrapper.get_nth_param(phys_idx + 1) {
+                            len_param.set_name(&format!("{}_len", param.name));
+                        }
+                        phys_idx += 2;
+                    }
                 }
-                apply_ext_attr(
-                    self.context,
-                    wrapper,
-                    AttributeLoc::Param(idx as u32),
-                    param.extension,
-                );
             }
             if let CResultPlan::Direct { extension, .. } = export.result {
                 apply_ext_attr(self.context, wrapper, AttributeLoc::Return, extension);
@@ -160,28 +186,44 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             let entry_bb = self.context.append_basic_block(wrapper, "entry");
             builder.position_at_end(entry_bb);
 
-            // Emit all entry allocas before any null-check branches so every `alloca`
+            // Emit all entry allocas before any runtime-check branches so every `alloca`
             // remains strictly in the entry block (`stack_slot::require_entry_slots`).
             let mut shared_slots: Vec<Option<PointerValue<'ctx>>> =
                 Vec::with_capacity(export.parameters.len());
             for param in &export.parameters {
-                if param.internal_shared_slot {
-                    let slot_ty = c_scalar_basic_type(self.context, param.ty);
-                    let slot = builder.build_alloca(slot_ty, &format!("{}_slot", param.name))?;
-                    shared_slots.push(Some(slot));
-                } else {
+                if !param.internal_shared_slot {
                     shared_slots.push(None);
+                    continue;
                 }
+                let slot_ty = match param.passing {
+                    CParamPassing::ByValue => {
+                        let scalar = param.ty.ok_or_else(|| {
+                            LlvmAdapterError::Build("missing scalar type for shared slot".into())
+                        })?;
+                        c_scalar_basic_type(self.context, scalar)
+                    }
+                    CParamPassing::StringView => {
+                        let ssa_ty = param.ssa_type.ok_or_else(|| {
+                            LlvmAdapterError::Build("missing SSA StringOwner type".into())
+                        })?;
+                        self.type_map.basic_type(ssa_ty)?
+                    }
+                    CParamPassing::InOutPointer => unreachable!("InOutPointer has no shared slot"),
+                };
+                let slot = builder.build_alloca(slot_ty, &format!("{}_slot", param.name))?;
+                shared_slots.push(Some(slot));
             }
 
             let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> =
                 Vec::with_capacity(export.parameters.len());
+            let mut phys_arg_idx = 0u32;
             for (idx, param) in export.parameters.iter().enumerate() {
-                let llvm_param = wrapper
-                    .get_nth_param(idx as u32)
-                    .expect("wrapper parameter count matches export plan");
                 match param.passing {
                     CParamPassing::ByValue => {
+                        let llvm_param = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper parameter count matches export plan");
+                        phys_arg_idx += 1;
                         if let Some(slot) = shared_slots[idx] {
                             builder.build_store(slot, llvm_param)?;
                             call_args.push(slot.into());
@@ -190,7 +232,11 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         }
                     }
                     CParamPassing::InOutPointer => {
-                        let ptr_val = llvm_param.into_pointer_value();
+                        let ptr_val = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper parameter count matches export plan")
+                            .into_pointer_value();
+                        phys_arg_idx += 1;
                         let is_null =
                             builder.build_is_null(ptr_val, &format!("{}_is_null", param.name))?;
                         self.runtime.abort_if(
@@ -201,6 +247,121 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             AbortMessage::Text("null pointer passed to C ABI inout parameter"),
                         )?;
                         call_args.push(ptr_val.into());
+                    }
+                    CParamPassing::StringView => {
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper StringView ptr parameter")
+                            .into_pointer_value();
+                        let len = wrapper
+                            .get_nth_param(phys_arg_idx + 1)
+                            .expect("wrapper StringView len parameter")
+                            .into_int_value();
+                        phys_arg_idx += 2;
+
+                        let zero_size = size_type.const_zero();
+                        let is_empty = builder.build_int_compare(
+                            IntPredicate::EQ,
+                            len,
+                            zero_size,
+                            &format!("{}_is_empty", param.name),
+                        )?;
+                        let is_non_empty =
+                            builder.build_not(is_empty, &format!("{}_is_non_empty", param.name))?;
+                        let is_null =
+                            builder.build_is_null(raw_ptr, &format!("{}_is_null", param.name))?;
+                        let null_non_empty = builder.build_and(
+                            is_non_empty,
+                            is_null,
+                            &format!("{}_null_non_empty", param.name),
+                        )?;
+                        self.runtime.abort_if(
+                            &builder,
+                            wrapper,
+                            null_non_empty,
+                            &format!("{}_null", param.name),
+                            AbortMessage::Text(
+                                "null pointer passed with non-zero length to C ABI String parameter",
+                            ),
+                        )?;
+
+                        let max_len = size_type.const_int(MAX_STRING_BYTE_LENGTH, false);
+                        let too_long = builder.build_int_compare(
+                            IntPredicate::UGT,
+                            len,
+                            max_len,
+                            &format!("{}_too_long", param.name),
+                        )?;
+                        self.runtime.abort_if(
+                            &builder,
+                            wrapper,
+                            too_long,
+                            &format!("{}_len", param.name),
+                            AbortMessage::Text(
+                                "byte length exceeds maximum Koven String length in C ABI parameter",
+                            ),
+                        )?;
+
+                        let empty_sentinel = self.runtime.empty_string_bytes()?;
+                        let safe_ptr = builder
+                            .build_select(
+                                is_empty,
+                                empty_sentinel,
+                                raw_ptr,
+                                &format!("{}_safe_ptr", param.name),
+                            )?
+                            .into_pointer_value();
+
+                        let utf8_scanner = crate::llvm::utf8::define_error_offset(
+                            self.context,
+                            self.llvm,
+                            size_type,
+                        )?;
+                        let err_offset = match builder
+                            .build_call(
+                                utf8_scanner,
+                                &[safe_ptr.into(), len.into()],
+                                &format!("{}_utf8_offset", param.name),
+                            )?
+                            .try_as_basic_value()
+                        {
+                            ValueKind::Basic(value) => value.into_int_value(),
+                            ValueKind::Instruction(_) => {
+                                return Err(LlvmAdapterError::Build(
+                                    "UTF-8 scanner returned void".to_owned(),
+                                ));
+                            }
+                        };
+                        let invalid_utf8 = builder.build_int_compare(
+                            IntPredicate::NE,
+                            err_offset,
+                            size_type.const_all_ones(),
+                            &format!("{}_invalid_utf8", param.name),
+                        )?;
+                        self.runtime.abort_if(
+                            &builder,
+                            wrapper,
+                            invalid_utf8,
+                            &format!("{}_utf8", param.name),
+                            AbortMessage::Text("invalid UTF-8 passed to C ABI String parameter"),
+                        )?;
+
+                        let ssa_ty = param.ssa_type.ok_or_else(|| {
+                            LlvmAdapterError::Build("missing SSA StringOwner type".into())
+                        })?;
+                        let string_struct_ty = self.type_map.basic_type(ssa_ty)?.into_struct_type();
+                        let string_val = crate::llvm::string::build_owner(
+                            &builder,
+                            string_struct_ty,
+                            safe_ptr,
+                            len,
+                            zero_size,
+                            &format!("{}_view", param.name),
+                        )?;
+                        let slot = shared_slots[idx]
+                            .expect("StringView parameter always has an entry stack slot");
+                        builder.build_store(slot, string_val)?;
+                        call_args.push(slot.into());
                     }
                 }
             }

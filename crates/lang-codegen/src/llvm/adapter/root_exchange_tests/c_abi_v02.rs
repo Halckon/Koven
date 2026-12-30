@@ -1,0 +1,286 @@
+//! LLVM IR verification tests for C ABI v0.2 features:
+//! Boolean/Float/Double scalars, `inout` scalar pointers, and read-only `String` views.
+
+use crate::c_abi::{CExportSpec, CTarget, plan_c_library_exports};
+use crate::ssa::model::{
+    EntityId, EntityType, LoanKind, Operation, Origin, PlaceAccess, Program, SsaTypeKind,
+    TerminatorKind,
+};
+use lang_frontend::source::SourceMap;
+
+use super::*;
+
+#[test]
+fn c_export_wrappers_emit_v02_bool_float_double_and_shared_loan_alloca_ir() {
+    let mut sources = SourceMap::default();
+    let source_id = sources
+        .add_source("v02_scalars.ko", "fun id_b(x: Boolean): Boolean = x\n")
+        .expect("add source");
+    let origin = Origin::Source(sources.span(source_id, 0, 12).expect("span"));
+
+    let mut program = Program::default();
+    let module_id = program.add_module("v02_scalars_lib");
+    let module = program.module_mut(module_id).expect("module");
+
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+    let f32_ty = module.intern_type(SsaTypeKind::Float32);
+    let f64_ty = module.intern_type(SsaTypeKind::Float64);
+
+    for (name, ty) in [("id_bool", bool_ty), ("id_f32", f32_ty), ("id_f64", f64_ty)] {
+        let id = module
+            .add_function(name, vec![ty], origin.clone())
+            .expect(name);
+        let f = module.function_mut(id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(ty)], origin.clone())
+            .expect("entry");
+        let arg = value(f.block(entry).expect("b").parameters[0]);
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![arg] },
+            origin.clone(),
+        )
+        .expect("ret");
+    }
+
+    for (name, ty) in [
+        ("shared_bool", bool_ty),
+        ("shared_f32", f32_ty),
+        ("shared_f64", f64_ty),
+    ] {
+        let id = module
+            .add_function(name, vec![ty], origin.clone())
+            .expect(name);
+        let f = module.function_mut(id).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: ty,
+                }],
+                origin.clone(),
+            )
+            .expect("entry");
+        let loan_id = match f.block(entry).expect("b").parameters[0] {
+            EntityId::Loan(loan) => loan,
+            other => panic!("expected loan parameter, got {other:?}"),
+        };
+        let loaded = append(
+            f,
+            entry,
+            Operation::Read {
+                source: PlaceAccess::Loan(loan_id),
+            },
+            vec![EntityType::Value(ty)],
+            &origin,
+        );
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return {
+                values: vec![value(loaded[0])],
+            },
+            origin.clone(),
+        )
+        .expect("ret");
+    }
+
+    let specs = vec![
+        CExportSpec::renamed("id_bool", "c_id_bool"),
+        CExportSpec::renamed("id_f32", "c_id_f32"),
+        CExportSpec::renamed("id_f64", "c_id_f64"),
+        CExportSpec::renamed("shared_bool", "c_shared_bool"),
+        CExportSpec::renamed("shared_f32", "c_shared_f32"),
+        CExportSpec::renamed("shared_f64", "c_shared_f64"),
+    ];
+    let target = CTarget::host().expect("supported host target");
+    let export_plan = plan_c_library_exports(target, module, &specs).expect("export plan");
+    let ir = render_verified_library_program_with_debug(&program, &sources, &export_plan)
+        .expect("verified library IR with debug");
+
+    for needle in [
+        "define zeroext i1 @c_id_bool(i1 zeroext %arg0)",
+        "define float @c_id_f32(float %arg0)",
+        "define double @c_id_f64(double %arg0)",
+        "define zeroext i1 @c_shared_bool(i1 zeroext %arg0)",
+        "define float @c_shared_f32(float %arg0)",
+        "define double @c_shared_f64(double %arg0)",
+        "alloca i1",
+        "store i1 %arg0, ptr",
+        "alloca float",
+        "store float %arg0, ptr",
+        "alloca double",
+        "store double %arg0, ptr",
+    ] {
+        assert_diagnostic!(ir.contains(needle), "missing `{needle}` in IR:\n{ir}");
+    }
+}
+
+#[test]
+fn c_export_wrappers_emit_v02_inout_pointer_null_check_and_entry_alloca_ir() {
+    let mut sources = SourceMap::default();
+    let source_id = sources
+        .add_source(
+            "v02_inout.ko",
+            "fun set_i8(inout x: Byte, v: Byte): Unit { x = v }\n",
+        )
+        .expect("add source");
+    let origin = Origin::Source(sources.span(source_id, 0, 12).expect("span"));
+
+    let mut program = Program::default();
+    let module_id = program.add_module("v02_inout_lib");
+    let module = program.module_mut(module_id).expect("module");
+
+    let i8_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 8,
+        signed: true,
+    });
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+
+    // Module has ZERO internal aborts; wrapper must still synthesize abort helpers
+    // and keep shared-loan alloca strictly in the entry block even after an inout param.
+    let id = module
+        .add_function("set_i8_from_shared", vec![bool_ty], origin.clone())
+        .expect("set_i8_from_shared");
+    {
+        let f = module.function_mut(id).expect("f");
+        let entry = f
+            .add_block(
+                vec![
+                    EntityType::Loan {
+                        kind: LoanKind::Exclusive,
+                        target: i8_ty,
+                    },
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: i8_ty,
+                    },
+                    EntityType::Value(bool_ty),
+                ],
+                origin.clone(),
+            )
+            .expect("entry");
+        let params = f.block(entry).expect("b").parameters.clone();
+        let EntityId::Loan(dst_loan) = params[0] else {
+            panic!("expected exclusive loan")
+        };
+        let EntityId::Loan(src_loan) = params[1] else {
+            panic!("expected shared loan")
+        };
+        let loaded = append(
+            f,
+            entry,
+            Operation::Read {
+                source: PlaceAccess::Loan(src_loan),
+            },
+            vec![EntityType::Value(i8_ty)],
+            &origin,
+        );
+        append(
+            f,
+            entry,
+            Operation::LoanMutate {
+                loan: dst_loan,
+                value: value(loaded[0]),
+            },
+            vec![],
+            &origin,
+        );
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return {
+                values: vec![value(params[2])],
+            },
+            origin.clone(),
+        )
+        .expect("ret");
+    }
+
+    let specs = vec![CExportSpec::renamed("set_i8_from_shared", "c_set_i8")];
+    let target = CTarget::host().expect("supported host target");
+    let export_plan = plan_c_library_exports(target, module, &specs).expect("export plan");
+    let ir = render_verified_library_program_with_debug(&program, &sources, &export_plan)
+        .expect("verified library IR with inout null check");
+
+    for needle in [
+        "define zeroext i1 @c_set_i8(ptr %arg0, i8 signext %arg1, i1 zeroext %arg2)",
+        "icmp eq ptr %arg0, null",
+        "null pointer passed to C ABI inout parameter",
+        "alloca i8",
+        "store i8 %arg1, ptr",
+    ] {
+        assert_diagnostic!(ir.contains(needle), "missing `{needle}` in IR:\n{ir}");
+    }
+    assert_diagnostic!(
+        !ir.contains("ptr nonnull %arg0"),
+        "inout pointer parameter must not carry nonnull attribute:\n{ir}"
+    );
+}
+
+#[test]
+fn c_export_wrappers_emit_v02_string_view_checks_and_zero_copy_slot_ir() {
+    let mut sources = SourceMap::default();
+    let src = sources
+        .add_source("v02_str.ko", "fun str_len(s: String): Int = s.length\n")
+        .expect("source");
+    let origin = Origin::Source(sources.span(src, 0, 12).expect("span"));
+    let mut program = Program::default();
+    let mid = program.add_module("v02_str_lib");
+    let module = program.module_mut(mid).expect("module");
+    let str_ty = module.add_string_owner_type();
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let id = module
+        .add_function("str_len", vec![i32_ty], origin.clone())
+        .expect("fn");
+    {
+        let f = module.function_mut(id).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: str_ty,
+                }],
+                origin.clone(),
+            )
+            .expect("entry");
+        let EntityId::Loan(loan) = f.block(entry).expect("b").parameters[0] else {
+            panic!("loan")
+        };
+        let len = append(
+            f,
+            entry,
+            Operation::StringByteLength { source: loan },
+            vec![EntityType::Value(i32_ty)],
+            &origin,
+        );
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return {
+                values: vec![value(len[0])],
+            },
+            origin.clone(),
+        )
+        .expect("ret");
+    }
+    let plan = plan_c_library_exports(
+        CTarget::host().expect("host"),
+        module,
+        &[CExportSpec::renamed("str_len", "c_str_len")],
+    )
+    .expect("plan");
+    let ir = render_verified_library_program_with_debug(&program, &sources, &plan)
+        .expect("verified StringView IR");
+    for needle in [
+        "define i32 @c_str_len(ptr %arg0_ptr, i64 %arg0_len)",
+        "@koven.utf8.error_offset",
+        "@koven.zst.sentinel",
+        "null pointer passed with non-zero length to C ABI String parameter",
+        "byte length exceeds maximum Koven String length in C ABI parameter",
+        "invalid UTF-8 passed to C ABI String parameter",
+    ] {
+        assert_diagnostic!(ir.contains(needle), "missing `{needle}` in IR:\n{ir}");
+    }
+    assert_diagnostic!(!ir.contains("ptr nonnull %arg0_ptr"), "{ir}");
+}

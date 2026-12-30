@@ -75,6 +75,12 @@ pub(super) struct RuntimeAbi<'ctx> {
     nets: Option<net::NetRuntime<'ctx>>,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct CAbiRuntimeNeeds {
+    pub(super) needs_abort: bool,
+    pub(super) needs_empty_string: bool,
+}
+
 impl<'ctx> RuntimeAbi<'ctx> {
     pub(super) fn lower(
         context: &'ctx Context,
@@ -83,10 +89,11 @@ impl<'ctx> RuntimeAbi<'ctx> {
         types: &TypeMap<'ctx>,
         target: &TargetData,
         native_entry: Option<NativeEntryPlan>,
-        needs_c_abi_abort: bool,
+        c_abi_needs: CAbiRuntimeNeeds,
     ) -> Result<Self, LlvmAdapterError> {
         let mut requirements = RuntimeRequirements::collect(module, native_entry)?;
-        requirements.needs_abort |= needs_c_abi_abort;
+        requirements.needs_abort |= c_abi_needs.needs_abort;
+        requirements.needs_empty_string |= c_abi_needs.needs_empty_string;
         let pointer = context.ptr_type(AddressSpace::default());
         let size_type = context.ptr_sized_int_type(target, None);
         let index_bits = pointer_index_bits(target)?;
