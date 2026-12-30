@@ -50,7 +50,7 @@ SSA 验证器与所有权影子内核都没有放宽，Guide 没有改动。
 - 判空后的 `inout` 可空容器原地改写、循环内或捕获拥有型变量的可写闭包、MoveOnly 枚举的整体判等候选，以及 `o.k.g[0].label(o.s)`：
   已由 [SPEC-1573](1573-v1-loop-closures.md) 接通；`(o ?: V(4)).a = 5` 由它改为报 L0134；
 - 两侧之一为带 `deinit` 的局部 `(o ?: d).a`，属“只在一条路径上移走”；
-- [SPEC-1571](1571-v1-remaining-expressions.md) 所列的 `own` 函数形参、绑定到局部的 mutating closure、只在一条路径上移走的资源，以及循环体内整体使用根对象。
+- [SPEC-1571](1571-v1-remaining-expressions.md) 所列的 `own` 函数形参、只在一条路径上移走的资源，以及循环体内整体使用根对象；绑定到局部的 mutating closure 已由 [SPEC-1570](1570-v1-bound-mutating-closures.md) 接通。
 
 前端按规则拒绝、本片不变：`g[1].hit(g[1].n)` 与重叠或下标未知的两个元素（L0135）；从借用形参或字段移出 MoveOnly 值的
 `(o ?: V(4)).a`（L0133、L0132）；字段主体 `when (c.s) { …; else -> c.s.byteLength() }` 不收窄（L0165）。

@@ -7,9 +7,9 @@
       "stdout": "7\n"
     },
     {
-      "id": "bound-mutating-closure",
+      "id": "captured-mutating-closure",
       "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "1\n"
+      "stdout": "1\n2\n"
     }
   ]
 }
