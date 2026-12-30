@@ -11,6 +11,8 @@ impl DropPlanner<'_, '_> {
         owner_depth: usize,
     ) -> bool {
         let ValueState {
+            #[cfg(feature = "loan-observation-test-support")]
+                row03_generation: _,
             forward_scope,
             branch_forward_plan,
             nested_forward,

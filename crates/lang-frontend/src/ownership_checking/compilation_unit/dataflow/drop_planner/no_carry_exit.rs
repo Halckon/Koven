@@ -32,6 +32,8 @@ struct Active {
 // Observation-only slots are ignored; all actual ownership/loan slots remain explicit.
 fn resources(state: &ValueState) -> Option<&[OwnedValue]> {
     let ValueState {
+        #[cfg(feature = "loan-observation-test-support")]
+            row03_generation: _,
         forward_scope: _,
         multi_continuation: _,
         multi_merge: _,

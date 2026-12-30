@@ -84,6 +84,8 @@ impl DropPlanner<'_, '_> {
     /// Check before drop_all clears state: no obligation may disappear unobserved.
     pub(super) fn forward_region_boundary_clear(&self, state: &ValueState, live: bool) -> bool {
         let ValueState {
+            #[cfg(feature = "loan-observation-test-support")]
+                row03_generation: _,
             forward_scope,
             branch_forward_plan,
             nested_forward,
