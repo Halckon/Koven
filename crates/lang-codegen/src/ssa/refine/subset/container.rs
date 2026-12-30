@@ -769,7 +769,11 @@ impl Checker<'_, '_> {
                 return false;
             }
         } else if let Some(field) = success_field {
-            if self.borrowed_enum_payload(field) != Some(true) {
+            let borrowed_case = self
+                .inputs
+                .borrowed_case_field(self.id(self.ungrouped(source)))
+                .is_some_and(|case_field| self.active_borrowed_case(&case_field));
+            if !borrowed_case && self.borrowed_enum_payload(field) != Some(true) {
                 return false;
             }
         } else if let Some(root) = place_root {
