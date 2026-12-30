@@ -92,15 +92,18 @@ impl Checker<'_> {
     /// SPEC-1574：`ps[1].xs[0] = v` 与 `ps[1].m[k] = v` 的接收者先求值一次；求值其余操作数期间，
     /// 改写 `ps` 会使 `ps[1]` 失效。不在元素之内的接收者不需要防护。
     pub(super) fn hold_enclosing_element(
-        &self,
+        &mut self,
         owner: UnitExpressionId,
         receiver: ExpressionId,
         flows: &mut Flows,
     ) -> Result<bool, OwnershipCheckingError> {
-        let (Some(state), Some(place)) = (flows.next.as_mut(), self.element_field_place(receiver)?)
+        let (Some(state), Some(place)) =
+            (flows.next.as_mut(), self.element_field_place(receiver)?)
         else {
             return Ok(false);
         };
+        // 右值转移控制时不再有写入，接收者的地址仍已求值。
+        self.prove_element_field(receiver)?;
         let place = self.canonical_borrow_place(&place, state);
         state.index_receivers.push(IndexReceiver {
             owner,

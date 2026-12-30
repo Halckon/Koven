@@ -45,9 +45,8 @@ SSA 验证器与所有权影子内核都没有放宽，Guide 没有改动。
 
 ## 仍不支持
 
-- **元素字段中的容器**：`ps[1].xs.add(x)`、`ps[1].r.hit(3)`、`for (x in ps[0].xs[0])`（L0164），`ps[1].xs[0] = 1`（`deferred`）。
-  Guide 12 不禁止，[SPEC-1380](1380-v1-element-field-access.md) 把它列为未纳入的边界。接通它需要登记“元素之内”的独占借用，
-  而影子内核没有对应操作，另开 Spec 处理更合适；
+- 元素字段中的容器 `ps[1].xs.add(x)`、`ps[1].r.hit(3)`、`for (x in ps[0].xs[0])`、`ps[1].xs[0] = 1`，
+  已由 [SPEC-1574](1574-v1-element-inner-containers.md) 接通；
 - 判空后的 `inout` 可空容器原地改写：`fun f(inout g: MutableList<R>?) { if (g != null) { g.add(…) } }`（原有缺口）；
 - 直接传入的可写闭包捕获 `String`、对象或枚举，以及该调用位于循环内：`for (…) { ap({ m = m + i }) }`（原有缺口）；
 - MoveOnly 枚举的整体判等候选：`when (m) { other -> … }`；

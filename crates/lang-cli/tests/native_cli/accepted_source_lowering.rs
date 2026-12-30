@@ -284,9 +284,9 @@ fn unnamed_element_fields_are_rejected_with_a_location() {
             "\"${mk()[0].xs[0]}\"",
             "reading a field of a container element without a named owner",
         ),
-        ("hs[0].names[0]", "borrowing a field of a container element"),
+        ("mk()[0].names[0]", "borrowing a field of a container element"),
         (
-            "\"${hs[0].names[0].length}\"",
+            "\"${mk()[0].names[0].length}\"",
             "a field of a container element cannot yet be used as a method receiver",
         ),
     ] {
@@ -305,6 +305,11 @@ fun main() {{
             message,
         );
     }
+    // 具名容器的同样读取就地借用（SPEC-1574）。
+    assert_both_native_entries(
+        "class H(val names: List<String>)\nfun main() { val hs = listOf(H(listOf(\"z\"))); println(hs[0].names[0]); println(\"${hs[0].names[0].length}\") }\n",
+        b"z\n1\n",
+    );
 }
 
 /// ADR-0034 延后函数值的存储：报 L0145 并指向存入处，不显示内部错误。
