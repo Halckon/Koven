@@ -153,7 +153,14 @@ fn inspect(root: &str, path: &str, text: &str, eligible: bool) {
         observe_row03_private(sources, &inputs, validated_names, &env, &types, site)
             .expect("private actual reanalysis");
     println!("row03 {path} eligible={eligible} private observations: {trace:#?}");
+    assert!(ordinary.diagnostics().is_empty());
     assert_eq!(observed_product.diagnostics(), ordinary.diagnostics());
+    assert_eq!(observed_product.loans(), ordinary.loans());
+    assert_eq!(
+        observed_product.value_deliveries(),
+        ordinary.value_deliveries()
+    );
+    assert_eq!(observed_product.receiver_facts(), ordinary.receiver_facts());
     assert_eq!(observed_product.deferred(), ordinary.deferred());
     assert_eq!(observed_product.drops(), ordinary.drops());
     assert_eq!(
@@ -215,6 +222,15 @@ fn inspect(root: &str, path: &str, text: &str, eligible: bool) {
         "actual normal-removal evidence; not a generated loan"
     );
     assert_eq!(
+        ordinary
+            .loans()
+            .iter()
+            .filter(|loan| *loan == &trace.removed_call_loans[0])
+            .count(),
+        1,
+        "the removed raw pending action must be the exact registered ordinary loan"
+    );
+    assert_eq!(
         trace.published_call_ends, 0,
         "private removal cannot publish a direct-call End"
     );
@@ -224,7 +240,7 @@ fn inspect(root: &str, path: &str, text: &str, eligible: bool) {
     let [a, b] = or.as_slice() else {
         panic!("actual evaluated and bypass edges")
     };
-    assert_ne!(a.branch, b.branch);
+    assert_eq!((a.branch, b.branch), (0, 1));
     assert!(or.iter().all(|edge| edge.root_present
         && edge.same_generation
         && edge.settled
@@ -244,6 +260,6 @@ fn inspect(root: &str, path: &str, text: &str, eligible: bool) {
     let [body] = trace.natural_body.as_slice() else {
         panic!("actual natural lexical body closure")
     };
-    assert!(!body.root_present && body.owners.is_empty());
+    assert!(!body.root_present && !body.same_generation && body.owners.is_empty());
     assert_eq!(trace.natural_root_drops, [0]);
 }

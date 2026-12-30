@@ -86,6 +86,8 @@ struct Request {
     typed: Arc<()>,
     shape: Option<Shape>,
     generation: Option<Generation>,
+    root_owner: Option<OwnedValue>,
+    child_owner: Option<OwnedValue>,
     observed: Row03Observation,
 }
 
@@ -453,9 +455,15 @@ pub(super) fn bound(
             && state.position(request.site.root).is_none()
             && state.row03_generation.is_none()
             && state.values.len() == 1
-            && state.position(symbol).is_some()
+            && let Some(owner) = state.values.first()
+            && owner.symbol == symbol
+            && owner.scope_depth == planner.scope_depth
+            && owner.indexed_generation.is_none()
         {
             request.observed.child_bound += 1;
+            if request.child_owner.is_none() {
+                request.child_owner = Some(owner.clone());
+            }
         }
         if symbol != request.site.root {
             return;
@@ -477,6 +485,7 @@ pub(super) fn bound(
         if owner.symbol != symbol
             || owner.scope_depth != planner.scope_depth
             || owner.scope_depth <= planner.loop_boundaries[0]
+            || owner.indexed_generation.is_some()
         {
             return;
         }
@@ -491,9 +500,20 @@ pub(super) fn bound(
         };
         state.row03_generation = Some(generation.clone());
         request.generation = Some(generation);
+        request.root_owner = Some(owner.clone());
         request.observed.append = Some((shape.append, shape.child));
         request.shape = Some(shape);
     });
+}
+
+// Match the real formed value, not just its stable symbol, and do not
+// confuse this private loop token with an existing indexed-List generation.
+fn matches_formed(expected: Option<&OwnedValue>, actual: Option<&OwnedValue>) -> bool {
+    expected.zip(actual).is_some_and(|(expected, actual)| {
+        expected == actual
+            && expected.indexed_generation.is_none()
+            && actual.indexed_generation.is_none()
+    })
 }
 
 fn matches_generation(request: &Request, state: &ValueState) -> bool {
@@ -502,6 +522,12 @@ fn matches_generation(request: &Request, state: &ValueState) -> bool {
         .as_ref()
         .zip(state.row03_generation.as_ref())
         .is_some_and(|(a, b)| a.same(b))
+        && matches_formed(
+            request.root_owner.as_ref(),
+            state
+                .position(request.site.root)
+                .and_then(|index| state.values.get(index)),
+        )
 }
 
 fn snapshot(request: &Request, branch: usize, state: &ValueState) -> Row03EdgeObservation {
@@ -523,6 +549,8 @@ pub(super) fn taken(
     planner: &DropPlanner<'_, '_>,
     expression: ExpressionId,
     symbol: UnitSymbolId,
+    before_generation: Option<&Generation>,
+    returned: Option<&OwnedValue>,
     state: &ValueState,
 ) {
     REQUEST.with(|slot| {
@@ -535,7 +563,15 @@ pub(super) fn taken(
         };
         if symbol == request.site.root {
             let exact = expression == shape.take
-                && matches_generation(request, state)
+                && request
+                    .generation
+                    .as_ref()
+                    .zip(before_generation)
+                    .is_some_and(|(a, b)| a.same(b))
+                && matches_formed(request.root_owner.as_ref(), returned)
+                && returned.is_some_and(|value| value.symbol == symbol)
+                && state.position(symbol).is_none()
+                && state.row03_generation.is_none()
                 && planner
                     .checker
                     .place(expression)
@@ -555,7 +591,12 @@ pub(super) fn taken(
                 planner.checker.unit_expression(expression),
                 expression == shape.append_argument
                     && request.observed.child_bound == 1
-                    && state.position(symbol).is_some(),
+                    && matches_formed(request.child_owner.as_ref(), returned)
+                    && returned.is_some_and(|value| value.symbol == symbol)
+                    && before_generation.is_none()
+                    && state.row03_generation.is_none()
+                    && state.position(symbol).is_none()
+                    && state.position(request.site.root).is_none(),
             ));
         }
     });
@@ -704,6 +745,8 @@ pub fn observe_row03_private(
             typed: typed.types().analysis_owner().clone(),
             shape: None,
             generation: None,
+            root_owner: None,
+            child_owner: None,
             observed: Row03Observation::default(),
         });
     });

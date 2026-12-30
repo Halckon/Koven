@@ -303,8 +303,17 @@ impl DropPlanner<'_, '_> {
             .then(|| state.closures.get(&symbol).copied())
             .flatten();
         #[cfg(feature = "loan-observation-test-support")]
-        super::row03_private::taken(self, expression, symbol, state);
+        let row03_generation = state.row03_generation.clone();
         let value = state.take(symbol);
+        #[cfg(feature = "loan-observation-test-support")]
+        super::row03_private::taken(
+            self,
+            expression,
+            symbol,
+            row03_generation.as_ref(),
+            value.as_ref(),
+            state,
+        );
         self.observe_nullable_lexical_take(expression, symbol, value.as_ref());
         if let Some(arm) = &mut self.partial_resource.when_arm {
             arm.observe_take(expression, symbol, value.as_ref());
