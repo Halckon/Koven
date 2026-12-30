@@ -621,6 +621,15 @@ pub(crate) fn emit_verified_object(
     adapter::emit_verified_object(program, sources, entry.into(), path)
 }
 
+pub(crate) fn emit_verified_library_object(
+    program: &Program,
+    sources: &SourceMap,
+    c_exports: &crate::c_abi::CLibraryExportPlan,
+    path: &std::path::Path,
+) -> Result<(), LlvmAdapterError> {
+    adapter::emit_verified_library_object(program, sources, c_exports, path)
+}
+
 #[cfg(test)]
 pub(crate) fn render_verified_program_with_debug(
     program: &Program,

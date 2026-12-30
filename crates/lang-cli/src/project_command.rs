@@ -8,7 +8,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use lang_cli::project_preflight::parse_selector;
+pub(crate) use lang_cli::project_preflight::parse_selector;
 
 use crate::{
     MessageFormat,

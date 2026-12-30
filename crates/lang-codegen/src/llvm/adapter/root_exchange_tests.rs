@@ -736,4 +736,5 @@ fn field_exchange_moves_all_native_storage_without_drop_or_runtime_calls() {
     }
 }
 
+mod c_abi;
 mod native_abi;
