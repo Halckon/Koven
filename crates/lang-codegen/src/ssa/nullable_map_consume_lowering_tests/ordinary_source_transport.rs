@@ -222,3 +222,135 @@ pub(super) fn assert_ordinary_step(
     let stop = BTreeSet::from([header_step]);
     assert_ne!(transport_roots(altered, wrong, &stop), Some(stop));
 }
+
+fn exact_continue(
+    sources: &lang_frontend::source::SourceMap,
+    function: &Function,
+    (body, header): (BlockId, BlockId),
+    (loop_span, continue_span): (Span, Span),
+    element_loan: EntityId,
+) -> Option<()> {
+    use crate::ssa::model::PlaceAccess;
+    let block = function.block(body)?;
+    let term = block.terminator.as_ref()?;
+    let Origin::Source(if_span) = term.origin else {
+        return None;
+    };
+    if term.abort.is_some() || !crate::ssa::lower_frontend_tests::map_result_tests::loop_owner_tests::unit_identity::within(continue_span, if_span) {
+        return None;
+    }
+    let TerminatorKind::Conditional {
+        condition,
+        when_true,
+        when_false,
+    } = &term.kind
+    else {
+        return None;
+    };
+    let actual_result = |entity: EntityId| {
+        let Definition::InstructionResult {
+            instruction,
+            index: 0,
+        } = function.entity(entity)?.definition
+        else {
+            return None;
+        };
+        let row = function.instruction(instruction)?;
+        (row.results.as_slice() == [entity] && row.block == block.id).then_some(row)
+    };
+    let compare = actual_result(EntityId::Value(*condition))?;
+    let Operation::Compare {
+        operator: ComparisonOperator::Equal,
+        left,
+        right,
+    } = compare.operation
+    else {
+        return None;
+    };
+    let Origin::Source(compare_span) = compare.origin else {
+        return None;
+    };
+    if compare_span.source_id() != if_span.source_id()
+        || !(if_span.start() <= compare_span.start() && compare_span.end() <= if_span.end())
+        || sources.slice(compare_span) != Ok("key == 2")
+    {
+        return None;
+    }
+    let read = actual_result(EntityId::Value(left))?;
+    let Operation::Read {
+        source: PlaceAccess::Loan(actual_loan),
+    } = read.operation
+    else {
+        return None;
+    };
+    let two = actual_result(EntityId::Value(right))?;
+    let (Origin::Source(read_span), Origin::Source(two_span)) = (read.origin, two.origin) else {
+        return None;
+    };
+    if sources.slice(read_span) != Ok("key")
+        || sources.slice(two_span) != Ok("2")
+        || two.operation != Operation::Constant(ScalarConstant::Integer(2))
+        || transport_roots(
+            function,
+            EntityId::Loan(actual_loan),
+            &BTreeSet::from([element_loan]),
+        ) != Some(BTreeSet::from([element_loan]))
+    {
+        return None;
+    }
+    let branch = |edge: &crate::ssa::model::Edge, expected: Span| {
+        let term = function.block(edge.target)?.terminator.as_ref()?;
+        let TerminatorKind::Branch(back) = &term.kind else {
+            return None;
+        };
+        (term.abort.is_none() && term.origin == Origin::Source(expected) && back.target == header)
+            .then_some(())
+    };
+    if when_true.target == when_false.target {
+        return None;
+    }
+    branch(when_true, continue_span)?;
+    branch(when_false, loop_span)?;
+    Some(())
+}
+
+pub(super) fn assert_ordinary_continue(
+    sources: &lang_frontend::source::SourceMap,
+    program: &Program,
+    function: &Function,
+    cfg: &LoopEdges<'_>,
+    spans: (Span, Span),
+    element_loan: EntityId,
+) {
+    let blocks = (cfg.body.target, cfg.header.id);
+    assert!(
+        exact_continue(sources, function, blocks, spans, element_loan).is_some(),
+        "actual key == 2 must select the source continue rather than the natural backedge"
+    );
+    let id = function.id();
+    let mut changed = program.clone();
+    let altered = changed
+        .module_mut(id.module())
+        .unwrap()
+        .function_mut(id)
+        .unwrap();
+    let term = altered.blocks[cfg.body.target.index()]
+        .terminator
+        .as_mut()
+        .unwrap();
+    let TerminatorKind::Conditional {
+        when_true,
+        when_false,
+        ..
+    } = &mut term.kind
+    else {
+        panic!("actual continue conditional")
+    };
+    std::mem::swap(when_true, when_false);
+    verify_program(&changed).expect("swapped complete continue edges remain verifier-valid");
+    let altered = changed.module(id.module()).unwrap().function(id).unwrap();
+    assert!(
+        exact_continue(sources, altered, blocks, spans, element_loan).is_none(),
+        "reversed source continue must not be accepted"
+    );
+}

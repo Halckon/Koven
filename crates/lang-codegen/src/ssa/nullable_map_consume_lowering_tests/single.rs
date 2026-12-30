@@ -776,6 +776,16 @@ pub(in crate::ssa) mod map_loop_unit_contract {
                 0,
             );
             let continue_span = expression_span(unit, continue_expression);
+            if ordinary {
+                transport::assert_ordinary_continue(
+                    unit.sources(),
+                    program,
+                    function,
+                    &cfg,
+                    (loop_span, continue_span),
+                    element_loan,
+                );
+            }
             let mut continue_edges = 0;
             for (block, edge) in &cfg.backedges {
                 continue_edges += usize::from(
