@@ -741,6 +741,12 @@ impl Checker<'_, '_> {
                         return Some(field_ty);
                     }
                     parent
+                } else if self
+                    .inputs
+                    .box_value_access(self.ungrouped(receiver_expr))
+                    .is_some()
+                {
+                    return self.box_field_read_type(root).filter(|ty| *ty == field_ty);
                 } else {
                     if !self.plain(receiver_expr) {
                         return None;
