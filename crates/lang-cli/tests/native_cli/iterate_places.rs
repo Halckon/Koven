@@ -327,17 +327,19 @@ fun main(): Unit {
     );
 }
 
-/// 遍历 `g[0]` 时替换 `g[1]` 合法；自有局部容器已支持（SPEC-1563）。经字段或 `inout` 须先独占
-/// 容器本身，仍要报明确的不支持，不得以内部模型错误失败。
+/// 遍历 `g[0]` 时替换 `g[1]` 合法；自有局部、字段与 `inout` 容器均已支持。
 #[test]
-fn replacing_a_sibling_element_through_a_field_or_inout_is_unsupported() {
+fn replacing_a_sibling_element_through_a_field_or_inout_runs() {
     let directory = TestDirectory::create();
     let source = directory.join("sibling.ko");
-    let executable = directory.join("sibling");
-    for body in [
-        "var g = mutableListOf(mutableListOf(1), mutableListOf(2)); set(&g)",
-        "var h = H(mutableListOf(mutableListOf(1), mutableListOf(2))); for (x in h.g[0]) { h.g[1] = mutableListOf(x) }",
-    ] {
+    for (index, body) in [
+        "var g = mutableListOf(mutableListOf(1), mutableListOf(2)); set(&g); println(\"${g[1][0]}\")",
+        "var h = H(mutableListOf(mutableListOf(1), mutableListOf(2))); for (x in h.g[0]) { h.g[1] = mutableListOf(x) }; println(\"${h.g[1][0]}\")",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let executable = directory.join(&format!("sibling-{index}"));
         fs::write(
             &source,
             format!(
@@ -353,11 +355,10 @@ fn replacing_a_sibling_element_through_a_field_or_inout_is_unsupported() {
             OsStr::new("-o"),
             executable.as_os_str(),
         ]);
-        assert!(!output.status.success(), "{body}\n{output:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("UnsupportedNode"),
-            "{body}\n{output:?}"
-        );
+        assert!(output.status.success(), "{body}\n{output:?}");
+        let ran = std::process::Command::new(&executable).output().unwrap();
+        assert!(ran.status.success(), "{body}\n{ran:?}");
+        assert_eq!(ran.stdout, b"1\n", "{body}\n{ran:?}");
     }
 }
 
