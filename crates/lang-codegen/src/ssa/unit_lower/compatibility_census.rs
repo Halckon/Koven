@@ -13,6 +13,7 @@ mod cf_guarded_complementary;
 mod cf_x04_early_return;
 mod companion_factory;
 mod cross_file_value_if;
+pub(in crate::ssa) use cross_file_value_if::assert_original_cross_file_value_if;
 mod dead_callable_returning_if;
 mod direct_factory_callee;
 mod direct_unit_abi;
