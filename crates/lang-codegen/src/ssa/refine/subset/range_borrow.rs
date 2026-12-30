@@ -207,6 +207,7 @@ impl Checker<'_, '_> {
             // arguments on the explicit unsupported boundary.
             || typed.call(id).is_some_and(|call| {
                 call.borrow_return().is_some()
+                    || call.text_primitive().is_some()
                     || matches!(call.result_source(), CallableResultSource::Carrier(_))
             })
             || typed.integer_operation(id).is_some()
@@ -250,7 +251,7 @@ impl Checker<'_, '_> {
                 matches!(
                     d.target(),
                     UnitConstructionTarget::IntrinsicBox | UnitConstructionTarget::IntrinsicRc
-                )
+                ) || (include_when && matches!(d.target(), UnitConstructionTarget::EnumCase(_)))
             })
         {
             return true;
@@ -260,6 +261,10 @@ impl Checker<'_, '_> {
                 self.is_field_target(*target)
                     || self.is_element_target(*target)
                     || self.is_map_put_target(*target)
+            }
+            Expression::Binary { left, right, .. } => {
+                self.inputs.has_shared_field_operand_loan(expr_id, *left)
+                    || self.inputs.has_shared_field_operand_loan(expr_id, *right)
             }
             Expression::If { condition, .. } => self.if_requires_refine(*condition),
             Expression::String { .. } => self.interpolation_requires_refine(id),
