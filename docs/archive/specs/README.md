@@ -1547,3 +1547,4 @@
 - [SPEC-1569](1569-v1-adjacent-gaps.md)：遍历写入、嵌套闭包与候选借用的相邻缺口
 - [SPEC-1571](1571-v1-remaining-expressions.md)：元素来源、回调形参、可空候选与元素实参的剩余写法
 - [SPEC-1572](1572-v1-element-receivers.md)：元素作接收者、收窄后的读取与可空候选
+- [SPEC-1573](1573-v1-loop-closures.md)：循环内的可写闭包、判空后的 inout 改写与 MoveOnly 枚举候选

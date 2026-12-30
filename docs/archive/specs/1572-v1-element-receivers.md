@@ -48,11 +48,9 @@ SSA 验证器与所有权影子内核都没有放宽，Guide 没有改动。
 - **元素字段中的容器**：`ps[1].xs.add(x)`、`ps[1].r.hit(3)`、`for (x in ps[0].xs[0])`（L0164），`ps[1].xs[0] = 1`（`deferred`）。
   Guide 12 不禁止，[SPEC-1380](1380-v1-element-field-access.md) 把它列为未纳入的边界。接通它需要登记“元素之内”的独占借用，
   而影子内核没有对应操作，另开 Spec 处理更合适；
-- 判空后的 `inout` 可空容器原地改写：`fun f(inout g: MutableList<R>?) { if (g != null) { g.add(…) } }`（原有缺口）；
-- 直接传入的可写闭包捕获 `String`、对象或枚举，以及该调用位于循环内：`for (…) { ap({ m = m + i }) }`（原有缺口）；
-- MoveOnly 枚举的整体判等候选：`when (m) { other -> … }`；
-- 两层以上字段链的元素接收者同时借用根的其他字段：`o.k.g[0].label(o.s)`；
-- `(o ?: V(4)).a = 5`；两侧之一为带 `deinit` 的局部 `(o ?: d).a`，属“只在一条路径上移走”；
+- 判空后的 `inout` 可空容器原地改写、循环内或捕获拥有型变量的可写闭包、MoveOnly 枚举的整体判等候选，以及 `o.k.g[0].label(o.s)`：
+  已由 [SPEC-1573](1573-v1-loop-closures.md) 接通；`(o ?: V(4)).a = 5` 由它改为报 L0134；
+- 两侧之一为带 `deinit` 的局部 `(o ?: d).a`，属“只在一条路径上移走”；
 - [SPEC-1571](1571-v1-remaining-expressions.md) 所列的 `own` 函数形参、绑定到局部的 mutating closure、只在一条路径上移走的资源，以及循环体内整体使用根对象。
 
 前端按规则拒绝、本片不变：`g[1].hit(g[1].n)` 与重叠或下标未知的两个元素（L0135）；从借用形参或字段移出 MoveOnly 值的
