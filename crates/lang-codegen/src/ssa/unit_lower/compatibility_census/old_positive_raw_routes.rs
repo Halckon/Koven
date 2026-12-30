@@ -76,10 +76,51 @@ fn report_routes(
     refined
 }
 
+fn report_failed_actual_product(case: &str, unit: &UnitSource, program: &Program) {
+    use crate::ssa::model::Origin;
+
+    println!("BEGIN old-positive-raw {case} failed actual SSA/CFG");
+    println!("{}", crate::ssa::render::render_program(program));
+    println!("actual module/entity/type tables: {:#?}", program.modules);
+    for function in program.modules.iter().flat_map(|module| &module.functions) {
+        println!(
+            "actual function {} origin={:?}",
+            function.name, function.origin
+        );
+        for instruction in &function.instructions {
+            if let Origin::Source(span) = instruction.origin {
+                println!(
+                    "actual instruction {:?} origin={span:?} source={:?}",
+                    instruction.id,
+                    unit.sources().slice(span)
+                );
+            }
+        }
+        for block in &function.blocks {
+            if let Some(terminator) = &block.terminator
+                && let Origin::Source(span) = terminator.origin
+            {
+                println!(
+                    "actual terminator {:?} origin={span:?} source={:?}",
+                    block.id,
+                    unit.sources().slice(span)
+                );
+            }
+        }
+    }
+    println!(
+        "actual FE iteration plans: {:#?}",
+        unit.ownership().iterations()
+    );
+    println!("actual FE drop facts: {:#?}", unit.ownership().drops());
+    println!("END old-positive-raw {case} failed actual SSA/CFG");
+}
+
 fn diagnose(
     case: &str,
     lower_once: impl FnOnce() -> (UnitSource, Program, crate::ssa::model::FunctionId),
     inspect: impl FnOnce(&UnitSource, &Program, crate::ssa::model::FunctionId, &Counts) -> bool,
+    llvm_on_physical_failure: bool,
     failures: &mut Vec<String>,
 ) {
     // Catch within the existing observation scope, so its TLS always
@@ -111,6 +152,22 @@ fn diagnose(
                 "old-positive-raw {case} FAIL route/original physical oracle: {detail}; completed={routes:?}"
             );
             failures.push(format!("{case}: route/original physical oracle: {detail}"));
+            report_failed_actual_product(case, &unit, &program);
+            // Map's existing lower helper already verified LLVM; Rc's
+            // historical physical oracle can fail before reaching that gate.
+            // Verify the same emitted program once, without changing FAIL.
+            if llvm_on_physical_failure {
+                match crate::llvm::render_verified_program(&program) {
+                    Ok(ir) => println!(
+                        "old-positive-raw {case} LLVM verified despite physical failure: {} bytes",
+                        ir.len()
+                    ),
+                    Err(error) => {
+                        println!("old-positive-raw {case} LLVM FAIL: {error:?}");
+                        failures.push(format!("{case}: LLVM: {error:?}"));
+                    }
+                }
+            }
         }
     }
 }
@@ -170,6 +227,7 @@ fn original_raw_map_continue_source_actual_routes_and_physical_contract() {
                 assert_source_product(unit, program, scenario);
                 refined
             },
+            false,
             &mut failures,
         );
     }
@@ -216,6 +274,7 @@ fn original_raw_nullable_presence_actual_routes_and_physical_contract() {
                 assert_presence_product(unit, program, entry, case);
                 refined
             },
+            true,
             &mut failures,
         );
     }
