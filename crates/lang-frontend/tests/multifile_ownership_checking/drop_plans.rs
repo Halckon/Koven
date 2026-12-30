@@ -315,13 +315,14 @@ fn validated_unit_ownership_rejects_deferred_element_field_drop_plans() {
          }\n\
          class Holder(val items: MutableList<Int>)",
     );
-    // SPEC-1523：元素字段的读取都有登记或诊断；写入元素字段内的元素仍暂缓。
+    // SPEC-1523：元素字段的读取都有登记或诊断；写入临时容器的元素字段内的元素仍暂缓。
     let (consumer_source, consumer) = parsed(
         &mut sources,
         "q/consumer.ko",
         "package q\n\
-         fun deferred(inout holders: MutableList<p.Holder>): Unit {\n\
-             holders[0].items[0] = 1\n\
+         fun make(): MutableList<p.Holder> = make()\n\
+         fun deferred(): Unit {\n\
+             make()[0].items[0] = 1\n\
          }",
     );
     let inputs = [
@@ -360,7 +361,7 @@ fn validated_unit_ownership_rejects_deferred_element_field_drop_plans() {
                     .span()
             )
             .expect("deferred source"),
-        "holders[0].items"
+        "make()[0].items"
     );
     assert!(ownership.clone().validate().is_err());
 }

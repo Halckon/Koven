@@ -13,10 +13,7 @@ impl Checker<'_, '_> {
                 ElementFieldStep::Element(element) => Some(element.index().expression()),
                 ElementFieldStep::Field(_) => None,
             }));
-        } else if let Some(element) = self
-            .inputs
-            .borrowed_element(self.id(self.ungrouped(value)))
-        {
+        } else if let Some(element) = self.inputs.borrowed_element(self.id(self.ungrouped(value))) {
             indices.push(element.index.expression());
         }
         let expressions = self.inputs.parsed.ast().expressions();

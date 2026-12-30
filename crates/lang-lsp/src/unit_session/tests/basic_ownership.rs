@@ -82,8 +82,9 @@ const DEFERRED: &str = "package app\r\n\
     import lib.pick\r\n\
     class Resource {}\r\n\
     class ResourceHolder(val payload: MutableList<Int>)\r\n\
-    fun deferred(inout holders: MutableList<ResourceHolder>): Unit {\r\n\
-        /* 界é😀 */ holders[0].payload[0] = 1\r\n\
+    fun make(): MutableList<ResourceHolder> = make()\r\n\
+    fun deferred(): Unit {\r\n\
+        /* 界é😀 */ make()[0].payload[0] = 1\r\n\
     }\r\n\
     fun use(): Int = /* 界é😀 */ pick(1)\r\n";
 

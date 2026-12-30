@@ -1,4 +1,4 @@
-//! 容器元素字段的借用与写入（SPEC-1380）。前端与内核都以整个元素为访问范围；
+//! 容器元素字段的借用与写入（SPEC-1380、SPEC-1574）。前端与内核都以整个元素为访问范围；
 //! 内核不能逐一对应的形状须明确报范围外，不能静默一致。
 use super::*;
 
@@ -18,6 +18,7 @@ fun wipe(inout xs: MutableList<P>): Int = 0
 fun two(a: String, b: Int) {}
 fun hit(a: String, inout b: P) {}
 fun tih(inout b: P, a: String) {}
+fun tiw(inout b: Int, a: String) {}
 ";
 
 fn source(function: &str) -> String {
@@ -202,6 +203,34 @@ fn a_field_write_holds_the_element_while_the_value_is_evaluated() {
     ]);
 }
 
+/// `&xs[0].n` 独占整个元素（SPEC-1574）：同一元素重叠，另一个常量下标的元素不重叠。
+#[test]
+fn an_exclusive_field_argument_lends_the_whole_element() {
+    accepted(&[
+        "inout xs: MutableList<P>) { incr(&xs[0].n) }",
+        "own xs: MutableList<P>) { incr(&xs[0].c.n) }",
+        "inout xs: MutableList<P>) { tiw(&xs[0].n, xs[1].name) }",
+        "inout xs: MutableList<P>, i: Int) { incr(&xs[i].n) }",
+    ]);
+    rejected(&[
+        (
+            "inout xs: MutableList<P>) { tiw(&xs[0].n, xs[0].name) }",
+            "L0135",
+            "xs[0].name",
+        ),
+        (
+            "inout xs: MutableList<P>, i: Int) { tiw(&xs[0].n, xs[i].name) }",
+            "L0135",
+            "xs[i].name",
+        ),
+        (
+            "xs: MutableList<P>) { incr(&xs[0].n) }",
+            "L0134",
+            "&",
+        ),
+    ]);
+}
+
 #[test]
 fn shapes_without_an_exact_projection_stay_out_of_scope() {
     // 前端按元素区分这些独占访问，隐藏借用只到容器。
@@ -239,6 +268,19 @@ fn shapes_without_an_exact_projection_stay_out_of_scope() {
     out_of_scope(
         &["own xs: MutableList<P>) { borrow val b = xs; val a = b[0].name == \"${take(xs)}\" }"],
         "general: element field operand without a tracked root",
+    );
+    // 元素之内再嵌套的元素，以及只读字段的独占借用（SPEC-1574）。
+    out_of_scope(
+        &["own xs: MutableList<H>) { xs[0].xs[0].n = 1 }"],
+        "general: element field write without a direct container name",
+    );
+    out_of_scope(
+        &["own xs: MutableList<H>, own p: P) { xs[0].xs[0] = p }"],
+        "general: element assignment without a tracked root name",
+    );
+    out_of_scope(
+        &["own xs: MutableList<P>) { incr(&xs[0].id) }"],
+        "general: exclusive borrow of a read-only element field",
     );
     // 移出元素字段（前端 L0136）。
     out_of_scope(
