@@ -455,10 +455,6 @@ fun main(): Unit {
                 "enum class Flag { On(item: Int), Off }\nfun score(s: Flag): Int = when (s) { Flag.On(1) -> 1; else -> 0 }",
                 "Flag.On(1)",
             ),
-            (
-                "enum class Flag { On(text: String), Off }\nfun score(own s: Flag): Int = when (s) { Flag.Off -> 1; else -> 0 }",
-                "Flag.Off",
-            ),
         ] {
             let analysis = UnitSource::analyze("lowering.ko", source)
                 .expect("each original negative source passes strict Unit admission");

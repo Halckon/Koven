@@ -130,6 +130,138 @@ impl Builder<'_, '_> {
         self.copyable_when_subject(subject, inner, symbol)
     }
 
+    /// SPEC-1341：对可空 MoveOnly 枚举主体先求值并快照为 `Int` 标签（`-1` 表示 `null`，
+    /// 非负值表示枚举判别式），随后立即结束非空借用视图，避免与后续 drop 或臂内移动冲突。
+    pub(super) fn nullable_move_enum_when_subject(
+        &mut self,
+        expression: ExpressionId,
+        inner: UnitTypeId,
+    ) -> Result<Option<WhenSubject>, LoweringError> {
+        let mut operands = Vec::new();
+        let mut current = expression;
+        while let (Expression::Group { expression: next }, _) = self.node(current)? {
+            operands.push(current);
+            current = next;
+        }
+        operands.push(current);
+        let (leaf_payload, leaf_span) = self.node(current)?;
+        let borrowed_owner = if matches!(leaf_payload, Expression::Name)
+            && let Ok(symbol) = self.reference(leaf_span)
+        {
+            self.borrowed.get(&symbol).copied()
+        } else {
+            None
+        };
+        let (owner, is_borrowed) = if let Some(loan) = borrowed_owner {
+            (loan, true)
+        } else {
+            let owner = match self.expression_inner(current)? {
+                Lowered::Value(slot) => slot,
+                Lowered::Diverged => return Ok(None),
+                Lowered::Unit => return Err(error(LoweringErrorKind::MissingFact, leaf_span)),
+            };
+            (owner, false)
+        };
+        let tag = self.snapshot_nullable_enum_tag(owner, inner, leaf_span)?;
+        for op in operands.into_iter().rev() {
+            if !is_borrowed {
+                self.register_temporary(op, owner)?;
+            }
+            self.drops(UnitDropPoint::AfterExpression(self.unit(op)))?;
+        }
+        Ok(Some(WhenSubject::NullableTag(tag)))
+    }
+
+    fn snapshot_nullable_enum_tag(
+        &mut self,
+        owner: Slot,
+        inner: UnitTypeId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let integer = self
+            .inputs
+            .typed
+            .types()
+            .builtin(BuiltinType::Int)
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
+            .and_then(|ty| self.ssa_type(ty, span))?;
+        let inner_ssa = self.ssa_type(inner, span)?;
+        let tag = self.body.slot(EntityType::Value(integer));
+        let when_null = self.body.block();
+        let when_non_null = self.body.block();
+        let done = self.body.block();
+        let proof = self.body.slot(EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: inner_ssa,
+        });
+        self.body.blocks[when_non_null.0].view = Some(proof);
+        self.terminate(
+            RTerm::NullBranch {
+                owner,
+                when_null,
+                when_non_null,
+            },
+            span,
+        )?;
+        self.block = Some(when_null);
+        let null_tag = self.value(
+            ROp::Constant(crate::ssa::model::ScalarConstant::Integer(-1)),
+            EntityType::Value(integer),
+            span,
+        )?;
+        self.push(ROp::Alias { source: null_tag }, vec![tag], span)?;
+        self.goto(done, span)?;
+        self.block = Some(when_non_null);
+        let disc = self.value(
+            ROp::TaggedDiscriminant { owner: proof },
+            EntityType::Value(integer),
+            span,
+        )?;
+        self.push(ROp::BorrowEnd { loan: proof }, Vec::new(), span)?;
+        self.push(ROp::Alias { source: disc }, vec![tag], span)?;
+        self.goto(done, span)?;
+        self.block = Some(done);
+        Ok(tag)
+    }
+
+    pub(super) fn branch_nullable_tag_is_null(
+        &mut self,
+        tag: Slot,
+        (matched, next): (BlockRef, BlockRef),
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let integer = self
+            .inputs
+            .typed
+            .types()
+            .builtin(BuiltinType::Int)
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
+            .and_then(|ty| self.ssa_type(ty, span))?;
+        let boolean = self.boolean_type(span)?;
+        let null_tag = self.value(
+            ROp::Constant(crate::ssa::model::ScalarConstant::Integer(-1)),
+            EntityType::Value(integer),
+            span,
+        )?;
+        let is_null = self.value(
+            ROp::Compare {
+                operator: ComparisonOperator::Equal,
+                left: tag,
+                right: null_tag,
+            },
+            EntityType::Value(boolean),
+            span,
+        )?;
+        self.terminate(
+            RTerm::Branch {
+                condition: is_null,
+                when_true: matched,
+                when_false: next,
+            },
+            span,
+        )
+    }
+
     fn copyable_when_subject(
         &mut self,
         subject: ExpressionId,
