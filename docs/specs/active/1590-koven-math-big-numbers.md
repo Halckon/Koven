@@ -74,4 +74,26 @@
   `BigDecimal` 经公开 `toBigDecimal()` 与 `BigDecimal` 内部的同类私有解构完成。
 - LSP 单文档分析只追加内建 Display，不加载任何 `koven.math` 源；既有 `abs` 与新 `BigInt` 同样报未解析，属既有缺口。
 - 本机 Linux x86_64、调试构建 kovenc：4096 位的 1/3 除法、与 4096 位值相乘再除回，一轮约 15 ms。
-- 按需加载的编译耗时见 PR #1018；未导入的程序不再解析与检查本源。
+- 按需加载的编译耗时（同机空闲、调试构建 kovenc、单行程序、交替各 8 轮取中位数）：未导入时 `check` 1.227 秒
+  （主干）对 1.248 秒（本分支），`build` 1.259 对 1.274 秒，差别在波动内；导入 `koven.math.*` 时本分支 `check`
+  1.985 秒、`build` 2.038 秒，主干同一程序（未加载本源）为 1.252、1.283 秒。
+
+## 7. 后续项：其余标准源的按需加载
+
+用户 2026-12-30 要求记为后续项，本 Spec 不改其他源。按需机制（`lang-cli` 的 `standard_sources/demand.rs`）
+落地后，评估下列常驻源改为同一机制：
+
+| 候选 | 行数 | 触发导入 | 需先确认的依赖 |
+|---|---|---|---|
+| `koven/net/net.ko` | 1132 | `koven.net` | 自身 `import koven.time.Duration`，触发 net 须同时加载 time |
+| `koven/io/file.ko` | 305 | `koven.io` 的 File、Directory 等 | 与 `io/path.ko`、`io/stdout.ko`、`io/stderr.ko` 同包，须按名称而非包判定 |
+| `koven/time/time.ko` | 126 | `koven.time` | 自身 `import koven.math.round`，触发 time 须同时加载 math |
+| `koven/concurrent/concurrent.ko` | 12 | `koven.concurrent` | 名称授权（`authorize_concurrent_source`）随源走 |
+| `koven/math/math.ko` | 116 | `koven.math` 的原有函数 | 被 time 依赖 |
+| `koven/system/system.ko` | 10 | `koven.system` | 无 |
+| `koven/algorithms/transforms.ko`、`iteration.ko` | 318、190 | 须核对是否属于内建环境的成员查找 | 若是内建成员，必须常驻 |
+| `koven/text/text.ko` | 403 | `koven.text` | big 与 io 也读它；须核对 `buildString`、`StringBuilder` 是否有隐式使用 |
+
+须常驻的核心：内建环境（`Result`、`Pair`、内建 Display、`builtin/members.ko`、`ranges.ko`）不经 import 即可用，
+`println` 等经 `io/stdout.ko`、`io/stderr.ko`。依赖闭包须在标准源之间传递计算（当前判定只看用户源的导入，
+big 源自身的 `import koven.text.*` 由常驻 text 满足）。LSP 单文档分析另有缺口，须同步处理。
