@@ -419,6 +419,8 @@ impl DropPlanner<'_, '_> {
         let selected_nested = self.nested_return_loan_to_keep(call, state);
         let selected_nested = selected_nested
             .or_else(|| super::nested_range_binding::retain_carrier(self, call, state));
+        #[cfg(feature = "loan-observation-test-support")]
+        let row03_generation = state.row03_generation.clone();
         for super::model::PendingLoan(action, _, acquisition) in
             state
                 .pending_loans
@@ -437,6 +439,12 @@ impl DropPlanner<'_, '_> {
                 super::cb_retained_map_raw::DrainPath::General,
                 &action,
             );
+            #[cfg(feature = "loan-observation-test-support")]
+            if super::row03_private::removed(self, call, &action, row03_generation.as_ref())
+                && let Some(generation) = &mut state.row03_generation
+            {
+                generation.removed_end = Some(true);
+            }
             self.retained_map_drain(call, &action);
             if let Action::EndReceiverLoan(receiver) = &action {
                 on_removed_receiver(receiver);
