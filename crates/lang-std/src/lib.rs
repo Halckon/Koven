@@ -31,6 +31,11 @@ mod tests {
         assert!(file.is_file(), "koven.io.File 必须由 Koven 源码声明");
         let math = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/math/math.ko");
         assert!(math.is_file(), "koven.math 必须由 Koven 源码声明");
+        let big = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/math/big.ko");
+        assert!(
+            big.is_file(),
+            "koven.math 的任意精度数值必须由 Koven 源码实现"
+        );
         let concurrent =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/concurrent/concurrent.ko");
         assert!(

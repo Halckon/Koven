@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1311 份）"]
+subgraph Garchive["已完成（archive，1312 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1320,6 +1320,7 @@ subgraph Garchive["已完成（archive，1311 份）"]
   S1574["S1574<br/>元素之内的容器与对象"]
   S1575["S1575<br/>值类字段、元素交换与可空主体"]
   S1576["S1576<br/>只在部分路径移走的资源条件析构"]
+  S1590["S1590<br/>koven.math 的任意精度数值"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -4457,6 +4458,7 @@ S1549 --> S1550
 | SPEC-1574 | archive | [1574-v1-element-inner-containers.md](1574-v1-element-inner-containers.md) |
 | SPEC-1575 | archive | [1575-v1-nullable-value-places.md](1575-v1-nullable-value-places.md) |
 | SPEC-1576 | archive | [1576-v1-conditional-owner-drop.md](1576-v1-conditional-owner-drop.md) |
+| SPEC-1590 | archive | [1590-koven-math-big-numbers.md](1590-koven-math-big-numbers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1335 | active | [1335-e5-third-layered-review.md](../../specs/active/1335-e5-third-layered-review.md) |

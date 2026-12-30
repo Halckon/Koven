@@ -19,6 +19,8 @@ pub(super) struct PrimitiveSources {
     pub(super) system: Option<SourceId>,
     /// L6b：`koven/time/time.ko`，只有它可调用单调时钟、墙钟与 sleep 原语。
     pub(super) time: Option<SourceId>,
+    /// SPEC-1590：`koven/math/big.ko`；不授予任何原语，只限定 `BigInt`、`BigDecimal` 的构造来源。
+    pub(super) big_number: Option<SourceId>,
 }
 
 impl TypeEnvironment {
@@ -170,6 +172,25 @@ impl TypeEnvironment {
     /// 查询实际 SourceId 是否为授权的 `koven/time/time.ko`。
     pub fn is_authorized_time_source(&self, source: SourceId) -> bool {
         self.primitive_sources.time == Some(source)
+    }
+
+    /// SPEC-1590：授权实际的 `koven/math/big.ko`；只决定谁能构造 `BigInt`、`BigDecimal`，不授予原语。
+    pub fn authorize_big_number_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), TypeCheckingError> {
+        sources.source_text(source)?;
+        if self.primitive_sources.big_number != Some(source) {
+            self.primitive_sources.big_number = Some(source);
+            self.advance_snapshot();
+        }
+        Ok(())
+    }
+
+    /// 查询实际 SourceId 是否为授权的 `koven/math/big.ko`。
+    pub fn is_authorized_big_number_source(&self, source: SourceId) -> bool {
+        self.primitive_sources.big_number == Some(source)
     }
 
     /// 查询实际 SourceId 是否为授权的 `koven/net/net.ko`。
