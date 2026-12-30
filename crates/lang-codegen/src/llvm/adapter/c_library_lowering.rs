@@ -3,17 +3,19 @@
 use std::path::Path;
 
 use inkwell::{
+    AddressSpace,
     attributes::{Attribute, AttributeLoc},
     context::Context,
     module::Linkage,
     targets::FileType,
     types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum},
-    values::{BasicMetadataValueEnum, FunctionValue, ValueKind},
+    values::{BasicMetadataValueEnum, FunctionValue, PointerValue, ValueKind},
 };
 use lang_frontend::source::SourceMap;
 
 use crate::{
-    c_abi::{CArgExtension, CLibraryExportPlan, CResultPlan, CScalarType},
+    c_abi::{CArgExtension, CLibraryExportPlan, CParamPassing, CResultPlan, CScalarType},
+    llvm::runtime::AbortMessage,
     ssa::model::Program,
 };
 
@@ -99,6 +101,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         export_plan: &CLibraryExportPlan,
     ) -> Result<(), LlvmAdapterError> {
         let builder = self.context.create_builder();
+        let ptr_type = self.context.ptr_type(AddressSpace::default());
         for export in &export_plan.exports {
             let internal_id = export.internal_function.ok_or_else(|| {
                 LlvmAdapterError::Build(format!(
@@ -120,7 +123,10 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             let param_types: Vec<BasicMetadataTypeEnum<'ctx>> = export
                 .parameters
                 .iter()
-                .map(|param| c_scalar_basic_type(self.context, param.ty).into())
+                .map(|param| match param.passing {
+                    CParamPassing::ByValue => c_scalar_basic_type(self.context, param.ty).into(),
+                    CParamPassing::InOutPointer => ptr_type.into(),
+                })
                 .collect();
 
             let fn_type = match export.result {
@@ -134,6 +140,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 self.llvm
                     .add_function(&export.export_name, fn_type, Some(Linkage::External));
 
+            // Intentionally do NOT attach `nonnull` on InOutPointer parameters so LLVM
+            // cannot fold away our runtime null-pointer boundary check.
             for (idx, param) in export.parameters.iter().enumerate() {
                 if let Some(llvm_param) = wrapper.get_nth_param(idx as u32) {
                     llvm_param.set_name(&param.name);
@@ -152,19 +160,48 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             let entry_bb = self.context.append_basic_block(wrapper, "entry");
             builder.position_at_end(entry_bb);
 
+            // Emit all entry allocas before any null-check branches so every `alloca`
+            // remains strictly in the entry block (`stack_slot::require_entry_slots`).
+            let mut shared_slots: Vec<Option<PointerValue<'ctx>>> =
+                Vec::with_capacity(export.parameters.len());
+            for param in &export.parameters {
+                if param.internal_shared_slot {
+                    let slot_ty = c_scalar_basic_type(self.context, param.ty);
+                    let slot = builder.build_alloca(slot_ty, &format!("{}_slot", param.name))?;
+                    shared_slots.push(Some(slot));
+                } else {
+                    shared_slots.push(None);
+                }
+            }
+
             let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> =
                 Vec::with_capacity(export.parameters.len());
             for (idx, param) in export.parameters.iter().enumerate() {
                 let llvm_param = wrapper
                     .get_nth_param(idx as u32)
                     .expect("wrapper parameter count matches export plan");
-                if param.internal_shared_slot {
-                    let slot_ty = c_scalar_basic_type(self.context, param.ty);
-                    let slot = builder.build_alloca(slot_ty, &format!("{}_slot", param.name))?;
-                    builder.build_store(slot, llvm_param)?;
-                    call_args.push(slot.into());
-                } else {
-                    call_args.push(llvm_param.into());
+                match param.passing {
+                    CParamPassing::ByValue => {
+                        if let Some(slot) = shared_slots[idx] {
+                            builder.build_store(slot, llvm_param)?;
+                            call_args.push(slot.into());
+                        } else {
+                            call_args.push(llvm_param.into());
+                        }
+                    }
+                    CParamPassing::InOutPointer => {
+                        let ptr_val = llvm_param.into_pointer_value();
+                        let is_null =
+                            builder.build_is_null(ptr_val, &format!("{}_is_null", param.name))?;
+                        self.runtime.abort_if(
+                            &builder,
+                            wrapper,
+                            is_null,
+                            &param.name,
+                            AbortMessage::Text("null pointer passed to C ABI inout parameter"),
+                        )?;
+                        call_args.push(ptr_val.into());
+                    }
                 }
             }
             let call_site = builder.build_call(internal, &call_args, "")?;

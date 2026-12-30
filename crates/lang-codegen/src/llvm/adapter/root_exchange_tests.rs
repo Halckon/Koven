@@ -409,6 +409,7 @@ fn root_exchange_consumes_pointer_and_zero_sized_loan_maps() {
             &machine.get_target_data(),
             None,
             None,
+            false,
         )
         .expect("module lowerer");
         module_lowerer

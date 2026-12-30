@@ -83,8 +83,10 @@ impl<'ctx> RuntimeAbi<'ctx> {
         types: &TypeMap<'ctx>,
         target: &TargetData,
         native_entry: Option<NativeEntryPlan>,
+        needs_c_abi_abort: bool,
     ) -> Result<Self, LlvmAdapterError> {
-        let requirements = RuntimeRequirements::collect(module, native_entry)?;
+        let mut requirements = RuntimeRequirements::collect(module, native_entry)?;
+        requirements.needs_abort |= needs_c_abi_abort;
         let pointer = context.ptr_type(AddressSpace::default());
         let size_type = context.ptr_sized_int_type(target, None);
         let index_bits = pointer_index_bits(target)?;

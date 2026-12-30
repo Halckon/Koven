@@ -248,6 +248,15 @@ impl CArgExtension {
     }
 }
 
+/// How a classified scalar parameter is passed across the C ABI boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CParamPassing {
+    /// Passed directly by value (`T argN`).
+    ByValue,
+    /// Passed by non-null mutable pointer (`T *argN`) for Koven `inout x: T`.
+    InOutPointer,
+}
+
 /// One physical scalar slot mapped from a logical parameter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CPhysicalSlot {
@@ -255,9 +264,11 @@ pub struct CPhysicalSlot {
     pub logical_index: usize,
     /// Physical parameter ordinal in the C ABI signature.
     pub physical_index: usize,
-    /// Scalar representation of this physical slot.
+    /// Scalar representation (pointee scalar when `passing == InOutPointer`).
     pub ty: CScalarType,
-    /// Required narrow-integer extension attribute.
+    /// By-value vs mutable `inout` pointer passing.
+    pub passing: CParamPassing,
+    /// Required narrow-integer extension attribute (always `None` for pointers).
     pub extension: CArgExtension,
 }
 
@@ -268,11 +279,13 @@ pub struct CParamPlan {
     pub logical_index: usize,
     /// Parameter name used for header emission.
     pub name: String,
-    /// Scalar type in v0.1.
+    /// Scalar type (or pointee scalar type for `InOutPointer`).
     pub ty: CScalarType,
-    /// Extension attribute for the parameter.
+    /// By-value vs mutable `inout` pointer passing.
+    pub passing: CParamPassing,
+    /// Extension attribute for the parameter (`None` for pointers).
     pub extension: CArgExtension,
-    /// Physical slots carrying this logical parameter (1:1 in v0.1).
+    /// Physical slots carrying this logical parameter (1:1 in v0.1/v0.2 scalar surface).
     pub physical_slots: Vec<CPhysicalSlot>,
     /// True when the internal KovenNative function expects a shared-loan pointer to a scalar slot.
     pub(crate) internal_shared_slot: bool,
@@ -356,7 +369,12 @@ impl CFnAbiPlan {
         } else {
             self.parameters
                 .iter()
-                .map(|param| format!("{} {}", param.ty.c_type_name(), param.name))
+                .map(|param| match param.passing {
+                    CParamPassing::ByValue => format!("{} {}", param.ty.c_type_name(), param.name),
+                    CParamPassing::InOutPointer => {
+                        format!("{} *{}", param.ty.c_type_name(), param.name)
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -450,11 +468,13 @@ impl CLibraryExportPlan {
                         logical_index: p_idx,
                         name: format!("arg{p_idx}"),
                         ty,
+                        passing: CParamPassing::ByValue,
                         extension,
                         physical_slots: vec![CPhysicalSlot {
                             logical_index: p_idx,
                             physical_index: p_idx,
                             ty,
+                            passing: CParamPassing::ByValue,
                             extension,
                         }],
                         internal_shared_slot: false,
@@ -478,6 +498,17 @@ impl CLibraryExportPlan {
         self.exports
             .first()
             .and_then(|export| export.internal_function)
+    }
+
+    /// Returns true if any exported signature contains an `inout` scalar pointer parameter.
+    #[must_use]
+    pub fn has_inout_pointer(&self) -> bool {
+        self.exports.iter().any(|export| {
+            export
+                .parameters
+                .iter()
+                .any(|param| param.passing == CParamPassing::InOutPointer)
+        })
     }
 
     /// Returns true if any exported signature uses `bool`.
@@ -656,27 +687,29 @@ pub(crate) fn classify_c_fn_abi(
     let mut parameters = Vec::with_capacity(entry.parameters.len());
     for (index, &entity_id) in entry.parameters.iter().enumerate() {
         let entity_ty = function.entity(entity_id).map(|data| data.ty);
-        let (ty_id, internal_shared_slot) = match (entity_id, entity_ty) {
-            (EntityId::Value(_), Some(EntityType::Value(ty_id))) => (ty_id, false),
+        let (ty_id, passing, internal_shared_slot) = match (entity_id, entity_ty) {
+            (EntityId::Value(_), Some(EntityType::Value(ty_id))) => {
+                (ty_id, CParamPassing::ByValue, false)
+            }
             (
                 EntityId::Loan(_),
                 Some(EntityType::Loan {
                     kind: LoanKind::Shared,
                     target,
                 }),
-            ) => (target, true),
+            ) => (target, CParamPassing::ByValue, true),
             (
                 EntityId::Loan(_),
                 Some(EntityType::Loan {
                     kind: LoanKind::Exclusive,
-                    ..
+                    target,
                 }),
-            )
-            | (EntityId::Place(_), _) => {
+            ) => (target, CParamPassing::InOutPointer, false),
+            (EntityId::Place(_), _) => {
                 return Err(CAbiError::UnsupportedParameter {
                     export_name: export_name.to_owned(),
                     index,
-                    reason: "exclusive (inout) loan/place parameters are excluded from v0.1 C ABI",
+                    reason: "bare place parameters are excluded from C ABI",
                 });
             }
             _ => {
@@ -701,16 +734,21 @@ pub(crate) fn classify_c_fn_abi(
                 reason: "only fixed-width 8/16/32/64-bit integers, Boolean, Float, and Double are supported",
             });
         };
-        let extension = CArgExtension::for_scalar(target, scalar);
+        let extension = match passing {
+            CParamPassing::ByValue => CArgExtension::for_scalar(target, scalar),
+            CParamPassing::InOutPointer => CArgExtension::None,
+        };
         parameters.push(CParamPlan {
             logical_index: index,
             name: format!("arg{index}"),
             ty: scalar,
+            passing,
             extension,
             physical_slots: vec![CPhysicalSlot {
                 logical_index: index,
                 physical_index: index,
                 ty: scalar,
+                passing,
                 extension,
             }],
             internal_shared_slot,

@@ -357,7 +357,7 @@ fn header_and_symbol_scripts_are_deterministic_and_cover_all_v01_scalars() {
 }
 
 #[test]
-fn classifier_accepts_shared_loan_scalar_and_rejects_exclusive_loan_and_place() {
+fn classifier_accepts_shared_and_exclusive_scalar_loans_and_rejects_place_and_non_scalar_inout() {
     let mut program = Program::default();
     let module_id = program.add_module("c_abi_modes");
     let module = program.module_mut(module_id).expect("module");
@@ -365,6 +365,12 @@ fn classifier_accepts_shared_loan_scalar_and_rejects_exclusive_loan_and_place() 
         bits: 32,
         signed: true,
     });
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+    let i8_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 8,
+        signed: true,
+    });
+    let str_ty = module.intern_type(SsaTypeKind::StringOwner);
 
     let add_mode_fn = |module: &mut Module, name: &str, param_ty: EntityType| {
         let id = module
@@ -392,12 +398,36 @@ fn classifier_accepts_shared_loan_scalar_and_rejects_exclusive_loan_and_place() 
             target: i32_ty,
         },
     );
-    let exclusive_id = add_mode_fn(
+    let exclusive_i32_id = add_mode_fn(
         module,
-        "exclusive_param",
+        "exclusive_i32",
         EntityType::Loan {
             kind: LoanKind::Exclusive,
             target: i32_ty,
+        },
+    );
+    let exclusive_i8_id = add_mode_fn(
+        module,
+        "exclusive_i8",
+        EntityType::Loan {
+            kind: LoanKind::Exclusive,
+            target: i8_ty,
+        },
+    );
+    let _exclusive_bool_id = add_mode_fn(
+        module,
+        "exclusive_bool",
+        EntityType::Loan {
+            kind: LoanKind::Exclusive,
+            target: bool_ty,
+        },
+    );
+    let exclusive_str_id = add_mode_fn(
+        module,
+        "exclusive_str",
+        EntityType::Loan {
+            kind: LoanKind::Exclusive,
+            target: str_ty,
         },
     );
     let place_id = add_mode_fn(module, "place_param", EntityType::Place(i32_ty));
@@ -410,26 +440,70 @@ fn classifier_accepts_shared_loan_scalar_and_rejects_exclusive_loan_and_place() 
     )
     .expect("shared scalar loan must be accepted");
     assert_eq!(shared_plan.parameters.len(), 1);
+    assert_eq!(shared_plan.parameters[0].passing, CParamPassing::ByValue);
     assert!(shared_plan.parameters[0].internal_shared_slot);
 
-    assert!(matches!(
-        classify_c_fn_abi(
-            CTarget::Aarch64AppleDarwin,
+    for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
+        let excl_i32 = classify_c_fn_abi(
+            target,
             module,
-            module.function(exclusive_id).expect("exclusive"),
-            "exclusive_bad",
-        ),
-        Err(CAbiError::UnsupportedParameter { index: 0, .. })
-    ));
-    assert!(matches!(
-        classify_c_fn_abi(
-            CTarget::Aarch64AppleDarwin,
+            module.function(exclusive_i32_id).expect("exclusive_i32"),
+            "excl_i32_ok",
+        )
+        .expect("exclusive i32 loan must be accepted");
+        assert_eq!(excl_i32.parameters[0].passing, CParamPassing::InOutPointer);
+        assert_eq!(excl_i32.parameters[0].extension, CArgExtension::None);
+        assert!(!excl_i32.parameters[0].internal_shared_slot);
+        assert_eq!(
+            excl_i32.render_c_prototype(),
+            "KOVEN_API int32_t excl_i32_ok(int32_t *arg0);"
+        );
+
+        let excl_i8 = classify_c_fn_abi(
+            target,
             module,
-            module.function(place_id).expect("place"),
-            "place_bad",
-        ),
-        Err(CAbiError::UnsupportedParameter { index: 0, .. })
-    ));
+            module.function(exclusive_i8_id).expect("exclusive_i8"),
+            "excl_i8_ok",
+        )
+        .expect("exclusive i8 loan must be accepted");
+        assert_eq!(excl_i8.parameters[0].passing, CParamPassing::InOutPointer);
+        assert_eq!(excl_i8.parameters[0].extension, CArgExtension::None);
+        assert_eq!(
+            excl_i8.render_c_prototype(),
+            "KOVEN_API int32_t excl_i8_ok(int8_t *arg0);"
+        );
+
+        let excl_bool_plan = plan_c_library_exports(
+            target,
+            module,
+            &[CExportSpec::renamed("exclusive_bool", "excl_bool_ok")],
+        )
+        .expect("exclusive bool plan");
+        assert!(excl_bool_plan.has_inout_pointer());
+        assert!(excl_bool_plan.uses_bool());
+        let header = excl_bool_plan.render_c_header("KOVEN_INOUT_BOOL_H");
+        assert!(header.contains("#include <stdbool.h>"));
+        assert!(header.contains("KOVEN_API int32_t excl_bool_ok(bool *arg0);"));
+
+        assert!(matches!(
+            classify_c_fn_abi(
+                target,
+                module,
+                module.function(exclusive_str_id).expect("exclusive_str"),
+                "exclusive_str_bad",
+            ),
+            Err(CAbiError::UnsupportedParameter { index: 0, .. })
+        ));
+        assert!(matches!(
+            classify_c_fn_abi(
+                target,
+                module,
+                module.function(place_id).expect("place"),
+                "place_bad",
+            ),
+            Err(CAbiError::UnsupportedParameter { index: 0, .. })
+        ));
+    }
 }
 
 #[test]

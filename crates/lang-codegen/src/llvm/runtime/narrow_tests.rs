@@ -143,7 +143,7 @@ fn pointer_index_width_uses_data_layout_index_field() {
     let module_id = program.add_module("narrow-pointer-index");
     let module = program.module(module_id).expect("module exists");
     let types = TypeMap::lower(&context, module, &target).expect("type map lowers");
-    let runtime =
-        RuntimeAbi::lower(&context, &llvm, module, &types, &target, None).expect("runtime lowers");
+    let runtime = RuntimeAbi::lower(&context, &llvm, module, &types, &target, None, false)
+        .expect("runtime lowers");
     assert_eq!(runtime.max_buffer_bytes, i32::MAX as u64);
 }
