@@ -287,7 +287,13 @@ fn exact_continue(
     let (Origin::Source(read_span), Origin::Source(two_span)) = (read.origin, two.origin) else {
         return None;
     };
-    if sources.slice(read_span) != Ok("key")
+    if read_span.source_id() != compare_span.source_id()
+        || read_span.start() != compare_span.start()
+        || read_span.end() != compare_span.start() + 3
+        || two_span.source_id() != compare_span.source_id()
+        || two_span.start() != compare_span.end() - 1
+        || two_span.end() != compare_span.end()
+        || sources.slice(read_span) != Ok("key")
         || sources.slice(two_span) != Ok("2")
         || two.operation != Operation::Constant(ScalarConstant::Integer(2))
         || transport_roots(
@@ -352,5 +358,68 @@ pub(super) fn assert_ordinary_continue(
     assert!(
         exact_continue(sources, altered, blocks, spans, element_loan).is_none(),
         "reversed source continue must not be accepted"
+    );
+    // Reattach the actual read to the earlier authored loop binding: the
+    // text and physical operation are unchanged but this is not the compare operand.
+    let TerminatorKind::Conditional { condition, .. } = &function
+        .block(blocks.0)
+        .unwrap()
+        .terminator
+        .as_ref()
+        .unwrap()
+        .kind
+    else {
+        unreachable!("actual continue conditional");
+    };
+    let Definition::InstructionResult { instruction, .. } = function
+        .entity(EntityId::Value(*condition))
+        .unwrap()
+        .definition
+    else {
+        unreachable!("actual condition compare");
+    };
+    let Operation::Compare { left, .. } = function.instruction(instruction).unwrap().operation
+    else {
+        unreachable!("actual condition compare");
+    };
+    let Definition::InstructionResult { instruction, .. } =
+        function.entity(EntityId::Value(left)).unwrap().definition
+    else {
+        unreachable!("actual compare operand");
+    };
+    let read = function.instruction(instruction).unwrap();
+    let Origin::Source(read_span) = read.origin else {
+        unreachable!("actual compare operand source");
+    };
+    let loop_span = spans.0;
+    let earlier = loop_span.start()
+        + sources
+            .slice(loop_span)
+            .unwrap()
+            .find("key")
+            .expect("authored earlier loop binding");
+    let wrong = sources
+        .span(loop_span.source_id(), earlier, earlier + 3)
+        .unwrap();
+    assert!(wrong.end() <= read_span.start());
+    assert_eq!(sources.slice(wrong), Ok("key"));
+    let mut changed = program.clone();
+    let altered = changed
+        .module_mut(id.module())
+        .unwrap()
+        .function_mut(id)
+        .unwrap();
+    altered
+        .instructions
+        .iter_mut()
+        .find(|row| row.id == read.id)
+        .unwrap()
+        .origin = Origin::Source(wrong);
+    verify_program(&changed)
+        .expect("same-text wrong compare operand source remains verifier-valid");
+    let altered = changed.module(id.module()).unwrap().function(id).unwrap();
+    assert!(
+        exact_continue(sources, altered, blocks, spans, element_loan).is_none(),
+        "earlier same-text loop binding must not authenticate the actual compare operand"
     );
 }
