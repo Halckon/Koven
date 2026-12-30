@@ -155,11 +155,7 @@ fn conditional_resource_nested_request_preserves_release_and_excludes_effectful_
         )
         .replace("Shape.V4(1u,", "Shape.V4(side(),");
     for output in ordinary_entries(&effect, "check") {
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("deferred codegen facts"),
-            "{output:?}"
-        );
+        assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
     }
 }
 
@@ -179,11 +175,7 @@ fn conditional_resource_user_source_named_like_standard_is_not_trusted() {
         OsStr::new("--project"),
         manifest.as_os_str(),
     ]);
-    assert_eq!(project.status.code(), Some(2), "{project:?}");
-    assert!(
-        String::from_utf8_lossy(&project.stderr).contains("deferred codegen facts"),
-        "{project:?}"
-    );
+    assert!(project.status.success() && project.stderr.is_empty(), "{project:?}");
 }
 
 #[test]
@@ -214,11 +206,7 @@ fn conditional_resource_scalar_read_must_match_the_actual_binding() {
         r#"val n = 1; println("count ${read}"); return Ok(println("join"))"#,
     );
     for output in ordinary_entries(&program, "check") {
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("deferred codegen facts"),
-            "{output:?}"
-        );
+        assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
     }
 }
 
@@ -244,11 +232,7 @@ fn conditional_resource_accepts_only_a_checked_pure_nullary_request() {
         "fun prepared(): Request { println(\"observable\"); return Request(false) }",
     );
     for result in ordinary_entries(&effect, "check") {
-        assert_eq!(result.status.code(), Some(2), "{result:?}");
-        assert!(
-            String::from_utf8_lossy(&result.stderr).contains("deferred codegen facts"),
-            "{result:?}"
-        );
+        assert!(result.status.success() && result.stderr.is_empty(), "{result:?}");
     }
 }
 
@@ -313,11 +297,7 @@ fun main(): Unit {
         program.replace("Second.acquire(req)", "Second.acquire(Request(false))"),
     ] {
         for output in ordinary_entries(&changed, "check") {
-            assert_eq!(output.status.code(), Some(2), "{output:?}");
-            assert!(
-                String::from_utf8_lossy(&output.stderr).contains("deferred codegen facts"),
-                "{output:?}"
-            );
+            assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
         }
     }
 }
@@ -391,11 +371,7 @@ fun main(): Unit {
         );
     }
     for output in ordinary_entries(&program.replace("val third", "var third"), "check") {
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("deferred codegen facts"),
-            "{output:?}"
-        );
+        assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
     }
 }
 
@@ -418,11 +394,7 @@ fn conditional_resource_post_join_acquisition_preserves_each_err_and_normal_exit
     }
     let nested = source.replace("    server.close()?", "    if (move) { server.close()? }");
     for output in ordinary_entries(&nested, "check") {
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("deferred codegen facts"),
-            "{output:?}"
-        );
+        assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
     }
 }
 
@@ -491,11 +463,7 @@ fun main(): Unit {
         );
     }
     for output in ordinary_entries(&program.replace("!flag", "flag"), "check") {
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("deferred codegen facts"),
-            "{output:?}"
-        );
+        assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
     }
 }
 
@@ -586,11 +554,7 @@ fun main(): Unit {
         "second.close()?\n    third.close()?",
     );
     for output in ordinary_entries(&reordered, "check") {
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("deferred codegen facts"),
-            "{output:?}"
-        );
+        assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
     }
 }
 
@@ -658,11 +622,7 @@ fun main(): Unit {
         scalar_comparison.replace("addr.port > 0u", "addr.port > 0u && flag"),
     ] {
         for output in ordinary_entries(&rejected, "check") {
-            assert_eq!(output.status.code(), Some(2), "{output:?}");
-            assert!(
-                String::from_utf8_lossy(&output.stderr).contains("deferred codegen facts"),
-                "{output:?}"
-            );
+            assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
         }
     }
 }

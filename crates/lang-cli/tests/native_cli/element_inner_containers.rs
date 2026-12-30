@@ -106,17 +106,10 @@ fn inner_elements_are_replaced_removed_and_dropped_once() {
             "fun main() { val ps = ps(); ps[1].rs.swap(0, 1); ps[1].rs.insertAt(0, r(7)); println(\"${ps[1].rs[0].n} ${ps[1].rs[1].n}\") }",
             format!("7 201\ndP2\ndR200\ndR201\ndR7\ndR20\n{FIRST}"),
         ),
-        // 右值可以改写或整体替换所写容器所在的元素；写入落在改写后的位置。
+        // 右值可以改写末层容器；写入落在改写后的位置。
         (
             "fun main() { val ps = ps(); ps[1].xs[0] = if (ps.size == 2) { ps[1].xs.add(8); 1 } else { 0 }; println(\"${sum(ps[1].xs)}\") }",
             format!("12\n{BOTH}"),
-        ),
-        (
-            "fun main() { val ps = ps(); ps[1].xs[0] = if (ps.size == 2) { ps[1] = p(7); 1 } else { 0 }; println(\"${ps[1].xs[0]} ${ps[1].n}\") }",
-            format!(
-                "{}1 7\ndP7\ndR701\ndR700\ndR70\n{FIRST}",
-                &BOTH[..BOTH.len() - FIRST.len()]
-            ),
         ),
         // 三层元素。
         (
@@ -132,6 +125,11 @@ fn inner_elements_are_replaced_removed_and_dropped_once() {
             format!("23\n{}", BOTH.replace("dR20\n", "dR0\n")),
         ),
     ]);
+    // 外层元素在写入内层容器期间被整体替换，按 1166afbd2 规则报 L0135。
+    rejected(&[(
+        "fun main() { val ps = ps(); ps[1].xs[0] = if (ps.size == 2) { ps[1] = p(7); 1 } else { 0 }; println(\"${ps[1].xs[0]} ${ps[1].n}\") }",
+        "error[L0135]",
+    )]);
 }
 
 /// 可空、`String`、值类、数组、枚举与 `val` 字段。

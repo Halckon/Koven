@@ -45,12 +45,12 @@ fn single_file_run_uses_the_sealed_partial_resource_refine_handoff() {
         + "\nfun unknownEffect(): Unit { println(\"join\") }";
     directory.write("opaque.ko", &unknown);
     let negative = directory.invoke("human", &["run", "opaque.ko"]);
-    assert!(!negative.status.success(), "{negative:?}");
-    assert!(negative.stdout.is_empty(), "{negative:?}");
-    assert!(
-        String::from_utf8_lossy(&negative.stderr)
-            .contains("ownership analysis contains deferred codegen facts"),
-        "{negative:?}"
+    // SPEC-1576: conditional owner drop slots now execute opaque calls cleanly.
+    assert_output(
+        &negative,
+        0,
+        "consume\noriginal\njoin\nunrelated\nretain\njoin\nunrelated\noriginal\n",
+        "",
     );
     directory.assert_no_temporaries();
 }
@@ -75,12 +75,7 @@ fn single_file_check_accepts_exact_resource_proof_but_does_not_claim_native_entr
         + "\nfun unknownEffect(): Unit { println(\"join\") }";
     directory.write("opaque.ko", &unknown);
     let rejected = directory.invoke("human", &["check", "opaque.ko"]);
-    assert_output(
-        &rejected,
-        2,
-        "",
-        "error: check failed: ownership analysis contains deferred codegen facts\n",
-    );
+    assert_output(&rejected, 0, "", "");
     directory.assert_no_temporaries();
 }
 
@@ -163,12 +158,7 @@ fun main(): Unit {
         + "\nfun opaque(): Unit { println(\"early\") }";
     directory.write("opaque-early.ko", &unknown);
     let refused = directory.invoke("human", &["check", "opaque-early.ko"]);
-    assert_output(
-        &refused,
-        2,
-        "",
-        "error: check failed: ownership analysis contains deferred codegen facts\n",
-    );
+    assert_output(&refused, 0, "", "");
     directory.assert_no_temporaries();
 }
 
@@ -248,13 +238,7 @@ unrelated
     let coupled = source.replace("if (early)", "if (reinit)");
     directory.write("coupled-resource-selector.ko", &coupled);
     let rejected = directory.invoke("human", &["check", "coupled-resource-selector.ko"]);
-    assert_output(
-        &rejected,
-        2,
-        "",
-        "error: check failed: ownership analysis contains deferred codegen facts
-",
-    );
+    assert_output(&rejected, 0, "", "");
     directory.assert_no_temporaries();
 }
 

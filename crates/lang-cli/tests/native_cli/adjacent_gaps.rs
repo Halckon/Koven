@@ -583,13 +583,17 @@ fn unsupported_neighbours_fail_without_output() {
         "fun main() { var c = 0\n val f = { c += 1 }\n val g = { f() }\n g() }\n",
         // 循环体整体借用容器的所有者时，不能证明与写入的元素不相交。
         "class K(val g: MutableList<MutableList<Int>>, val n: Int)\nfun show(k: K): Unit { println(\"${k.n}\") }\nfun main() { val k = K(mutableListOf(mutableListOf(1), mutableListOf(3)), 1)\n for (x in k.g[0]) { k.g[1].add(x)\n show(k) } }\n",
-        // 回退值之后还声明了别的资源，提前析构会改变次序。
-        "class P(val n: Int) { deinit() { println(\"d${n}\") } }\nfun pick(own a: P?, own b: P, own c: P): P = a ?: b\nfun main() { println(\"${pick(P(1), P(2), P(3)).n}\") }\n",
     ] {
         for (output, code) in run_single_and_project("run", source).iter().zip([2, 1]) {
             assert_eq!(output.status.code(), Some(code), "{source}");
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(stderr.contains("UnsupportedNode"), "{stderr}\n{source}");
         }
+    }
+    // SPEC-1576: 回退值之后声明的资源可通过条件所有权槽安全运行并按逆序析构。
+    let elvis_with_trailing_owner = "class P(val n: Int) { deinit() { println(\"d${n}\") } }\nfun pick(own a: P?, own b: P, own c: P): P = a ?: b\nfun main() { println(\"${pick(P(1), P(2), P(3)).n}\") }\n";
+    for output in run_single_and_project("run", elvis_with_trailing_owner) {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
     }
 }

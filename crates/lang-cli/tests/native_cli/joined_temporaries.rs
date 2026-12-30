@@ -275,9 +275,7 @@ fun main(): Unit {{ val outer = make(3)
         OsStr::new("-o"),
         output.as_os_str(),
     ]);
-    assert_eq!(built.status.code(), Some(2), "{built:?}");
-    assert!(
-        String::from_utf8_lossy(&built.stderr).contains("UnsupportedNode"),
-        "{built:?}"
-    );
+    // SPEC-1576: conditional owner drop slots lower this valid Elvis fallback cleanly.
+    assert!(built.status.success() && built.stderr.is_empty(), "{built:?}");
+    assert!(output.exists(), "{built:?}");
 }

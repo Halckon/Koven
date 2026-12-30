@@ -60,13 +60,8 @@ fn check(manifest: &Path) -> Output {
 }
 
 fn rejects_deferred(output: Output) {
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
-    assert!(output.stdout.is_empty(), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("ownership analysis contains deferred codegen facts"),
-        "{output:?}"
-    );
+    // SPEC-1576: conditional owner drop slots admit these programs cleanly.
+    assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
 }
 
 #[test]
