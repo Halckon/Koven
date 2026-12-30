@@ -97,7 +97,7 @@ fn original_dormant_prefix_observes_ordinary_route_and_native_output() {
         let [lambda] = lambdas.as_slice() else {
             panic!("one original dormant lambda")
         };
-        assert_eq!(unit.sources().slice(*lambda), Ok("{ println("dead") }"));
+        assert_eq!(unit.sources().slice(*lambda), Ok(r#"{ println("dead") }"#));
         assert!(
             program
                 .modules
