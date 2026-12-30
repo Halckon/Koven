@@ -28,9 +28,9 @@
 ## macOS ARM64 定向验收
 
 从 a7bb50f6a 构建 release CLI。对冻结输入依次应用复写补丁，
-按[累计分组](../../../bench/v1-repairs/README.md#ledger-累计分组与排序)、
-[jq 文件参数](../../../bench/v1-repairs/README.md#jq-命名文件与参数顺序)及
-[GoAWK 脚本](../../../bench/v1-repairs/README.md#goawk-脚本参数和文件输入)复跑。
+按[累计分组](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#ledger-累计分组与排序)、
+[jq 文件参数](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#jq-命名文件与参数顺序)及
+[GoAWK 脚本](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#goawk-脚本参数和文件输入)复跑。
 
 - Ledger 保留主表原有 201 条通过，新增 group-by-cumulative-related 第 114 行，
   共 202/211。跨币种收益和首次内联报价仍有差异。高精度结算、匿名化、金额表达式合计七条未支持。

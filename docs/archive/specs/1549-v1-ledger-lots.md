@@ -26,8 +26,8 @@
 ## macOS ARM64
 
 使用 main fcafd69b3 的 Release 编译器 cd127a697c582f94，复写候选 07b1b5d614011304，
-导出源码摘要 37facb7660ceb9ee。固定 Ledger 81c26c7b。[复验步骤](../../../bench/v1-repairs/README.md#ledger-批次与结算精度)
-列明程序、分组和输入。[核查表](../../../bench/v1-repairs/coverage.md#ledger-批次与隐式对手分录)记录剩余差异。
+导出源码摘要 37facb7660ceb9ee。固定 Ledger 81c26c7b。[复验步骤](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#ledger-批次与结算精度)
+列明程序、分组和输入。[核查表](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/coverage.md#ledger-批次与隐式对手分录)记录剩余差异。
 
 - 批次显示选项原测 21/37 提升至 37/37，派生 44/138 提升至 138/138。
   多商品和虚拟对手分录原测 12/12、派生 299/299。各组有交集，不相加。
@@ -37,7 +37,7 @@
   交易级 FIFO、LIFO 配对尚未实现。未跑整个上游测试套件。
 - 既有报表 211 条和补充 132 条匹配。表达式 1069 条中常规 1040 条通过，另 29 条用独立驱动回放通过。
   会话 903、调用 602、上下文 577、变体 336 的结果均已核对。
-- [编译器第 23 组](../../../bench/v1-repairs/compiler-gaps.md#第-23-组的最小复现)
+- [编译器第 23 组](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/compiler-gaps.md#第-23-组的最小复现)
   的 16 条观测含 6 次构建拒绝和 10 次对照运行。先绑定行序列，未复制每行字段，未测性能。
 
 ## 原生 Linux x86_64

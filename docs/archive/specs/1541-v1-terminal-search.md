@@ -27,7 +27,7 @@
 ## macOS ARM64 定向验收
 
 主干 fcafd69b3 的 Release CLI 摘要前缀为 `cd127a697c582f94`。
-[复跑说明](../../../bench/v1-repairs/README.md#kilo-与-bubble-tea-终端回放)列出原版与输入。
+[复跑说明](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#kilo-与-bubble-tea-终端回放)列出原版与输入。
 核对三份 Koven 源码及驱动后分别检查私有伪终端、传输分片与真实 Go 模型。
 不把事件总数当作独立缺陷数，不据此推断任意终端行为。
 
@@ -51,7 +51,7 @@
 
 ## 编译器问题复核
 
-[优先级清单](../../../bench/v1-repairs/compiler-gaps.md)按触发条件整理 18 组。
+[优先级清单](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/compiler-gaps.md)按触发条件整理 18 组。
 10 组驱动的单文件与项目共 160 次观察，84 次运行、38 次 UnsupportedNode、
 16 次 InvalidModel、2 次检查内部错误、6 次 L0113、14 次其他规则或边界拒绝。
 另核对 43 份补充源码的 86 次观察，包含 1498 的 40 条同源重放。

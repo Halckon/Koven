@@ -32,21 +32,21 @@
 
 - macOS arm64，main 5fb316e3d 的 release CLI，SHA-256
   `b6bd6f346b41be10c4c65f6f12ad6dbe3ab89cd09e9e7691e8e8a22ce2f2bd31`。
-  [导出程序](../../../bench/v1-repairs/stage.py) 的 281 份 Koven 源码摘要
+  [导出程序](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/stage.py) 的 281 份 Koven 源码摘要
   `5faa6cda3ea485d98fbec2fd1c2d7c32278428cc3da7c8ecd7d143160a46a226`。
-- [定向回放](../../../bench/v1-repairs/posting_reports.py) 原版 211 条从 164 增至 179。
+- [定向回放](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/posting_reports.py) 原版 211 条从 164 增至 179。
   新增商品定价 4、当日截止 3、未实现损益 7、合并余额精度 1。原有通过项及其余
   17 条输出不同、15 条不支持的记录均不变。篡改旧通过项或指定新增项都会失败。
   不重叠的原版断言 44/44，覆盖旧 34 条。颜色 31、批次 210、UUID 9、分录日 138 和
   排序等 879 条保持通过。未跑完整的 9936 条。
-- [终值对照](../../../bench/v1-repairs/programs/terminal_checks.py) 比对退出码与双流，
+- [终值对照](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/programs/terminal_checks.py) 比对退出码与双流，
   从 66/482 增至 482/482。按命令顺序区分，含原版夹具派生项，不能与原版计数相加。
   另有 9 条拒绝控制。独立审查发现首次报价丢精度、细小价差多行和商品样式污染，
   修正后复核了正负持仓、半分、下次报价和现金调整、前后缀与间距。
 
 ## 成本与边界
 
-[复跑方法](../../../bench/v1-repairs/README.md)。两批进程墙钟中位数，单位 ms，每批每格
+[复跑方法](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md)。两批进程墙钟中位数，单位 ms，每批每格
 预热 1 次、有效 12 次。† 表示极差噪声，破折号表示旧复写输出不一致，未用于计时。
 
 | 负载 | C++ 上游 | eb0f8e828 | 本批 |

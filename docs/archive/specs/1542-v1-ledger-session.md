@@ -26,8 +26,8 @@
 
 ## 复现与修复范围
 
-[回放说明](../../../bench/v1-repairs/README.md#ledger-会话批次与金额比较)和
-[派生输入](../../../bench/v1-repairs/programs/ledger_session_checks.py)使用固定的原版退出码与双流摘要。
+[回放说明](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#ledger-会话批次与金额比较)和
+[派生输入](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/programs/ledger_session_checks.py)使用固定的原版退出码与双流摘要。
 在 macOS ARM64 上核对前批候选 `e4cf2789d366a73b`，903 条中匹配 305 条。
 其余 598 条中，双方均成功但输出不同 213 条，双方均失败但输出不同 103 条，
 候选不支持 209 条，候选误接受 44 条，候选意外报错 29 条。分类互斥。
