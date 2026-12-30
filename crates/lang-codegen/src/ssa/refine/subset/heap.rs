@@ -66,10 +66,17 @@ impl Checker<'_, '_> {
             Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty()
         );
         let ok = fields.iter().all(|field| {
-            // A direct nullable self field stores the class handle, not an inline payload.
-            // The class signature has already resolved the field's concrete type.
+            // A nullable class field stores the heap handle, not an inline payload,
+            // so direct or mutual recursion through non-generic `Class?` breaks the layout cycle.
             (nongeneric
-                && matches!(self.kind(*field), Some(UnitTypeKind::Nullable(inner)) if *inner == ty))
+                && matches!(
+                    self.kind(*field),
+                    Some(UnitTypeKind::Nullable(inner))
+                        if active.contains(inner)
+                            && self
+                                .class_signature(*inner)
+                                .is_some_and(|(_, arguments)| arguments.is_empty())
+                ))
                 || self.storage_type_seen(*field, active)
         });
         active.remove(&ty);

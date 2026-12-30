@@ -16,7 +16,17 @@ use std::{ffi::OsStr, fs, path::Path};
 
 pub use error::ProjectLoadError;
 use error::{IoOperation, Utf8Subject};
+pub use manifest::CLibraryManifest;
 pub use model::ProjectSourceSet;
+
+/// 读取指定 `project.toml` 中的可选 `[c-library]` 声明式配置。
+pub fn load_c_library_manifest(
+    manifest_path: &Path,
+) -> Result<Option<CLibraryManifest>, ProjectLoadError> {
+    Ok(read_manifest(manifest_path)?
+        .project
+        .and_then(|project| project.c_library))
+}
 
 /// ADR-0044：manifest 合法但未写 `project.language-version` 时返回一行 warning 文本。
 ///

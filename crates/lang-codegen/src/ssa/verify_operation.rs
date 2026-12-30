@@ -287,7 +287,7 @@ pub(super) fn verify_operation(
         Operation::SharedTaggedPayloadLoan { base, variant } => {
             match entity_type(function, EntityId::Loan(*base)) {
                 EntityType::Loan {
-                    kind: LoanKind::Shared,
+                    kind: LoanKind::Shared | LoanKind::Exclusive,
                     target,
                 } => module
                     .tagged_variants(target)
@@ -305,7 +305,7 @@ pub(super) fn verify_operation(
         Operation::BorrowedTaggedDiscriminant { source } => {
             matches!(
                 entity_type(function, EntityId::Loan(*source)),
-                EntityType::Loan { kind: LoanKind::Shared, target }
+                EntityType::Loan { kind: LoanKind::Shared | LoanKind::Exclusive, target }
                     if matches!(module.type_kind(target), Some(SsaTypeKind::TaggedUnion { .. }))
             ) && single_value_result(&results).is_some_and(|ty| is_koven_int(module, ty))
         }

@@ -6,7 +6,7 @@ use lang_frontend::{
     ownership_checking::OwnershipBindingKind,
     parser::Expression,
     type_checking::{
-        CallableResultSource, IntrinsicTypeConstructor, ParameterMode,
+        CallableResultSource, Copyability, IntrinsicTypeConstructor, ParameterMode,
         UnitAggregateProjectionDescriptor, UnitAggregateProjectionReceiver, UnitCallTarget,
         UnitTypeId, UnitTypeKind,
     },
@@ -67,7 +67,7 @@ impl Checker<'_, '_> {
             })
     }
 
-    /// `owner.f1.f2` 或值类 `owner.f`：自有局部字段里的 `String` 借给一次同步调用。前端必须已为这条
+    /// `owner.f1.f2` 或值类 `owner.f`：自有局部字段里的 MoveOnly 值借给一次同步调用。前端必须已为这条
     /// 精确路径登记共享借用，构造端沿同一路径借用并在调用后归还。
     pub(super) fn nested_local_string_argument(
         &mut self,
@@ -78,7 +78,8 @@ impl Checker<'_, '_> {
         let leaf = self.ungrouped(argument);
         let typed = self.inputs.typed;
         if matches!(self.inputs.body, RefineBody::Lambda(_))
-            || !self.string(parameter)
+            || self.copyability_of(parameter) != Copyability::MoveOnly
+            || !self.storage_type(parameter)
             || typed
                 .call(self.id(call))
                 .is_none_or(|call| call.result_source() != CallableResultSource::Owned)
@@ -106,6 +107,9 @@ impl Checker<'_, '_> {
             current = self.ungrouped(receiver.expression());
         }
         fields.reverse();
+        if fields.is_empty() {
+            return false;
+        }
         let Some(owner) = self.reference(current) else {
             return false;
         };

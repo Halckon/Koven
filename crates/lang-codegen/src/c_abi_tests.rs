@@ -357,7 +357,7 @@ fn header_and_symbol_scripts_are_deterministic_and_cover_all_v01_scalars() {
 }
 
 #[test]
-fn classifier_accepts_shared_loan_scalar_and_rejects_exclusive_loan_and_place() {
+fn classifier_accepts_shared_and_exclusive_scalar_loans_and_rejects_place_and_non_scalar_inout() {
     let mut program = Program::default();
     let module_id = program.add_module("c_abi_modes");
     let module = program.module_mut(module_id).expect("module");
@@ -365,6 +365,12 @@ fn classifier_accepts_shared_loan_scalar_and_rejects_exclusive_loan_and_place() 
         bits: 32,
         signed: true,
     });
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+    let i8_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 8,
+        signed: true,
+    });
+    let str_ty = module.intern_type(SsaTypeKind::StringOwner);
 
     let add_mode_fn = |module: &mut Module, name: &str, param_ty: EntityType| {
         let id = module
@@ -392,12 +398,36 @@ fn classifier_accepts_shared_loan_scalar_and_rejects_exclusive_loan_and_place() 
             target: i32_ty,
         },
     );
-    let exclusive_id = add_mode_fn(
+    let exclusive_i32_id = add_mode_fn(
         module,
-        "exclusive_param",
+        "exclusive_i32",
         EntityType::Loan {
             kind: LoanKind::Exclusive,
             target: i32_ty,
+        },
+    );
+    let exclusive_i8_id = add_mode_fn(
+        module,
+        "exclusive_i8",
+        EntityType::Loan {
+            kind: LoanKind::Exclusive,
+            target: i8_ty,
+        },
+    );
+    let _exclusive_bool_id = add_mode_fn(
+        module,
+        "exclusive_bool",
+        EntityType::Loan {
+            kind: LoanKind::Exclusive,
+            target: bool_ty,
+        },
+    );
+    let exclusive_str_id = add_mode_fn(
+        module,
+        "exclusive_str",
+        EntityType::Loan {
+            kind: LoanKind::Exclusive,
+            target: str_ty,
         },
     );
     let place_id = add_mode_fn(module, "place_param", EntityType::Place(i32_ty));
@@ -410,26 +440,70 @@ fn classifier_accepts_shared_loan_scalar_and_rejects_exclusive_loan_and_place() 
     )
     .expect("shared scalar loan must be accepted");
     assert_eq!(shared_plan.parameters.len(), 1);
+    assert_eq!(shared_plan.parameters[0].passing, CParamPassing::ByValue);
     assert!(shared_plan.parameters[0].internal_shared_slot);
 
-    assert!(matches!(
-        classify_c_fn_abi(
-            CTarget::Aarch64AppleDarwin,
+    for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
+        let excl_i32 = classify_c_fn_abi(
+            target,
             module,
-            module.function(exclusive_id).expect("exclusive"),
-            "exclusive_bad",
-        ),
-        Err(CAbiError::UnsupportedParameter { index: 0, .. })
-    ));
-    assert!(matches!(
-        classify_c_fn_abi(
-            CTarget::Aarch64AppleDarwin,
+            module.function(exclusive_i32_id).expect("exclusive_i32"),
+            "excl_i32_ok",
+        )
+        .expect("exclusive i32 loan must be accepted");
+        assert_eq!(excl_i32.parameters[0].passing, CParamPassing::InOutPointer);
+        assert_eq!(excl_i32.parameters[0].extension, CArgExtension::None);
+        assert!(!excl_i32.parameters[0].internal_shared_slot);
+        assert_eq!(
+            excl_i32.render_c_prototype(),
+            "KOVEN_API int32_t excl_i32_ok(int32_t *arg0);"
+        );
+
+        let excl_i8 = classify_c_fn_abi(
+            target,
             module,
-            module.function(place_id).expect("place"),
-            "place_bad",
-        ),
-        Err(CAbiError::UnsupportedParameter { index: 0, .. })
-    ));
+            module.function(exclusive_i8_id).expect("exclusive_i8"),
+            "excl_i8_ok",
+        )
+        .expect("exclusive i8 loan must be accepted");
+        assert_eq!(excl_i8.parameters[0].passing, CParamPassing::InOutPointer);
+        assert_eq!(excl_i8.parameters[0].extension, CArgExtension::None);
+        assert_eq!(
+            excl_i8.render_c_prototype(),
+            "KOVEN_API int32_t excl_i8_ok(int8_t *arg0);"
+        );
+
+        let excl_bool_plan = plan_c_library_exports(
+            target,
+            module,
+            &[CExportSpec::renamed("exclusive_bool", "excl_bool_ok")],
+        )
+        .expect("exclusive bool plan");
+        assert!(excl_bool_plan.has_inout_pointer());
+        assert!(excl_bool_plan.uses_bool());
+        let header = excl_bool_plan.render_c_header("KOVEN_INOUT_BOOL_H");
+        assert!(header.contains("#include <stdbool.h>"));
+        assert!(header.contains("KOVEN_API int32_t excl_bool_ok(bool *arg0);"));
+
+        assert!(matches!(
+            classify_c_fn_abi(
+                target,
+                module,
+                module.function(exclusive_str_id).expect("exclusive_str"),
+                "exclusive_str_bad",
+            ),
+            Err(CAbiError::UnsupportedParameter { index: 0, .. })
+        ));
+        assert!(matches!(
+            classify_c_fn_abi(
+                target,
+                module,
+                module.function(place_id).expect("place"),
+                "place_bad",
+            ),
+            Err(CAbiError::UnsupportedParameter { index: 0, .. })
+        ));
+    }
 }
 
 #[test]
@@ -470,20 +544,45 @@ fn target_triple_parsing_linker_prefixes_and_scalar_metadata_are_exact() {
     assert_eq!(CTarget::Aarch64AppleDarwin.linker_symbol_prefix(), "_");
 
     let expected_scalars = [
-        (CScalarType::Int8, 1, true, "int8_t", Some("signext")),
-        (CScalarType::Uint8, 1, false, "uint8_t", Some("zeroext")),
-        (CScalarType::Int16, 2, true, "int16_t", Some("signext")),
-        (CScalarType::Uint16, 2, false, "uint16_t", Some("zeroext")),
-        (CScalarType::Int32, 4, true, "int32_t", None),
-        (CScalarType::Uint32, 4, false, "uint32_t", None),
-        (CScalarType::Int64, 8, true, "int64_t", None),
-        (CScalarType::Uint64, 8, false, "uint64_t", None),
+        (CScalarType::Bool, 1, false, false, "bool", Some("zeroext")),
+        (CScalarType::Int8, 1, true, false, "int8_t", Some("signext")),
+        (
+            CScalarType::Uint8,
+            1,
+            false,
+            false,
+            "uint8_t",
+            Some("zeroext"),
+        ),
+        (
+            CScalarType::Int16,
+            2,
+            true,
+            false,
+            "int16_t",
+            Some("signext"),
+        ),
+        (
+            CScalarType::Uint16,
+            2,
+            false,
+            false,
+            "uint16_t",
+            Some("zeroext"),
+        ),
+        (CScalarType::Int32, 4, true, false, "int32_t", None),
+        (CScalarType::Uint32, 4, false, false, "uint32_t", None),
+        (CScalarType::Int64, 8, true, false, "int64_t", None),
+        (CScalarType::Uint64, 8, false, false, "uint64_t", None),
+        (CScalarType::Float32, 4, false, true, "float", None),
+        (CScalarType::Float64, 8, false, true, "double", None),
     ];
     for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
-        for (ty, bytes, signed, c_name, llvm_attr) in expected_scalars {
+        for (ty, bytes, signed, is_float, c_name, llvm_attr) in expected_scalars {
             assert_eq!(ty.size_bytes(), bytes);
             assert_eq!(ty.alignment(), bytes);
             assert_eq!(ty.is_signed(), signed);
+            assert_eq!(ty.is_float(), is_float);
             assert_eq!(ty.c_type_name(), c_name);
             assert_eq!(
                 CArgExtension::for_scalar(target, ty).llvm_attribute_name(),
@@ -499,9 +598,8 @@ fn classifier_rejects_unsupported_returns_multi_return_and_missing_entry_block()
     let module_id = program.add_module("c_abi_bad_returns");
     let module = program.module_mut(module_id).expect("module");
 
-    let str_ret_id = add_simple_fn(module, "ret_str", &[], Some(SsaTypeKind::StringOwner));
-    let bool_ret_id = add_simple_fn(module, "ret_bool", &[], Some(SsaTypeKind::Boolean));
-    let bool_arg_id = add_simple_fn(module, "arg_bool", &[SsaTypeKind::Boolean], None);
+    let char_ret_id = add_simple_fn(module, "ret_char", &[], Some(SsaTypeKind::Char));
+    let char_arg_id = add_simple_fn(module, "arg_char", &[SsaTypeKind::Char], None);
 
     let i32_ty = module.intern_type(SsaTypeKind::Integer {
         bits: 32,
@@ -534,8 +632,8 @@ fn classifier_rejects_unsupported_returns_multi_return_and_missing_entry_block()
             classify_c_fn_abi(
                 target,
                 module,
-                module.function(str_ret_id).expect("str_ret"),
-                "c_ret_str",
+                module.function(char_ret_id).expect("char_ret"),
+                "c_ret_char",
             ),
             Err(CAbiError::UnsupportedReturn { .. })
         ));
@@ -543,17 +641,8 @@ fn classifier_rejects_unsupported_returns_multi_return_and_missing_entry_block()
             classify_c_fn_abi(
                 target,
                 module,
-                module.function(bool_ret_id).expect("bool_ret"),
-                "c_ret_bool",
-            ),
-            Err(CAbiError::UnsupportedReturn { .. })
-        ));
-        assert!(matches!(
-            classify_c_fn_abi(
-                target,
-                module,
-                module.function(bool_arg_id).expect("bool_arg"),
-                "c_arg_bool",
+                module.function(char_arg_id).expect("char_arg"),
+                "c_arg_char",
             ),
             Err(CAbiError::UnsupportedParameter { index: 0, .. })
         ));
@@ -583,8 +672,13 @@ fn classifier_rejects_unsupported_returns_multi_return_and_missing_entry_block()
 }
 
 #[test]
-fn export_wrapper_and_reverse_import_are_symmetric_across_all_8_scalars_and_both_targets() {
+fn export_wrapper_and_reverse_import_are_symmetric_across_all_11_scalars_and_both_targets() {
     let all_ssa_scalars = [
+        (
+            SsaTypeKind::Boolean,
+            CScalarType::Bool,
+            CArgExtension::ZeroExt,
+        ),
         (
             SsaTypeKind::Integer {
                 bits: 8,
@@ -649,10 +743,20 @@ fn export_wrapper_and_reverse_import_are_symmetric_across_all_8_scalars_and_both
             CScalarType::Uint64,
             CArgExtension::None,
         ),
+        (
+            SsaTypeKind::Float32,
+            CScalarType::Float32,
+            CArgExtension::None,
+        ),
+        (
+            SsaTypeKind::Float64,
+            CScalarType::Float64,
+            CArgExtension::None,
+        ),
     ];
 
     let mut program = Program::default();
-    let module_id = program.add_module("c_abi_symmetry_all8");
+    let module_id = program.add_module("c_abi_symmetry_all11");
     let module = program.module_mut(module_id).expect("module");
     let fn_ids: Vec<_> = all_ssa_scalars
         .iter()
@@ -679,7 +783,7 @@ fn export_wrapper_and_reverse_import_are_symmetric_across_all_8_scalars_and_both
             )
             .expect("classify");
             assert_eq!(plan.parameters.len(), 1);
-            assert_eq!(plan.parameters[0].ty, expected_scalar);
+            assert_eq!(plan.parameters[0].ty, Some(expected_scalar));
             assert_eq!(plan.parameters[0].extension, expected_ext);
             assert_eq!(
                 plan.result,
@@ -696,5 +800,150 @@ fn export_wrapper_and_reverse_import_are_symmetric_across_all_8_scalars_and_both
             );
             assert_eq!(export_site.result, import_site.result);
         }
+    }
+}
+
+#[test]
+fn header_includes_stdbool_only_when_bool_is_used() {
+    let float_only = CLibraryExportPlan::from_signatures(
+        CTarget::Aarch64AppleDarwin,
+        &[(
+            "mix_fp",
+            &[CScalarType::Float32, CScalarType::Float64],
+            CResultPlan::Direct {
+                ty: CScalarType::Float64,
+                extension: CArgExtension::None,
+            },
+        )],
+    )
+    .expect("float plan");
+    assert!(!float_only.uses_bool());
+    let fp_header = float_only.render_c_header("KOVEN_FP_ONLY_H");
+    assert!(fp_header.contains("#include <stdint.h>\n\n"));
+    assert!(!fp_header.contains("<stdbool.h>"));
+    assert!(fp_header.contains("KOVEN_API double mix_fp(float arg0, double arg1);"));
+
+    let with_bool_param = CLibraryExportPlan::from_signatures(
+        CTarget::X86_64LinuxGnu,
+        &[(
+            "toggle",
+            &[CScalarType::Bool],
+            CResultPlan::Direct {
+                ty: CScalarType::Bool,
+                extension: CArgExtension::ZeroExt,
+            },
+        )],
+    )
+    .expect("bool plan");
+    assert!(with_bool_param.uses_bool());
+    let bool_header = with_bool_param.render_c_header("KOVEN_BOOL_H");
+    assert!(bool_header.contains("#include <stdint.h>\n#include <stdbool.h>\n\n"));
+    assert!(bool_header.contains("KOVEN_API bool toggle(bool arg0);"));
+
+    let with_bool_return_only = CLibraryExportPlan::from_signatures(
+        CTarget::Aarch64AppleDarwin,
+        &[(
+            "is_positive",
+            &[CScalarType::Float64],
+            CResultPlan::Direct {
+                ty: CScalarType::Bool,
+                extension: CArgExtension::ZeroExt,
+            },
+        )],
+    )
+    .expect("bool ret plan");
+    assert!(with_bool_return_only.uses_bool());
+    assert!(
+        with_bool_return_only
+            .render_c_header("KOVEN_BOOL_RET_H")
+            .contains("#include <stdbool.h>")
+    );
+}
+
+#[test]
+fn classifier_accepts_shared_string_view_expands_two_slots_and_emits_stddef() {
+    let mut program = Program::default();
+    let module_id = program.add_module("c_abi_string_view");
+    let module = program.module_mut(module_id).expect("module");
+    let str_ty = module.intern_type(SsaTypeKind::StringOwner);
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+
+    let fn_id = module
+        .add_function("check_text", vec![bool_ty], dummy_origin())
+        .expect("add_function");
+    {
+        let f = module.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: str_ty,
+                    },
+                    EntityType::Value(i32_ty),
+                ],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    // Owned (consume) StringOwner value parameter must remain rejected.
+    let owned_str_id = add_simple_fn(module, "consume_str", &[SsaTypeKind::StringOwner], None);
+
+    for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
+        let plan = plan_c_library_exports(
+            target,
+            module,
+            &[CExportSpec::renamed("check_text", "c_check_text")],
+        )
+        .expect("shared StringView plan");
+        assert!(plan.has_string_view());
+        assert!(plan.uses_stddef());
+        assert!(plan.needs_runtime_abort());
+        assert!(plan.needs_empty_string_sentinel());
+        let fn_plan = &plan.exports[0];
+        assert_eq!(fn_plan.parameters.len(), 2);
+        assert_eq!(fn_plan.parameters[0].passing, CParamPassing::StringView);
+        assert_eq!(fn_plan.parameters[0].ty, None);
+        assert_eq!(fn_plan.parameters[0].physical_slots.len(), 2);
+        assert_eq!(fn_plan.parameters[0].physical_slots[0].physical_index, 0);
+        assert_eq!(
+            fn_plan.parameters[0].physical_slots[0].kind,
+            CSlotKind::ConstBytePtr
+        );
+        assert_eq!(fn_plan.parameters[0].physical_slots[1].physical_index, 1);
+        assert_eq!(
+            fn_plan.parameters[0].physical_slots[1].kind,
+            CSlotKind::SizeT
+        );
+        assert_eq!(fn_plan.parameters[1].physical_slots[0].physical_index, 2);
+
+        let header = plan.render_c_header("KOVEN_STR_VIEW_H");
+        assert!(
+            header.contains("#include <stdint.h>\n#include <stddef.h>\n#include <stdbool.h>\n")
+        );
+        assert!(header.contains(
+            "KOVEN_API bool c_check_text(const uint8_t *arg0_ptr, size_t arg0_len, int32_t arg1);"
+        ));
+
+        assert!(matches!(
+            classify_c_fn_abi(
+                target,
+                module,
+                module.function(owned_str_id).expect("owned"),
+                "c_consume_str",
+            ),
+            Err(CAbiError::UnsupportedParameter { index: 0, .. })
+        ));
     }
 }

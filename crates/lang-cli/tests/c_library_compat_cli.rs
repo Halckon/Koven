@@ -196,7 +196,7 @@ fn cli_builds_const_unit_library_and_links_with_cpp17_host() {
 const REJECTION_SOURCE: &str = r#"
 fun okA(x: Int): Int = x + 1
 fun okB(x: Int): Int = x + 2
-fun bumpInout(inout x: Int): Unit { x = x + 1 }
+fun badInoutStr(inout s: String): Unit { s = "hi" }
 "#;
 
 #[test]
@@ -211,7 +211,7 @@ fn cli_enforces_v01_hard_rejections_and_json_frontend_diagnostics() {
 
     let cases: &[(&str, &[&str])] = &[
         (
-            "inout parameter",
+            "non-scalar inout parameter",
             &[
                 "build",
                 source_str,
@@ -220,7 +220,7 @@ fn cli_enforces_v01_hard_rejections_and_json_frontend_diagnostics() {
                 "--lib-name",
                 "rej",
                 "--export",
-                "bumpInout:rej_bump",
+                "badInoutStr:rej_bad_inout",
                 "--out-dir",
                 dist_str,
             ],

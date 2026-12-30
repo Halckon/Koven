@@ -46,12 +46,34 @@ fn nullable_string_when_compares_the_shared_parameter_without_taking_it() {
 }
 
 #[test]
+fn nullable_string_when_reborrows_inout_selector() {
+    use crate::ssa::model::Operation;
+
+    let source =
+        "fun f(x: String?, inout key: String): Int = when (x) { key -> 1; null -> 2; else -> 0 }";
+    let (lowered, refined) = route(source);
+    let program = lowered.expect("an inout selector can be reborrowed as a shared loan");
+    assert!(
+        refined,
+        "the normal nullable string route should handle inout key"
+    );
+    verify_program(&program).unwrap();
+    render_verified_program(&program).unwrap();
+    let f = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.contains(".f.d"))
+        .unwrap();
+    assert!(
+        f.instructions
+            .iter()
+            .any(|row| matches!(row.operation, Operation::StringEqual { .. }))
+    );
+}
+
+#[test]
 fn nullable_string_when_still_rejects_computed_and_non_shared_selectors() {
-    for (parameter, key) in [
-        ("own key: String", "key"),
-        ("inout key: String", "key"),
-        ("key: String?", "key"),
-    ] {
+    for (parameter, key) in [("own key: String", "key"), ("key: String?", "key")] {
         let source = format!(
             "fun f(x: String?, {parameter}): Int = when (x) {{ {key} -> 1; null -> 2; else -> 0 }}"
         );

@@ -409,6 +409,7 @@ fn root_exchange_consumes_pointer_and_zero_sized_loan_maps() {
             &machine.get_target_data(),
             None,
             None,
+            super::super::runtime::CAbiRuntimeNeeds::default(),
         )
         .expect("module lowerer");
         module_lowerer
@@ -737,4 +738,5 @@ fn field_exchange_moves_all_native_storage_without_drop_or_runtime_calls() {
 }
 
 mod c_abi;
+mod c_abi_v02;
 mod native_abi;

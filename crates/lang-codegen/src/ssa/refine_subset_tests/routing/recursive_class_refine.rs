@@ -59,3 +59,65 @@ fun f(): Int {
     );
     crate::llvm::render_verified_program(&program).expect("the recursive exchange LLVM verifies");
 }
+
+#[test]
+fn mutually_recursive_nullable_classes_lower_and_verify() {
+    let source = r#"
+class A(val tag: Int, val b: B?) {
+    deinit() { println("drop A ${this.tag}") }
+}
+class B(val tag: Int, val a: A?) {
+    deinit() { println("drop B ${this.tag}") }
+}
+
+fun sumA(a: A?): Int {
+    if (a == null) { return 0 }
+    return a.tag + sumB(a.b)
+}
+
+fun sumB(b: B?): Int {
+    if (b == null) { return 0 }
+    return b.tag + sumA(b.a)
+}
+
+fun f(): Int {
+    val a1 = A(1, null)
+    val b1 = B(2, a1)
+    val a2 = A(3, b1)
+    return sumA(a2)
+}
+"#;
+    let (program, refined) = route(source);
+    assert!(
+        refined,
+        "mutually recursive nullable classes participate in Refine"
+    );
+    let program = program.expect("mutually recursive nullable classes lower");
+    crate::llvm::render_verified_program(&program)
+        .expect("mutually recursive nullable classes LLVM verifies");
+}
+
+#[test]
+fn three_way_mutually_recursive_nullable_classes_lower_and_verify() {
+    let source = r#"
+class A(val tag: Int, val b: B?)
+class B(val tag: Int, val c: C?)
+class C(val tag: Int, val a: A?)
+
+fun f(): Int {
+    val a1 = A(1, null)
+    val c1 = C(2, a1)
+    val b1 = B(3, c1)
+    val a2 = A(4, b1)
+    return a2.tag
+}
+"#;
+    let (program, refined) = route(source);
+    assert!(
+        refined,
+        "three-way mutually recursive nullable classes participate in Refine"
+    );
+    let program = program.expect("three-way mutually recursive nullable classes lower");
+    crate::llvm::render_verified_program(&program)
+        .expect("three-way mutually recursive nullable classes LLVM verifies");
+}

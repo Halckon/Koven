@@ -347,6 +347,67 @@ fn upgrades_dependent_inherited_owner_recipe_used_only_by_enum_payload() {
     );
 }
 
+#[test]
+fn runtime_demand_classification_tolerates_mutually_recursive_nullable_classes() {
+    let mut sources = SourceMap::new();
+    let (source, parsed) = parsed(
+        &mut sources,
+        "p/mutual-demand.ko",
+        "package p\n\
+         interface Base<A> {\n\
+             fun read(): Int\n\
+             fun throughRequirement(): Int = this.read()\n\
+         }\n\
+         interface Derived<B>: Base<String> { fun read(): Int = 7 }\n\
+         class Wrapper<T>(val item: T)\n\
+         class Host<Y>: Derived<Wrapper<Y>> {}\n\
+         class NodeA(val tag: Int, val b: NodeB?)\n\
+         class NodeB(val tag: Int, val a: NodeA?)\n\
+         fun entry(host: Host<Int>): Int {\n\
+             val a1 = NodeA(1, null)\n\
+             val b1 = NodeB(2, a1)\n\
+             val a2 = NodeA(3, b1)\n\
+             return host.throughRequirement() + a2.tag\n\
+         }",
+    );
+    let inputs = [SourceUnitInput::new(
+        "root",
+        "p/mutual-demand.ko",
+        source,
+        &parsed,
+    )];
+    let (name_environment, type_environment) = standard_environments();
+    let (names, typed, owned) = analyze(&sources, &inputs, &name_environment, &type_environment);
+    let int = typed
+        .types()
+        .types()
+        .builtin(BuiltinType::Int)
+        .expect("Int type");
+    let wrapper_int = typed
+        .types()
+        .types()
+        .find(&UnitTypeKind::Nominal {
+            declaration: declaration(&names, "Wrapper"),
+            arguments: vec![int],
+        })
+        .expect("frontend exact Wrapper<Int> identity");
+
+    let instances = plan_unit_instances(
+        &sources,
+        &inputs,
+        &names,
+        &type_environment,
+        &typed,
+        &owned,
+        declaration(&names, "entry"),
+    )
+    .expect("mutually recursive nullable classes must not break runtime demand classification");
+    assert_eq!(
+        instances.runtime_type_demand(wrapper_int),
+        Some(UnitRuntimeTypeDemand::InstanceKeyOnly),
+    );
+}
+
 pub(in crate::ssa) mod recipe_cycles {
     use super::super::*;
     use crate::test_support::diagnostics::assert_eq_diagnostic;

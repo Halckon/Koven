@@ -16,7 +16,7 @@ mod scoped_borrowed;
 mod scoped_calls;
 mod thin_owned;
 pub(in crate::ssa) use scoped_borrowed::{
-    BorrowedCallbackCustody, BorrowedForward, NonLastBorrowSuffix, is_scalar_value_class,
+    BorrowedCallbackCustody, BorrowedForward, NonLastBorrowSuffix,
 };
 pub(in crate::ssa) use thin_owned::{ThinOwnedExit, ThinOwnedWorker};
 

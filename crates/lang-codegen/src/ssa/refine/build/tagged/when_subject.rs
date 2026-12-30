@@ -18,12 +18,14 @@ impl Builder<'_, '_> {
             self.borrowed.get(&symbol).copied()
         }
         .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        if self.body.slots[loan.0]
-            != (EntityType::Loan {
-                kind: LoanKind::Shared,
-                target: self.ssa_type(root_ty, span)?,
-            })
-        {
+        let target = self.ssa_type(root_ty, span)?;
+        if !matches!(
+            self.body.slots[loan.0],
+            EntityType::Loan {
+                kind: LoanKind::Shared | LoanKind::Exclusive,
+                target: actual,
+            } if actual == target
+        ) {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
         Ok(loan)

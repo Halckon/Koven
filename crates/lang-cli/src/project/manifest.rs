@@ -19,6 +19,25 @@ pub(crate) struct ProjectManifest {
     pub(crate) test_roots: Vec<String>,
     /// ADR-0044：manifest 是否显式写出 `project.language-version`（缺失时按 v1 处理）。
     pub(crate) language_version_declared: bool,
+    /// ADR-0052 v0.2：可选声明式 `[c-library]` 配置。
+    pub(crate) c_library: Option<CLibraryManifest>,
+}
+
+/// ADR-0052 v0.2：`project.toml` 中可选 `[c-library]` 表的声明式库构建默认值。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CLibraryManifest {
+    /// 目标库产物类型（`"static"` 或 `"shared"`）。
+    pub kind: Option<String>,
+    /// 公开库名（不含 `lib` 前缀与扩展名）。
+    pub name: Option<String>,
+    /// 可选自定义公开头文件名。
+    pub header_name: Option<String>,
+    /// 相对 manifest 目录的输出目录路径。
+    pub out_dir: Option<String>,
+    /// 按声明顺序排列的导出列表（`<fn>` 或 `<fn>:<c_name>`）。
+    pub exports: Vec<String>,
+    /// 是否同时生成 `<name>.pc` 的 `pkg-config` 描述文件。
+    pub pkg_config: bool,
 }
 
 /// Only explicit resolution may turn a Git ref into a pin.
@@ -64,7 +83,14 @@ pub(super) fn parse_input(
     reject_unknown_fields(
         "manifest",
         &table,
-        &["schema", "version", "project", "dependencies", "workspace"],
+        &[
+            "schema",
+            "version",
+            "project",
+            "dependencies",
+            "workspace",
+            "c-library",
+        ],
     )?;
 
     let schema = take_string(&mut table, "schema", "schema")?;
@@ -120,6 +146,11 @@ pub(super) fn parse_input(
         if table.contains_key("dependencies") {
             return Err(ProjectLoadError::Graph(
                 "workspace dependencies require a root project".to_owned(),
+            ));
+        }
+        if table.contains_key("c-library") {
+            return Err(ProjectLoadError::Graph(
+                "workspace c-library requires a root project".to_owned(),
             ));
         }
         return Ok(ManifestFile {
@@ -195,6 +226,15 @@ pub(super) fn parse_input(
             dependencies.insert(key, Dependency::Path(path));
         }
     }
+    let c_library = if table.contains_key("c-library") {
+        Some(parse_c_library(take_table(
+            &mut table,
+            "c-library",
+            "c-library",
+        )?)?)
+    } else {
+        None
+    };
     Ok(ManifestFile {
         project: Some(ProjectManifest {
             name,
@@ -202,8 +242,94 @@ pub(super) fn parse_input(
             dependencies,
             test_roots,
             language_version_declared,
+            c_library,
         }),
         members,
+    })
+}
+
+fn parse_c_library(mut table: Table) -> Result<CLibraryManifest, ProjectLoadError> {
+    reject_unknown_fields(
+        "c-library",
+        &table,
+        &[
+            "kind",
+            "name",
+            "header-name",
+            "out-dir",
+            "exports",
+            "pkg-config",
+        ],
+    )?;
+    let kind = if table.contains_key("kind") {
+        let value = take_string(&mut table, "kind", "c-library.kind")?;
+        if !matches!(value.as_str(), "static" | "shared") {
+            return Err(ProjectLoadError::Graph(format!(
+                "invalid c-library.kind {value:?}; expected \"static\" or \"shared\""
+            )));
+        }
+        Some(value)
+    } else {
+        None
+    };
+    let name = if table.contains_key("name") {
+        Some(take_string(&mut table, "name", "c-library.name")?)
+    } else {
+        None
+    };
+    let header_name = if table.contains_key("header-name") {
+        Some(take_string(
+            &mut table,
+            "header-name",
+            "c-library.header-name",
+        )?)
+    } else {
+        None
+    };
+    let out_dir = if table.contains_key("out-dir") {
+        let value = take_string(&mut table, "out-dir", "c-library.out-dir")?;
+        if lang_cli_kernel::project_manifest::validate_source_root_bytes(value.as_bytes()).is_err()
+        {
+            return Err(ProjectLoadError::Graph(format!(
+                "invalid c-library.out-dir path {value:?}"
+            )));
+        }
+        Some(value)
+    } else {
+        None
+    };
+    let mut exports = Vec::new();
+    if table.contains_key("exports") {
+        for value in take_array(&mut table, "exports", "c-library.exports")? {
+            let Value::String(spec) = value else {
+                return Err(ProjectLoadError::InvalidFieldType {
+                    field: "c-library.exports[]",
+                    expected: "a string",
+                });
+            };
+            exports.push(spec);
+        }
+    }
+    let pkg_config = if table.contains_key("pkg-config") {
+        match table.remove("pkg-config") {
+            Some(Value::Boolean(enabled)) => enabled,
+            _ => {
+                return Err(ProjectLoadError::InvalidFieldType {
+                    field: "c-library.pkg-config",
+                    expected: "a boolean",
+                });
+            }
+        }
+    } else {
+        false
+    };
+    Ok(CLibraryManifest {
+        kind,
+        name,
+        header_name,
+        out_dir,
+        exports,
+        pkg_config,
     })
 }
 

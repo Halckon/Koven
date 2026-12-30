@@ -58,13 +58,13 @@ impl RefineInputs<'_> {
         }
     }
 
-    /// A nominal identity for an implicit or explicit shared receiver, never a local binding.
+    /// A nominal identity for an implicit or explicit borrowed/inout receiver, never a local binding.
     pub(super) fn borrowed_enum_this(
         &self,
         root: UnitTypeId,
     ) -> Option<(DeclarationId, UnitSymbolId)> {
         let receiver = self.receiver?;
-        if receiver.mode != ParameterMode::Borrow
+        if !matches!(receiver.mode, ParameterMode::Borrow | ParameterMode::Inout)
             || self.box_canonical(receiver.ty) != root
             || self.typed.copyability(root) != Copyability::MoveOnly
         {
@@ -75,7 +75,7 @@ impl RefineInputs<'_> {
             .then_some((receiver.owner, signature.symbol()))
     }
 
-    /// A shared MoveOnly enum receiver or formal, not a Copyable value or an exclusive loan.
+    /// A borrowed or inout MoveOnly enum receiver or formal, not a Copyable value.
     pub(super) fn borrowed_enum_subject(
         &self,
         subject: ExpressionId,
@@ -94,7 +94,10 @@ impl RefineInputs<'_> {
                     .parameters
                     .iter()
                     .zip(&self.modes)
-                    .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow))
+                    .any(|(formal, mode)| {
+                        *formal == symbol
+                            && matches!(*mode, ParameterMode::Borrow | ParameterMode::Inout)
+                    }))
             && self
                 .typed
                 .symbol_type(symbol)

@@ -110,6 +110,33 @@ impl Builder<'_, '_> {
             .flatten())
     }
 
+    /// Ensures a borrowed String loan is `LoanKind::Shared`, reborrowing an
+    /// `inout` (`Exclusive`) loan when needed. Returns `(shared_loan, scoped_child)`.
+    pub(in crate::ssa::refine::build) fn shared_borrowed_string_loan(
+        &mut self,
+        expression: ExpressionId,
+    ) -> Result<Option<(Slot, Option<Slot>)>, LoweringError> {
+        let Some(loan) = self.borrowed_string_loan(expression)? else {
+            return Ok(None);
+        };
+        if let EntityType::Loan {
+            kind: LoanKind::Exclusive,
+            target,
+        } = self.body.slots[loan.0]
+        {
+            let shared = self.value(
+                ROp::SharedReborrow { source: loan },
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                },
+                self.span(expression),
+            )?;
+            return Ok(Some((shared, Some(shared))));
+        }
+        Ok(Some((loan, None)))
+    }
+
     /// A MoveOnly Borrow parameter/capture or Map iteration component lent directly to a Borrow call parameter.
     pub(in crate::ssa::refine::build) fn borrowed_move_only_loan(
         &self,
@@ -354,6 +381,18 @@ impl Builder<'_, '_> {
         }
         if let Some(result) = self.shared_current_heap_field(projection, span)? {
             return Ok(result);
+        }
+        if let Some(source) = self.active_exclusive_iteration_field(root)? {
+            let target = self.ssa_type(self.c(projection.ty()), span)?;
+            let shared = self.value(
+                ROp::SharedReborrow { source },
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                },
+                span,
+            )?;
+            return Ok((shared, vec![shared], Vec::new()));
         }
         let (base_loan, mut created, drops, owner_type) = match projection.receiver() {
             lang_frontend::type_checking::UnitAggregateProjectionReceiver::Expression(receiver)
