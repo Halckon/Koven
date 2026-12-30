@@ -70,4 +70,16 @@ SSA 验证器与所有权影子内核都没有放宽，Guide 没有改动。
 
 macOS arm64；只选相关用例，其余交给 PR 的 CI；Linux、`native_cli` 全量与 `frozen_project_routes` 未运行。
 
-@NUM@
+以下均在合入 [SPEC-1574](1574-v1-element-inner-containers.md) 之后的代码上运行，`leaks` 除外：
+
+- `lang-codegen --lib`（`loan-observation-test-support`）：4634 通过，5 失败，152 忽略；失败的 5 条即 [SPEC-1569](1569-v1-adjacent-gaps.md) 所列，基点同样失败。
+- `lang-frontend` 全部测试目标：5007 通过，1 失败，31 忽略；失败的 `result_rhs_complement_keeps_adjacent_rejections` 在基点同样失败。
+  `phase2_replay` 972 例通过。
+- `native_cli` 相关过滤 570 例通过，忽略 4 例；影子、所有权等 9 个 CLI 目标 108 例通过，忽略 2 例。
+  合入前另跑过一轮更宽的 1109 例，6 例失败：两条过期的拒绝断言（见上）、一条新用例的期望写错，以及三条真实回归——被捕获可空变量的
+  判空误接管了省略 `this` 的字段 `r == null`——修正后均通过。
+- 所有权影子门禁 `check_ownership_shadow.py`：2442 个函数一致，0 分歧。
+- clippy、`cargo fmt --check`、`check_docs.py`、`check_known_limitations.py`、`check_rust_sizes.py` 通过。
+- `leaks --atExit`（合入前的代码）：165 个探针程序均为 0 泄漏。
+- 4、8、12、16 层嵌套的检查、构建加运行 CPU 时间：循环内闭包 2.2、1.8、2.1、2.2 秒，判空改写 2.4、2.5、2.6、3.3 秒，
+  枚举候选 2.3、2.3、2.4、3.0 秒，三者合在一个程序 2.1、2.7、3.4、4.7 秒，不是逐层翻倍。
