@@ -374,5 +374,6 @@ fun main() {{ val r = mutableListOf(mk(17)); val s = mutableListOf(S(mutableList
     );
     let started = std::time::Instant::now();
     assert_both_native_entries(&source, b"9\n0\n9 9\n1 3\n");
-    assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+    // 每层翻倍的编译远超此限；余量留给与其他测试争用 CPU 的机器。
+    assert!(started.elapsed().as_secs() < 300, "{:?}", started.elapsed());
 }

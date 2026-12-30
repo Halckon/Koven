@@ -215,7 +215,7 @@ fn diagnostic_free_deferred_ownership_keeps_raw_product_and_typed_navigation() {
         for (needle, occurrence, target_uri, target_text, target, target_occurrence) in [
             ("pick", 1, PROVIDER_URI, PROVIDER, "pick", 0),
             ("payload", 1, CONSUMER_URI, DEFERRED, "payload", 0),
-            ("holders", 1, CONSUMER_URI, DEFERRED, "holders", 0),
+            ("make", 1, CONSUMER_URI, DEFERRED, "make", 0),
         ] {
             assert_eq!(
                 session

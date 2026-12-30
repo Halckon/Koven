@@ -60,7 +60,7 @@ SSA 验证器与所有权影子内核没有放宽。影子投影把 `&ps[1].n` �
 ## 验收
 
 - `native_cli element_inner_containers`（8 例）均跑单文件与项目两个入口：八种容器来源跑同一段程序；用 `deinit` 输出核对析构次序，
-  用带输出的下标与实参核对次序与只求值一次；越界的中止信息；`return`、`break`、`continue` 退出；反例；十六层嵌套另设时限。
+  用带输出的下标与实参核对次序与只求值一次；越界的中止信息；`return`、`break`、`continue` 退出；反例；十六层嵌套另设时限（300 秒，只排除逐层翻倍）。
 - `lang-frontend --test ownership_element_inner_access`（4 例）：四种容器来源得到相同诊断码。
 - `phase2_replay` 的 `general_element_access::fields` 增加 `&xs[0].n` 的对照与范围外形状。
 
@@ -74,4 +74,15 @@ SSA 验证器与所有权影子内核没有放宽。影子投影把 `&ps[1].n` �
 
 ## 本地实测
 
-RESULTS
+macOS arm64；只选相关用例，其余交给 PR 的 CI；Linux、`native_cli` 全量与 `frozen_project_routes` 未运行。
+
+- `lang-codegen --lib`（`loan-observation-test-support`）：4634 通过，5 失败，152 忽略；失败的 5 条即 [SPEC-1569](1569-v1-adjacent-gaps.md) 所列，基点同样失败。
+- `lang-frontend` 全部测试目标：5007 通过，1 失败，31 忽略；失败的 `result_rhs_complement_keeps_adjacent_rejections` 在基点同样失败。
+  `phase2_replay` 972 例通过。`lang-lsp` 439 例通过。
+- `native_cli` 相关过滤：1120 通过，1 失败，忽略 6 例；失败的是十六层嵌套的时限，机器繁忙时用时 67 秒，原限 60 秒，放宽后重跑 `element_inner_containers` 8 例通过。
+  `project_cli` 相关过滤 95 例通过，忽略 3 例；`borrow_cursor_cli` 与影子、所有权等 9 个 CLI 目标 108 例通过，忽略 2 例。
+- 所有权影子门禁 `check_ownership_shadow.py`：2442 个函数一致，0 分歧。
+- clippy、`cargo fmt --check`、`check_docs.py`、`check_known_limitations.py`、`check_rust_sizes.py` 通过。
+- `leaks --atExit`：395 个探针程序中 394 个为 0 泄漏，另一个按预期以 `error("x")` 中止，不产生报告。
+- 单条深层语句 15 层与 4 层的检查、构建加运行均为 2–3 秒。十条语句同在一个函数时，4、8、12、16 层的 CPU 时间为 2.5、4.6、9.7、19.3 秒，
+  随层数按多项式增长，不是逐层翻倍。
