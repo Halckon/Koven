@@ -488,29 +488,25 @@ fn cli_still_rejects_non_scalar_inout_parameters() {
     let dir = TempDir::create("reject-non-scalar");
     let source = dir.path().join("reject_inout.ko");
     let dist = dir.path().join("dist");
-    fs::write(
-        &source,
-        "fun badStr(inout s: String): Unit { s = \"x\" }\nfun badChar(inout c: Char): Unit { c = 'a' }\n",
-    )
-    .expect("write reject_inout.ko");
+    fs::write(&source, "fun badStr(inout s: String): Unit { s = \"x\" }\n")
+        .expect("write reject_inout.ko");
 
-    for spec in ["badStr:c_bad_str", "badChar:c_bad_char"] {
-        let out = run_kovenc(&[
-            "build",
-            source.to_str().unwrap(),
-            "--lib-kind",
-            "static",
-            "--lib-name",
-            "bad_inout",
-            "--export",
-            spec,
-            "--out-dir",
-            dist.to_str().unwrap(),
-        ]);
-        assert_ne!(
-            out.status.code(),
-            Some(0),
-            "expected failure for {spec}, but succeeded"
-        );
-    }
+    let spec = "badStr:c_bad_str";
+    let out = run_kovenc(&[
+        "build",
+        source.to_str().unwrap(),
+        "--lib-kind",
+        "static",
+        "--lib-name",
+        "bad_inout",
+        "--export",
+        spec,
+        "--out-dir",
+        dist.to_str().unwrap(),
+    ]);
+    assert_ne!(
+        out.status.code(),
+        Some(0),
+        "expected failure for {spec}, but succeeded"
+    );
 }

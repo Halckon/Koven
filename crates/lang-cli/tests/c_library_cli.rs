@@ -126,7 +126,7 @@ fun noop(x: Int): Unit {
     val _unused = internalBias(x)
 }
 
-fun unsupportedChar(): Char = 'a'
+fun unsupportedList(): List<Int> = listOf(1, 2)
 "#;
 
 const C_HOST_CLIENT: &str = r#"
@@ -391,7 +391,7 @@ fn cli_builds_static_and_shared_c_libraries_and_preserves_artifacts_on_failure()
         "exporting `main` must fail"
     );
 
-    // 6b. Unsupported return type (`Char`)
+    // 6b. Unsupported return type (`List<Int>`)
     let bad_type = run_kovenc(&[
         "build",
         source_str,
@@ -404,12 +404,12 @@ fn cli_builds_static_and_shared_c_libraries_and_preserves_artifacts_on_failure()
         "--out-dir",
         dist_str,
         "--export",
-        "unsupportedChar:demo_bad_char",
+        "unsupportedList:demo_bad_list",
     ]);
     assert_ne!(
         bad_type.status.code(),
         Some(0),
-        "exporting Char-returning function must fail"
+        "exporting List-returning function must fail"
     );
 
     // 6c. Missing exported function

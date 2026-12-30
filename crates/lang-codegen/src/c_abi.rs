@@ -109,6 +109,8 @@ pub enum CScalarType {
     Float32,
     /// IEEE 754 binary64 floating-point (`double`).
     Float64,
+    /// Unicode scalar value (`uint32_t`, validated at C ABI entry).
+    Char,
 }
 
 impl CScalarType {
@@ -116,6 +118,7 @@ impl CScalarType {
     pub(crate) fn from_ssa_kind(kind: &SsaTypeKind) -> Option<Self> {
         match kind {
             SsaTypeKind::Boolean => Some(Self::Bool),
+            SsaTypeKind::Char => Some(Self::Char),
             SsaTypeKind::Integer {
                 bits: 8,
                 signed: true,
@@ -160,7 +163,7 @@ impl CScalarType {
         match self {
             Self::Bool | Self::Int8 | Self::Uint8 => 8,
             Self::Int16 | Self::Uint16 => 16,
-            Self::Int32 | Self::Uint32 | Self::Float32 => 32,
+            Self::Int32 | Self::Uint32 | Self::Float32 | Self::Char => 32,
             Self::Int64 | Self::Uint64 | Self::Float64 => 64,
         }
     }
@@ -204,6 +207,7 @@ impl CScalarType {
             Self::Uint64 => "uint64_t",
             Self::Float32 => "float",
             Self::Float64 => "double",
+            Self::Char => "uint32_t",
         }
     }
 }
@@ -233,7 +237,8 @@ impl CArgExtension {
             | CScalarType::Int64
             | CScalarType::Uint64
             | CScalarType::Float32
-            | CScalarType::Float64 => Self::None,
+            | CScalarType::Float64
+            | CScalarType::Char => Self::None,
         }
     }
 
@@ -559,10 +564,24 @@ impl CLibraryExportPlan {
             .collect()
     }
 
+    /// Returns true if any exported signature accepts a `Char` input (value or `inout`).
+    #[must_use]
+    pub fn has_char_input(&self) -> bool {
+        self.exports.iter().any(|export| {
+            export
+                .parameters
+                .iter()
+                .any(|param| param.ty == Some(CScalarType::Char))
+        })
+    }
+
     /// Returns true if any C export wrapper emits a runtime safety abort check.
     #[must_use]
     pub fn needs_runtime_abort(&self) -> bool {
-        self.has_inout_pointer() || self.has_string_view() || self.has_string_buffer_return()
+        self.has_inout_pointer()
+            || self.has_string_view()
+            || self.has_string_buffer_return()
+            || self.has_char_input()
     }
 
     /// Returns true if any C export wrapper needs the non-null empty-String sentinel.
@@ -774,7 +793,7 @@ pub(crate) fn classify_c_fn_abi(
             return Err(CAbiError::UnsupportedParameter {
                 export_name: export_name.to_owned(),
                 index,
-                reason: "only fixed-width 8/16/32/64-bit integers, Boolean, Float, Double, and read-only String parameters are supported",
+                reason: "only fixed-width 8/16/32/64-bit integers, Boolean, Char, Float, Double, and read-only String parameters are supported",
             });
         };
         let (passing, extension, slot_kind) = if is_exclusive_loan {
@@ -825,7 +844,7 @@ pub(crate) fn classify_c_fn_abi(
                     let Some(scalar) = CScalarType::from_ssa_kind(kind) else {
                         return Err(CAbiError::UnsupportedReturn {
                             export_name: export_name.to_owned(),
-                            reason: "only Unit (void), fixed-width 8/16/32/64-bit integers, Boolean, Float, Double, and String are supported",
+                            reason: "only Unit (void), fixed-width 8/16/32/64-bit integers, Boolean, Char, Float, Double, and String are supported",
                         });
                     };
                     (

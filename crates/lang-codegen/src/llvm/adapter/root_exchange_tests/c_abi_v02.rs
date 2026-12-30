@@ -352,3 +352,53 @@ fn c_export_wrappers_emit_v02_string_buffer_return_checks_memcpy_and_drop_ir() {
     assert_diagnostic!(!ir.contains("ptr nonnull %out_ptr"), "{ir}");
     assert_diagnostic!(!ir.contains("ptr nonnull %out_len"), "{ir}");
 }
+
+#[test]
+fn c_export_wrappers_emit_v03_char_unicode_validation_and_inout_slot_ir() {
+    let mut sources = SourceMap::default();
+    let src = sources
+        .add_source("v03_char.ko", "fun id_c(c: Char): Char = c\n")
+        .expect("source");
+    let origin = Origin::Source(sources.span(src, 0, 12).expect("span"));
+    let mut program = Program::default();
+    let mid = program.add_module("v03_char_lib");
+    let module = program.module_mut(mid).expect("module");
+    let char_ty = module.intern_type(SsaTypeKind::Char);
+
+    let id = module
+        .add_function("id_char", vec![char_ty], origin.clone())
+        .expect("fn");
+    {
+        let f = module.function_mut(id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(char_ty)], origin.clone())
+            .expect("entry");
+        let arg = value(f.block(entry).expect("b").parameters[0]);
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![arg] },
+            origin.clone(),
+        )
+        .expect("ret");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::host().expect("host"),
+        module,
+        &[CExportSpec::renamed("id_char", "c_id_char")],
+    )
+    .expect("plan");
+    assert!(plan.has_char_input());
+    assert!(plan.needs_runtime_abort());
+    let ir = render_verified_library_program_with_debug(&program, &sources, &plan)
+        .expect("verified Char IR");
+    for needle in [
+        "define i32 @c_id_char(i32 %arg0)",
+        "icmp ugt i32 %arg0, 1114111",
+        "and i32 %arg0, -2048",
+        "icmp eq i32 %arg0_surrogate_mask, 55296",
+        "invalid Unicode scalar value passed to C ABI Char parameter",
+    ] {
+        assert_diagnostic!(ir.contains(needle), "missing `{needle}` in IR:\n{ir}");
+    }
+}

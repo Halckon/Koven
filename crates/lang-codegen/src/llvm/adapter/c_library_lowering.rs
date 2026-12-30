@@ -5,11 +5,12 @@ use std::path::Path;
 use inkwell::{
     AddressSpace, IntPredicate,
     attributes::{Attribute, AttributeLoc},
+    builder::Builder,
     context::Context,
     module::Linkage,
     targets::FileType,
     types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum},
-    values::{BasicMetadataValueEnum, FunctionValue, PointerValue, ValueKind},
+    values::{BasicMetadataValueEnum, FunctionValue, IntValue, PointerValue, ValueKind},
 };
 use lang_frontend::{source::SourceMap, type_checking::MAX_STRING_BYTE_LENGTH};
 
@@ -74,7 +75,7 @@ fn c_scalar_basic_type<'ctx>(context: &'ctx Context, scalar: CScalarType) -> Bas
         CScalarType::Bool => context.bool_type().into(),
         CScalarType::Int8 | CScalarType::Uint8 => context.i8_type().into(),
         CScalarType::Int16 | CScalarType::Uint16 => context.i16_type().into(),
-        CScalarType::Int32 | CScalarType::Uint32 => context.i32_type().into(),
+        CScalarType::Char | CScalarType::Int32 | CScalarType::Uint32 => context.i32_type().into(),
         CScalarType::Int64 | CScalarType::Uint64 => context.i64_type().into(),
         CScalarType::Float32 => context.f32_type().into(),
         CScalarType::Float64 => context.f64_type().into(),
@@ -266,6 +267,14 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             .get_nth_param(phys_arg_idx)
                             .expect("wrapper parameter count matches export plan");
                         phys_arg_idx += 1;
+                        if param.ty == Some(CScalarType::Char) {
+                            self.emit_char_scalar_check(
+                                &builder,
+                                wrapper,
+                                llvm_param.into_int_value(),
+                                &param.name,
+                            )?;
+                        }
                         if let Some(slot) = param_slots[idx] {
                             builder.build_store(slot, llvm_param)?;
                             call_args.push(slot.into());
@@ -314,6 +323,14 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                                 ptr_val,
                                 &format!("{}_in", param.name),
                             )?;
+                            if scalar == CScalarType::Char {
+                                self.emit_char_scalar_check(
+                                    &builder,
+                                    wrapper,
+                                    loaded.into_int_value(),
+                                    &param.name,
+                                )?;
+                            }
                             builder.build_store(slot, loaded)?;
                         }
                         call_args.push(slot.into());
@@ -582,5 +599,40 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             }
         }
         Ok(())
+    }
+
+    fn emit_char_scalar_check(
+        &self,
+        builder: &Builder<'ctx>,
+        wrapper: FunctionValue<'ctx>,
+        codepoint: IntValue<'ctx>,
+        name: &str,
+    ) -> Result<(), LlvmAdapterError> {
+        let i32_ty = self.context.i32_type();
+        let above_max = builder.build_int_compare(
+            IntPredicate::UGT,
+            codepoint,
+            i32_ty.const_int(0x10_FFFF, false),
+            &format!("{name}_above_max"),
+        )?;
+        let masked = builder.build_and(
+            codepoint,
+            i32_ty.const_int(0xFFFF_F800, false),
+            &format!("{name}_surrogate_mask"),
+        )?;
+        let is_surrogate = builder.build_int_compare(
+            IntPredicate::EQ,
+            masked,
+            i32_ty.const_int(0xD800, false),
+            &format!("{name}_is_surrogate"),
+        )?;
+        let invalid = builder.build_or(above_max, is_surrogate, &format!("{name}_invalid_char"))?;
+        self.runtime.abort_if(
+            builder,
+            wrapper,
+            invalid,
+            &format!("{name}_char"),
+            AbortMessage::Text("invalid Unicode scalar value passed to C ABI Char parameter"),
+        )
     }
 }
