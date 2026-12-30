@@ -147,7 +147,7 @@ impl BodyChecker<'_> {
                     }
                     _ => None,
                 };
-                self.when_case_expected = case_expected.is_some();
+                self.when_case_expected = is_unit_enum_case || case_expected.is_some();
                 let result = self.check_expression(
                     source,
                     *expression,

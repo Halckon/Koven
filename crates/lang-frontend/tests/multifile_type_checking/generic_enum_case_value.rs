@@ -36,12 +36,23 @@ fn case_values_accept_every_subject_the_is_form_accepts() {
     }
 }
 
-/// 值条件仍是等值比较：`T` 未声明可判等时与 `==` 一样拒绝，不因取得类型实参而放行。
+/// SPEC-1341：无载荷 unit enum case 条件只需比较 tag，不再要求主体满足 `Equatable`。
+/// 与一般枚举值比较仍要求 `Equatable`。
 #[test]
 fn case_values_still_require_an_equatable_subject() {
     for function in [
         "fun <T: Copyable> f(g: G<T>): Unit { when (g) { G.N -> {}\nelse -> {} } }",
         "class R(val a: Int)\nfun f(g: G<R>): Unit { when (g) { G.N -> {}\nelse -> {} } }",
+    ] {
+        assert!(
+            codes(function).is_empty(),
+            "{function}: {:?}",
+            codes(function)
+        );
+    }
+    for function in [
+        "fun <T: Copyable> f(g: G<T>, other: G<T>): Unit { when (g) { other -> {}\nelse -> {} } }",
+        "class R(val a: Int)\nfun f(g: G<R>, other: G<R>): Unit { when (g) { other -> {}\nelse -> {} } }",
     ] {
         assert_eq!(codes(function), ["L0107"], "{function}");
     }
