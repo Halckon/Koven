@@ -477,7 +477,15 @@ fn v1_1498_private_lexical_actual_refine_paths() {
                             authored_condition,
                             actor == "work",
                         )
-                        .expect("actual unique formations and opposite lexical retirement paths");
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "actual unique formations and opposite lexical retirement paths; \
+                                 case={label} rooted={rooted} actor={actor} entry={entry:?}; \
+                                 expected formation={ctor:?} root={root_span:?} child={child_span:?} \
+                                 condition={authored_condition:?}; actual source-qualified \
+                                 function after successful SSA and LLVM verification:\n{function:#?}"
+                            );
+                        });
                         if actor != "work" {
                             // Source-origin mutation keeps the true value and
                             // both physical edges unchanged. Ordinary SSA must
