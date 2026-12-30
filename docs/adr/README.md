@@ -42,6 +42,9 @@ scope 逃逸修复由 0363 维护，闭包家族实施由 0364 维护。
 
 [0035 最终调试产物发布](accepted/0035-final-debug-artifact-publication.md)按 2026-10-29 用户选择接受；由 SPEC-0366 实施。
 
+[0036 独占闭包捕获使用持久根槽](accepted/0036-exclusive-closure-capture-storage.md)按 2026-12-30 用户明确同意接受，
+局部扩展 0009 与 0034；由 SPEC-1570 实施。
+
 [0037 一次根替换后 Break 的独立 owner 出口](accepted/0037-replace-break-owner-boundaries.md)
 按 2026-11-10 用户明确确认接受；只涵盖有界双 catalog 见证，不开放一般 phi 或后缀消费。
 [0038 路径化 owner 运输](accepted/0038-path-qualified-owner-transport.md)与
@@ -71,11 +74,14 @@ scope 逃逸修复由 0363 维护，闭包家族实施由 0364 维护。
 [0025 递归 closure 环境句柄](proposed/0025-recursive-closure-environment-handles.md)仍为
 native ABI 提议；SPEC-0211 的 Phase 3 事实运输不以其被接受为前提。
 
-[0036 独占闭包捕获使用持久根槽](proposed/0036-exclusive-closure-capture-storage.md)
-拟为 SPEC-0392 增加经验证的独占槽身份、写回与清理规则。
+[0053 只在部分路径移走的资源用隐藏的可空槽析构](proposed/0053-conditional-owner-drop-slots.md)
+落实 2026-11-15 的析构标志裁定，局部扩展 0038 §2，待用户确认。
+
+[0054 `own` 函数形参按具体闭包类型实例化](proposed/0054-own-callable-parameters.md)
+拟局部扩展 0034 §4，待用户确认。
 
 [0039 动态 capture 实例](proposed/0039-dynamic-capture-instance-provenance.md)仍为后续草案，
-先解决 owner/loan 依赖和阶段映射；0025/0036 未随本次方向批准而接受。
+先解决 owner/loan 依赖和阶段映射；0025 未随本次方向批准而接受。
 已有决定与在途复用见[决策盘点](d10-e2-decision-map.md)。0037 编号保留给已有本地
 accepted 候选，未纳入本基线，不在此复制或重新接受。
 

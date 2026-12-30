@@ -43,7 +43,7 @@ SSA 验证器与所有权影子内核都没有放宽，Guide 没有改动。
 ## 仍不支持
 
 - **绑定到局部的 mutating closure**：`val f = { c += 1 }; f()` 与 `val g = { f() }`。Guide 07 允许，但环境需要独占捕获槽，
-  其表示由仍待接受的 [ADR-0036](../../adr/proposed/0036-exclusive-closure-capture-storage.md) 决定，本片不代为决定。直接写在实参位置可用。
+  其表示由仍待接受的 [ADR-0036](../../adr/accepted/0036-exclusive-closure-capture-storage.md) 决定，本片不代为决定。直接写在实参位置可用。
 - 修改外部变量的 lambda 直接写在实参位置时，其中再写 lambda：`ap({ val h = { n + 1 }; c += h() })`（原有缺口，同属上条的环境问题）；
 - 写兄弟元素的循环体内整体使用根对象 `show(k)`、调用根对象的隐式 `this` 方法、闭包捕获根对象，
   或根对象来自判空后的可空变量、又使用外层对象的其他字段；

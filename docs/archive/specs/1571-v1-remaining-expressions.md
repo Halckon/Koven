@@ -40,7 +40,7 @@ SSA 验证器与所有权影子内核都没有放宽，Guide 没有改动。
 - **`own` 函数形参**：`fun ap(own f: () -> Int)` 收 `move` lambda、无捕获 lambda 或函数引用。
   [ADR-0034 §4](../../adr/accepted/0034-refine-closures-and-callable-views.md) 明确要求在新决定之前拒绝，本片不代为决定；
 - 带 `deinit` 的值只在一条路径上移走，见下节；
-- 绑定到局部的 mutating closure、其中再写 lambda（[ADR-0036](../../adr/proposed/0036-exclusive-closure-capture-storage.md)，待接受）；
+- 绑定到局部的 mutating closure、其中再写 lambda（[ADR-0036](../../adr/accepted/0036-exclusive-closure-capture-storage.md)，待接受）；
 - 写兄弟元素的循环体内整体使用根对象 `show(k)`、调用根对象的隐式 `this` 方法、闭包捕获根对象；
 - 元素字段中的容器作变异方法的接收者 `ps[1].xs.add(x)`、元素之内元素的来源 `ps[0].xs[0]`（L0164）。
 

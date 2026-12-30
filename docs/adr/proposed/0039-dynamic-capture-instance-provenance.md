@@ -23,7 +23,7 @@ capture 槽被引用。静态来源节点、当前 phi 槽和实际旧环境实�
 holder 替换后，若仍被子环境借用，唯一析构义务仍须存在，不能随 named binding 消失。
 
 [ADR-0025](0025-recursive-closure-environment-handles.md)已经提议 native 递归环境句柄，
-[ADR-0036](0036-exclusive-closure-capture-storage.md)已经提议独占 capture 持久根槽。
+[ADR-0036](../accepted/0036-exclusive-closure-capture-storage.md)已经提议独占 capture 持久根槽。
 两者仍 proposed，本记录不重开对应 ABI 决策；它补足它们所依赖的 Phase 3 实例来源合同。
 
 ## 决策提议
