@@ -98,8 +98,11 @@ Native Executable
 | Crate | Path | Responsibility |
 |---|---|---|
 | `lang-frontend` | [`crates/lang-frontend/`](crates/lang-frontend/) | Source/Span, Lexer, AST, name/type analysis, ownership checking, diagnostics, code formatter. Free of LLVM dependencies. |
+| `lang-frontend-kernel` | [`crates/lang-frontend-kernel/`](crates/lang-frontend-kernel/) | Zero-dependency pure ownership decision kernel called by `lang-frontend` in shadow mode ([ADR-0048](docs/adr/accepted/0048-lang-frontend-kernel-ownership-shadow.md)). |
 | `lang-codegen` | [`crates/lang-codegen/`](crates/lang-codegen/) | Typed SSA representation, verification, LLVM IR translation, object file emission. |
+| `lang-codegen-kernel` | [`crates/lang-codegen-kernel/`](crates/lang-codegen-kernel/) | Zero-LLVM pure algorithm kernel for codegen shared with F6 proofs. |
 | `lang-cli` | [`crates/lang-cli/`](crates/lang-cli/) | The `kovenc` driver: build/run pipeline, project discovery, linking, and CLI/JSON diagnostic rendering. |
+| `lang-cli-kernel` | [`crates/lang-cli-kernel/`](crates/lang-cli-kernel/) | Zero-LLVM, zero-external-dependency pure algorithm kernel shared by CLI and F6 proofs. |
 | `lang-lsp` | [`crates/lang-lsp/`](crates/lang-lsp/) | Language Server Protocol server (stdio, single-file & multi-file compilation-unit snapshots). |
 | `lang-std` | [`crates/lang-std/`](crates/lang-std/) | Koven standard library sources (`koven/**/*.ko`) and bootstrap prelude. |
 
@@ -207,7 +210,7 @@ Use `kovenc doc main.ko` to inspect the syntax of top-level function signatures.
 
 - **Rust**: The repository pins Rust 1.96.0 in `rust-toolchain.toml`; the manifest MSRV is also 1.96.0 (Rust 2024 edition).
 - **Supported hosts**: AArch64 macOS (`aarch64-apple-darwin`) or x86_64 Linux with glibc (`x86_64-unknown-linux-gnu`). Compilation targets the host; there is no `--target` or cross-compilation support. Linux musl, Linux AArch64, Intel macOS, and Windows are not supported.
-- **LLVM**: LLVM 21.1.x with matching development headers/libraries, `llvm-config`, and the host backend. The workspace uses Inkwell 0.10.0 with AArch64 and X86 target features. Set `LLVM_SYS_211_PREFIX` to the LLVM installation prefix; its shared libraries must be discoverable at build time and runtime.
+- **LLVM**: LLVM 21.1.x with matching development headers/libraries, `llvm-config`, and the host backend. The workspace uses Inkwell 0.11.0 with AArch64 and X86 target features. Set `LLVM_SYS_211_PREFIX` to the LLVM installation prefix; its shared libraries must be discoverable at build time and runtime.
 - **System C toolchain**: macOS requires Xcode Command Line Tools and `/usr/bin/clang`; Linux requires `/usr/bin/cc`, glibc development files, and a working system linker. LLVM emits the object directly, then this C driver links it.
 - **Native test tools**: Linux LLVM IR instrumentation tests require matching Clang 21, preferably at `LLVM_SYS_211_PREFIX/bin/clang` (otherwise `clang` on PATH). Linux DWARF tests use matching `llvm-dwarfdump`, also prefix-first with a PATH fallback. LLVM IR instrumentation on both hosts needs matching Clang 21; macOS debugging tests use `/usr/bin/lldb`. These tools are separate from the production link driver.
 
