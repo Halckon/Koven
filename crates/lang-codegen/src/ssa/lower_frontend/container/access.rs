@@ -2,7 +2,7 @@
 
 pub(in crate::ssa) mod outer_borrowed_source {
     //! Exact nesting and readonly uses, plus simultaneous provider columns across the nullable guard.
-    use crate::ssa::lower_frontend::outer_borrowed_while::*;
+    use crate::ssa::checked_integer_conversion_contract_tests::outer_borrowed_while::*;
     use lang_frontend::type_checking::SequentialContainerKind;
     use lang_frontend::{
         name_resolution::ReferenceTarget,
