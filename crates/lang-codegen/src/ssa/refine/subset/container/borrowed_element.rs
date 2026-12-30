@@ -40,17 +40,20 @@ impl Checker<'_, '_> {
         let index_spans = self.element_index_spans(value);
         if display_target.is_none()
             && self.span_has_unhandled_control_transfer(call_node.span(), None, |id| {
-                index_spans.iter().any(|index| {
-                    self.inputs
-                        .parsed
-                        .ast()
-                        .expressions()
-                        .get(id)
-                        .is_ok_and(|node| {
-                            let span = node.span();
-                            index.start() <= span.start() && span.end() <= index.end()
-                        })
-                })
+                self.inputs
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(id)
+                    .is_ok_and(|node| {
+                        let span = node.span();
+                        // 其余实参提前退出时，先归还本次调用已取得的借用（SPEC-1575）。
+                        !matches!(node.payload(), Expression::Call { .. })
+                            && self.pending_call_loans_end_on(id)
+                            || index_spans.iter().any(|index| {
+                                index.start() <= span.start() && span.end() <= index.end()
+                            })
+                    })
             })
         {
             return false;
@@ -153,8 +156,8 @@ impl Checker<'_, '_> {
             }
         };
         let is_temporary = symbol.is_none() && projected.is_none() && nested.is_none();
-        let receiver_target = display_target
-            .or_else(|| self.shared_text_element_receiver(self.id(call), self.id(value)));
+        let receiver_target =
+            display_target.or_else(|| self.shared_element_receiver(self.id(call), self.id(value)));
         let loan_ok = self.inputs.owned.loans().iter().any(|loan| {
             loan.call() == self.id(call)
                 && (loan.argument() == self.id(value) || loan.argument() == id)
@@ -272,7 +275,8 @@ impl Checker<'_, '_> {
         .then_some(element_ty)
     }
 
-    fn shared_text_element_receiver(
+    /// 元素作共享接收者时登记的来源：内建文本扩展，或元素类型的成员（SPEC-1575）。
+    fn shared_element_receiver(
         &self,
         call: lang_frontend::type_checking::UnitExpressionId,
         operand: lang_frontend::type_checking::UnitExpressionId,
@@ -282,15 +286,18 @@ impl Checker<'_, '_> {
             type_checking::{UnitCallReceiverOrigin, UnitCallTarget},
         };
         let descriptor = self.inputs.typed.call(call)?;
-        let UnitCallTarget::Declaration(declaration) = descriptor.target() else {
-            return None;
-        };
-        self.inputs
-            .typed
-            .signatures()
-            .declaration(declaration)?
-            .callable()?
-            .trusted_extension()?;
+        match descriptor.target() {
+            UnitCallTarget::Declaration(declaration) => {
+                self.inputs
+                    .typed
+                    .signatures()
+                    .declaration(declaration)?
+                    .callable()?
+                    .trusted_extension()?;
+            }
+            UnitCallTarget::Symbol(_) => {}
+            _ => return None,
+        }
         let receiver = descriptor.receiver()?;
         let source = UnitCallReceiverOrigin::Expression(operand);
         let fact = self.inputs.owned.receiver_fact(call)?;

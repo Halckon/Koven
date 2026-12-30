@@ -35,6 +35,7 @@ pub(in crate::ssa::refine::build) struct OwnedTarget {
 enum OwnedHome {
     Binding(MutationOwner),
     Element(TakenElement),
+    Field(Vec<super::super::field::OwnerLoan>, UnitExpressionId),
 }
 
 impl Builder<'_, '_> {
@@ -46,6 +47,9 @@ impl Builder<'_, '_> {
         match target.home {
             OwnedHome::Binding(owner) => self.finish_mutation(owner, span),
             OwnedHome::Element(element) => self.restore_element(element, target.slot, span),
+            OwnedHome::Field(loans, receiver) => {
+                self.finish_mutate_field_loans(loans, receiver, span)
+            }
         }
     }
 
@@ -64,13 +68,8 @@ impl Builder<'_, '_> {
                     home: OwnedHome::Element(element),
                 }));
             }
-            let field_loans =
-                self.receiver_loans(address, crate::ssa::model::LoanKind::Exclusive, span)?;
-            let loan = field_loans
-                .last()
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
-                .loan;
-            return Ok(MutateTarget::Inout { loan, field_loans });
+            let field_loans = self.receiver_container(address, span)?;
+            return self.field_mutate_target(field_loans, receiver, span);
         }
         if let Ok(symbol) = self.named_container_symbol(expr, span) {
             if let Some(loan) = self.writable_loan(expr, symbol)? {
@@ -88,14 +87,33 @@ impl Builder<'_, '_> {
             }
         } else if self.inputs.is_field_projection(expr) {
             let field_loans = self.nested_owner_loans(expr, span)?;
-            let loan = field_loans
-                .last()
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
-                .loan;
-            Ok(MutateTarget::Inout { loan, field_loans })
+            self.field_mutate_target(field_loans, receiver, span)
         } else {
             Err(error(LoweringErrorKind::MissingFact, span))
         }
+    }
+
+    /// 字段容器：通常经独占借用改写；值类之内取出的容器由当前路径拥有，直接改写其值（SPEC-1575）。
+    fn field_mutate_target(
+        &self,
+        field_loans: Vec<super::super::field::OwnerLoan>,
+        receiver: UnitExpressionId,
+        span: Span,
+    ) -> Result<MutateTarget, LoweringError> {
+        let slot = field_loans
+            .last()
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+            .loan;
+        Ok(match self.body.slots[slot.0] {
+            EntityType::Value(_) => MutateTarget::Owned(OwnedTarget {
+                slot,
+                home: OwnedHome::Field(field_loans, receiver),
+            }),
+            _ => MutateTarget::Inout {
+                loan: slot,
+                field_loans,
+            },
+        })
     }
 
     pub(in crate::ssa::refine::build) fn finish_mutate_field_loans(

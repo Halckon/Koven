@@ -244,16 +244,17 @@ impl Checker<'_, '_> {
             let Some((checked, owner, _)) = typed
                 .call(id)
                 .and_then(|descriptor| self.inputs.indexed_member_receiver(descriptor, fact))
+                .filter(|(_, owner, _)| self.indexed_member_list_owners.contains(owner))
             else {
-                return false;
+                // SPEC-1575：其余来源与元素作共享实参相同。
+                return operand.source_unit() == self.inputs.source_unit
+                    && self.borrowed_container_element(call, operand.expression(), receiver_ty);
             };
             let element = typed
                 .element_place(self.id(self.ungrouped(checked.expression())))
                 .expect("authenticated typed element epoch");
             let index = element.index().expression();
-            let ok = self.indexed_member_list_owners.contains(&owner)
-                && self.known.contains(&owner)
-                && self.expression(index);
+            let ok = self.known.contains(&owner) && self.expression(index);
             #[cfg(test)]
             crate::ssa::refine::indexed_member_trace::record(
                 self.inputs,
@@ -276,6 +277,15 @@ impl Checker<'_, '_> {
             let ok = self.element_argument(call, element.expression(), receiver_ty);
             self.migrated |= ok;
             return ok;
+        }
+        // SPEC-1575：值类型的字段作 `inout` 接收者，与 `&o.v` 作实参相同。
+        if receiver.mode() == ParameterMode::Inout
+            && !self.class(receiver_ty)
+            && let UnitCallReceiverOrigin::Expression(field) = receiver.origin()
+            && field.source_unit() == self.inputs.source_unit
+            && self.inputs.is_field_projection(field.expression())
+        {
+            return self.inout_argument(call, field.expression(), receiver_ty);
         }
         if receiver.mode() == ParameterMode::Inout && !self.class(receiver_ty) {
             if self.span_has_control_transfer(call_node.span())

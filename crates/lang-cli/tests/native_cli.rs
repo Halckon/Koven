@@ -958,6 +958,12 @@ fn assert_build_entry_count(
 #[path = "native_cli/v1_indexed_shared_member_1498.rs"]
 mod v1_indexed_shared_member_1498;
 
+#[path = "native_cli/value_class_places.rs"]
+mod value_class_places;
+
+#[path = "native_cli/value_place_primitives.rs"]
+mod value_place_primitives;
+
 #[path = "native_cli/v1_lines_provider_1499.rs"]
 mod v1_lines_provider_1499;
 

@@ -71,7 +71,11 @@ impl Checker<'_, '_> {
                 [fact] if fact.target() == UnitDropTarget::ReplacedElement(assignment_id)
             )
         } else {
+            // 泛型实例沿用模板的事实：`T` 按 MoveOnly 登记，具体类型可复制时析构为空操作。
             facts.is_empty()
+                || !self.inputs.substitutions.is_empty()
+                    && matches!(facts.as_slice(), [fact]
+                        if fact.target() == UnitDropTarget::ReplacedElement(assignment_id))
         };
         let index = place_desc.index().expression();
         if !drop_ok || !self.is_int_index(index) || !self.expression(index) {

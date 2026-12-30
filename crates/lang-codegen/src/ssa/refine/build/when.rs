@@ -712,6 +712,16 @@ impl Builder<'_, '_> {
                         self.span(control.expression()),
                     );
                 };
+                let (owner, reborrow) = self.shared_test_source(owner, span)?;
+                if let Some(loan) = reborrow {
+                    let test_span = self.span(control.expression());
+                    return self.reborrowed_null_branch(
+                        (owner, loan),
+                        proof,
+                        (matched, next),
+                        test_span,
+                    );
+                }
                 self.body.blocks[next.0].view = Some(proof);
                 self.body.blocks[next.0].carry_sibling = Some(matched);
                 self.body.blocks[matched.0].carry_sibling = Some(next);
@@ -979,15 +989,5 @@ impl Builder<'_, '_> {
         Ok(self
             .required_when_value(expression)?
             .map(WhenSubject::Value))
-    }
-
-    pub(super) fn boolean_type(&self, span: Span) -> Result<SsaTypeId, LoweringError> {
-        let boolean = self
-            .inputs
-            .typed
-            .types()
-            .builtin(BuiltinType::Boolean)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        self.ssa_type(boolean, span)
     }
 }

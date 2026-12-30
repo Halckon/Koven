@@ -301,12 +301,15 @@ impl super::RefineInputs<'_> {
                         BorrowRoot => {
                             mode == Some(ParameterMode::Borrow) || self.lends_shared_storage(root)
                         }
-                        // `inout` 的文本主体：分支里的读取各自从独占借用只读重借视图。
+                        // `inout` 主体：分支里的读取各自从独占借用只读重借视图；改写与
+                        // `if (x != null)` 相同，先取出载荷再放回（SPEC-1575）。
                         InoutRoot => {
                             mode == Some(ParameterMode::Inout)
-                                && self
+                                && (self
                                     .concrete(descriptor.nullable_type())
                                     .is_some_and(|ty| self.is_nullable_string(ty))
+                                    || self.borrowed_nullable_class_inner(root).is_some()
+                                    || self.borrowed_nullable_inline_inner(root).is_some())
                         }
                         _ => false,
                     }

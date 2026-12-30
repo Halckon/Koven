@@ -144,26 +144,8 @@ impl Builder<'_, '_> {
         };
         let nullable = match self.body.slots[binding.0] {
             EntityType::Value(nullable) => nullable,
-            EntityType::Loan {
-                target: nullable, ..
-            } => {
-                let value = self.value(
-                    ROp::NullableWrap {
-                        nullable,
-                        owner: owner.slot,
-                    },
-                    EntityType::Value(nullable),
-                    span,
-                )?;
-                // 调用方的存储此刻是空值，替换时没有旧载荷需要析构。
-                self.push(
-                    ROp::LoanReplace {
-                        loan: binding,
-                        value,
-                    },
-                    Vec::new(),
-                    span,
-                )?;
+            EntityType::Loan { .. } => {
+                self.store_lent_payload(owner, span)?;
                 self.reprove_owner(symbol, binding, inner, span)?;
                 return Ok(());
             }
@@ -179,6 +161,33 @@ impl Builder<'_, '_> {
         )?;
         self.reprove_owner(symbol, binding, inner, span)?;
         Ok(())
+    }
+
+    /// 把取出的载荷放回 `inout` 形参的存储，不重新取得视图。
+    pub(in crate::ssa::refine::build) fn store_lent_payload(
+        &mut self,
+        owner: MutationOwner,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let Some((_, loan, _)) = owner.nullable else {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        };
+        let EntityType::Loan {
+            target: nullable, ..
+        } = self.body.slots[loan.0]
+        else {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        };
+        let value = self.value(
+            ROp::NullableWrap {
+                nullable,
+                owner: owner.slot,
+            },
+            EntityType::Value(nullable),
+            span,
+        )?;
+        // 调用方的存储此刻是空值，替换时没有旧载荷需要析构。
+        self.push(ROp::LoanReplace { loan, value }, Vec::new(), span)
     }
 
     /// `expression` 原地改写的根绑定：容器成员调用、元素或字段赋值、`Map` 写入与 `inout`

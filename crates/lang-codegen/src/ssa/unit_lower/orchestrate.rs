@@ -2,7 +2,6 @@
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 
 pub(super) mod mixed_loop;
-
 #[cfg(test)]
 mod pr120_range_source_contract_tests;
 #[cfg(test)]
@@ -11,7 +10,6 @@ use super::*;
 use crate::ssa::{refine::CallableRoute, unit_plan::ResolvedUnitCallInstance};
 #[cfg(all(test, feature = "loan-observation-test-support"))]
 pub(in crate::ssa) use pr120_verifier_diagnostics::observe_final_verifier;
-
 #[cfg(test)]
 mod conditional_break_intake;
 #[cfg(test)]

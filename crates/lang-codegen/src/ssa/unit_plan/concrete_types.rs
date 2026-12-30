@@ -122,7 +122,7 @@ pub(crate) fn resolve_concrete_type(
             let arguments = arguments
                 .iter()
                 .map(|&argument| {
-                    resolve_direct_type_argument(typed, argument, substitutions, static_self, span)
+                    resolve_type_argument(typed, argument, substitutions, static_self, span)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             typed
@@ -148,8 +148,7 @@ pub(crate) fn resolve_concrete_type(
                 | IntrinsicTypeConstructor::MutableMap
         ) && contains_type_parameter(typed, kind) =>
         {
-            // Only direct arguments, in declaration order. A Map key and value are
-            // independent; neither may authorize substituting a nested template.
+            // Arguments resolve in declaration order. A Map key and value are independent.
             let arity = match constructor {
                 IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap => 2,
                 _ => 1,
@@ -160,7 +159,7 @@ pub(crate) fn resolve_concrete_type(
             let arguments = arguments
                 .iter()
                 .map(|&argument| {
-                    resolve_direct_type_argument(typed, argument, substitutions, static_self, span)
+                    resolve_type_argument(typed, argument, substitutions, static_self, span)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             typed
@@ -176,6 +175,28 @@ pub(crate) fn resolve_concrete_type(
         }
         Some(_) => Ok(ty),
         None => Err(lowering_error(LoweringErrorKind::MissingFact, span)),
+    }
+}
+
+/// 类型实参自身也可以是模板（`MutableList<MutableList<T>>` 的内层）。嵌套模板只查找 frontend
+/// 已发布的具体类型；没有发布过的组合不是缺失的事实，而是尚未支持的实例（SPEC-1575）。
+fn resolve_type_argument(
+    typed: &CompilationUnitTypes,
+    ty: UnitTypeId,
+    substitutions: &BTreeMap<UnitSymbolId, UnitTypeId>,
+    static_self: Option<UnitTypeId>,
+    span: Span,
+) -> Result<UnitTypeId, LoweringError> {
+    match typed.types().get(ty) {
+        Some(
+            kind @ (UnitTypeKind::Intrinsic { .. }
+            | UnitTypeKind::Nominal { .. }
+            | UnitTypeKind::Nullable(_)),
+        ) if contains_type_parameter(typed, kind) => {
+            resolve_concrete_type(typed, ty, substitutions, static_self, span)
+                .map_err(|_| lowering_error(LoweringErrorKind::UnsupportedNode, span))
+        }
+        _ => resolve_direct_type_argument(typed, ty, substitutions, static_self, span),
     }
 }
 

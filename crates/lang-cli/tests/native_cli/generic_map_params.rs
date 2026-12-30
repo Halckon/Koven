@@ -1,8 +1,7 @@
 //! E3 对账：泛型 `Map<K, V>`／`MutableMap<K, V>` 形参与返回值（实例规划直接替换键值类型实参）。
 //! 每例经单文件与项目两个入口构建运行，逐字节断言输出与析构顺序。
-use std::{ffi::OsStr, fs};
 
-use super::{TestDirectory, assert_both_native_entries, run};
+use super::assert_both_native_entries;
 
 /// `koven.algorithms` 的 Map 成员 `isEmpty`／`isNotEmpty`／`containsKey`／`forEach`（真实标准库导入）。
 #[test]
@@ -50,30 +49,17 @@ fun main(): Unit {
     );
 }
 
-/// 拒绝对照：值类型实参本身是模板容器（`Map<K, List<V>>`）不属于直接替换，仍结构化拒绝。
+/// 值类型实参本身是模板容器（`Map<K, List<V>>`）时逐层替换（SPEC-1575）。
 #[test]
-fn nested_template_map_value_stays_structurally_rejected() {
-    let directory = TestDirectory::create();
-    let source = directory.join("main.ko");
-    fs::write(
-        &source,
+fn nested_template_map_value_instantiates() {
+    assert_both_native_entries(
         r#"fun <K : Hashable, V> nested(table: Map<K, List<V>>): Int = table.size
 fun main(): Unit {
     val lists = mapOf("a" to listOf(1, 2))
-    println("${nested(lists)}")
+    val names = mapOf(1 to listOf("x"), 2 to listOf("y"))
+    println("${nested(lists)} ${nested(names)}")
 }
 "#,
-    )
-    .expect("source write");
-    let output = directory.join("out");
-    let built = run([
-        OsStr::new("build"),
-        source.as_os_str(),
-        OsStr::new("-o"),
-        output.as_os_str(),
-    ]);
-    assert_eq!(built.status.code(), Some(2), "{built:?}");
-    let stderr = String::from_utf8_lossy(&built.stderr);
-    assert!(stderr.contains("UnsupportedNode"), "{built:?}");
-    assert!(!stderr.contains("InvalidModel"), "{built:?}");
+        b"1 2\n",
+    );
 }
