@@ -97,8 +97,7 @@ impl Checker<'_> {
         receiver: ExpressionId,
         flows: &mut Flows,
     ) -> Result<bool, OwnershipCheckingError> {
-        let (Some(state), Some(place)) =
-            (flows.next.as_mut(), self.element_field_place(receiver)?)
+        let (Some(state), Some(place)) = (flows.next.as_mut(), self.element_field_place(receiver)?)
         else {
             return Ok(false);
         };

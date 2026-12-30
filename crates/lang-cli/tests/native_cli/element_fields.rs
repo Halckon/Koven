@@ -139,11 +139,7 @@ fn element_field_boundaries_stay_rejected() {
             "var xs = mutableListOf(cell(1)); xs[0].name = grow(&xs)",
             "L0135",
         ),
-        (
-            "check",
-            "val xs = listOf(cell(1)); bump(&xs[0].n)",
-            "L0134",
-        ),
+        ("check", "val xs = listOf(cell(1)); bump(&xs[0].n)", "L0134"),
         (
             "run",
             "val xs = listOf(cell(1)); println(xs[1].name)",

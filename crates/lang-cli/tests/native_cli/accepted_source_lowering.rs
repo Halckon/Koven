@@ -284,7 +284,10 @@ fn unnamed_element_fields_are_rejected_with_a_location() {
             "\"${mk()[0].xs[0]}\"",
             "reading a field of a container element without a named owner",
         ),
-        ("mk()[0].names[0]", "borrowing a field of a container element"),
+        (
+            "mk()[0].names[0]",
+            "borrowing a field of a container element",
+        ),
         (
             "\"${mk()[0].names[0].length}\"",
             "a field of a container element cannot yet be used as a method receiver",
