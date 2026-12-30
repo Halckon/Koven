@@ -5,11 +5,47 @@ use crate::{
     diagnostic::{Diagnostic, Severity},
     ownership_checking::OwnershipBindingKind,
     parser::{AssignmentOperator, Expression},
+    type_checking::{
+        ExpressionCategory, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
+    },
 };
 
 use super::{AccessKind, Checker, ExpressionUse, Flows, OwnershipCheckingError, State};
 
 impl Checker<'_> {
+    /// `mk().f = v`：字段链的根是临时值。临时值不是可变 place，与 `&mk().f` 一样不能写入。
+    fn assigns_temporary_field(
+        &self,
+        target: ExpressionId,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let mut root = target;
+        let mut projected = false;
+        loop {
+            let id = self.unit_expression(root);
+            if let Expression::Group { expression } =
+                self.parsed.ast().expressions().get(root)?.payload()
+            {
+                root = *expression;
+                continue;
+            }
+            match self.typed.aggregate_projection(id) {
+                Some(field) if field.kind() == UnitAggregateProjectionKind::Field => {
+                    let UnitAggregateProjectionReceiver::Expression(receiver) = field.receiver()
+                    else {
+                        return Ok(false);
+                    };
+                    root = receiver.expression();
+                    projected = true;
+                }
+                _ => {
+                    return Ok(projected
+                        && self.typed.expression_category(id)
+                            == Some(ExpressionCategory::Temporary));
+                }
+            }
+        }
+    }
+
     pub(super) fn check_assignment(
         &mut self,
         assignment: ExpressionId,
@@ -110,7 +146,8 @@ impl Checker<'_> {
         let place = self.borrowed_operand_place(target)?;
         let rc_receiver = self.rc_value_receiver(target)?;
         let box_receiver = self.box_value_owner(target)?;
-        if (place.is_some() || rc_receiver.is_some() || box_receiver.is_some())
+        let temporary_field = place.is_none() && self.assigns_temporary_field(target)?;
+        if (place.is_some() || rc_receiver.is_some() || box_receiver.is_some() || temporary_field)
             && !self.is_mutable_place(target)?
         {
             let mut diagnostic = Diagnostic::new(

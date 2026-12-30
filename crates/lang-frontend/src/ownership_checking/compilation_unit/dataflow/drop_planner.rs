@@ -85,6 +85,7 @@ pub use pending_call::UnitThinOwnedDelivery;
 pub(in crate::ownership_checking::compilation_unit) use pending_call::{
     publish_thin_owned_deliveries, retain_direct_only_relays,
 };
+mod enum_when;
 pub(in crate::ownership_checking::compilation_unit) mod pending_owned_abort;
 mod receiver_loan_end;
 pub(in crate::ownership_checking::compilation_unit) mod replacement_choice;
