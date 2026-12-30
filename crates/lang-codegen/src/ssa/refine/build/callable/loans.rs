@@ -110,6 +110,33 @@ impl Builder<'_, '_> {
             .flatten())
     }
 
+    /// Ensures a borrowed String loan is `LoanKind::Shared`, reborrowing an
+    /// `inout` (`Exclusive`) loan when needed. Returns `(shared_loan, scoped_child)`.
+    pub(in crate::ssa::refine::build) fn shared_borrowed_string_loan(
+        &mut self,
+        expression: ExpressionId,
+    ) -> Result<Option<(Slot, Option<Slot>)>, LoweringError> {
+        let Some(loan) = self.borrowed_string_loan(expression)? else {
+            return Ok(None);
+        };
+        if let EntityType::Loan {
+            kind: LoanKind::Exclusive,
+            target,
+        } = self.body.slots[loan.0]
+        {
+            let shared = self.value(
+                ROp::SharedReborrow { source: loan },
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                },
+                self.span(expression),
+            )?;
+            return Ok(Some((shared, Some(shared))));
+        }
+        Ok(Some((loan, None)))
+    }
+
     /// A MoveOnly Borrow parameter/capture or Map iteration component lent directly to a Borrow call parameter.
     pub(in crate::ssa::refine::build) fn borrowed_move_only_loan(
         &self,
