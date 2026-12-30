@@ -446,8 +446,16 @@ fn v1_1498_private_lexical_actual_refine_paths() {
                         let (mut program, entry) =
                             lowered.expect("actual planned private Refine entry");
                         verify_program(&program).expect("actual verified SSA");
-                        crate::llvm::render_verified_program_with_entry(&program, entry)
-                            .expect("actual LLVM");
+                        // The dynamic worker is an analysis root, not a native
+                        // no-argument process entry. Verify its actual LLVM body
+                        // without a wrapper; keep the real main wrapper check.
+                        if actor == "work" {
+                            crate::llvm::render_verified_program(&program)
+                                .expect("actual worker LLVM");
+                        } else {
+                            crate::llvm::render_verified_program_with_entry(&program, entry)
+                                .expect("actual main LLVM");
+                        }
                         let function = program
                             .module(entry.module())
                             .unwrap()
