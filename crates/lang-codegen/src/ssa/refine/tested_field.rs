@@ -51,6 +51,8 @@ impl RefineInputs<'_> {
         let span = node.span();
         (matches!(node.payload(), Expression::Name)
             && self.typed.null_comparison(id(comparison)).is_none()
+            // 隐式 `this` 的字段按字段判空。
+            && self.typed.aggregate_projection(id(root)).is_none()
             && matches!(self.typed.types().get(ty), Some(UnitTypeKind::Nullable(_)))
             && self.typed.copyability(ty) == Copyability::MoveOnly)
             .then(|| self.references.get(&(span.start(), span.end())).copied())

@@ -258,10 +258,9 @@ fn map_remove_single_for_guarded_owner_is_carried() {
 
 pub(in crate::ssa) mod return_control_tests {
     //! SPEC-0241: original enum condition facts and explicit limits through strict Unit.
-    use super::super::{LoweringErrorKind, Operation};
+    use super::super::Operation;
     use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
     use crate::native_tests::return_control_tests::guide_litmus_04;
-    use crate::test_support::diagnostics::assert_eq_diagnostic;
     use lang_frontend::{
         name_resolution::SymbolKind,
         ownership_checking::{LoanKind, UnitLoanTarget},
