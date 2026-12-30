@@ -692,6 +692,10 @@ pub use dataflow::borrow_binding::indexed_lexical_probe::{
 
 #[cfg(feature = "loan-observation-test-support")]
 pub use dataflow::drop_planner::with_1498_private_lexical_facts;
+#[cfg(feature = "loan-observation-test-support")]
+pub use dataflow::drop_planner::{
+    Row03EdgeObservation, Row03Observation, Row03Site, observe_row03_private,
+};
 
 pub use dataflow::conditional_break::ConditionalBreakInputs;
 
