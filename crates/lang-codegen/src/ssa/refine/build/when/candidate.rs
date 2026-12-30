@@ -7,10 +7,7 @@ use lang_frontend::{
     type_checking::{UnitExpressionId, UnitTypeId},
 };
 
-use super::{
-    super::{Builder, Slot},
-    WhenSubject,
-};
+use super::super::{Builder, Slot};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{EntityType, LoanKind, SsaTypeId},
@@ -29,25 +26,6 @@ impl Builder<'_, '_> {
     ) -> Result<bool, LoweringError> {
         let id = self.unit(self.ungrouped_expr(candidate)?);
         Ok(self.inputs.payloadless_case(id, root))
-    }
-
-    pub(super) fn case_candidate_test(
-        &mut self,
-        subject: WhenSubject,
-        root: UnitTypeId,
-        candidate: ExpressionId,
-        span: Span,
-    ) -> Result<Slot, LoweringError> {
-        let variant = self.case_value_variant(root, candidate, span)?;
-        let tag = match subject {
-            WhenSubject::Tag(tag) => tag,
-            // 判别值在每条条件前重新读出，与 `is C` 相同。
-            WhenSubject::Value(owner) | WhenSubject::BorrowedTag { loan: owner, .. } => {
-                self.discriminant(owner, span)?
-            }
-            _ => return Err(error(LoweringErrorKind::UnsupportedNode, span)),
-        };
-        self.variant_tag_test(tag, variant, false, span)
     }
 
     /// MoveOnly 枚举主体与候选各借用一次并逐项比较；两条边都归还借用并析构候选临时值。

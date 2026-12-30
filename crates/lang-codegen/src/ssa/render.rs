@@ -41,7 +41,6 @@ const fn checked_arithmetic_name(operator: CheckedArithmeticOperator) -> &'stati
         CheckedArithmeticOperator::Multiply => "mul",
         CheckedArithmeticOperator::Divide => "div",
         CheckedArithmeticOperator::Remainder => "rem",
-        CheckedArithmeticOperator::RemainderOrNull => "rem.or_null",
     }
 }
 

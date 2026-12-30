@@ -12,6 +12,9 @@ ARCH(("已完成<br/>archive 1308 份"))
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
+  S1339["S1339<br/>有符号整数 MIN_VALUE.checkedRem(-1) 与 % 溢出语义对齐"]
+  S1340["S1340<br/>无主体 when 条件分支与续流智能窄化"]
+  S1341["S1341<br/>非 Equatable 枚举在 when 中允许单元 case 值条件"]
   S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
   S1446["S1446<br/>CF-01 外层普通 guard 的互补资源退出"]
   S1447["S1447<br/>LP-01 两个不变外层 owner 与 fresh carrier 的裸 Return"]
@@ -68,6 +71,9 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0339["S0339<br/>Unit 值实参与待决调用求值"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
 end
+S0341 --> S1339
+S0341 --> S1340
+S0341 --> S1341
 S0341 --> S1447
 S0341 --> S1448
 S0341 --> S1449
@@ -92,6 +98,9 @@ ARCH --> S0339
 ARCH --> S0340
 ARCH --> S0341
 ARCH --> S1043
+ARCH --> S1339
+ARCH --> S1340
+ARCH --> S1341
 ARCH --> S1408
 ARCH --> S1446
 ARCH --> S1447
@@ -135,6 +144,9 @@ ARCH --> S1493
 |---|---|---|
 | SPEC-0341 | active | [0341-shared-lowering-core.md](active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](active/1043-scoped-owned-int-snapshot-relay.md) |
+| SPEC-1339 | active | [1339-signed-min-rem-overflow.md](active/1339-signed-min-rem-overflow.md) |
+| SPEC-1340 | active | [1340-subjectless-when-narrowing.md](active/1340-subjectless-when-narrowing.md) |
+| SPEC-1341 | active | [1341-non-equatable-enum-unit-case-when.md](active/1341-non-equatable-enum-unit-case-when.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](active/1408-c1-nullable-lexical-resource.md) |
 | SPEC-1446 | active | [1446-cf-guarded-complementary-resource.md](active/1446-cf-guarded-complementary-resource.md) |
 | SPEC-1447 | active | [1447-lp01-two-invariant-outer-return.md](active/1447-lp01-two-invariant-outer-return.md) |

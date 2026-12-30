@@ -416,6 +416,11 @@ impl DropPlanner<'_, '_> {
                 };
                 let (can_match, can_miss) = match condition {
                     WhenCondition::Expression(expression)
+                        if subject.is_some() && self.is_unit_enum_case_selector(*expression) =>
+                    {
+                        (true, true)
+                    }
+                    WhenCondition::Expression(expression)
                     | WhenCondition::Contains { expression, .. } => {
                         let membership = self.checker.typed.when_membership_receiver(
                             control,
@@ -705,6 +710,10 @@ impl DropPlanner<'_, '_> {
         };
         let root = match typed.types().get(ty) {
             Some(UnitTypeKind::EnumCase { root, .. }) => *root,
+            Some(UnitTypeKind::Nullable(inner)) => match typed.types().get(*inner) {
+                Some(UnitTypeKind::EnumCase { root, .. }) => *root,
+                _ => *inner,
+            },
             _ => ty,
         };
         let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(root) else {
@@ -715,6 +724,28 @@ impl DropPlanner<'_, '_> {
             .declaration(*declaration)
             .and_then(|signature| signature.nominal())
             .is_some_and(|nominal| nominal.kind() == NominalKind::EnumClass)
+    }
+
+    fn is_unit_enum_case_selector(&self, mut expression: ExpressionId) -> bool {
+        while let Ok(node) = self.checker.parsed.ast().expressions().get(expression) {
+            if let crate::parser::Expression::Group { expression: inner } = node.payload() {
+                expression = *inner;
+            } else {
+                break;
+            }
+        }
+        let id = self.checker.unit_expression(expression);
+        self.checker
+            .typed
+            .construction(id)
+            .is_some_and(|descriptor| {
+                descriptor.expression() == id
+                    && descriptor.arguments().is_empty()
+                    && matches!(
+                        descriptor.target(),
+                        crate::type_checking::UnitConstructionTarget::EnumCase(_)
+                    )
+            })
     }
 
     /// 让 control result 的内部 owner 交付只作用于分支 body 的最后一个表达式。

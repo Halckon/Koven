@@ -527,13 +527,11 @@ pub(crate) mod abort {
                         CheckedArithmeticOperator::Subtract => "integer overflow in -",
                         CheckedArithmeticOperator::Multiply => "integer overflow in *",
                         CheckedArithmeticOperator::Divide => "integer overflow in /",
-                        CheckedArithmeticOperator::Remainder
-                        | CheckedArithmeticOperator::RemainderOrNull => "integer overflow in %",
+                        CheckedArithmeticOperator::Remainder => "integer overflow in %",
                     };
                     match operator {
                         CheckedArithmeticOperator::Divide
-                        | CheckedArithmeticOperator::Remainder
-                        | CheckedArithmeticOperator::RemainderOrNull => {
+                        | CheckedArithmeticOperator::Remainder => {
                             let divisor = self.int_value(*divisor)?;
                             let zero = self.builder.build_int_compare(
                                 IntPredicate::EQ,

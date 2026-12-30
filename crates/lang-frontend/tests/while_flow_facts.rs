@@ -24,6 +24,9 @@ mod null_comparison_fallback;
 #[path = "while_flow_facts/result_edges.rs"]
 mod result_edges;
 
+#[path = "while_flow_facts/subjectless_when.rs"]
+mod subjectless_when;
+
 // Preserve both source-layout controls with the same flow contracts.
 #[derive(Clone, Copy, Debug)]
 enum SourceMode {

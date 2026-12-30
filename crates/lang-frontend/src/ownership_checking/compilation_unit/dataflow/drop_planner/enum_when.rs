@@ -14,14 +14,22 @@ pub(super) struct ComparedEnumSubject {
 
 impl DropPlanner<'_, '_> {
     /// `when (s) { o -> … }`：`s` 是具名 MoveOnly 枚举，且有条件须比较整个值。`is C` 与无载荷
-    /// case 只读判别值，进入 `when` 时已经读出，沿用原来的析构点。
+    /// case 只读判别值，进入 `when` 时已经读出，沿用原来的析构点；可空主体只有 `null` 与 case
+    /// 条件，也不比较整个值。
     pub(super) fn compared_enum_subject(
         &self,
         control: UnitExpressionId,
         subject: ExpressionId,
         entries: &[WhenEntry],
     ) -> Result<Option<ComparedEnumSubject>, OwnershipCheckingError> {
-        if !self.enum_when_temporary(subject) || !self.checker.is_move_only_value(subject) {
+        let typed = self.checker.typed;
+        let nullable = typed
+            .expression_type(self.checker.unit_expression(subject))
+            .is_some_and(|ty| matches!(typed.types().get(ty), Some(UnitTypeKind::Nullable(_))));
+        if nullable
+            || !self.enum_when_temporary(subject)
+            || !self.checker.is_move_only_value(subject)
+        {
             return Ok(None);
         }
         let node = self
@@ -36,7 +44,6 @@ impl DropPlanner<'_, '_> {
         else {
             return Ok(None);
         };
-        let typed = self.checker.typed;
         let reached = typed.when_closed_after(control).unwrap_or(entries.len());
         let mut last = None;
         let mut compared = false;
