@@ -363,7 +363,8 @@ impl BodyChecker<'_> {
             })
     }
 
-    /// class / value class 可构造；SPEC-0913：受信 text 标准源声明的 `StringBuilder`
+    /// class / value class 可构造；SPEC-1590：受信 big 源的 `BigInt`、`BigDecimal` 同样只在该源内构造。
+    /// SPEC-0913：受信 text 标准源声明的 `StringBuilder`
     /// 只允许在受信 text 源内构造。其存储为原始 UTF-8 字节，用户若可直接构造就能放入
     /// 非法字节并经 `toString` 交付非法 String；用户只能经 `buildString` 取得 inout 视图。
     pub(super) fn is_constructible_nominal(
@@ -396,6 +397,17 @@ impl BodyChecker<'_> {
             return self
                 .environment
                 .is_authorized_time_source(self.file(source).source_id());
+        }
+        // SPEC-1590：任意精度数值的系数须保持规范化（零无符号、最高段非零），用户直接构造
+        // 会绕过这一不变量；只有授权的 big 标准源可构造。
+        let trusted_big_number = self
+            .environment
+            .is_authorized_big_number_source(name_span.source_id())
+            && matches!(self.sources.slice(name_span), Ok("BigInt" | "BigDecimal"));
+        if trusted_big_number {
+            return self
+                .environment
+                .is_authorized_big_number_source(self.file(source).source_id());
         }
         true
     }

@@ -1,0 +1,185 @@
+import koven.math.*
+import koven.text.*
+
+fun showInt(r: Result<BigInt, MathError>): String = when (r) {
+    is Ok -> r.success.toString()
+    is Err -> "Err(" + r.error.toString() + ")"
+}
+
+fun showDec(r: Result<BigDecimal, MathError>): String = when (r) {
+    is Ok -> r.success.toPlainString()
+    is Err -> "Err(" + r.error.toString() + ")"
+}
+
+fun showLong(r: Result<Long, MathError>): String = when (r) {
+    is Ok -> "${r.success}"
+    is Err -> "Err(" + r.error.toString() + ")"
+}
+
+fun showQr(r: Result<Pair<BigInt, BigInt>, MathError>): String = when (r) {
+    is Ok -> "(" + r.success.first.toString() + "," + r.success.second.toString() + ")"
+    is Err -> "Err(" + r.error.toString() + ")"
+}
+
+fun bi(text: String): BigInt {
+    val r = BigInt.parse(text)
+    return when (r) {
+        is Ok -> r.success
+        is Err -> BigInt.fromLong(0L)
+    }
+}
+
+fun bd(text: String): BigDecimal {
+    val r = BigDecimal.parse(text)
+    return when (r) {
+        is Ok -> r.success
+        is Err -> BigDecimal.fromLong(0L)
+    }
+}
+
+fun line(name: String, got: String): Unit {
+    println(name + "\t" + got)
+}
+
+fun addThenLong(a: BigInt, b: BigInt): String {
+    val s = a.add(b)
+    return when (s) {
+        is Ok -> s.success.toString() + " " + showLong(s.success.toLongExact())
+        is Err -> "Err"
+    }
+}
+
+fun addThenSub(a: BigInt, b: BigInt): String {
+    val s = a.add(b)
+    return when (s) {
+        is Ok -> s.success.toString() + " " + showInt(s.success.subtract(b))
+        is Err -> "Err"
+    }
+}
+
+fun sq(a: BigDecimal): String {
+    val s = a.multiply(a)
+    return when (s) {
+        is Ok -> showDec(s.success.subtract(bd("1")))
+        is Err -> "Err"
+    }
+}
+
+fun div(a: String, b: String, scale: Int, mode: RoundingMode): String = showDec(bd(a).divide(bd(b), scale, mode))
+
+fun resc(a: String, scale: Int, mode: RoundingMode): String = showDec(bd(a).rescale(scale, mode))
+
+fun take(own r: Result<BigDecimal, MathError>): BigDecimal = when (r) {
+    is Ok -> r.success
+    is Err -> BigDecimal.fromLong(-999999L)
+}
+
+fun expr(): String {
+    // 0.12 × 10 - 0.48 × (3.14 / 4)，除法三位 HALF_UP
+    val q = take(bd("3.14").divide(bd("4"), 3, RoundingMode.HalfUp))
+    val left = take(bd("0.12").multiply(bd("10")))
+    val right = take(bd("0.48").multiply(q))
+    val d = take(left.subtract(right))
+    return d.toPlainString() + " " + showDec(d.rescale(8, RoundingMode.Unnecessary))
+}
+
+fun main() {
+    line("max+1,toLong", addThenLong(bi("9223372036854775807"), bi("1")))
+    line("abs(min)", bi("-9223372036854775808").abs().toString())
+    line("max^2", showInt(bi("9223372036854775807").multiply(bi("9223372036854775807"))))
+    line("-7 divRem 3", showQr(bi("-7").divRem(bi("3"))))
+    line("7 divRem -3", showQr(bi("7").divRem(bi("-3"))))
+    line("-7 divRem -3", showQr(bi("-7").divRem(bi("-3"))))
+    line("9999999999999999+1-1", addThenSub(bi("9999999999999999"), bi("1")))
+    line("0.1+0.2", showDec(bd("0.1").add(bd("0.2"))))
+    line("1.20+3.4", showDec(bd("1.20").add(bd("3.4"))))
+    line("1.20*3.0", showDec(bd("1.20").multiply(bd("3.0"))))
+    line("1.00000001^2-1", sq(bd("1.00000001")))
+    line("1/8 HE", div("1", "8", 2, RoundingMode.HalfEven))
+    line("-1/8 HE", div("-1", "8", 2, RoundingMode.HalfEven))
+    line("1/8 HU", div("1", "8", 2, RoundingMode.HalfUp))
+    line("-1/8 HU", div("-1", "8", 2, RoundingMode.HalfUp))
+    line("0.125/1 HE", div("0.125", "1", 2, RoundingMode.HalfEven))
+    line("0.125/1 HU", div("0.125", "1", 2, RoundingMode.HalfUp))
+    line("3/8 HE", div("3", "8", 2, RoundingMode.HalfEven))
+    line("-1.01 DOWN", resc("-1.01", 0, RoundingMode.Down))
+    line("-1.01 CEILING", resc("-1.01", 0, RoundingMode.Ceiling))
+    line("-1.01 UP", resc("-1.01", 0, RoundingMode.Up))
+    line("-1.01 FLOOR", resc("-1.01", 0, RoundingMode.Floor))
+    line("-1.01 UNNECESSARY", resc("-1.01", 0, RoundingMode.Unnecessary))
+    line("9.995 HU2", resc("9.995", 2, RoundingMode.HalfUp))
+    line("-0.004 HU2", resc("-0.004", 2, RoundingMode.HalfUp))
+    line("1.2300 UNN2", resc("1.2300", 2, RoundingMode.Unnecessary))
+    line("500/133.3333 HU24", div("500", "133.3333", 24, RoundingMode.HalfUp))
+    line("10000/0.00000001", div("10000", "0.00000001", 0, RoundingMode.HalfUp))
+    line("expr", expr())
+    line("+00012.00", showDec(BigDecimal.parse("+00012.00")))
+    line("-0.00", showDec(BigDecimal.parse("-0.00")))
+    line(".1", showDec(BigDecimal.parse(".1")))
+    line("1.", showDec(BigDecimal.parse("1.")))
+    line("1e3", showDec(BigDecimal.parse("1e3")))
+    line("' 1'", showDec(BigDecimal.parse(" 1")))
+    line("/0.00", div("1", "0.00", 2, RoundingMode.HalfUp))
+    line("neg scale", resc("1", -1, RoundingMode.HalfUp))
+    line("scale limit", resc("1", 100001, RoundingMode.HalfUp))
+    line("12.00 toLong", showLong(bd("12.00").toLongExact()))
+    line("12.01 toLong", showLong(bd("12.01").toLongExact()))
+    line("min fromLong", BigInt.fromLong(-9223372036854775807L - 1L).toString())
+    line("min toLong", showLong(bi("-9223372036854775808").toLongExact()))
+    line("min-1 toLong", showLong(bi("-9223372036854775809").toLongExact()))
+    line("addback 1", showQr(bi("49999999500000000000000000000000").divRem(bi("500000000000000000000001"))))
+    line("addback 2", showQr(bi("50000000000000000000000000000000").divRem(bi("500000000000000000000001"))))
+    line("multi-limb", showQr(bi("-123456789012345678901234567890123456789").divRem(bi("98765432109876543210"))))
+    line("divRem 0", showQr(bi("5").divRem(bi("0"))))
+    line("compare", "${bd("1.20").compareTo(bd("1.2"))} ${bd("-0.5").compareTo(bd("0.25"))} ${bi("-3").compareTo(bi("-30"))}")
+    line("parts", showDec(BigDecimal.fromParts(bi("-1234"), 2)) + " " + showDec(BigDecimal.fromParts(bi("5"), -1)))
+    line("unscaled", bd("-12.340").unscaledValue().toString() + " " + "${bd("-12.340").scale()}")
+    line("int parse", showInt(BigInt.parse("-0")) + " " + showInt(BigInt.parse("+")) + " " + showInt(BigInt.parse("")) + " " + showInt(BigInt.parse("1.0")))
+    line("signum", "${bi("-0").signum()} ${bd("-0.01").signum()} ${bi("7").negate().signum()}")
+    line("limit digits", showInt(BigInt.parse(digits(100001))) + " " + showInt(BigInt.parse(digits(100000))).byteLength().toString())
+    line("limit multiply", showInt(bi(digits(60000)).multiply(bi(digits(60000)))))
+    line("limit rescale", showDec(bd(digits(99999)).rescale(5, RoundingMode.Down)))
+    line("int toBigDecimal", showDec(bi("-42").toBigDecimal().divide(bd("8"), 3, RoundingMode.Unnecessary)))
+    // PR #1018 审查：相消后的差也受位数上限约束；商必然超限时在放大与分配前返回。
+    val eps = take(BigDecimal.fromParts(bi("1"), 100000))
+    line("2-eps", digitsOf(bd("2").subtract(eps)))
+    line("eps-2", digitsOf(eps.subtract(bd("2"))))
+    line("2+(-eps)", digitsOf(bd("2").add(eps.negate())))
+    line("-eps+2", digitsOf(eps.negate().add(bd("2"))))
+    line("1-eps", digitsOf(bd("1").subtract(eps)))
+    line("max/1 scale max", digitsOf(bd(digits(100000)).divide(bd("1"), 100000, RoundingMode.Down)))
+    line("nines/0.9 borderline", digitsOf(bd(nines(100000)).divide(bd("0.9"), 0, RoundingMode.Down)))
+    line("pow/0.9 borderline ok", digitsOf(bd(power(99999)).divide(bd("0.9"), 0, RoundingMode.Down)))
+}
+
+fun digits(n: Int): String = buildString { sb ->
+    var i = 0
+    while (i < n) {
+        sb.append(if (i == 0) 9 else i % 10)
+        i = i + 1
+    }
+}
+
+// 结果系数的十进制位数与 scale；错误照常显示。
+fun digitsOf(r: Result<BigDecimal, MathError>): String = when (r) {
+    is Ok -> "digits=" + "${r.success.unscaledValue().abs().toString().byteLength()}" + " scale=" + "${r.success.scale()}"
+    is Err -> "Err(" + r.error.toString() + ")"
+}
+
+fun nines(n: Int): String = buildString { sb ->
+    var i = 0
+    while (i < n) {
+        sb.append(9)
+        i = i + 1
+    }
+}
+
+// 10^n 的十进制文本。
+fun power(n: Int): String = buildString { sb ->
+    sb.append(1)
+    var i = 0
+    while (i < n) {
+        sb.append(0)
+        i = i + 1
+    }
+}

@@ -348,3 +348,86 @@ fn standard_path_spelling_does_not_grant_the_byte_writer_primitive() {
         );
     }
 }
+
+/// SPEC-1590：big 源只在用户源导入时追加；同键用户源不取得 big 身份，标准 big 源只取得构造身份，
+/// 不取得浮点、文本或可信扩展身份。
+#[test]
+fn big_number_source_is_demanded_by_imports_and_keeps_its_own_identity() {
+    for (text, expected) in [
+        ("fun main(): Unit {}\n", false),
+        ("import koven.math.abs\nfun main(): Unit {}\n", false),
+        (
+            "// import koven.math.*\nfun main(): Unit { val s = \"import koven.math.*\" }\n",
+            false,
+        ),
+        ("import koven.math.*\nfun main(): Unit {}\n", true),
+        (
+            "import koven.math.BigDecimal as Money\nfun main(): Unit {}\n",
+            true,
+        ),
+        (
+            "import koven.math.RoundingMode\nfun main(): Unit {}\n",
+            true,
+        ),
+        // 复审 P2：同名前缀下的用户子包不是 big 源的名称。
+        (
+            "import koven.math.BigInt.Helper\nfun main(): Unit {}\n",
+            false,
+        ),
+        ("import koven.math.BigInt.*\nfun main(): Unit {}\n", false),
+        ("import koven.math.sub.*\nfun main(): Unit {}\n", false),
+        (
+            "import koven.math.MathError\nimport koven.math.BigInt.Helper\n",
+            true,
+        ),
+    ] {
+        let mut sources = SourceMap::new();
+        let user = sources.add_source("main.ko", text).unwrap();
+        let mut descriptors = vec![UnitSourceDescriptor::new("single", "main.ko", user)];
+        let (mut names, mut types) = standard_environments();
+        append_standard_sources(&mut sources, &mut descriptors, &mut names, &mut types).unwrap();
+        let big = descriptors
+            .iter()
+            .find(|descriptor| descriptor.logical_path() == Some(BIG_PATH));
+        assert_eq!(big.is_some(), expected, "{text}");
+        assert_eq!(descriptors.len(), if expected { 19 } else { 18 }, "{text}");
+        if let Some(big) = big {
+            assert_eq!(descriptors.last(), Some(big));
+            assert_eq!(sources.source_text(big.source_id()).unwrap(), BIG_TEXT);
+            assert!(types.is_authorized_big_number_source(big.source_id()));
+            assert!(!types.is_authorized_text_source(big.source_id()));
+            assert!(!types.is_trusted_extension_source(big.source_id()));
+        }
+        assert!(!types.is_authorized_big_number_source(user));
+    }
+    // 项目中只要有一份用户源导入就追加；冒充 big 路径与包名的用户源不取得身份。
+    let mut sources = SourceMap::new();
+    let forged = sources
+        .add_source(
+            "src/koven/math/big.ko",
+            "package koven.math\nfun forged(): Unit {}\n",
+        )
+        .unwrap();
+    let importer = sources
+        .add_source("src/main.ko", "import koven.math.*\nfun main(): Unit {}\n")
+        .unwrap();
+    let mut descriptors = vec![
+        UnitSourceDescriptor::new("src", BIG_PATH, forged),
+        UnitSourceDescriptor::new("src", "main.ko", importer),
+    ];
+    let (mut names, mut types) = standard_environments();
+    append_project_standard_sources(
+        &mut sources,
+        &mut descriptors,
+        &mut names,
+        &mut types,
+        ProjectMode::Production,
+    )
+    .unwrap();
+    let big = descriptors.last().unwrap();
+    assert_eq!(big.logical_path(), Some(BIG_PATH));
+    assert_ne!(big.source_id(), forged);
+    assert!(types.is_authorized_big_number_source(big.source_id()));
+    assert!(!types.is_authorized_big_number_source(forged));
+    assert!(!types.is_authorized_big_number_source(importer));
+}

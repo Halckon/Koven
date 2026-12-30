@@ -92,7 +92,7 @@ macro_rules! asset {
 }
 // The current CLI appends Display after text, followed by the remaining
 // canonical assets. Include exactly the real shared files, not fixture copies.
-const STANDARD: [(&str, &str); 17] = [
+const STANDARD: [(&str, &str); 18] = [
     asset!("koven/algorithms/ranges.ko"),
     asset!("koven/core/result.ko"),
     asset!("koven/text/text.ko"),
@@ -110,6 +110,7 @@ const STANDARD: [(&str, &str); 17] = [
     asset!("koven/algorithms/iteration.ko"),
     asset!("koven/time/time.ko"),
     asset!("koven/builtin/members.ko"),
+    asset!("koven/math/big.ko"),
 ];
 
 pub(in crate::ssa) fn register_standard(
@@ -183,6 +184,7 @@ pub(in crate::ssa) fn register_standard(
                     types.authorize_time_source(sources, id).unwrap();
                     types.authorize_range_extension_source(sources, id).unwrap();
                 }
+                "koven/math/big.ko" => types.authorize_big_number_source(sources, id).unwrap(),
                 _ => panic!("unexpected canonical standard asset {path}"),
             }
             descriptors.push(UnitSourceDescriptor::new("koven-std", path, id));

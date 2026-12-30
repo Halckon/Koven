@@ -41,13 +41,15 @@ const ITERATION_PATH: &str = "koven/algorithms/iteration.ko";
 const ITERATION_TEXT: &str = include_str!("../../lang-std/koven/algorithms/iteration.ko");
 const TIME_PATH: &str = "koven/time/time.ko";
 const TIME_TEXT: &str = include_str!("../../lang-std/koven/time/time.ko");
+const BIG_PATH: &str = "koven/math/big.ko";
+const BIG_TEXT: &str = include_str!("../../lang-std/koven/math/big.ko");
 const MEMBERS_PATH: &str = "koven/builtin/members.ko";
 const MEMBERS_TEXT: &str = include_str!("../../lang-std/koven/builtin/members.ko");
 const STANDARD_ROOT: &str = "koven-std";
 
 /// 内嵌文本的常驻标准源码（逻辑路径、文本）；`display` 由 frontend 生成，另按 [`DISPLAY_PATH`]
 /// 判断；仅测试模式追加的断言库另行处理。新增常驻标准源码须同时登记于此，[`available_standard_root`] 与 [`user_source_ids`] 共用。
-const EMBEDDED_STANDARD: [(&str, &str); 16] = [
+const EMBEDDED_STANDARD: [(&str, &str); 17] = [
     (RANGE_PATH, RANGE_TEXT),
     (RESULT_PATH, RESULT_TEXT),
     (TEXT_PATH, TEXT_TEXT),
@@ -64,6 +66,7 @@ const EMBEDDED_STANDARD: [(&str, &str); 16] = [
     (ITERATION_PATH, ITERATION_TEXT),
     (TIME_PATH, TIME_TEXT),
     (MEMBERS_PATH, MEMBERS_TEXT),
+    (BIG_PATH, BIG_TEXT),
 ];
 
 /// 逻辑路径是否属于 `mode` 下会追加的某份标准源码；断言库只在测试模式追加。
@@ -136,6 +139,12 @@ pub(crate) fn append_project_standard_sources(
     types: &mut TypeEnvironment,
     mode: ProjectMode,
 ) -> Result<(), UnitBuildError> {
+    // 进入时的 descriptor 全是用户源；按需源只看它们的导入，标准源自身的导入不触发。
+    let users: Vec<SourceId> = descriptors
+        .iter()
+        .map(UnitSourceDescriptor::source_id)
+        .collect();
+    let wants_big = demand::imports_big_numbers(sources, &users)?;
     let root = available_standard_root(descriptors, mode);
     let range = register(sources, descriptors.len(), RANGE_PATH, RANGE_TEXT)?;
     types
@@ -273,6 +282,15 @@ pub(crate) fn append_project_standard_sources(
         .authorize_text_source(sources, members)
         .map_err(UnitBuildError::StandardSource)?;
     descriptors.push(UnitSourceDescriptor::new(&root, MEMBERS_PATH, members));
+    // SPEC-1590：koven.math 的任意精度数值只在用户源导入时追加在末尾，既有标准 descriptor 位置
+    // 不变；纯 Koven 算法，不取浮点原语。另取 big 身份，只限定 BigInt/BigDecimal 的构造来源。
+    if wants_big {
+        let big = register(sources, descriptors.len(), BIG_PATH, BIG_TEXT)?;
+        types
+            .authorize_big_number_source(sources, big)
+            .map_err(UnitBuildError::StandardSource)?;
+        descriptors.push(UnitSourceDescriptor::new(&root, BIG_PATH, big));
+    }
     if mode == ProjectMode::Test {
         let assertions = register(sources, descriptors.len(), ASSERT_PATH, ASSERT_TEXT)?;
         descriptors.push(UnitSourceDescriptor::new(&root, ASSERT_PATH, assertions));
@@ -326,6 +344,8 @@ fn register(
     // 若私有 caller 没有完整登记 descriptor，保留最后真实错误，不无界尝试或伪造成功。
     registered.map_err(UnitBuildError::Source)
 }
+
+mod demand;
 
 #[cfg(test)]
 mod tests;
