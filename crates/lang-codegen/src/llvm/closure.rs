@@ -458,14 +458,22 @@ pub(crate) mod debug {
     }
 
     impl<'sources> DebugPlan<'sources> {
+        pub(crate) fn build_for_library(
+            sources: &'sources SourceMap,
+            module: &Module,
+            primary_export: FunctionId,
+        ) -> Result<Self, LlvmAdapterError> {
+            Self::build(sources, module, primary_export)
+        }
+
         pub(crate) fn build(
             sources: &'sources SourceMap,
             module: &Module,
-            native_entry: FunctionId,
+            root_function: FunctionId,
         ) -> Result<Self, LlvmAdapterError> {
-            let entry = module.function(native_entry).ok_or_else(|| {
-                LlvmAdapterError::Debug("debug native entry function 不存在".to_owned())
-            })?;
+            let entry = module
+                .function(root_function)
+                .ok_or_else(|| LlvmAdapterError::Debug("debug root function 不存在".to_owned()))?;
             let position = resolve_position(sources, &entry.origin)?;
             let primary_file_name = sources
                 .source_file_name(position.source_id)

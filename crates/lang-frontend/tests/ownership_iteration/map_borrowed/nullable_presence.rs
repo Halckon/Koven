@@ -91,8 +91,8 @@ fun scanList(source: List<String?>): Unit {
         typed
             .types()
             .null_comparison(expression("element == null"))
-            .is_none(),
-        "this must not add ordinary List ForBinding to stable flow"
+            .is_some(),
+        "Guide v0.101 treats a List ForBinding as a stable place"
     );
     assert!(
         typed
@@ -101,7 +101,7 @@ fun scanList(source: List<String?>): Unit {
             .is_none()
     );
     let id = expression("value == null");
-    assert!(typed.types().null_comparison(id).is_none());
+    assert!(typed.types().null_comparison(id).is_some());
     let (fact, statement) = typed
         .types()
         .map_value_presence(id)

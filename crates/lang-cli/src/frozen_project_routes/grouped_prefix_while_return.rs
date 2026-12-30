@@ -1,5 +1,5 @@
-//! D10-R14 actual default Project observation of the retained forced native fixture.
-//! Do not infer route from native stdout, or remove the old forced oracle here.
+//! D10-R14 actual default Project observation of the retained native fixture.
+//! The native test uses the default path; its source, output and actual Project oracle stay fixed.
 use super::{Case, HEADER, Route, observe_actual_case, physical};
 use lang_codegen::project_route_observation::{IncomingRole, ProjectRoute, ProjectSourceRole};
 use lang_frontend::type_checking::UnitCallableTarget;
@@ -7,7 +7,10 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 const ORIGINAL: &str = include_str!("../../../lang-codegen/src/native_return_control_tests.rs");
-const SELECTOR: &str = "fn grouped_call_argument_while_return_uses_the_same_prefix_owner() {";
+const SELECTOR: &str = concat!(
+    "#[test]\n",
+    "fn grouped_call_argument_while_return_uses_the_same_prefix_owner() {"
+);
 
 #[test]
 #[ignore = "D10-R14 opt-in exact grouped-prefix-while native source through actual default Project"]
@@ -17,8 +20,16 @@ fn original_grouped_prefix_while_return_observes_same_object_native() {
     let fixture = body.split_once("let source = r#\"").unwrap().1;
     let (raw, test_tail) = fixture.split_once("\"#;").unwrap();
     let test_tail = test_tail.split_once("#[test]").unwrap().0;
-    assert!(test_tail.contains("with_per_family_lowering"));
-    assert!(test_tail.contains(r#"b"outer loan\ndone\n""#));
+    // Pin the native test to the exact default-path call and output assertion.
+    // A wrapper, ignored selector or renamed entry cannot satisfy this witness.
+    assert_eq!(
+        test_tail.trim(),
+        r#"assert_success(
+        &emit_link_and_run("grouped-argument-while-return.ko", source, "main"),
+        b"outer loan\ndone\n",
+    );
+}"#
+    );
     // Exact old native raw source 337B b29bf7509675cedd2df769a80d94d9a2fcaabdd30657cbc63925f9c79fe98142.
     // Only the existing package app header is prepended, 349B 7fa57a4045af73777cac35f9c3c6e1bf42c1191eab5920fcfe320c4e38828503.
     let expected = b"outer loan\ndone\n";

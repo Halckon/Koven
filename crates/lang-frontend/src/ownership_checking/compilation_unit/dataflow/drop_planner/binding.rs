@@ -102,6 +102,17 @@ impl DropPlanner<'_, '_> {
         let closure_asap = self.closure_value_asap(initializer, state)?;
         let pure_selection = kind == crate::parser::VariableKind::Val
             && self.selects_pure_closure(initializer, state)?;
+        #[cfg(any(test, feature = "loan-observation-test-support"))]
+        if let Some(symbol) = self.checker.marker_symbol(name).copied() {
+            super::private_lexical_1498::lexical_binding(
+                self,
+                id,
+                initializer,
+                symbol,
+                state,
+                true,
+            );
+        }
         let result =
             self.evaluate_owner_expression(initializer, DropExpressionUse::Consume, state)?;
         if !result.continues {
@@ -128,6 +139,15 @@ impl DropPlanner<'_, '_> {
                 declaration: marker_span(name),
                 scope_depth: self.scope_depth,
             });
+            #[cfg(any(test, feature = "loan-observation-test-support"))]
+            super::private_lexical_1498::lexical_binding(
+                self,
+                id,
+                initializer,
+                symbol,
+                state,
+                false,
+            );
             if let Some(active) = &mut self.mixed_break_active {
                 active.bound(id, symbol, state);
             }

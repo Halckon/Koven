@@ -1,0 +1,10 @@
+class Args(val keys: MutableMap<String,String>)
+fun read(a: Args) {
+    for ((k,v) in a.keys) { println(k+v) }
+}
+fun main() {
+    var x: MutableMap<String,String> = mutableMapOf()
+    x["a"] = "b"
+    val arg = Args(x)
+    read(arg)
+}

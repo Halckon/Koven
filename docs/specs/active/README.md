@@ -2,10 +2,17 @@
 
 > **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 
-当前保留 45 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
+当前保留 52 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
 
 - [SPEC-0341: D10 统一 compilation-unit 检查与代码生成管线](0341-shared-lowering-core.md)
 - [SPEC-1043：单个 Int 快照闭包的同步一跳移交](1043-scoped-owned-int-snapshot-relay.md)。
+- [SPEC-1335：E5 第三轮分层复审](1335-e5-third-layered-review.md)。
+- [SPEC-1336：`View` 的 Copyable 下标读取](1336-view-copyable-index.md)。
+- [SPEC-1337：并发输出与顺序](1337-concurrent-output.md)。
+- [SPEC-1338：文件私有名称与枚举 `when`](1338-file-private-names-enum-when.md)。
+- [SPEC-1339：有符号整数 `MIN_VALUE.checkedRem(-1)` 与 `%` 溢出语义对齐](1339-signed-min-rem-overflow.md)。
+- [SPEC-1340：无主体 `when` 条件分支与续流智能窄化](1340-subjectless-when-narrowing.md)。
+- [SPEC-1341：非 `Equatable` 枚举在 `when` 中允许单元 case 值条件](1341-non-equatable-enum-unit-case-when.md)。
 - [SPEC-1408：C1 可空资源局部条件消费至词法清理](1408-c1-nullable-lexical-resource.md)。
 - [SPEC-1446：CF-01 外层普通 guard 的互补资源退出](1446-cf-guarded-complementary-resource.md)。
 - [SPEC-1447：LP-01 两个不变外层 owner 与 fresh carrier 的裸 Return](1447-lp01-two-invariant-outer-return.md)。

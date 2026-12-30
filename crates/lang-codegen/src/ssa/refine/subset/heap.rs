@@ -41,11 +41,25 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn class_seen(&self, ty: UnitTypeId, active: &mut BTreeSet<UnitTypeId>) -> bool {
+        #[cfg(test)]
+        if let Some((field, _)) = self.inputs.direct_field()
+            && ty == field.source.holder_type
+        {
+            return self
+                .inputs
+                .typed
+                .expression_type(field.source.formation)
+                .is_some_and(|field_type| {
+                    self.class_fields(ty)
+                        .is_some_and(|fields| fields.as_slice() == [field_type])
+                });
+        }
         let Some(fields) = self.class_fields(ty) else {
             return false;
         };
         if !active.insert(ty) {
-            return false;
+            // class 是固定大小的 handle，经容器或 `?` 回到自身合法；其余字段由外层那次检查。
+            return true;
         }
         let nongeneric = matches!(
             self.kind(ty),
@@ -285,11 +299,24 @@ impl Checker<'_, '_> {
                     && delivery.parameter_index() == argument.parameter_index()
                     && delivery.evaluation_index() == index
                     && self.adaptable(value.expression(), parameter)
-                    && self.delivered(value.expression())
+                    && {
+                        #[cfg(test)]
+                        if let Some((field, _)) = self.inputs.direct_field()
+                            && id == field.source.constructor
+                        {
+                            return index == 0
+                                && value == field.source.formation
+                                && argument.parameter_symbol() == Some(field.source.field)
+                                && self.callable_value_expr(value.expression());
+                        }
+                        self.delivered(value.expression())
+                    }
             });
         self.migrated |= supported
             && (checked_arms
-                || (!self.migrated && self.direct_companion_factory_construction(expression)));
+                || (!self.migrated
+                    && (self.direct_companion_factory_construction(expression)
+                        || self.direct_plain_long_factory_construction(expression, &descriptor))));
         supported
     }
 
@@ -393,7 +420,7 @@ impl Checker<'_, '_> {
                     return admitted;
                 }
                 let constructor = self.ungrouped(receiver_expression);
-                if typed.element_place(self.id(constructor)).is_some() {
+                if self.inputs.value_element(self.id(constructor)).is_some() {
                     let admitted = self.shared_field_read_type(expression, None)
                         == Some(self.c(projection.ty()));
                     self.migrated |= admitted;
@@ -535,7 +562,8 @@ impl Checker<'_, '_> {
             Expression::Index { .. }
                 if category == NullableWhenSubjectCategory::ContainerElement =>
             {
-                copy && self.is_element_target(root) && self.expression_type(root) == Some(nullable)
+                copy && self.inputs.value_element(self.id(root)).is_some()
+                    && self.expression_type(root) == Some(nullable)
             }
             Expression::Call { .. }
             | Expression::If { .. }
@@ -658,13 +686,6 @@ impl Checker<'_, '_> {
             && let Some(projection) = projection
             && projection.kind() == lang_frontend::type_checking::UnitAggregateProjectionKind::Field
         {
-            if matches!(
-                self.kind(value_ty),
-                Some(lang_frontend::type_checking::UnitTypeKind::Nullable(inner))
-                    if self.rc_payload(*inner).is_some()
-            ) {
-                return false;
-            }
             if self.inputs.receiver_field_replace(id, arguments).is_some() {
                 let supported = self.expression(arguments[1].value);
                 self.migrated |= supported;

@@ -31,6 +31,7 @@ mod parsed_source_work;
 mod prefix_scan_work;
 mod r_loop;
 mod range_prefix;
+mod receiver_field;
 mod string_result_observers;
 use super::{
     bounded_declaration, branch_declaration, multi_continuation_declaration, nested_declaration,
@@ -163,6 +164,9 @@ fn has_dedicated_binding_path(
         return Ok(map_field_binding::admitted(
             file, names, typed, facts, fact, source, place,
         ));
+    }
+    if receiver_field::admitted(file, typed, owned, fact, place) {
+        return Ok(true);
     }
     if observes_returned_field
         && let Some(parent) = parent
@@ -333,6 +337,9 @@ fn validate_binding<'facts>(
             LoweringErrorKind::MissingFact,
             fact.marker_span(),
         ));
+    }
+    if view_element_read::in_function(file, typed, fact) {
+        return view_element_read::validate_origin(fact);
     }
     #[cfg(test)]
     prefix_scan_work::visit(0);
@@ -787,18 +794,13 @@ fn validate_binding<'facts>(
             })
         },
     )?;
-    if !matches!(fact.origin(), UnitLoanTarget::Place(place) if place.as_field_path().is_some()) {
-        return Err(lowering_error(
-            LoweringErrorKind::UnsupportedNode,
-            fact.marker_span(),
-        ));
-    }
-    Ok(())
+    view_element_read::validate_origin(fact)
 }
 
 mod binding_sources;
 mod cursor;
 mod legacy_binding;
+mod view_element_read;
 use binding_sources::binding_parsed_sources;
 
 #[cfg(test)]

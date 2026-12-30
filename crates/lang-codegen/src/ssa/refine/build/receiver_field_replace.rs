@@ -16,18 +16,13 @@ use lang_frontend::{
 };
 
 impl Builder<'_, '_> {
+    /// `this` 或 `inout` 形参的直接字段：从持有的独占借用只借出该字段，不把整个对象降为共享，
+    /// 因此同一调用仍可独占借用兄弟字段。
     pub(super) fn shared_current_heap_field(
         &mut self,
         projection: UnitAggregateProjectionDescriptor,
         span: Span,
     ) -> Result<Option<super::callable::ProjectionLoan>, LoweringError> {
-        let Some(current) = self
-            .inputs
-            .receiver
-            .filter(|current| current.mode == ParameterMode::Inout && self.is_class(current.ty))
-        else {
-            return Ok(None);
-        };
         let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
             return Ok(None);
         };
@@ -39,18 +34,37 @@ impl Builder<'_, '_> {
             root = expression;
         }
         let (payload, receiver_span) = self.node(root)?;
-        if !matches!(payload, lang_frontend::parser::Expression::This)
-            || self.reference(receiver_span).is_ok()
-        {
+        let symbol = self.reference(receiver_span).ok();
+        let (base, owner_type) = match (payload, symbol) {
+            (lang_frontend::parser::Expression::This, None) => {
+                let Some(current) = self
+                    .inputs
+                    .receiver
+                    .filter(|current| current.mode == ParameterMode::Inout)
+                else {
+                    return Ok(None);
+                };
+                (self.receiver, current.ty)
+            }
+            (lang_frontend::parser::Expression::Name, Some(symbol))
+                if self.inputs.is_inout_parameter(symbol)
+                    && self.inputs.typed.non_null_use(self.unit(root)).is_none() =>
+            {
+                (
+                    self.borrowed.get(&symbol).copied(),
+                    self.expression_type(root)?,
+                )
+            }
+            _ => return Ok(None),
+        };
+        if !self.is_class(owner_type) {
             return Ok(None);
         }
-        let base = self
-            .receiver
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let base = base.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let field = *self
             .types
             .field_indices
-            .get(&(current.ty, projection.field()))
+            .get(&(owner_type, projection.field()))
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let target = self.ssa_type(self.c(projection.ty()), span)?;
         let loan = self.value(

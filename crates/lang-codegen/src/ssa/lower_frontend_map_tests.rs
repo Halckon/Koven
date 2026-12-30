@@ -455,10 +455,6 @@ fun main(): Unit {
                 "enum class Flag { On(item: Int), Off }\nfun score(s: Flag): Int = when (s) { Flag.On(1) -> 1; else -> 0 }",
                 "Flag.On(1)",
             ),
-            (
-                "enum class Flag { On(text: String), Off }\nfun score(own s: Flag): Int = when (s) { Flag.Off -> 1; else -> 0 }",
-                "Flag.Off",
-            ),
         ] {
             let analysis = UnitSource::analyze("lowering.ko", source)
                 .expect("each original negative source passes strict Unit admission");
@@ -481,8 +477,8 @@ fun main(): Unit {
                 Ok(source)
             );
             if condition == "Flag.Off" {
-                // The original MoveOnly fixture reaches the snapshot-tag rejection, not
-                // the later Copyable enum construction guard.
+                // The original MoveOnly fixture drops the subject before the selectors, so the
+                // payloadless case must compare a tag snapshot.
                 assert!(
                 analysis.ownership().drops().iter().any(|fact| {
                     let lang_frontend::ownership_checking::UnitDropPoint::AfterExpression(
@@ -522,6 +518,19 @@ fun main(): Unit {
                     .slice(analysis.declaration_span(declaration)),
                 Ok(&source[source.find("fun score").unwrap()..])
             );
+            if condition == "Flag.Off" {
+                // SPEC-1338: a payloadless case compares only the tag, never the payload.
+                if let Err(error) = analysis.lower_entry(declaration) {
+                    panic!("payloadless MoveOnly case must lower: {error:?}");
+                }
+                let program = format!(
+                    "{source}\nfun main(): Unit {{ if (score(Flag.Off) == 1 && score(Flag.On(\"a\" + \"b\")) == 0) {{ println(\"match\") }} }}"
+                );
+                let output =
+                    crate::native_tests::emit_link_and_run("move-only-case.ko", &program, "main");
+                crate::native_tests::boxed_enum_tests::assert_success(&output, b"match\n");
+                continue;
+            }
             let error = analysis
                 .lower_entry(declaration)
                 .err()

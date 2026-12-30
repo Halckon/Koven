@@ -189,6 +189,10 @@ impl Builder<'_, '_> {
         kind: LoanKind,
         span: Span,
     ) -> Result<ElementFieldAccess, LoweringError> {
+        // 验证器不能证明 `hs[1].n` 与下标接收者 `hs[0].xs` 不相交。
+        if self.index_held_inside(container)? {
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        }
         let object_type = self.expression_type(container)?;
         let mut loans = Vec::new();
         let mut narrowed = None;

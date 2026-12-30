@@ -55,6 +55,45 @@ impl BodyChecker<'_> {
         }
     }
 
+    /// 泛型 enum 的无载荷 case 值条件从主体类型取得类型实参（Guide 06）；其他 enum 的 case
+    /// 不受主体影响，保留既有推断与关系诊断。
+    fn generic_case_expected(
+        &self,
+        source: SourceUnitId,
+        condition: ExpressionId,
+        subject: UnitTypeId,
+    ) -> Result<Option<UnitTypeId>, CompilationUnitTypeError> {
+        let Some(CoverageAtom::Case(case)) = self.coverage_for_expression(source, condition)?
+        else {
+            return Ok(None);
+        };
+        let types = self.signatures.types();
+        let mut root = subject;
+        while let Some(UnitTypeKind::Nullable(inner) | UnitTypeKind::EnumCase { root: inner, .. }) =
+            types.get(root)
+        {
+            root = *inner;
+        }
+        let Some(UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        }) = types.get(root)
+        else {
+            return Ok(None);
+        };
+        let owns_case = self
+            .signatures
+            .declaration(*declaration)
+            .and_then(|signature| signature.nominal())
+            .is_some_and(|nominal| {
+                nominal
+                    .enum_cases()
+                    .iter()
+                    .any(|candidate| candidate.type_symbol() == case)
+            });
+        Ok((owns_case && !arguments.is_empty()).then_some(root))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_when_condition(
         &mut self,
@@ -70,29 +109,59 @@ impl BodyChecker<'_> {
         match condition {
             WhenCondition::Expression(expression) => {
                 let is_null = self.is_null_comparison_literal(source, *expression)?;
-                let expected = subject.filter(|ty| {
-                    is_null
-                        && matches!(
-                            self.signatures.types().get(*ty),
-                            Some(UnitTypeKind::Nullable(_))
-                        )
-                });
+                let is_unit_enum_case = subject.is_some()
+                    && matches!(
+                        self.coverage_for_expression(source, *expression)?,
+                        Some(CoverageAtom::Case(_))
+                    );
+                let expected = if is_unit_enum_case {
+                    subject.map(|ty| match self.signatures.types().get(ty) {
+                        Some(UnitTypeKind::Nullable(inner)) => *inner,
+                        Some(UnitTypeKind::EnumCase { root, .. }) => *root,
+                        _ => ty,
+                    })
+                } else {
+                    subject.filter(|ty| {
+                        is_null
+                            && matches!(
+                                self.signatures.types().get(*ty),
+                                Some(UnitTypeKind::Nullable(_))
+                            )
+                    })
+                };
                 // 普通条件等价于 `subject == condition`，单侧整数字面量因此随主体定型
                 // （Guide 03）；主体自身也是字面量时两侧各按默认规则定型。
                 let expected = match subject_operand {
                     Some((operand, subject))
                         if !is_null
+                            && !is_unit_enum_case
                             && self.contextual_integer_types(source, operand)?.is_empty() =>
                     {
                         self.literal_operand_expected(source, *expression, subject)?
                     }
                     _ => expected,
                 };
-                let result =
-                    self.check_expression(source, *expression, expected, None, return_type)?;
+                let case_expected = match subject {
+                    Some(subject) if expected.is_none() => {
+                        self.generic_case_expected(source, *expression, subject)?
+                    }
+                    _ => None,
+                };
+                self.when_case_expected = is_unit_enum_case || case_expected.is_some();
+                let result = self.check_expression(
+                    source,
+                    *expression,
+                    expected.or(case_expected),
+                    None,
+                    return_type,
+                );
+                self.when_case_expected = false;
+                let result = result?;
                 let valid = if let Some(subject) = subject {
                     (self.assignable(result.ty, subject) || self.assignable(subject, result.ty))
-                        && (is_null || !self.signatures.rejects_equality(subject, result.ty))
+                        && (is_null
+                            || is_unit_enum_case
+                            || !self.signatures.rejects_equality(subject, result.ty))
                 } else {
                     self.is_builtin(result.ty, BuiltinType::Boolean)
                 };

@@ -20,6 +20,7 @@ mod branch_value;
 mod entry_drops;
 mod logical;
 mod map_presence;
+mod terminal_lexical_borrow;
 pub(super) use entry_drops::index_if_entry_drops;
 
 use logical::{ConditionInput, ConditionViews, ProofEdges};
@@ -90,6 +91,25 @@ impl Builder<'_, '_> {
             matched,
             missed,
             ConditionViews::normal(false),
+            None,
+            true,
+        )
+    }
+
+    pub(super) fn condition_for_subjectless_when(
+        &mut self,
+        expression: ExpressionId,
+        matched: BlockRef,
+        missed: BlockRef,
+    ) -> Result<(), LoweringError> {
+        self.condition_internal(
+            expression,
+            matched,
+            missed,
+            ConditionViews {
+                ordinary: ProofEdges::Both,
+                borrowed: ProofEdges::Both,
+            },
             None,
             true,
         )
@@ -200,7 +220,7 @@ impl Builder<'_, '_> {
                                     Some(crate::ssa::model::SsaTypeKind::SharedOwner { .. })
                                 ) || *inner == inner_ssa && class && kind == LoanKind::Shared
                                     && matches!(self.types.ssa_types.get(inner.index()),
-                                        Some(crate::ssa::model::SsaTypeKind::HeapOwner { payload: Some(_), boxed: false, .. })),
+                                        Some(crate::ssa::model::SsaTypeKind::HeapOwner { payload: Some(_), .. })),
                             _ => self.types.map_results.get(&target) == Some(&inner_ssa)
                                 || inline && kind == LoanKind::Shared
                                     && self.types.nullable_maps.get(&target) == Some(&inner_ssa),
@@ -671,11 +691,20 @@ impl Builder<'_, '_> {
                 self.emit_drops(&facts)?;
                 self.finish_drops(&facts);
             }
+            let terminal_borrow =
+                branch.and_then(|branch| self.terminal_lexical_borrow(branch, block));
+            #[cfg(test)]
+            super::v1_1501_observation::arm(self, control, index, None);
             let value = match branch {
                 Some(branch) => self.branch_value(branch, ty)?,
                 None => Some(None),
             };
             self.expected_nullable = saved_expected;
+            if value.is_none() {
+                self.forget_terminal_lexical_borrow(terminal_borrow);
+            }
+            #[cfg(test)]
+            super::v1_1501_observation::arm(self, control, index, Some(value.is_some()));
             if value.is_some() {
                 self.leave_continuing_branch(&outer_views, span, true)?;
             } else {

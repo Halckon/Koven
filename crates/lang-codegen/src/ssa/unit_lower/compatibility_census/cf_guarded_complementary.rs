@@ -1,5 +1,6 @@
 //! SPEC-1446 source-qualified prepared Refine proof for the existing guarded
 //! three-user-source caller. No host emulation, native run, or forced route.
+mod factory;
 mod physical;
 mod third_public;
 

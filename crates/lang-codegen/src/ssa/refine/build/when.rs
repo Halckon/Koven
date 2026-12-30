@@ -2,10 +2,12 @@
 //! subject is evaluated once and compared by value or by integer Range membership; a
 //! Copyable enum subject is tested by case.
 mod boolean;
+mod case;
 mod joins;
 mod membership;
 mod nullable;
 mod string;
+mod variant;
 use std::collections::BTreeSet;
 
 use lang_frontend::{
@@ -17,7 +19,7 @@ use lang_frontend::{
     type_checking::{BuiltinType, UnitExpressionId, UnitTypeId, UnitTypeKind},
 };
 
-use super::{Builder, Lowered, View};
+use super::{Builder, Lowered, View, tested_field::FieldTest};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{ComparisonOperator, EntityType, LoanKind, SsaTypeId},
@@ -36,6 +38,7 @@ pub(super) struct PredecessorBranch {
 enum WhenSubject {
     Value(Slot),
     Tag(Slot),
+    NullableTag(Slot),
     BorrowedTag {
         loan: Slot,
         symbol: UnitSymbolId,
@@ -51,6 +54,8 @@ enum WhenSubject {
         owner: Slot,
         proof: Option<Slot>,
     },
+    /// 字段主体只留下读出的标记，不再持有借用。
+    Field(FieldTest),
 }
 
 impl Builder<'_, '_> {
@@ -85,9 +90,12 @@ impl Builder<'_, '_> {
             let ssa_ty = self.expression_ssa_type(expression, ty, span)?;
             Some(self.body.slot(EntityType::Value(ssa_ty)))
         };
-        // A Copyable enum subject is tested by case; its domain is closed.
-        let nullable_enum_root =
-            subject.and_then(|subject| self.inputs.nullable_copyable_enum_inner(subject));
+        // A Copyable or MoveOnly nullable enum subject is tested by presence and case.
+        let nullable_enum_root = subject.and_then(|subject| {
+            self.inputs
+                .nullable_copyable_enum_inner(subject)
+                .or_else(|| self.inputs.nullable_move_enum_inner(subject))
+        });
         let root = match subject {
             Some(subject) => self.when_enum_root(subject)?,
             None => None,
@@ -109,7 +117,14 @@ impl Builder<'_, '_> {
                 }
             })
             .transpose()?;
-        let mut subject = if self.inputs.nullable_when_descriptor(control).is_some() {
+        // 只有 String 字段主体跨条件借用；选中分支或全部落空时归还。
+        let mut field_loans = Vec::new();
+        let mut subject = if let Some(subject) = subject
+            && let Some((subject, loans)) = self.field_when_subject(expression, subject, entries)?
+        {
+            field_loans = loans;
+            Some(subject)
+        } else if self.inputs.nullable_when_descriptor(control).is_some() {
             match self.nullable_when_subject(control)? {
                 Some(subject) => Some(subject),
                 None => return Ok(Lowered::Diverged),
@@ -160,6 +175,7 @@ impl Builder<'_, '_> {
         let mut string_view = None;
         let subjectless = subject.is_none();
         let outer_pending_views = subjectless.then(|| std::mem::take(&mut self.pending_views));
+        let outer_case_mark = self.borrowed_cases.len();
         let nullable_drops = self.nullable_when_operand_drops(subject)?;
         let join = self.body.block();
         self.body.blocks[join.0].origin = Some(span);
@@ -191,6 +207,8 @@ impl Builder<'_, '_> {
             }
             self.active_views.clone_from(&unmatched_views);
             self.pending_call_loans = outer_pending_loans.clone();
+            // 条件里的提前退出与未完成的实参一样归还主体借用。
+            self.pending_call_loans.extend(&field_loans);
             self.short_ranges = outer_short_ranges.clone();
             let body = self.body.block();
             let mut matched_paths = Vec::new();
@@ -258,12 +276,19 @@ impl Builder<'_, '_> {
                         entry.span,
                     )?;
                 } else {
+                    if subjectless
+                        && selector_count == 1
+                        && let WhenCondition::Expression(cond) = condition
+                    {
+                        self.borrowed_if_guards
+                            .extend(self.inputs.borrowed_if_cases(*cond));
+                    }
                     self.when_condition(
                         &mut subject,
                         root.or(nullable_enum_root),
                         condition,
                         (matched, next),
-                        entry.span,
+                        if subjectless { span } else { entry.span },
                         string.then_some(UnitDropPoint::WhenComparisonCompleted {
                             control,
                             entry: index,
@@ -271,6 +296,11 @@ impl Builder<'_, '_> {
                         }),
                     )?;
                 }
+                let mut edge_views = if subjectless {
+                    std::mem::take(&mut self.pending_views)
+                } else {
+                    Vec::new()
+                };
                 let match_point = UnitDropPoint::WhenAlternativeMatch {
                     control,
                     entry: index,
@@ -285,9 +315,16 @@ impl Builder<'_, '_> {
                 let selector_temporaries = self.temporaries.clone();
                 let matched_reached = self.body.blocks[matched.0].has_predecessor;
                 if matched_reached {
-                    let mark = self.enter(matched);
-                    self.leave_unclaimed(mark, entry.span)?;
-                    if !subjectless {
+                    if subjectless {
+                        let (incoming, remaining): (Vec<_>, Vec<_>) = edge_views
+                            .into_iter()
+                            .partition(|view| view.target == matched);
+                        edge_views = remaining;
+                        self.pending_views.extend(incoming);
+                        self.enter(matched);
+                    } else {
+                        let mark = self.enter(matched);
+                        self.leave_unclaimed(mark, entry.span)?;
                         self.end_new_views(&views_before, entry.span)?;
                     }
                     // A later comparison can share a body with null. Retire the
@@ -299,6 +336,7 @@ impl Builder<'_, '_> {
                     {
                         self.push(ROp::BorrowEnd { loan }, Vec::new(), entry.span)?;
                     }
+                    self.end_field_loans(&field_loans, entry.span)?;
                     self.drops(match_point)?;
                     joins::intersect_temporaries(&mut matched_temporaries, &self.temporaries);
                     if selector_count == 1
@@ -325,6 +363,9 @@ impl Builder<'_, '_> {
                     self.unreachable_drop_points.push(match_point);
                 }
                 if !self.body.blocks[next.0].has_predecessor {
+                    if !edge_views.is_empty() {
+                        return Err(error(LoweringErrorKind::InvalidModel, entry.span));
+                    }
                     self.unreachable_drop_points.push(miss_point);
                     if !matched_reached {
                         self.unreachable_drop_points
@@ -337,12 +378,24 @@ impl Builder<'_, '_> {
                     continue;
                 }
                 self.active_views = selector_views;
-                let mark = self.enter(next);
-                self.leave_unclaimed(mark, entry.span)?;
-                if !subjectless {
+                if subjectless {
+                    let (incoming, remaining): (Vec<_>, Vec<_>) =
+                        edge_views.into_iter().partition(|view| view.target == next);
+                    edge_views = remaining;
+                    self.pending_views.extend(incoming);
+                    self.enter(next);
+                    if !edge_views.is_empty() {
+                        return Err(error(LoweringErrorKind::InvalidModel, entry.span));
+                    }
+                } else {
+                    let mark = self.enter(next);
+                    self.leave_unclaimed(mark, entry.span)?;
                     self.end_new_views(&views_before, entry.span)?;
                 }
                 self.temporaries = selector_temporaries;
+                if string::last_selector(entries) == Some((index, alternative)) {
+                    self.end_field_loans(&field_loans, entry.span)?;
+                }
                 self.drops(miss_point)?;
             }
             let unmatched = self.block;
@@ -371,6 +424,7 @@ impl Builder<'_, '_> {
                 matched_temporaries.unwrap_or_default(),
             );
             let mark = self.enter(body);
+            self.pending_call_loans = outer_pending_loans.clone();
             let case_mark = self.borrowed_cases.len();
             if string_borrow
                 .as_ref()
@@ -410,7 +464,7 @@ impl Builder<'_, '_> {
             self.borrowed_cases.truncate(case_mark);
             self.expected_nullable = saved_expected;
             if subjectless && value.is_some() {
-                self.leave_continuing_branch(&outer_views, span, false)?;
+                self.leave_continuing_branch(&outer_views, span, true)?;
             } else {
                 self.leave(mark, span)?;
             }
@@ -465,7 +519,7 @@ impl Builder<'_, '_> {
             }
             self.active_views = unmatched_views;
             if subjectless {
-                self.leave_continuing_branch(&outer_views, span, false)?;
+                self.leave_continuing_branch(&outer_views, span, true)?;
             }
             self.drops(UnitDropPoint::BranchExit {
                 control,
@@ -531,6 +585,7 @@ impl Builder<'_, '_> {
         if !self.pending_views.is_empty() {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
+        self.borrowed_cases.truncate(outer_case_mark);
         if let Some(outer) = outer_pending_views {
             self.pending_views = outer;
         }
@@ -602,6 +657,9 @@ impl Builder<'_, '_> {
         completed: Option<UnitDropPoint>,
     ) -> Result<(), LoweringError> {
         let (matched, next) = edges;
+        if let Some(WhenSubject::Field(test)) = *subject {
+            return self.field_test_condition(test, condition, edges, span);
+        }
         if let Some(WhenSubject::CopyableNullable {
             owner,
             inner,
@@ -665,7 +723,7 @@ impl Builder<'_, '_> {
                 );
             }
             (None, WhenCondition::Expression(condition)) => {
-                return self.condition_for_selector(*condition, matched, next);
+                return self.condition_for_subjectless_when(*condition, matched, next);
             }
             (
                 Some(WhenSubject::Value(subject)),
@@ -689,57 +747,21 @@ impl Builder<'_, '_> {
                 },
             ) => {
                 let root = root.ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
-                let matches = match subject {
-                    WhenSubject::Value(owner) => {
-                        self.type_test(owner, root, *type_ref, *negated, span)?
-                    }
-                    WhenSubject::Nullable { .. } | WhenSubject::CopyableNullable { .. } => {
-                        return Err(error(LoweringErrorKind::UnsupportedNode, span));
-                    }
-                    WhenSubject::Tag(tag) => {
-                        let variant = self.type_test_variant(root, *type_ref, span)?;
-                        self.variant_tag_test(tag, variant, *negated, span)?
-                    }
-                    WhenSubject::BorrowedTag { loan, .. } => {
-                        let variant = self.type_test_variant(root, *type_ref, span)?;
-                        let integer = self
-                            .inputs
-                            .typed
-                            .types()
-                            .builtin(BuiltinType::Int)
-                            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                        // The verifier authenticates this comparison in the predecessor of the
-                        // exact selected edge; do not reuse a tag from an earlier selector.
-                        let tag = self.value(
-                            ROp::TaggedDiscriminant { owner: loan },
-                            EntityType::Value(self.ssa_type(integer, span)?),
-                            span,
-                        )?;
-                        self.variant_tag_test(tag, variant, *negated, span)?
-                    }
-                };
-                return self.terminate(
-                    RTerm::Branch {
-                        condition: matches,
-                        when_true: matched,
-                        when_false: next,
-                    },
-                    span,
-                );
+                let variant = self.type_test_variant(root, *type_ref, span)?;
+                return self.branch_enum_variant(subject, variant, *negated, edges, span);
             }
-            (Some(WhenSubject::Value(subject)), WhenCondition::Expression(condition))
-                if root.is_some() =>
+            (Some(WhenSubject::NullableTag(tag)), WhenCondition::Expression(condition))
+                if matches!(
+                    self.inputs.copyable_when_selector(*condition),
+                    Some(crate::ssa::refine::nullable_when::CopyableWhenSelector::Null)
+                ) =>
             {
+                return self.branch_nullable_tag_is_null(tag, edges, span);
+            }
+            (Some(subject), WhenCondition::Expression(condition)) if root.is_some() => {
                 let root = root.ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
-                let matches = self.case_value_test(subject, root, *condition, span)?;
-                return self.terminate(
-                    RTerm::Branch {
-                        condition: matches,
-                        when_true: matched,
-                        when_false: next,
-                    },
-                    span,
-                );
+                let variant = self.case_value_variant(root, *condition, span)?;
+                return self.branch_enum_variant(subject, variant, false, edges, span);
             }
             (Some(WhenSubject::Value(subject)), WhenCondition::Expression(condition)) => {
                 (subject, *condition)
@@ -844,6 +866,9 @@ impl Builder<'_, '_> {
             .or_else(|| self.inputs.nullable_copyable_value_class_inner(expression))
         {
             return self.nullable_scalar_when_subject(expression, inner);
+        }
+        if let Some(inner) = self.inputs.nullable_move_enum_inner(expression) {
+            return self.nullable_move_enum_when_subject(expression, inner);
         }
         if string {
             let (payload, span) = self.node(expression)?;

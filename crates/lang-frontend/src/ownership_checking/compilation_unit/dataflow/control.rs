@@ -416,6 +416,9 @@ impl Checker<'_> {
             Copyability::Error if self.typed.copyability_error_is_diagnostic(ty) => {
                 Ok(ExpressionUse::Read)
             }
+            Copyability::Unknown | Copyability::Error if self.typed.has_rejected_signatures() => {
+                Ok(ExpressionUse::Read)
+            }
             Copyability::Unknown | Copyability::Error => {
                 Err(OwnershipCheckingError::InvalidUnitArgumentType {
                     source_unit: expression.source_unit().index(),

@@ -41,7 +41,6 @@ const fn checked_arithmetic_name(operator: CheckedArithmeticOperator) -> &'stati
         CheckedArithmeticOperator::Multiply => "mul",
         CheckedArithmeticOperator::Divide => "div",
         CheckedArithmeticOperator::Remainder => "rem",
-        CheckedArithmeticOperator::RemainderOrNull => "rem.or_null",
     }
 }
 
@@ -385,6 +384,12 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             write_entity_id(output, *left)?;
             output.write_str(", ")?;
             write_entity_id(output, *right)
+        }
+        Operation::StructuralEqual([left, right]) => {
+            output.write_str("value.equal ")?;
+            write_entity_id(output, EntityId::Loan(*left))?;
+            output.write_str(", ")?;
+            write_entity_id(output, EntityId::Loan(*right))
         }
         Operation::StringCompare {
             operator,

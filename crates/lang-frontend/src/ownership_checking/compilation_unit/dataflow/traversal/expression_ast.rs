@@ -1,5 +1,5 @@
 //! AST dispatch after typed operations and the direct short-circuit chain.
-use super::super::{ActiveLoanOwner, places::MemberPlaceRoute};
+use super::super::places::MemberPlaceRoute;
 use super::{
     AccessKind, Checker, Expression, ExpressionId, ExpressionUse, Flows, OwnershipCheckingError,
     State,
@@ -131,7 +131,7 @@ impl Checker<'_> {
                 operator: crate::parser::BinaryOperator::Elvis,
                 right,
                 ..
-            } if escaping => self.check_escaping_elvis(left, right, state),
+            } if escaping => self.check_escaping_elvis(id, left, right, state),
             Expression::Binary {
                 left,
                 operator: crate::parser::BinaryOperator::Elvis,
@@ -140,7 +140,8 @@ impl Checker<'_> {
             } => {
                 let mut flows = self.check_expression(left, state, ExpressionUse::Read)?;
                 if let Some(next) = flows.next.clone() {
-                    flows.merge(self.check_expression(right, next, ExpressionUse::Read)?);
+                    let usage = self.elvis_fallback_use(id);
+                    flows.merge(self.check_expression(right, next, usage)?);
                 }
                 Ok(flows)
             }
@@ -157,6 +158,7 @@ impl Checker<'_> {
                 } else if self.uses_string_binary_operands(left, operator, right)
                     || self.is_nominal_comparison(id, left)
                     || self.reads_element_operand(left, operator, right)?
+                    || self.compares_borrow_result(left, operator, right)?
                 {
                     self.check_binary_read(id, left, right, state)
                 } else {
@@ -257,6 +259,8 @@ impl Checker<'_> {
             if let StringPart::Interpolation { expression, .. } = part {
                 flows = if self.is_element_read(expression)? {
                     self.chain_element_read(flows, id, expression)?
+                } else if let Some(call) = self.borrow_result_read(expression)? {
+                    self.chain_borrow_result(flows, id, expression, call)?
                 } else {
                     self.chain_expression(flows, expression, ExpressionUse::Read)?
                 };
@@ -281,16 +285,14 @@ impl Checker<'_> {
             }
         }
         // 元素借用保持到整个字符串完成，正常出口与提前退出各自结束。
-        let owner = ActiveLoanOwner::BinaryRead(self.unit_expression(id));
-        for edge in flows.states_mut() {
-            edge.loans.retain(|loan| loan.owner != owner);
-        }
+        self.end_held_reads(id, &mut flows);
         Ok(flows)
     }
 
     #[inline(never)]
     fn check_escaping_elvis(
         &mut self,
+        id: ExpressionId,
         left: ExpressionId,
         right: ExpressionId,
         state: State,
@@ -309,7 +311,8 @@ impl Checker<'_> {
             {
                 self.reject_borrowed_closure_roots(left, &next, witnesses)?;
             }
-            flows.merge(self.check_escaping_expression(right, next, ExpressionUse::Read)?);
+            let usage = self.elvis_fallback_use(id);
+            flows.merge(self.check_escaping_expression(right, next, usage)?);
         }
         Ok(flows)
     }
@@ -393,6 +396,11 @@ impl Checker<'_> {
         state: State,
         usage: ExpressionUse,
     ) -> Result<Flows, OwnershipCheckingError> {
+        if let Some(call) = self.copied_result_member(id)? {
+            let mut flows = self.chain_borrow_result(Flows::next(state), id, id, call)?;
+            self.end_held_reads(id, &mut flows);
+            return Ok(flows);
+        }
         if let Some(owner) = self.box_value_owner(id)? {
             let diagnostic_count = self.diagnostics.len();
             let flows = self.check_expression(receiver, state, ExpressionUse::Read)?;
@@ -455,13 +463,23 @@ impl Checker<'_> {
                 }
                 Ok(Flows::next(state))
             }
-            MemberPlaceRoute::IndexedFieldNeedsProof(_) => self.check_expression(
-                receiver,
-                state,
-                ExpressionUse::Place {
-                    parameter_span: None,
-                },
-            ),
+            MemberPlaceRoute::IndexedFieldNeedsProof(_) => {
+                let diagnostic_count = self.diagnostics.len();
+                let flows = self.check_expression(
+                    receiver,
+                    state,
+                    ExpressionUse::Place {
+                        parameter_span: None,
+                    },
+                )?;
+                if flows.next.is_some()
+                    && self.diagnostics.len() == diagnostic_count
+                    && self.element_field_place(id)?.is_none()
+                {
+                    self.reject_unnamed_element_field(name_span)?;
+                }
+                Ok(flows)
+            }
             MemberPlaceRoute::Unrooted => {
                 let diagnostic_count = self.diagnostics.len();
                 let flows = self.check_expression(receiver, state, ExpressionUse::Read)?;

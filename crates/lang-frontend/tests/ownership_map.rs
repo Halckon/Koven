@@ -7,6 +7,8 @@ use lang_frontend::{
 
 #[path = "ownership_map/consume.rs"]
 mod consume;
+#[path = "ownership_map/temporary_queries.rs"]
+mod temporary_queries;
 #[path = "ownership_map/unit_contract.rs"]
 mod unit_contract;
 use unit_contract::{check_each, expression};
@@ -195,14 +197,11 @@ fn map_temporary_null_cleanup_excludes_copyable_named_borrowed_and_incomplete_re
 }
 
 #[test]
-fn map_temporary_null_direct_borrow_result_keeps_rejection() {
+fn map_temporary_null_direct_borrow_result_is_read_without_an_owner() {
     let source = "class Resource {}\nfun view(source: Resource?): borrow Resource? from source = source\nfun run(source: Resource?) { val present = view(source) != null }";
     check_each(source, |_, _, _, unit| {
-        assert!(
-            unit.diagnostics()
-                .iter()
-                .any(|d| d.code().to_string() == "L0164")
-        );
+        // SPEC-1521：借用结果可直接判空，但不产生 owned 临时值，因此没有析构。
+        assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
 
         assert!(unit.drops().is_empty());
     });

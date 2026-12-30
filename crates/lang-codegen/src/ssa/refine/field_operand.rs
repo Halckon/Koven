@@ -14,7 +14,7 @@ use lang_frontend::{
     },
 };
 
-use super::RefineInputs;
+use super::{RefineBody, RefineInputs};
 
 impl RefineInputs<'_> {
     /// An evaluated String fragment borrowing one field through a chain of class or
@@ -160,6 +160,14 @@ impl RefineInputs<'_> {
         })
     }
 
+    /// 自有临时父对象的字段，父对象由使用字段的运算在完成后析构。
+    pub(super) fn is_temporary_field_operand(&self, operand: ExpressionId) -> bool {
+        self.field_chain_temporary(operand).is_some_and(|parent| {
+            self.concrete_expression_type(parent)
+                .is_some_and(|ty| self.typed.copyability(ty) == Copyability::MoveOnly)
+        })
+    }
+
     /// 读完字段后由 frontend 登记析构的临时父对象：构造、调用，以及 [`Self::is_joined_value`]。
     pub(super) fn is_retired_parent(&self, expression: ExpressionId) -> bool {
         self.is_joined_value(expression)
@@ -171,7 +179,7 @@ impl RefineInputs<'_> {
                 .is_ok_and(|node| matches!(node.payload(), Expression::Call { .. }))
     }
 
-    /// Elvis、`if`、`when` 与 `!!` 选出的值，由该表达式独占。
+    /// Elvis、`if`、`when`、`!!` 与 `?` 选出的值，由该表达式独占。
     pub(super) fn is_joined_value(&self, expression: ExpressionId) -> bool {
         self.parsed
             .ast()
@@ -183,6 +191,7 @@ impl RefineInputs<'_> {
                     Expression::If { .. }
                         | Expression::When { .. }
                         | Expression::NonNullAssert { .. }
+                        | Expression::Propagate { .. }
                         | Expression::Binary {
                             operator: BinaryOperator::Elvis,
                             ..
@@ -228,23 +237,21 @@ impl RefineInputs<'_> {
         let symbol = *self.references.get(&(span.start(), span.end()))?;
         (matches!(node.payload(), Expression::Name)
             && self.concrete(self.typed.symbol_type(symbol)?) == self.concrete(*root)
-            && (self
-                .owned
-                .formed_owned_locals()
-                .binary_search(&symbol)
-                .is_ok()
-                || self.owned_parameter(symbol)))
+            && (self.holds_owned_local(symbol) || self.owned_parameter(symbol)))
         .then_some(())
     }
 
-    /// 共享或独占形参、已形成的自有局部，或 `own` 形参：读取其字段时所有者必定存在。
+    /// 共享或独占形参、已形成的自有局部、`own` 形参，或闭包环境持有的捕获：读取其字段时
+    /// 所有者必定存在。捕获名称在源码中仍是外层绑定，因此不能只看它在外层的种类。
     fn readable_owner(&self, symbol: lang_frontend::name_resolution::UnitSymbolId) -> bool {
         let owned = self.owned;
         matches!(
             owned.binding_kind(symbol),
             Some(OwnershipBindingKind::Shared | OwnershipBindingKind::Exclusive)
-        ) || owned.formed_owned_locals().binary_search(&symbol).is_ok()
+        ) || self.holds_owned_local(symbol)
             || self.owned_parameter(symbol)
+            || matches!(&self.body, RefineBody::Lambda(thunk)
+                if thunk.captures.iter().any(|capture| capture.symbol == symbol))
     }
 
     pub(super) fn owned_parameter(
@@ -334,11 +341,7 @@ impl RefineInputs<'_> {
         let symbol = *self.references.get(&(span.start(), span.end()))?;
         (matches!(node.payload(), Expression::Name)
             && self.concrete(self.typed.symbol_type(symbol)?) == Some(carrier)
-            && self
-                .owned
-                .formed_owned_locals()
-                .binary_search(&symbol)
-                .is_ok())
+            && self.holds_owned_local(symbol))
         .then_some(projection)
     }
 
@@ -480,7 +483,8 @@ impl RefineInputs<'_> {
                     && fact.kind() == UnitReceiverOwnershipKind::SharedLoan
                     && fact.receiver_type() == descriptor.container_type()
                     && matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
-                        if (place.fields().last() == Some(&field.field())
+                        // `this.xs` 以字段符号自身为根，没有后续路径（SPEC-1392）。
+                        if (*place.fields().last().unwrap_or(&place.root()) == field.field()
                             && place.elements().is_empty())
                             // `xs[i].items.getOrNull(j)` 只登记整个元素（SPEC-1380）。
                             || (!place.elements().is_empty()

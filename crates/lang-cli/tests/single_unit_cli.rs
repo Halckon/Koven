@@ -655,7 +655,7 @@ fn single_source_root_options_keep_usage_and_program_argument_boundaries() {
             _ => unreachable!("fixed build/run cases"),
         };
         let tail = if operation == "build" {
-            " -o <executable>"
+            " -o <executable>\n       kovenc build <source.ko> [--source-root <dir>] --lib-kind <static|shared> --lib-name <name> --export <fn[:c_name]>... [--header-name <name.h>] --out-dir <dir>"
         } else {
             " [-- <program-arg>...]"
         };

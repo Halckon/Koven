@@ -45,16 +45,17 @@ pub(super) fn matches_non_null_arm(
             .is_some_and(|arm| arm.body() == witness.body())
 }
 
-/// A synchronous borrow can use either the payload or its niche nullable ABI.
+/// A synchronous borrow can use either the payload or its nullable parameter ABI.
 pub(super) fn widens_borrow_argument(
     inputs: &RefineInputs<'_>,
+    call: UnitExpressionId,
     witness: UnitNullableWhenUseWitness,
     mode: ParameterMode,
     parameter: UnitTypeId,
 ) -> bool {
     mode == ParameterMode::Borrow
         && inputs.concrete(witness.nullable_type()) == Some(parameter)
-        && inputs.niche_borrow_adaptation(witness.expression(), parameter)
+        && inputs.nullable_borrow_adaptation(call, witness.expression(), parameter)
 }
 
 /// An owned String slot with no payload use needs only its nullable tag test.
@@ -296,8 +297,12 @@ pub(super) fn source<'i, 'a>(
                 .ok_or_else(missing)?;
             if !matches!(
                 symbol.kind(),
-                SymbolKind::Variable | SymbolKind::ValueParameter
-            ) || symbol.is_synthetic()
+                SymbolKind::Variable
+                    | SymbolKind::ValueParameter
+                    | SymbolKind::LambdaParameter
+                    | SymbolKind::ForBinding
+                    | SymbolKind::DestructuringBinding
+            ) || (symbol.is_synthetic() && symbol.kind() != SymbolKind::LambdaParameter)
             {
                 return Err(unsupported());
             }
@@ -306,8 +311,10 @@ pub(super) fn source<'i, 'a>(
                 | (BorrowRoot, Some(OwnershipBindingKind::Shared))
                 | (InoutRoot, Some(OwnershipBindingKind::Exclusive)) => true,
                 (OwnedRoot, None) => {
-                    symbol.kind() == SymbolKind::Variable
-                        && inputs.owned.formed_owned_locals().contains(&root)
+                    matches!(
+                        symbol.kind(),
+                        SymbolKind::Variable | SymbolKind::DestructuringBinding
+                    ) && inputs.holds_owned_local(root)
                 }
                 (BorrowRoot, None) if symbol.kind() == SymbolKind::Variable => {
                     let bindings = inputs.owned.borrow_results().bindings();
@@ -401,7 +408,8 @@ impl RefineInputs<'_> {
         entries: &[WhenEntry],
     ) -> Option<StringWhenBorrow> {
         let node = self.parsed.ast().expressions().get(subject).ok()?;
-        if !matches!(node.payload(), Expression::Name) {
+        // 字段没有稳定身份，分支里不产生非空视图。
+        if !matches!(node.payload(), Expression::Name) || self.is_field_projection(subject) {
             return None;
         }
         let span = node.span();
@@ -554,6 +562,26 @@ impl RefineInputs<'_> {
         };
         matches!(types.get(*inner), Some(UnitTypeKind::Nominal { declaration, .. })
             if self.typed.copyability(*inner) == Copyability::Copyable
+                && self
+                    .typed
+                    .signatures()
+                    .declaration(*declaration)
+                    .and_then(|sig| sig.nominal())
+                    .is_some_and(|nominal| nominal.kind() == NominalKind::EnumClass))
+        .then_some(*inner)
+    }
+
+    /// SPEC-1341：可空 MoveOnly `enum class` 主体（如 `E?`）的 inner 类型。
+    pub(super) fn nullable_move_enum_inner(&self, subject: ExpressionId) -> Option<UnitTypeId> {
+        let nullable = self
+            .typed
+            .expression_type(UnitExpressionId::new(self.source_unit, subject))?;
+        let types = self.typed.types();
+        let UnitTypeKind::Nullable(inner) = types.get(self.concrete(nullable)?)? else {
+            return None;
+        };
+        matches!(types.get(*inner), Some(UnitTypeKind::Nominal { declaration, .. })
+            if self.typed.copyability(*inner) == Copyability::MoveOnly
                 && self
                     .typed
                     .signatures()

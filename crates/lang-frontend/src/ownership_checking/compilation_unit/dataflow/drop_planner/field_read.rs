@@ -46,11 +46,32 @@ impl DropPlanner<'_, '_> {
         {
             return Ok(None);
         }
+        self.temporary_field_parent(operand)
+    }
+
+    /// `mk().f` 的自有临时父对象。操作数按地址求值（`Place`）时父对象不在字段读取处清理，
+    /// 由使用字段的运算负责登记。
+    pub(super) fn temporary_field_parent(
+        &self,
+        field: ExpressionId,
+    ) -> Result<Option<ExpressionId>, OwnershipCheckingError> {
         Ok(self
             .checker
-            .temporary_field_owner(operand)?
+            .temporary_field_owner(field)?
             .map(|owner| owner.expression())
             .filter(|owner| self.is_move_only_temporary(*owner)))
+    }
+
+    /// `mk()[i]` 的临时容器，或 `mk().xs[i]` 的临时父对象；存活到元素读出。
+    pub(super) fn indexed_temporary(
+        &self,
+        element: ExpressionId,
+        receiver: ExpressionId,
+    ) -> Result<Option<ExpressionId>, OwnershipCheckingError> {
+        Ok(match self.checker.temporary_element_owner(element)? {
+            Some(owner) => Some(owner.expression()),
+            None => self.temporary_field_parent(receiver)?,
+        })
     }
 
     /// `call()?.size`、`call()?.length` 只读取长度；调用得到的容器或文本在读取后析构一次。
@@ -74,7 +95,7 @@ impl DropPlanner<'_, '_> {
         Ok(())
     }
 
-    /// Elvis、`if`、`when` 与 `!!` 选出的值由该表达式独占，读完字段后与调用结果一样析构一次。
+    /// Elvis、`if`、`when`、`!!` 与 `?` 选出的值由该表达式独占，读完字段后与调用结果一样析构一次。
     fn is_joined_value(&self, expression: ExpressionId) -> Result<bool, OwnershipCheckingError> {
         let node = self.checker.parsed.ast().expressions().get(expression)?;
         Ok(matches!(
@@ -82,6 +103,7 @@ impl DropPlanner<'_, '_> {
             Expression::If { .. }
                 | Expression::When { .. }
                 | Expression::NonNullAssert { .. }
+                | Expression::Propagate { .. }
                 | Expression::Binary {
                     operator: crate::parser::BinaryOperator::Elvis,
                     ..
@@ -96,9 +118,6 @@ impl DropPlanner<'_, '_> {
     ) -> Result<(), OwnershipCheckingError> {
         let typed = self.checker.typed;
         let unit_field = self.checker.unit_expression(field);
-        if typed.safe_size(unit_field).is_some() {
-            return self.drop_measured_temporary(receiver);
-        }
         let mut constructor = receiver;
         // 安全成员读取支持可空与不可空临时 receiver，均在 receiver 完成后析构一次。
         let (field_type, nullable_receiver) =
@@ -125,6 +144,16 @@ impl DropPlanner<'_, '_> {
                     (safe.field_type(), false)
                 } else {
                     (safe.field_type(), safe.receiver_type() != safe.inner_type())
+                }
+            } else if let Some(size) = typed.safe_size(unit_field) {
+                // `make().xs?.size` 同样只借用 xs，读完长度后清理完整的父对象。
+                if typed.copyability(size.receiver_type()) == Copyability::MoveOnly
+                    && let Some(parent) = self.checker.temporary_field_owner(receiver)?
+                {
+                    constructor = parent.expression();
+                    (size.result_type(), false)
+                } else {
+                    return self.drop_measured_temporary(receiver);
                 }
             } else {
                 return Ok(());

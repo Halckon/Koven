@@ -1,5 +1,5 @@
 package app
-class Holder(var items: List<Int>)
-fun deferred(holders: List<Holder>): Unit {
-    val projected = holders[0].items[0]
+class Holder(val items: MutableList<Int>)
+fun deferred(inout holders: MutableList<Holder>): Unit {
+    holders[0].items[0] = 1
 }

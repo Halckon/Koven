@@ -37,10 +37,15 @@ pub(crate) fn discover_source_set(
     params: &InitializeParams,
     member: Option<&str>,
 ) -> Result<Option<SourceSetConfig>, WorkspaceManifestError> {
-    let Some(workspace_root) = workspace_root_path(params) else {
+    let Some((client_root, workspace_root)) = workspace_root(params) else {
         return missing_manifest(member);
     };
-    discover_at(&workspace_root, member)
+    let mut config = discover_at(&workspace_root, member)?;
+    if let Some(config) = &mut config {
+        let canonical = canonical_file_path(client_root).unwrap_or(workspace_root);
+        config.bind_disk_paths(&canonical, client_root);
+    }
+    Ok(config)
 }
 
 fn missing_manifest(
@@ -136,11 +141,12 @@ fn discover_at(
         .map_err(|e| WorkspaceManifestError::Invalid(e.to_string()))
 }
 
-fn workspace_root_path(params: &InitializeParams) -> Option<PathBuf> {
+/// 客户端拼写的根 URI 及其解码路径。
+fn workspace_root(params: &InitializeParams) -> Option<(&Uri, PathBuf)> {
     if let Some(folders) = &params.workspace_folders {
         for folder in folders {
             if let Some(path) = file_uri_to_path(&folder.uri) {
-                return Some(path);
+                return Some((&folder.uri, path));
             }
         }
     }
@@ -148,7 +154,7 @@ fn workspace_root_path(params: &InitializeParams) -> Option<PathBuf> {
     if let Some(root_uri) = &params.root_uri
         && let Some(path) = file_uri_to_path(root_uri)
     {
-        return Some(path);
+        return Some((root_uri, path));
     }
     None
 }
@@ -277,6 +283,24 @@ pub(crate) fn file_uri_to_path(uri: &Uri) -> Option<PathBuf> {
     Some(PathBuf::from(decoded))
 }
 
+/// 磁盘文件的身份：解码后的规范路径。文件已删除时以规范化的父目录加文件名表示。
+pub(crate) fn canonical_file_path(uri: &Uri) -> Option<PathBuf> {
+    let path = file_uri_to_path(uri)?;
+    fs::canonicalize(&path).ok().or_else(|| {
+        let parent = fs::canonicalize(path.parent()?).ok()?;
+        Some(parent.join(path.file_name()?))
+    })
+}
+
+/// 在客户端拼写的根 URI 下拼出相对路径的文件 URI。
+pub(crate) fn client_file_uri(root: &Uri, relative: &Path) -> Option<Uri> {
+    let root = root.as_str();
+    let root = root.strip_suffix('/').unwrap_or(root);
+    format!("{root}/{}", encode_path(relative.to_str()?))
+        .parse()
+        .ok()
+}
+
 fn percent_decode(input: &str) -> Option<String> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -306,7 +330,11 @@ fn path_to_file_uri(path: &Path) -> Result<String, WorkspaceManifestError> {
     let text = path.to_str().ok_or_else(|| {
         WorkspaceManifestError::Invalid(format!("non-UTF-8 path: {}", path.display()))
     })?;
-    let mut encoded = String::from("file://");
+    Ok(format!("file://{}", encode_path(text)))
+}
+
+fn encode_path(text: &str) -> String {
+    let mut encoded = String::new();
     for byte in text.as_bytes() {
         if crate::workspace_manifest_kernel::is_uri_unreserved_byte(*byte) {
             encoded.push(*byte as char);
@@ -314,7 +342,7 @@ fn path_to_file_uri(path: &Path) -> Result<String, WorkspaceManifestError> {
             encoded.push_str(&format!("%{byte:02X}"));
         }
     }
-    Ok(encoded)
+    encoded
 }
 
 #[cfg(test)]

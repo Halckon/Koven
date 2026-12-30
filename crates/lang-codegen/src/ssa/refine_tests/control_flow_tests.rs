@@ -4,6 +4,12 @@ use crate::test_support::diagnostics::assert_diagnostic;
 #[path = "control_flow_tests/known_when_return.rs"]
 mod known_when_return;
 
+#[path = "control_flow_tests/grouped_enum_payload.rs"]
+mod grouped_enum_payload;
+
+#[path = "control_flow_tests/indexed_sender.rs"]
+mod indexed_sender;
+
 #[test]
 fn skipped_short_circuit_write_keeps_the_existing_nonnull_proof() {
     let source = r#"fun clear(inout target: Int?): Boolean {

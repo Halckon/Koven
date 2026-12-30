@@ -1,5 +1,46 @@
 # 完成 Specs
 
+- [SPEC-1550：V1 Ledger 交易级批次配对](1550-v1-ledger-matching.md)。
+- [SPEC-1549：V1 Ledger 批次来源与显示顺序](1549-v1-ledger-lots.md)。
+- [SPEC-1548：V1 PNG 交错写回与 pigz 列表](1548-v1-png-pigz.md)。
+- [SPEC-1547：V1 LevelDB 离线目录快照](1547-v1-leveldb-snapshot.md)。
+- [SPEC-1546：V1 CSV 切片与统计、拓扑排序合并输出](1546-v1-slice-stats-graph.md)。
+- [SPEC-1545：V1 命令行文件错误与标准输入](1545-v1-command-errors.md)。
+- [SPEC-1544：V1 clox 交互标量与同键行选择](1544-v1-clox-and-ties.md)。
+- [SPEC-1543：V1 minigrep 路径和 jq 程序名](1543-v1-command-inputs.md)。
+- [SPEC-1542：V1 Ledger 会话名称与金额诊断](1542-v1-ledger-session.md)。
+- [SPEC-1541：V1 终端搜索、编辑和计时器回放](1541-v1-terminal-search.md)。
+- [SPEC-1540：V1 程序清单、命令行与静态 HTTP](1540-v1-command-http.md)。
+- [SPEC-1539：V1 jq 集合排序与 GoAWK 输出路径](1539-v1-collection-outputs.md)。
+- [SPEC-1538：V1 clox 异常后的开放捕获](1538-v1-clox-captures.md)。
+- [SPEC-1537：V1 Ledger 表达式错误定位与调用上下文](1537-v1-ledger-context.md)。
+- [SPEC-1536：V1 Ledger 函数与调用作用域](1536-v1-ledger-calls.md)。
+- [SPEC-1535：V1 clox 函数调用与录制输入](1535-v1-clox-recording.md)。
+- [SPEC-1534：V1 Ledger 表达式复写](1534-v1-ledger-eval.md)。
+- [SPEC-1533：V1 map-reduce 并发管道事件](1533-v1-mapreduce-events.md)。
+- [SPEC-1532：V1 cronexpr 调度与 bbolt 只读参数](1532-v1-schedules-and-bolt-flags.md)。
+- [SPEC-1531：V1 jq 数字比较与 GoAWK 重定向](1531-v1-decimal-and-redirection.md)。
+- [SPEC-1530：V1 Ledger 固定报表清单与精度边界](1530-v1-ledger-report-coverage.md)。
+- [SPEC-1529：V1 累计分组与命令行文件输入](1529-v1-grouped-reports-and-file-inputs.md)。
+- [SPEC-1528：V1 标准输入程序对照与矩阵目标代码成本](1528-v1-stream-costs.md)。
+- [SPEC-1527：V1 输入消费、字节直出与零价重估回放](1527-v1-input-replay.md)。
+- [SPEC-1526：V1 报表、字符和文件请求的增量对照](1526-v1-program-replay.md)。
+- [SPEC-1504：V1 Ledger 历史估值与 jq 文件参数](1504-v1-ledger-history-jq-files.md)。
+- [SPEC-1503：V1 Ledger 多批次重估与显示精度](1503-v1-ledger-revaluation.md)。
+- [SPEC-1502：V1 xsv 连接与索引回读](1502-v1-xsv-join.md)。
+- [SPEC-1501：V1 clox 会话恢复与求值栈](1501-v1-clox-repl.md)。
+- [SPEC-1500：V1 LevelDB 批次日志写入与恢复](1500-v1-leveldb-log.md)。
+- [SPEC-1499：V1 Ledger 持仓损益与历史计价](1499-v1-ledger-positions.md)。
+- [SPEC-1498：V1 原书搜索与线程池复写](1498-v1-rust-book.md)。
+- [SPEC-1497：V1 单位换算、正则属性与矩阵分块](1497-v1-exchange-patterns.md)。
+- [SPEC-1496：V1 终端交互、矩阵取值、解压与 Ledger 估值回放](1496-v1-terminal-replay.md)。
+- [SPEC-1495：V1 Ledger 期间汇总与 GoAWK 正则诊断](1495-v1-period-replay.md)。
+- [SPEC-1494：V1 Ledger 终值、估值精度与预测截止](1494-v1-ledger-terminal.md)。
+- [SPEC-1490：V1 PNG 行滤波、定时起点与二进制标准输出回放](1490-v1-codec-cli-replay.md)。
+- [SPEC-1478：V1 流水排序、批次合计与 CSV 二进制字段](1478-v1-report-replay.md)。
+- [SPEC-1473：V1 字节匹配、原始记录和存储回放](1473-v1-record-replay.md)。
+- [SPEC-1463：V1 搜索、CSV 原始字节与分录日估值回放](1463-v1-text-replay.md)。
+- [SPEC-1459：V1 二进制管道与静态服务多连接回放](1459-v1-stream-replay.md)。
 - [SPEC-1445：K02 同型资源整值操作的有界验证](1445-k02-whole-move-matrix.md)。
 - [SPEC-1444：真实程序的原始字节输出](1444-survey-byte-streams.md)。
 - [SPEC-1443：K02 多文件同名来源与整单元边界](1443-k02-multifile.md)。
@@ -334,7 +375,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1219 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1224 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1465,6 +1506,9 @@
 - [SPEC-1388](1388-v1-hashable-map-keys.md)：Map 键按 Guide 03 的 Hashable 准入
 - [SPEC-1389](1389-when-map-range-membership.md)：`when` 分支条件中的 Map 键与 Range 值
 - [SPEC-1390](1390-v1-enum-equality-layouts.md)：枚举判等覆盖嵌套布局与收窄后的操作数
+- [SPEC-1392](1392-v1-field-containers.md)：class 字段里的容器作接收者
+- [SPEC-1393](1393-v1-n03-tested-fields.md)：字段与载荷作判空操作数和 `when` 主体
+- [SPEC-1397](1397-v1-container-equality.md)：顺序容器与 Box 判等
 - [SPEC-1400](1400-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
 - [SPEC-1401](1401-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
 - [SPEC-1402](1402-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退
@@ -1479,3 +1523,19 @@
 - [SPEC-1333](1333-moveonly-element-reads.md)：MoveOnly 元素用于只读运算
 - [SPEC-1334](1334-narrowed-nullable-moves.md)：窄化后的可空值捕获与按值消费
 - [SPEC-1391](1391-returned-closure-lexical-drop.md)：返回的闭包按资源类型活到作用域末尾
+- [SPEC-1394](1394-v1-n03-nullable-value-class.md)：判空后的可空值类按非空值类使用
+- [SPEC-1395](1395-v1-n03-loop-binding-narrowing.md)：循环绑定与解构绑定按稳定 place 收窄
+- [SPEC-1396](1396-v1-n08-unit-value.md)：`Unit` 作值
+- [SPEC-1398](1398-v1-l20-first-last-or-null.md)：`firstOrNull` 与 `lastOrNull`
+- [SPEC-1399](1399-v1-n03-elvis-call-left.md)：Elvis 左侧直接接调用与元素
+- [SPEC-1430](1430-v1-callback-compound-assignment-unit.md)：复合赋值作 lambda 的尾 expression
+- [SPEC-1520](1520-v1-s3-iterate-places.md)：`for` 遍历字段、容器元素、`inout` 形参与函数调用结果
+- [SPEC-1521](1521-v1-s3-borrowed-result-reads.md)：借用结果直接用在只读位置
+- [SPEC-1522](1522-v1-n03-excluded-case-payload.md)：排除一个 case 后读取另一个 case 的载荷
+- [SPEC-1523](1523-v1-accepted-source-lowering.md)：前端接受的写法不再以内部错误结束
+- [SPEC-1524](1524-v1-recursive-container-storage.md)：枚举、值类与普通 class 经容器递归
+- [SPEC-1525](1525-v1-n03-nullable-owner-fields.md)：普通 `class` 的可空堆字段与可空借用实参
+- [SPEC-1560](1560-v1-single-nullable-layout.md)：一个程序里 `V?` 只有一种布局
+- [SPEC-1561](1561-v1-nullable-owner-delivery.md)：自有 `V?` 的判空、移交与读取
+- [SPEC-1562](1562-v1-closure-delivery.md)：闭包与函数值的交付
+- [SPEC-1563](1563-v1-place-and-temporary-operands.md)：字段、元素与临时对象作操作数和循环来源

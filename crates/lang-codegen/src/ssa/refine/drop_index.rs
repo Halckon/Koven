@@ -84,8 +84,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     argument_contracts: OnceCell<argument_contracts::Rows>,
     value_deliveries: OnceCell<argument_contracts::Rows>,
     factory_temporary_drops: OnceCell<factory_callee::Rows>,
-    factory_capture_rows: OnceCell<factory_callee::Rows>,
-    factory_initializers: RefCell<factory_callee::Initializers>,
+    factory_display_receivers: OnceCell<factory_callee::ReceiverRows>,
     borrow_return_origins: OnceCell<borrow_return_origins::Rows>,
     companion_members: OnceCell<companion_members::Rows>,
     forwarded_sources: OnceCell<forwarded_sources::Rows>,
@@ -104,6 +103,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     r05_constructions: OnceCell<r06_typed::Rows>,
     r06_projections: OnceCell<r06_typed::Rows>,
     r06_containers: OnceCell<r06_typed::Rows>,
+    r06_map_requires: OnceCell<r06_typed::Rows>,
     invariant_source_rows: OnceCell<HashMap<SourceUnitId, Vec<usize>>>,
     invariant_loops: RefCell<HashMap<SourceUnitId, InvariantLoops>>,
     conditional_emission: OnceCell<HashMap<UnitDropPoint, usize>>,
@@ -273,13 +273,13 @@ impl super::RefineInputs<'_> {
         }
     }
 
-    /// `when (x) { null -> …; else -> … }` 的主体是自有绑定或借用形参、载荷为 MoveOnly：
+    /// `when (x) { null -> …; else -> … }` 的主体是自有绑定、借用形参或循环元素，载荷为 MoveOnly：
     /// 与 `if (x == null) … else …` 等价，非空分支沿用普通判空视图，不需要专用的使用事实。
     pub(super) fn ordinary_when(&self, control: UnitExpressionId) -> bool {
         use lang_frontend::type_checking::{
-            Copyability, IntrinsicTypeConstructor,
+            Copyability,
             NullableWhenSubjectCategory::{BorrowRoot, OwnedRoot},
-            ParameterMode, UnitTypeKind,
+            ParameterMode,
         };
         self.nullable_when_descriptor(control)
             .is_some_and(|descriptor| {
@@ -295,18 +295,12 @@ impl super::RefineInputs<'_> {
                 let Some(inner) = self.concrete(descriptor.inner_type()) else {
                     return false;
                 };
-                let boxed = matches!(
-                    self.typed.types().get(inner),
-                    Some(UnitTypeKind::Intrinsic {
-                        constructor: IntrinsicTypeConstructor::Box,
-                        ..
-                    })
-                );
                 self.typed.copyability(inner) == Copyability::MoveOnly
                     && match descriptor.source_category() {
                         OwnedRoot => true,
-                        // `Box<T>?` 的借用没有可用的判空视图，仍走原有白名单。
-                        BorrowRoot => mode == Some(ParameterMode::Borrow) && !boxed,
+                        BorrowRoot => {
+                            mode == Some(ParameterMode::Borrow) || self.lends_shared_storage(root)
+                        }
                         _ => false,
                     }
             })

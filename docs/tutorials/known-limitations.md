@@ -6,6 +6,38 @@
 `kovenc build`／`run` 以退出码 2 失败。每条给出可运行的绕行写法。`scripts/check_known_limitations.py`
 逐条实测：限制不再复现或绕行写法输出不符时检查失败，本页随之删改，不会过期。
 
+## 循环
+
+### 经字段或 `inout` 容器，在遍历一个元素时整体替换另一个元素
+
+```koven limit-replace-sibling-element
+class H(val g: MutableList<MutableList<Int>>)
+fun main(): Unit { val h = H(mutableListOf(mutableListOf(1), mutableListOf(2)))
+    for (x in h.g[0]) { h.g[1] = mutableListOf(x, 9) }
+    println("${h.g[1].size}") }
+```
+
+绕行：
+
+```koven fix-replace-sibling-element
+class H(val g: MutableList<MutableList<Int>>)
+fun main(): Unit { val h = H(mutableListOf(mutableListOf(1), mutableListOf(2)))
+    var n = 0
+    for (x in h.g[0]) { n = x }
+    h.g[1] = mutableListOf(n, 9)
+    println("${h.g[1].size}") }
+```
+
+## 不在本页实测范围内的边界
+
+以下写法不满足上面“`check` 通过、`build` 失败”的形式，因此只作说明：
+
+- `kovenc check` 就以 `ownership analysis contains deferred codegen facts` 拒绝：泛型 `own` 实参只在一个分支返回，
+  以及 `hs[0].xs[0] = 1` 这类对元素字段中的容器按下标写入。前者改用具体类型，后者可整体替换元素：`hs[0] = H(…)`。
+- 函数值存入 `List`、`Map` 或对象字段会报 L0145；命令表可改用枚举加 `when`。
+- `xs.first()` 等借用结果不能直接参与算术、拼接或再调用方法（L0164），先用 `borrow val` 绑定。
+- 析构沿所有权递归进行。层数达到数万的递归结构（例如很长的单链）析构时可能耗尽线程栈。
+
 ## 非空 `mapOf(...)` / `mutableMapOf(...)`
 
 已解除：带实参的 `mapOf("a" to 1, ...)`／`mutableMapOf(...)` 在普通函数和泛型函数里都能原生构建运行

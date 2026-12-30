@@ -110,22 +110,19 @@ impl Checker<'_, '_> {
         let Some(owner) = self.reference(current) else {
             return false;
         };
+        // 判空后的 owner 沿视图借用字段，视图是否有效由 `owner_type` 核对。
+        let narrowed = typed
+            .non_null_use(self.id(current))
+            .map(|fact| self.c(fact.narrowed_type()));
         // 单层普通类字段由既有准入负责，这里只补齐自有值类、`own` 形参与多层字段。
         let owned_parameter = self.inputs.owned_parameter(owner);
         let nested = fields.len() > 1
             || owned_parameter
-            || self
-                .symbol_type(owner)
+            || narrowed
+                .or_else(|| self.symbol_type(owner))
                 .is_some_and(|ty| self.move_value_class(ty));
         let admitted = nested
-            && typed.non_null_use(self.id(current)).is_none()
-            && (owned_parameter
-                || self
-                    .inputs
-                    .owned
-                    .formed_owned_locals()
-                    .binary_search(&owner)
-                    .is_ok())
+            && (narrowed.is_some() || owned_parameter || self.inputs.holds_owned_local(owner))
             && [argument, leaf].into_iter().any(|operand| {
                 self.inputs
                     .has_shared_call_place(self.id(call), self.id(operand), owner, &fields)
@@ -133,6 +130,23 @@ impl Checker<'_, '_> {
             && self.shared_field_read_type(argument, None) == Some(parameter);
         self.migrated |= admitted;
         admitted
+    }
+
+    /// `this.f`，写不写出 `this` 都算。
+    pub(super) fn receiver_field(&self, projection: UnitAggregateProjectionDescriptor) -> bool {
+        match projection.receiver() {
+            UnitAggregateProjectionReceiver::This(_) => true,
+            UnitAggregateProjectionReceiver::Expression(receiver) => {
+                receiver.source_unit() == self.inputs.source_unit
+                    && self
+                        .inputs
+                        .parsed
+                        .ast()
+                        .expressions()
+                        .get(self.ungrouped(receiver.expression()))
+                        .is_ok_and(|node| matches!(node.payload(), Expression::This))
+            }
+        }
     }
 
     /// 插值片段里的 `String` 字段：具名字段链就地借用，临时父对象则先求值再借用。
@@ -296,7 +310,7 @@ impl Checker<'_, '_> {
         let owned = self.inputs.owned;
         if self.parameter_mode(symbol).is_some()
             || (owned.binding_kind(symbol) != Some(OwnershipBindingKind::Owned)
-                && owned.formed_owned_locals().binary_search(&symbol).is_err())
+                && !self.inputs.holds_owned_local(symbol))
         {
             return false;
         }

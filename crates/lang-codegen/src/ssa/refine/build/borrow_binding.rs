@@ -1,4 +1,6 @@
 //! Local borrow binding initialization, statement loan-tag dispatch, and receipt retirement.
+mod owned_field;
+
 use super::*;
 use crate::ssa::{
     borrow_result_support::ordinary_local,
@@ -6,6 +8,11 @@ use crate::ssa::{
     refine::body::{LoanTag, RStmt},
 };
 use lang_frontend::ownership_checking::BorrowBindingStorage;
+
+pub(super) type BindingEnd = lang_frontend::ownership_checking::BorrowBindingEndFact<
+    lang_frontend::name_resolution::UnitSymbolId,
+    UnitDropPoint,
+>;
 
 impl Builder<'_, '_> {
     pub(super) fn push(
@@ -369,7 +376,11 @@ impl Builder<'_, '_> {
                 return Ok(declared);
             }
             self.child_initializer(symbol, initializer, fact.parent(), span)?;
-            let Some(lowered) = self.lower_result_place(initializer, span)? else {
+            let lowered = match self.owned_field_place(initializer, span)? {
+                Some(lowered) => Some(lowered),
+                None => self.lower_result_place(initializer, span)?,
+            };
+            let Some(lowered) = lowered else {
                 return Ok(Lowered::Diverged);
             };
             let (loan, created) = self.rebase_cursor_alias(symbol, initializer, lowered, span)?;
@@ -478,7 +489,7 @@ impl Builder<'_, '_> {
         if self.finish_borrowed_iteration_return(point, span)? {
             return Ok(());
         }
-        self.end_result_bindings(point)?;
+        let deferred = self.end_return_bindings(point)?;
         // `for` 的来源借用从判空视图再借出，迭代清理归还来源之后才能归还该视图。
         let sources: Vec<Slot> = self
             .loops
@@ -489,7 +500,13 @@ impl Builder<'_, '_> {
             })
             .collect();
         self.end_views_except(&sources, span)?;
-        if !self.maybe_finish_partial_resource(point, span)? {
+        if !deferred.is_empty() {
+            // 推迟绑定的清理不含部分移出资源的收尾；两者并存时明确拒绝，不能静默漏掉析构。
+            if self.partial_resource_carrier.is_some() {
+                return Err(error(LoweringErrorKind::UnsupportedNode, span));
+            }
+            self.binding_iteration_cleanup(point, deferred)?;
+        } else if !self.maybe_finish_partial_resource(point, span)? {
             self.drops_after_result_bindings(point)?;
         }
         self.end_all_views(span)
@@ -502,9 +519,7 @@ impl Builder<'_, '_> {
         point: UnitDropPoint,
         span: Span,
     ) -> Result<bool, LoweringError> {
-        use lang_frontend::ownership_checking::{
-            UnitIterationCleanupAction as Action, UnitLoanTarget,
-        };
+        use lang_frontend::ownership_checking::UnitIterationCleanupAction as Action;
         if self.loops.is_empty() || self.result_source_loans.is_empty() {
             return Ok(false);
         }
@@ -521,19 +536,14 @@ impl Builder<'_, '_> {
             let Some(frame) = self.loops.iter().find(|f| f.statement == *statement) else {
                 continue;
             };
-            let Some(seq) = frame.seq_for else { continue };
-            let Some(plan) = self.inputs.ordinary_iteration(*statement) else {
+            if frame.seq_for.is_some_and(|seq| seq.range_source.is_some()) {
                 continue;
-            };
-            let Some(UnitLoanTarget::Place(place)) = plan.source() else {
-                continue;
-            };
-            if place.is_root()
-                && seq.source_view.is_none()
-                && seq.range_source.is_none()
-                && self.result_source_loans.contains_key(&place.root())
+            }
+            // 来源可以是别名本身，也可以是它的字段或元素；Map 循环同样先归还来源。
+            if let Some(alias) = self.iteration_source_symbol(*statement)?
+                && self.result_source_loans.contains_key(&alias)
             {
-                last_use.insert(place.root(), index + 1);
+                last_use.insert(alias, index + 1);
             }
         }
         let ends = self.inputs.owned.borrow_results().ends();
@@ -552,7 +562,7 @@ impl Builder<'_, '_> {
                 self.emit_iteration_cleanup_actions(point, actions[from..to].to_vec())?;
                 from = to;
             }
-            self.end_binding_rows(point, [*end])?;
+            self.end_binding_facts(point, [*end])?;
         }
         self.end_all_views(span)?;
         self.emit_iteration_cleanup_actions(point, actions[from..].to_vec())?;
@@ -563,6 +573,12 @@ impl Builder<'_, '_> {
         &mut self,
         point: UnitDropPoint,
     ) -> Result<(), LoweringError> {
+        let ends = self.result_binding_ends(point);
+        self.end_binding_facts(point, ends)
+    }
+
+    /// 在 `point` 结束的借用绑定，按发布顺序。
+    pub(super) fn result_binding_ends(&self, point: UnitDropPoint) -> Vec<BindingEnd> {
         let facts = self.inputs.owned.borrow_results().ends();
         let prepared_end = self
             .inputs
@@ -570,7 +586,7 @@ impl Builder<'_, '_> {
             .map(|prepared| [prepared.caller_binding_end()]);
         let facts = prepared_end.as_ref().map_or(facts, |end| end.as_slice());
         if facts.is_empty() {
-            return Ok(());
+            return Vec::new();
         }
         let matching = |fact: &&lang_frontend::ownership_checking::BorrowBindingEndFact<
             lang_frontend::name_resolution::UnitSymbolId,
@@ -585,7 +601,7 @@ impl Builder<'_, '_> {
             c.binding_end_queries += 1;
             c.binding_end_full_scan_rows += facts.len();
         });
-        let ends: Vec<_> = if let Some(index) = self.inputs.drop_index {
+        if let Some(index) = self.inputs.drop_index {
             index
                 .binding_end_rows(point, facts)
                 .iter()
@@ -595,19 +611,14 @@ impl Builder<'_, '_> {
                 .collect()
         } else {
             facts.iter().filter(matching).copied().collect()
-        };
-        self.end_binding_rows(point, ends)
+        }
     }
 
-    fn end_binding_rows(
+    /// 依次结束给定的借用绑定：先还描述符或借用，再还其来源借用。
+    pub(super) fn end_binding_facts(
         &mut self,
         point: UnitDropPoint,
-        ends: impl IntoIterator<
-            Item = lang_frontend::ownership_checking::BorrowBindingEndFact<
-                UnitSymbolId,
-                UnitDropPoint,
-            >,
-        >,
+        ends: impl IntoIterator<Item = BindingEnd>,
     ) -> Result<(), LoweringError> {
         // A control transfer ends the bindings on its own path only; the fall-through path
         // still holds them (SPEC-0393).
@@ -748,6 +759,8 @@ impl Builder<'_, '_> {
                     self.push(ROp::BorrowEnd { loan: source }, Vec::new(), span)?;
                 }
             }
+            #[cfg(test)]
+            super::v1_1501_observation::end(self, point, fact.binding());
         }
         Ok(())
     }

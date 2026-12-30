@@ -27,6 +27,7 @@ pub(crate) fn render_verified_program(
         program,
         native_entry,
         None,
+        None,
         &triple,
         &target_machine,
     )?;
@@ -45,6 +46,7 @@ pub(crate) fn render_verified_program_with_debug(
         &context,
         program,
         Some(native_entry),
+        None,
         Some(sources),
         &triple,
         &target_machine,
@@ -64,6 +66,7 @@ pub(crate) fn emit_verified_object(
         &context,
         program,
         Some(native_entry),
+        None,
         Some(sources),
         &triple,
         &target_machine,
@@ -85,10 +88,11 @@ pub(crate) fn emit_verified_object(
     Ok(())
 }
 
-fn lower_verified_module<'ctx>(
+pub(super) fn lower_verified_module<'ctx>(
     context: &'ctx Context,
     program: &Program,
     native_entry: Option<NativeEntryPlan>,
+    c_exports: Option<&crate::c_abi::CLibraryExportPlan>,
     debug_sources: Option<&SourceMap>,
     triple: &TargetTriple,
     target_machine: &TargetMachine,
@@ -110,14 +114,25 @@ fn lower_verified_module<'ctx>(
     }
     let debug_plan = match debug_sources {
         Some(sources) => {
-            let native_entry = native_entry.ok_or_else(|| {
-                LlvmAdapterError::Debug("debug lowering 缺少 native entry".to_owned())
-            })?;
-            Some(debug::DebugPlan::build(
-                sources,
-                ssa_module,
-                native_entry.function(),
-            )?)
+            if let Some(native_entry) = native_entry {
+                Some(debug::DebugPlan::build(
+                    sources,
+                    ssa_module,
+                    native_entry.function(),
+                )?)
+            } else if let Some(primary_export) =
+                c_exports.and_then(|exports| exports.primary_export_function())
+            {
+                Some(debug::DebugPlan::build_for_library(
+                    sources,
+                    ssa_module,
+                    primary_export,
+                )?)
+            } else {
+                return Err(LlvmAdapterError::Debug(
+                    "debug lowering 缺少 native entry 或 library export 根".to_owned(),
+                ));
+            }
         }
         None => None,
     };
@@ -140,7 +155,7 @@ fn lower_verified_module<'ctx>(
         debug,
         native_entry,
     )?
-    .lower(native_entry, verified.copy_relays())?;
+    .lower(native_entry, c_exports, verified.copy_relays())?;
     llvm_module
         .verify()
         .map_err(|error| LlvmAdapterError::Verify(error.to_string()))?;
@@ -527,13 +542,11 @@ pub(crate) mod abort {
                         CheckedArithmeticOperator::Subtract => "integer overflow in -",
                         CheckedArithmeticOperator::Multiply => "integer overflow in *",
                         CheckedArithmeticOperator::Divide => "integer overflow in /",
-                        CheckedArithmeticOperator::Remainder
-                        | CheckedArithmeticOperator::RemainderOrNull => "integer overflow in %",
+                        CheckedArithmeticOperator::Remainder => "integer overflow in %",
                     };
                     match operator {
                         CheckedArithmeticOperator::Divide
-                        | CheckedArithmeticOperator::Remainder
-                        | CheckedArithmeticOperator::RemainderOrNull => {
+                        | CheckedArithmeticOperator::Remainder => {
                             let divisor = self.int_value(*divisor)?;
                             let zero = self.builder.build_int_compare(
                                 IntPredicate::EQ,

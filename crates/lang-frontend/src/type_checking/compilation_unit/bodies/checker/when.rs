@@ -311,12 +311,24 @@ impl BodyChecker<'_> {
                     } else {
                         None
                     };
+                    let condition_facts = if subject.is_none()
+                        && checked.valid
+                        && let Some((operand, result)) = checked.operand
+                        && result.falls_through
+                    {
+                        Some(self.condition_facts(source, operand)?)
+                    } else {
+                        None
+                    };
                     if !matched.is_empty() {
                         if let Some(keys) = pending.yes {
                             entry_pending.get_or_insert_default().extend(keys);
                         }
                         let mut matched_facts = self.flow_facts.clone();
                         let mut matched_versions = self.flow_versions.clone();
+                        if let Some((true_facts, _)) = &condition_facts {
+                            matched_facts.apply_conditions(self.signatures.types(), true_facts);
+                        }
                         if let Some((facts, versions, [yes, _])) = &split {
                             matched_versions.restore_bypassed_writes(
                                 &mut matched_facts,
@@ -346,15 +358,19 @@ impl BodyChecker<'_> {
                     }
                     // Condition effects remain on the miss edge; a selected body never runs here.
                     remaining_domain = missed;
-                    if !remaining_domain.is_empty()
-                        && let Some((facts, versions, [_, no])) = split
-                    {
-                        self.flow_versions.restore_bypassed_writes(
-                            &mut self.flow_facts,
-                            &facts,
-                            &versions,
-                            &no,
-                        );
+                    if !remaining_domain.is_empty() {
+                        if let Some((_, false_facts)) = &condition_facts {
+                            self.flow_facts
+                                .apply_conditions(self.signatures.types(), false_facts);
+                        }
+                        if let Some((facts, versions, [_, no])) = split {
+                            self.flow_versions.restore_bypassed_writes(
+                                &mut self.flow_facts,
+                                &facts,
+                                &versions,
+                                &no,
+                            );
+                        }
                     }
                     if domain.is_some() && remaining_domain.is_empty() {
                         closed_after.get_or_insert((entry_index + 1, alternative + 1));
@@ -838,7 +854,7 @@ impl BodyChecker<'_> {
                     Some(first),
                     format!(
                         "previous branches have common type {}",
-                        self.type_name(current)
+                        self.type_names([current, branch_ty])[0]
                     ),
                 )?;
                 failed = true;

@@ -806,3 +806,125 @@ fn invalid_propagation_reports_the_operator_and_keeps_its_primary_cause() {
         assert_eq!(fixture.sources.slice(diagnostic.primary_span()), Ok("?"));
     }
 }
+
+#[test]
+fn authenticated_result_short_circuit_rhs_has_the_unique_remaining_payload() {
+    use lang_frontend::type_checking::UnitAggregateProjectionReceiver;
+
+    for text in [
+        "fun missing(probe: Result<Int, Int>): Boolean {
+            if (probe is Ok || probe.error != 1) return false
+            return true
+        }",
+        "fun missing(input: Result<Int, Int>): Boolean {
+            val probe = input
+            if (probe is Ok || probe.error != 1) return false
+            return true
+        }",
+    ] {
+        for (path, prefix) in [("Main.ko", ""), ("app/Main.ko", "package app\n")] {
+            let text = format!("{prefix}{text}");
+            let fixture = Fixture::new(&[(path, &text)]);
+            let names = fixture.resolve().validate().expect("authorized names");
+            let inputs = fixture.inputs();
+            let typed =
+                check_compilation_unit_types(&fixture.sources, &inputs, &names, &fixture.types)
+                    .expect("unit types");
+            assert!(
+                typed.diagnostics().is_empty(),
+                "{text}: {:?}",
+                typed.diagnostics()
+            );
+            let [projection] = typed.aggregate_projections() else {
+                panic!("one payload projection");
+            };
+            let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()
+            else {
+                panic!("stable explicit receiver");
+            };
+            let Some(UnitTypeKind::EnumCase { root, case }) = typed
+                .expression_type(receiver)
+                .and_then(|ty| typed.types().get(ty))
+            else {
+                panic!("right operand must have remaining case type");
+            };
+            let Some(UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            }) = typed.types().get(*root)
+            else {
+                panic!("concrete Result root");
+            };
+            assert_eq!(Some(*declaration), names.builtin_result_declaration());
+            assert_eq!(arguments.len(), 2);
+            assert!(arguments.iter().all(|&arg| typed.types().get(arg)
+                == Some(&UnitTypeKind::Builtin(
+                    lang_frontend::type_checking::BuiltinType::Int
+                ))));
+            let parsed = &fixture.files[0].2;
+            let node = parsed
+                .ast()
+                .expressions()
+                .get(projection.expression().expression())
+                .unwrap();
+            assert_eq!(fixture.sources.slice(node.span()), Ok("probe.error"));
+            let nominal = typed
+                .signatures()
+                .declaration(*declaration)
+                .unwrap()
+                .nominal()
+                .unwrap();
+            let err = nominal
+                .enum_cases()
+                .iter()
+                .find(|item| item.name() == "Err")
+                .unwrap();
+            assert_eq!(*case, err.type_symbol());
+            assert!(typed.validate().is_ok());
+        }
+    }
+}
+
+#[test]
+fn result_rhs_complement_keeps_adjacent_rejections() {
+    // Keep the unimplemented neighbors as boundary witnesses, not new Guide rules.
+    // Collect failures so every authored boundary runs independently.
+    let mut failures = Vec::new();
+    for text in [
+        "fun rejected(probe: Result<Int, Int>?): Boolean =
+            probe is Ok || probe.error != 1",
+        "fun rejected(input: Result<Int, Int>): Boolean {
+            var probe = input
+            return probe is Ok || probe.error != 1
+        }",
+        "fun rejected(inout probe: Result<Int, Int>): Boolean =
+            probe is Ok || probe.error != 1",
+        "fun rejected(probe: Result<Int, Int>): Boolean =
+            probe is Err || probe.error != 1",
+        "fun rejected(probe: Result<Int, Int>): Boolean =
+            probe is Ok && probe.error != 1",
+        "fun rejected(probe: Result<Int, Int>): Int {
+            val b = probe is Ok || probe.error != 1
+            return probe.error
+        }",
+        "enum class Choice { First, Second(error: Int), Third }
+         fun rejected(probe: Choice): Boolean =
+            probe is Choice.First || probe.error != 1",
+        "enum class Choice { First, Second(error: Int) }
+         fun rejected(probe: Choice): Boolean =
+            probe is Choice.First || probe.error != 1",
+    ] {
+        for (path, prefix) in [("Main.ko", ""), ("app/Main.ko", "package app\n")] {
+            let text = format!("{prefix}{text}");
+            let fixture = Fixture::new(&[(path, &text)]);
+            let actual = fixture.type_diagnostics();
+            if actual != ["L0113"] {
+                failures.push(format!("{path}: {text}: {actual:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[path = "builtin_result/wrong_narrowed_payload.rs"]
+mod wrong_narrowed_payload;

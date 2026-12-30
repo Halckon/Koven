@@ -2,6 +2,8 @@
 
 从仓库根目录运行。需要 Python 3、当前仓库的 Rust/LLVM 工具链以及 Linux 或 macOS。默认语料来自 [conformance](../conformance/programs/)。要测运行负载，可重复传 `--program`，可选 `varint_loop`、`map_wordfreq` 和 `rc_graph`。各负载在固定批次内产生可校验结果；词频测四个热键，共享引用测固定扇出的构造、访问和释放。
 
+真实程序暴露的[编译器缺口与最小回归](v1-repairs/README.md)单独复测。完整复写和跨语言性能对照在 Koven-Benchmarks 维护。
+
 ## 本地试采
 
 下例适用于编译器源码与 Cargo 配置均对应 HEAD 的 checkout。Rust/LLVM 版本参数描述构建该二进制使用的工具链。第一次可选一个程序和两轮，核对输出与耗时。

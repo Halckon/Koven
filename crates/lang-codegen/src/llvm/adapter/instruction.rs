@@ -116,6 +116,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::StringByteAt { .. }
             | Operation::Utf8ErrorOffset { .. }
             | Operation::StringEqual { .. }
+            | Operation::StructuralEqual(_)
             | Operation::StringCompare { .. } => {
                 self.lower_instruction_text(instruction, results)?
             }

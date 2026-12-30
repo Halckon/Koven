@@ -756,3 +756,70 @@ fun main(): Unit {
         b"integer source\ndrop scope\n42\ninteger source\ndrop scope\n-29\ntext source\ntext\ndrop scope\n19\ntext source\ndrop scope\n-31\n",
     );
 }
+
+// These are the original real-program GoAWK probes, not rewritten equivalents.
+#[test]
+fn goawk_result_complement_reaches_only_the_short_circuit_rhs() {
+    for (name, program) in [
+        (
+            "param_or",
+            r#"fun missing(probe: Result<Int, Int>): Boolean {
+    if (probe is Ok || probe.error != 1) return false
+    return true
+}
+
+fun main(): Unit {
+    println(if (missing(Ok(0))) "1" else "0")
+    println(if (missing(Err(1))) "1" else "0")
+    println(if (missing(Err(2))) "1" else "0")
+}
+"#,
+        ),
+        (
+            "short_or",
+            r#"fun missing(input: Result<Int, Int>): Boolean {
+    val probe = input
+    if (probe is Ok || probe.error != 1) return false
+    return true
+}
+
+fun main(): Unit {
+    println(if (missing(Ok(0))) "1" else "0")
+    println(if (missing(Err(1))) "1" else "0")
+    println(if (missing(Err(2))) "1" else "0")
+}
+"#,
+        ),
+    ] {
+        let directory = TestDirectory::create();
+        let source = directory.join("probe.ko");
+        fs::write(&source, program).expect("exact original source");
+        let single = run([OsStr::new("run"), source.as_os_str()]);
+        assert_eq!(single.status.code(), Some(0), "{name}: {single:?}");
+        assert_eq!(single.stdout, b"0\n1\n0\n", "{name}");
+        assert!(single.stderr.is_empty(), "{name}: {single:?}");
+
+        fs::create_dir_all(directory.join("project/src/app")).expect("project root");
+        fs::write(
+            directory.join("project/src/app/Main.ko"),
+            format!("package app\n{program}"),
+        )
+        .expect("original source plus package");
+        let manifest = directory.join("project/project.toml");
+        fs::write(
+            &manifest,
+            "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"goawk-result\"\nsource-roots = [\"src\"]\n",
+        )
+        .expect("project manifest");
+        let project = run([
+            OsStr::new("run"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("app.main"),
+        ]);
+        assert_eq!(project.status.code(), Some(0), "{name}: {project:?}");
+        assert_eq!(project.stdout, single.stdout, "{name}");
+        assert!(project.stderr.is_empty(), "{name}: {project:?}");
+    }
+}

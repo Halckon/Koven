@@ -1,6 +1,6 @@
 //! Synchronous, unbuffered write-all through a borrowed standard descriptor.
 
-use inkwell::values::IntValue;
+use inkwell::{types::FunctionType, values::IntValue};
 
 use super::*;
 
@@ -64,10 +64,28 @@ pub(super) fn integer_call<'ctx>(
     }
 }
 
+pub(super) fn declare<'ctx>(
+    llvm: &LlvmModule<'ctx>,
+    name: &str,
+    ty: FunctionType<'ctx>,
+) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+    match llvm.get_function(name) {
+        Some(function) if function.get_type() == ty => Ok(function),
+        Some(_) => Err(LlvmAdapterError::Build(format!(
+            "inconsistent native declaration: {name}"
+        ))),
+        None => Ok(llvm.add_function(name, ty, None)),
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod native;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-pub(super) use native::{ERRNO_ACCESSOR, declare, define};
+mod println;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) use native::{ERRNO_ACCESSOR, define};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) use println::define_println_write;
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn define<'ctx>(
@@ -79,5 +97,16 @@ pub(super) fn define<'ctx>(
 ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
     Err(LlvmAdapterError::Unsupported(
         "stdout write requires a supported native host".into(),
+    ))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(super) fn define_println_write<'ctx>(
+    _: &'ctx Context,
+    _: &LlvmModule<'ctx>,
+    _: IntType<'ctx>,
+) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+    Err(LlvmAdapterError::Unsupported(
+        "println requires a supported native host".into(),
     ))
 }

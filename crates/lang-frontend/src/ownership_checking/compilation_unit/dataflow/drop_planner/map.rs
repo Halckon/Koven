@@ -113,7 +113,7 @@ impl DropPlanner<'_, '_> {
                     .retain(|pending| pending.control != id);
                 return Ok(false);
             }
-            if let Some(place) = self.checker.place(operand)? {
+            if let Some(place) = self.checker.borrowed_operand_place(operand)? {
                 if state.position(place.root()).is_some() && !roots.contains(&place.root()) {
                     roots.push(place.root());
                     state.pending_borrows.push((id, place.root()));
@@ -127,6 +127,10 @@ impl DropPlanner<'_, '_> {
             } else if self.is_move_only_temporary(operand) {
                 let origin = self.checker.parsed.ast().expressions().get(operand)?.span();
                 self.register_pending_temporary(id, operand, origin, false, state)?;
+            } else if let Some(owner) = self.temporary_field_parent(operand)? {
+                // `mk().n in m`、`mk().m[k]`：父对象存活到查询读完两侧操作数。
+                let origin = self.checker.parsed.ast().expressions().get(owner)?.span();
+                self.register_pending_temporary(id, owner, origin, false, state)?;
             }
         }
         state.pending_borrows.retain(|(call, _)| *call != id);

@@ -111,6 +111,15 @@ impl WhenArm {
 }
 
 impl DropPlanner<'_, '_> {
+    /// 与所有权检查的 `elvis_fallback_use` 一致：MoveOnly 右侧移交，其余只读取。
+    pub(super) fn elvis_fallback_use(&self, elvis: ExpressionId) -> DropExpressionUse {
+        if self.checker.elvis_fallback_moves(elvis) {
+            DropExpressionUse::Consume
+        } else {
+            DropExpressionUse::Read
+        }
+    }
+
     pub(super) fn plan_elvis(
         &mut self,
         id: ExpressionId,
@@ -349,7 +358,7 @@ impl DropPlanner<'_, '_> {
         }
         let usage = self.control_result_usage(id);
         if let Some(subject) = subject {
-            if !self.expression(subject, DropExpressionUse::Read, state)? {
+            if !self.tested_operand(subject, state)? {
                 return Ok(false);
             }
             if self.is_move_only_temporary(subject)
@@ -394,6 +403,11 @@ impl DropPlanner<'_, '_> {
                     break;
                 };
                 let (can_match, can_miss) = match condition {
+                    WhenCondition::Expression(expression)
+                        if subject.is_some() && self.is_unit_enum_case_selector(*expression) =>
+                    {
+                        (true, true)
+                    }
                     WhenCondition::Expression(expression)
                     | WhenCondition::Contains { expression, .. } => {
                         let membership = self.checker.typed.when_membership_receiver(
@@ -667,6 +681,10 @@ impl DropPlanner<'_, '_> {
         };
         let root = match typed.types().get(ty) {
             Some(UnitTypeKind::EnumCase { root, .. }) => *root,
+            Some(UnitTypeKind::Nullable(inner)) => match typed.types().get(*inner) {
+                Some(UnitTypeKind::EnumCase { root, .. }) => *root,
+                _ => *inner,
+            },
             _ => ty,
         };
         let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(root) else {
@@ -677,6 +695,28 @@ impl DropPlanner<'_, '_> {
             .declaration(*declaration)
             .and_then(|signature| signature.nominal())
             .is_some_and(|nominal| nominal.kind() == NominalKind::EnumClass)
+    }
+
+    fn is_unit_enum_case_selector(&self, mut expression: ExpressionId) -> bool {
+        while let Ok(node) = self.checker.parsed.ast().expressions().get(expression) {
+            if let crate::parser::Expression::Group { expression: inner } = node.payload() {
+                expression = *inner;
+            } else {
+                break;
+            }
+        }
+        let id = self.checker.unit_expression(expression);
+        self.checker
+            .typed
+            .construction(id)
+            .is_some_and(|descriptor| {
+                descriptor.expression() == id
+                    && descriptor.arguments().is_empty()
+                    && matches!(
+                        descriptor.target(),
+                        crate::type_checking::UnitConstructionTarget::EnumCase(_)
+                    )
+            })
     }
 
     /// 让 control result 的内部 owner 交付只作用于分支 body 的最后一个表达式。

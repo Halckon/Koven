@@ -236,3 +236,64 @@ value class Packet(private val guard: Guard, val first: Int, val second: Int)"#,
         .replace(r#"Packet(7, 11, "plain")"#, "Packet(Guard(), 7, 11)");
     assert_source_layouts(&inline, true);
 }
+
+#[test]
+fn plain_long_factory_route_does_not_admit_other_constructor_families() {
+    const SOURCE: &str = r#"
+class LongOwner(val n: Long)
+class IntOwner(val n: Int)
+class TwoLongs(val a: Long, val b: Long)
+fun renamed(): LongOwner = LongOwner(9L)
+fun intFactory(): IntOwner = IntOwner(9)
+fun parameterFactory(unused: Long): LongOwner = LongOwner(9L)
+fun pairFactory(): TwoLongs = TwoLongs(9L, 7L)
+fun entry(): Unit {
+    val first = renamed()
+    val second = intFactory()
+    val third = parameterFactory(9L)
+    val fourth = pairFactory()
+    println("done")
+}
+"#;
+    let (program, routes) = routes_from_entry(SOURCE, "entry");
+    let program = program.expect("legal ordinary constructor families");
+    verify_program(&program).expect("all constructor routes must still verify");
+    let [entry] = program
+        .modules
+        .iter()
+        .flat_map(|module| &module.functions)
+        .filter(|function| function.name.starts_with("koven.p.entry.d"))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one actual caller")
+    };
+    for (name, refined) in [
+        ("renamed", true),
+        ("intFactory", false),
+        ("parameterFactory", false),
+        ("pairFactory", false),
+    ] {
+        let prefix = format!("koven.p.{name}.d");
+        let [actor] = program
+            .modules
+            .iter()
+            .flat_map(|module| &module.functions)
+            .filter(|function| function.name.starts_with(&prefix))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual actor {name}")
+        };
+        assert_eq!(
+            entry
+                .instructions
+                .iter()
+                .filter(|row| matches!(
+                    row.operation, Operation::DirectCall { callee, .. } if callee == actor.id()
+                ))
+                .count(),
+            1,
+            "one actual call of {name}"
+        );
+        assert_eq!(routes.contains(&actor.name), refined, "{name}: {routes:?}");
+    }
+}

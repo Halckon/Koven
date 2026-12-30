@@ -78,9 +78,11 @@ fn check_native_roles(ir: &str) {
     assert!(ir.contains("@malloc(") && ir.contains("@free(") && ir.contains("@write("));
     std::fs::write(
         &input,
-        ir.replace("@malloc(", "@marked_malloc(")
-            .replace("@free(", "@marked_free(")
-            .replace("@write(", "@marked_write("),
+        crate::test_support::hook_writes(
+            &ir.replace("@malloc(", "@marked_malloc(")
+                .replace("@free(", "@marked_free("),
+            "marked_write",
+        ),
     )
     .unwrap();
     std::fs::write(

@@ -4,9 +4,10 @@ use crate::ssa::refine::fresh_loop_receipt::{PublicationStage, observe_publicati
 use lang_frontend::ownership_checking::{check_compilation_unit_ownership, with_loan_observation};
 
 fn check_unit(fails: bool) {
-    const REJECTED: &str = "when (holder.item) { null -> {}; else -> {} }";
+    // SPEC-1561 登记的限制：Elvis 右侧移走带 `deinit` 的局部，未选中的边需要条件析构。
+    const REJECTED: &str = "maybe() ?: held";
     let tail = if fails {
-        "class Node {}\nclass Holder(val item: Node?)\nfun later(source:String,holder:Holder,flag:Boolean):Unit { when (holder.item) { null -> {}; else -> {} } }"
+        "class Held { deinit() {} }\nfun maybe():Held? = null\nfun take(own item:Held):Unit {}\nfun later(source:String,other:String,flag:Boolean):Unit { val held = Held(); take(maybe() ?: held) }"
     } else {
         "fun later(source:String,flag:Boolean):Unit {while(flag){borrow val x=view(source);consume(x);consume(x)}}"
     };
@@ -15,9 +16,8 @@ fn check_unit(fails: bool) {
     } else {
         "later(source,flag)"
     };
-    let other_type = if fails { "Holder" } else { "String" };
     let text = format!(
-        "fun view(source:String):borrow String from source=source\nfun consume(item:String):Unit {{}}\nfun first(source:String,flag:Boolean):Unit {{while(flag){{borrow val x=view(source);consume(x)}}}}\n{tail}\nfun run(source:String,other:{other_type},flag:Boolean):Unit {{first(source,flag);{invoke}}}"
+        "fun view(source:String):borrow String from source=source\nfun consume(item:String):Unit {{}}\nfun first(source:String,flag:Boolean):Unit {{while(flag){{borrow val x=view(source);consume(x)}}}}\n{tail}\nfun run(source:String,other:String,flag:Boolean):Unit {{first(source,flag);{invoke}}}"
     );
     let mut sources = SourceMap::new();
     let (source, parsed) = unit_lower_test_support::parsed(&mut sources, "publication.ko", &text);
@@ -64,7 +64,7 @@ fn check_unit(fails: bool) {
             if fails {
                 let error = result
                     .err()
-                    .expect("FE legal borrowed nullable field subject remains unsupported in CG");
+                    .expect("a resource moved by an Elvis fallback remains unsupported in CG");
                 assert_eq!(
                     error.kind,
                     crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode

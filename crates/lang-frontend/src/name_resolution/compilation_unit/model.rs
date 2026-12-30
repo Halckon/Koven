@@ -482,6 +482,12 @@ impl UnitDeclaration {
     pub const fn visibility(&self) -> DeclarationVisibility {
         self.visibility
     }
+    /// 同一 package 的两个顶层声明能否被同一文件看见；不同文件的 `private` 声明互不可见。
+    pub(crate) fn visible_together_with(&self, other: &Self) -> bool {
+        self.source_unit == other.source_unit
+            || self.visibility != DeclarationVisibility::Private
+            || other.visibility != DeclarationVisibility::Private
+    }
 }
 
 /// L0146 构造所需的 package/path 不一致事实。

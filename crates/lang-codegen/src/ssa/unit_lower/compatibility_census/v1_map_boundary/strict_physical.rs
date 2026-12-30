@@ -102,32 +102,46 @@ pub(super) fn verify(
     let [EntityId::Loan(result)] = lookup.results.as_slice() else {
         panic!("actual lexical map result")
     };
-    let (field_at, field) = producer(EntityId::Loan(key_loan));
-    let Operation::SharedHeapFieldLoan {
-        base: key_root,
-        field: 0,
-    } = field.operation
+    // The key borrows only its own field place: no loan covers the whole owner,
+    // so sibling fields stay writable for the duration of the key borrow.
+    let (key_at, key_begin) = producer(EntityId::Loan(key_loan));
+    let Operation::BorrowBegin {
+        place,
+        kind: LoanKind::Shared,
+    } = key_begin.operation
     else {
         panic!("actual direct key field loan")
     };
+    let (field_at, field) = producer(EntityId::Place(place));
+    let Operation::FieldPlace { base, field: 0 } = field.operation else {
+        panic!("actual concrete key field place")
+    };
     if direct {
+        assert_eq!(key_begin.origin, Origin::Source(key_span));
         assert_eq!(field.origin, Origin::Source(key_span));
     }
-    let (key_root_at, key_owner, _) = root(key_root);
+    let (key_root_at, key_root) = producer(EntityId::Place(base));
+    let Operation::HeapPayloadPlace { owner: key_owner } = key_root.operation else {
+        panic!("actual key owner payload place")
+    };
     let (key_owner_at, allocation) = producer(EntityId::Value(key_owner));
     assert!(matches!(
         allocation.operation,
         Operation::HeapAllocate { .. }
     ));
     assert_eq!(allocation.origin, Origin::Source(owner_span));
-    assert!(key_owner_at < key_root_at && key_root_at < field_at && field_at < lookup_at);
+    assert!(
+        key_owner_at < key_root_at
+            && key_root_at < field_at
+            && field_at < key_at
+            && key_at < lookup_at
+    );
     let (map_at, map_owner, map_span) = root(map_loan);
     assert_eq!(map_span, receiver_span);
     assert_ne!(map_owner, key_owner);
     assert!(map_at < lookup_at);
     let key_end = end(key_loan);
-    let parent_end = end(key_root);
-    assert!(lookup_at < key_end && key_end < parent_end);
+    assert!(lookup_at < key_end);
     let a_drop = drop_at(key_owner);
     let (row_at, row_loan) = print_at(row_print_span);
     let (row_field_at, row_field) = producer(EntityId::Loan(row_loan));
@@ -142,7 +156,7 @@ pub(super) fn verify(
     let result_end = end(*result);
     let map_end = end(map_loan);
     assert!(
-        parent_end < row_field_at
+        key_end < row_field_at
             && row_field_at < row_at
             && row_at < row_end
             && row_end < result_end
@@ -152,8 +166,8 @@ pub(super) fn verify(
     if let Some((later_print_span, later_base_span, later_field_span)) = later_print {
         let (later_at, later_loan) = print_at(later_print_span);
         // The ordinary subsequent println(a.next) reads a named, unborrowed
-        // owner through its concrete payload place. It is not the nested
-        // shared-field loan used by the separate Map-key argument path.
+        // owner through its own concrete payload place, not through the
+        // already ended Map-key borrow.
         let (later_begin_at, later_begin) = producer(EntityId::Loan(later_loan));
         let Operation::BorrowBegin {
             place,
@@ -175,7 +189,7 @@ pub(super) fn verify(
         );
         assert_eq!(later_root.origin, Origin::Source(later_base_span));
         assert!(
-            parent_end < row_at
+            key_end < row_at
                 && row_at < later_root_at
                 && later_root_at < later_field_at
                 && later_field_at < later_begin_at
@@ -184,6 +198,6 @@ pub(super) fn verify(
                 && end(later_loan) < a_drop
         );
     } else {
-        assert!(parent_end < a_drop && a_drop < row_field_at);
+        assert!(key_end < a_drop && a_drop < row_field_at);
     }
 }

@@ -66,7 +66,7 @@ impl Builder<'_> {
             self.read(write.local, name);
         }
         for inner_index in inner_indices.into_iter().rev() {
-            self.read_expr(inner_index)?;
+            self.read_projected_index(inner_index, write.local)?;
         }
         self.read_expr(index)?;
         if !self.escape(value, true)? {
@@ -260,15 +260,26 @@ impl Builder<'_> {
         index: ExpressionId,
     ) -> Result<(), String> {
         if !self.read_element(expr)? {
-            // 元素字段中的容器再取下标：中间元素只求地址，不取值。
+            // 元素字段中的容器再取下标：中间元素只求地址，末级元素取值时才复核所属根。
             let addressed = match self.element_field_base(receiver)? {
-                Some(element) => self.element_address(element)?.is_some(),
-                None => false,
+                Some(element) => self.element_address(element)?,
+                None => None,
             };
-            if !addressed {
+            let Some((local, recheck)) = addressed else {
                 self.read_expr(receiver)?;
+                return self.read_expr(index);
+            };
+            self.read_projected_index(index, local)?;
+            if recheck || self.mentions(index, &[local])? {
+                if !self.copyable_expr(expr)? {
+                    return Err(
+                        "general: move-only element behind an element field and an index effect"
+                            .into(),
+                    );
+                }
+                let reported = bytes(self.src.expression(expr)?.span());
+                self.recheck_element(local, expr, reported)?;
             }
-            self.read_expr(index)?;
         }
         Ok(())
     }
@@ -395,11 +406,58 @@ impl Builder<'_> {
             self.read_expr(base)?;
         }
         let mut touched = false;
+        // 直接写出的局部容器在首个下标完成后才取元素地址；其余接收者都是投影。
+        let mut projected = base != root;
         for index in indices.into_iter().rev() {
-            self.read_expr(index)?;
+            if projected {
+                self.read_projected_index(index, local)?;
+            } else {
+                self.read_expr(index)?;
+            }
+            projected = true;
             touched = touched || self.mentions(index, &[local])?;
         }
         Ok(Some((local, touched || exclusive_capture)))
+    }
+
+    /// 求值投影接收者（`h.xs[i]`、`g[0][i]`）的下标。前端在下标正常完成时才把对接收者的改写报为
+    /// L0135（SPEC-1523），内核没有对应操作：下标改写或独占所属根时退回范围外。移出由取值点复核。
+    fn read_projected_index(&mut self, index: ExpressionId, local: LocalId) -> Result<(), String> {
+        if !self.mentions(index, &[local])? {
+            return self.read_expr(index);
+        }
+        let emitted: Vec<_> = self.blocks.iter().map(|b| b.statements.len()).collect();
+        self.read_expr(index)?;
+        let writes = self.blocks.iter().enumerate().any(|(id, block)| {
+            block.statements[emitted.get(id).copied().unwrap_or(0)..]
+                .iter()
+                .any(|statement| self.writes_root(&statement.op, local))
+        });
+        if writes {
+            return Err("general: index writes the root of its projected receiver".into());
+        }
+        Ok(())
+    }
+
+    /// 操作是否替换、写入或独占借用 `local`；整值移出不算。
+    fn writes_root(&self, op: &Op, local: LocalId) -> bool {
+        match op {
+            Op::Init(to) | Op::ReplaceFresh(to) | Op::ReplaceFrom { to, .. } => *to == local,
+            Op::Transfer { to, .. } => *to == local,
+            Op::Write(target) => target.local == local,
+            Op::CallUnit {
+                callee, arguments, ..
+            } => arguments
+                .iter()
+                .zip(&self.callees[*callee])
+                .any(|(argument, parameter)| {
+                    argument.local == local && parameter.mode == Mode::Inout
+                }),
+            Op::BorrowOpen { source, kind, .. } => {
+                source.local == local && *kind != BorrowKind::Shared
+            }
+            _ => false,
+        }
     }
 
     /// 调用中的元素访问。下标没有单独的操作数，须先排除会改变所有权状态或提前退出的求值。

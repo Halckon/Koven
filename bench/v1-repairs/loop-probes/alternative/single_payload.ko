@@ -1,0 +1,5 @@
+fun main(): Unit {
+    val scan: Result<Array<Int>, Int> = Ok(arrayOf(1))
+    if (scan is Err) return
+    for (entry in scan.success) { println(entry.toString()) }
+}

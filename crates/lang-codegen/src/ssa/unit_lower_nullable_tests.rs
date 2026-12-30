@@ -545,25 +545,23 @@ fn assert_original_assertion_semantics(case: &str, text: &str, function: &super:
 }
 
 #[test]
-fn original_nullable_node_tail_move_stops_at_unsupported_result() {
+fn original_nullable_node_tail_move_delivers_the_taken_payload() {
     let original = include_str!(
         "../../../lang-frontend/tests/ownership_nullable_when/fixtures/move-node-root.ko"
     );
     with_original_nullable_inputs(original, "nullable-node-move.ko", "extract(item)", |unit| {
         let entry = unit.declaration("entry", SymbolKind::Function);
-        let error = unit
-            .lower_entry(entry)
-            .err()
-            .expect("moving the payload is unsupported");
-        assert_eq!(error.kind, super::LoweringErrorKind::UnsupportedNode);
-        let span = error.span.expect("the exact original expression");
-        assert_eq!(span.source_id(), unit.parsed().source_id());
-        assert_eq!(span.start(), original.find("when").unwrap());
-        assert_eq!(span.end(), original.len());
-        assert_eq!(
-            unit.sources().slice(span),
-            Ok("when (x) { null -> Node(); else -> x }")
-        );
+        // SPEC-1561：非空边取出载荷作为结果，唯一一次 `NullableTake` 消费整个绑定。
+        let (program, _) = unit.lower_entry(entry).expect("the tail moves the payload");
+        super::verify::verify_program(&program).expect("one owner reaches the join");
+        let takes = program
+            .modules
+            .iter()
+            .flat_map(|module| &module.functions)
+            .flat_map(|function| &function.instructions)
+            .filter(|item| matches!(item.operation, Operation::NullableTake { .. }))
+            .count();
+        assert_eq!(takes, 1);
     });
 }
 
@@ -637,77 +635,37 @@ fn with_original_nullable_inputs(
 mod partial_owned_call;
 
 #[test]
-fn original_nullable_field_projection_stops_at_unsupported_subject() {
-    let text = include_str!(
-        "../../../lang-frontend/tests/ownership_nullable_when/fixtures/unstable-field.ko"
-    );
-    assert_projected_when_boundary(text, "unstable-field.ko", "test(Holder(null))");
+fn nullable_field_subject_lowers_without_narrowing_the_field() {
+    // SPEC-1393：分支仍按 `Node?` 借用 `h.item`，不产生非空视图。
+    let source = UnitSource::analyze(
+        "unstable-field.ko",
+        include_str!(
+            "../../../lang-frontend/tests/ownership_nullable_when/fixtures/unstable-field.ko"
+        ),
+    )
+    .expect("typed source");
+    source.assert_frontend_clean();
+    let entry = source.declaration("test", SymbolKind::Function);
+    source
+        .lower_entry(entry)
+        .expect("a field subject only reads its presence");
 }
 
 #[test]
-fn original_nullable_index_projection_stops_at_unsupported_subject() {
-    let text = include_str!(
-        "../../../lang-frontend/tests/ownership_nullable_when/fixtures/unstable-index.ko"
-    );
-    assert_projected_when_boundary(text, "unstable-index.ko", "test(listOf<Node?>(null))");
-}
-
-fn assert_projected_when_boundary(original: &str, path: &str, invoke: &str) {
-    use super::{
-        LoweringErrorKind,
-        unit_lower::lower_scalar_unit_with_entry,
-        unit_lower_test_support::{analyze, parsed},
-    };
-    use lang_frontend::{
-        name_resolution::SourceUnitKey, type_checking::complete_compilation_unit_types,
-    };
-
-    let text = format!("{original}\nfun entry(): Unit {{ {invoke} }}");
-    let mut sources = SourceMap::new();
-    let (source, file) = parsed(&mut sources, path, &text);
-    assert_eq!(
-        sources.source_text(source).unwrap().get(..original.len()),
-        Some(original)
-    );
-    let (name_environment, environment) = standard_environments();
-    for rooted in [false, true] {
-        let inputs = [if rooted {
-            SourceUnitInput::new("root", path, source, &file)
-        } else {
-            SourceUnitInput::memory_document(source, &file)
-        }];
-        let (names, typed, owned) = analyze(&sources, &inputs, &name_environment, &environment);
-        complete_compilation_unit_types(&sources, &inputs, &names, &environment, typed.types())
-            .unwrap();
-        let index = names.names().index();
-        let [unit] = index.source_units() else {
-            panic!("one real source")
-        };
-        assert_eq!(unit.source_id(), source);
-        assert_eq!(matches!(unit.key(), SourceUnitKey::MemoryDocument), !rooted);
-        let entry = index
-            .declarations()
-            .iter()
-            .find(|d| d.name() == "entry")
-            .unwrap()
-            .id();
-        let error = lower_scalar_unit_with_entry(
-            &sources,
-            &inputs,
-            &names,
-            &environment,
-            &typed,
-            &owned,
-            entry,
-        )
-        .err()
-        .unwrap_or_else(|| panic!("requires an actual Unit witness for {path}, rooted={rooted}"));
-        assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-        let span = error.span.unwrap();
-        let start = original.find("when (").unwrap();
-        assert_eq!(span.source_id(), source);
-        assert_eq!(sources.slice(span), Ok(&original[start..]));
-    }
+fn nullable_element_subject_lowers_without_moving_the_element() {
+    // SPEC-1523：分支按 `Node?` 借用元素，不产生非空视图。
+    let source = UnitSource::analyze(
+        "unstable-index.ko",
+        include_str!(
+            "../../../lang-frontend/tests/ownership_nullable_when/fixtures/unstable-index.ko"
+        ),
+    )
+    .expect("typed source");
+    source.assert_frontend_clean();
+    let entry = source.declaration("test", SymbolKind::Function);
+    source
+        .lower_entry(entry)
+        .expect("an element subject only reads its presence");
 }
 
 #[test]

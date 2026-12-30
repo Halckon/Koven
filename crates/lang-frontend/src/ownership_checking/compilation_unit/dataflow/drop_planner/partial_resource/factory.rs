@@ -5,9 +5,6 @@ use super::super::super::ConstructionDescriptors;
 use super::*;
 use crate::{
     name_resolution::SourceUnitId,
-    ownership_checking::{
-        ConstructionDeliveryKind, ConstructionRootKind, UnitConstructionOwnershipPlan,
-    },
     parser::{FunctionBody, FunctionForm, Item, StringPart},
     type_checking::{
         CallableResultSource, ExpressionCategory, NominalKind, UnitConstructionTarget, UnitTypeId,
@@ -15,21 +12,9 @@ use crate::{
     },
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) struct FactorySource {
-    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) declaration:
-        DeclarationId,
-    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) call:
-        UnitExpressionId,
-    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) construction:
-        UnitExpressionId,
-    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) literal:
-        UnitExpressionId,
-    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) resource:
-        UnitTypeId,
-    nominal: DeclarationId,
-    field: UnitSymbolId,
-}
+use crate::ownership_checking::compilation_unit::prepared_partial_resource::factory::{
+    FactorySource, PendingFactoryAcquisition,
+};
 
 // The eventual preparation consumer can borrow a single duplicate-free Unit
 // construction roster. This staged proof reads the actual registry only;
@@ -177,6 +162,7 @@ pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn c
         return None;
     }
     Some(FactorySource {
+        sibling_source: parsed.source_id(),
         declaration,
         call,
         construction,
@@ -185,35 +171,6 @@ pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn c
         nominal: *nominal,
         field,
     })
-}
-
-impl FactorySource {
-    /// Authenticate the already completed, source-qualified construction plan
-    /// selected uniquely by the caller's immutable Unit roster. No scan and no
-    /// synthesis: the actual field delivery and heap obligation must match.
-    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn authenticates_construction_plan(
-        self,
-        plan: &UnitConstructionOwnershipPlan,
-    ) -> bool {
-        let Some(obligation) = plan.root_obligation() else {
-            return false;
-        };
-        let [delivery] = plan.deliveries() else {
-            return false;
-        };
-        plan.construction() == self.construction
-            && plan.target() == UnitConstructionTarget::Nominal(self.nominal)
-            && plan.terminating_operand().is_none()
-            && obligation.construction() == self.construction
-            && obligation.result_type() == self.resource
-            && obligation.kind() == ConstructionRootKind::HeapOwner
-            && delivery.construction() == self.construction
-            && delivery.argument() == self.literal
-            && delivery.parameter_symbol() == Some(self.field)
-            && delivery.parameter_index() == 0
-            && delivery.evaluation_index() == 0
-            && delivery.kind() == ConstructionDeliveryKind::DeliverTemporary
-    }
 }
 
 // This private Site is only populated by the opt-in actual-planner test.
@@ -226,15 +183,20 @@ pub(super) struct FactorySite {
     marker: crate::source::Span,
 }
 impl FactorySite {
+    pub(super) fn pending(self) -> PendingFactoryAcquisition {
+        PendingFactoryAcquisition {
+            source: self.source,
+            root: self.root,
+            origin: self.marker,
+        }
+    }
+
     pub(super) fn nominate(
         checker: &Checker<'_>,
         declaration: crate::ast::ItemId,
         initializer: ExpressionId,
     ) -> Option<Self> {
         let roster = checker.cf_factory_constructions?;
-        if checker.names.index().source_units().len() != 2 {
-            return None;
-        }
         let Item::Variable {
             kind: crate::parser::VariableKind::Val,
             name: crate::parser::NameMarker::Present(marker),
@@ -265,6 +227,18 @@ impl FactorySite {
             .declarations()
             .get(target.index())?
             .source_unit();
+        let units = checker.names.index().source_units();
+        // The staged full-pipeline driver currently runs only the exact two
+        // source inputs. Actual Project user/standard capability remains a
+        // separate host gate until the coupled production activation.
+        if units.len() != 2 {
+            return None;
+        }
+        if let Some(pair)=crate::ownership_checking::compilation_unit::prepared_partial_resource::factory::private_pair(){
+            let caller_id=units.get(checker.source_unit.index())?.source_id();
+            let sibling_id=units.get(sibling.index())?.source_id();
+            if caller_id==sibling_id||!pair.contains(&caller_id)||!pair.contains(&sibling_id){return None;}
+        }
         let source = checked_factory_source(checker, call, sibling, resource, roster)?;
         Some(Self {
             source,

@@ -1,0 +1,6 @@
+value class Task(val id: Int, val line: String)
+fun main(): Unit {
+    val reply: Task? = Task(1,"ok")
+    if (reply != null) { val curr = reply
+        println(curr.line) }
+}

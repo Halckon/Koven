@@ -236,6 +236,7 @@ impl Checker<'_, '_> {
                         && (self.c(witness.inner_type()) == parameter
                             || super::super::nullable_when::widens_borrow_argument(
                                 self.inputs,
+                                self.id(call),
                                 witness,
                                 mode,
                                 parameter,
@@ -255,7 +256,9 @@ impl Checker<'_, '_> {
             return false;
         };
         let descriptor = source.plan.descriptor();
-        let ordinary = self.inputs.ordinary_when(descriptor.expression());
+        // 临时主体没有可引用的名字，分支里不产生视图：只读存在位，到完整表达式末尾析构一次。
+        let ordinary = descriptor.source_category() == NullableWhenSubjectCategory::Temporary
+            || self.inputs.ordinary_when(descriptor.expression());
         let Some(result_type) = self.expression_type(expression) else {
             return false;
         };
@@ -298,7 +301,12 @@ impl Checker<'_, '_> {
             let Some(root) = descriptor.stable_symbol() else {
                 return false;
             };
-            let mode = self.parameter_mode(root);
+            // 循环元素以共享借用交付，准入同借用形参。
+            let mode = self
+                .inputs
+                .loop_lent_binding(root)
+                .then_some(ParameterMode::Borrow)
+                .or_else(|| self.parameter_mode(root));
             if !self.known.contains(&root)
                 || self.view_symbols.contains(&root)
                 || !matches!(
@@ -327,6 +335,13 @@ impl Checker<'_, '_> {
         }
         self.note_nullable(nullable);
         self.migrated = true;
+        self.note_owner_tails(
+            result_type,
+            descriptor
+                .entries()
+                .iter()
+                .map(|entry| entry.body().statement()),
+        );
         let outer = self.view_symbols.clone();
         let mut common = outer.clone();
         for (index, entry) in descriptor.entries().iter().enumerate() {

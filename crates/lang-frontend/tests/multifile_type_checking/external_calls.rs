@@ -1,4 +1,5 @@
 use super::*;
+use lang_frontend::type_checking::{FinalTypeAdmissionError, complete_compilation_unit_types};
 
 #[test]
 fn external_and_function_value_calls_publish_targets_modes_effects_and_stable_facts() {
@@ -882,12 +883,22 @@ fn effectful_external_function_values_fail_loud_until_effect_identity_is_preserv
         let inputs = [SourceUnitInput::new("root", name, source, &file)];
         let (name_environment, type_environment) = standard_environments();
         let names = validated_names(&sources, &inputs, &name_environment);
-        let error = check_compilation_unit_types(&sources, &inputs, &names, &type_environment)
-            .expect_err("effectful external function values must not erase compiler-bound effects");
-        let lang_frontend::type_checking::CompilationUnitTypeError::UnsupportedBody(span) = error
+        let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment)
+            .expect("effectful external function values are user errors");
+        assert!(
+            typed.calls().is_empty(),
+            "an erased effect must not form a call"
+        );
+        let Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) =
+            complete_compilation_unit_types(&sources, &inputs, &names, &type_environment, &typed)
         else {
-            panic!("expected UnsupportedBody, got {error:?}");
+            panic!("{name}: an effectful function value must not be admitted");
         };
-        assert_eq!(sources.slice(span), Ok("println"));
+        assert_eq!(diagnostics[0].code().to_string(), "L0165", "{name}");
+        assert_eq!(
+            sources.slice(diagnostics[0].primary_span()),
+            Ok("println"),
+            "{name}"
+        );
     }
 }

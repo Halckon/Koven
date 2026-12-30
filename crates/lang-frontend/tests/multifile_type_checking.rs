@@ -126,6 +126,8 @@ fn symbol_named(
 mod assignments;
 #[path = "multifile_type_checking/baseline_regressions.rs"]
 mod baseline_regressions;
+#[path = "multifile_type_checking/binding_narrowing.rs"]
+mod binding_narrowing;
 #[path = "multifile_type_checking/body_recovery.rs"]
 mod body_recovery;
 #[path = "multifile_type_checking/control_flow.rs"]
@@ -140,6 +142,10 @@ mod dispatch_receivers;
 mod expression_tails;
 #[path = "multifile_type_checking/external_calls.rs"]
 mod external_calls;
+#[path = "multifile_type_checking/file_private_names.rs"]
+mod file_private_names;
+#[path = "multifile_type_checking/generic_enum_case_value.rs"]
+mod generic_enum_case_value;
 #[path = "multifile_type_checking/generics.rs"]
 mod generics;
 #[path = "multifile_type_checking/initializers.rs"]
@@ -192,3 +198,5 @@ mod group_null_comparison;
 mod construction_completion;
 #[path = "multifile_type_checking/control_completion.rs"]
 mod control_completion;
+#[path = "multifile_type_checking/type_diagnostics.rs"]
+mod type_diagnostics;

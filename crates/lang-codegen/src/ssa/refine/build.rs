@@ -47,6 +47,8 @@ mod result_propagation;
 mod safe_call;
 mod safe_member;
 mod shared_wrapper;
+#[cfg(test)]
+pub(in crate::ssa) mod v1_1501_observation;
 
 // Main's newer receipt protocols still import the pre-fold paths; the folded
 // modules stay reachable under their historical names.
@@ -82,6 +84,7 @@ mod scalar_text;
 mod statements;
 mod tagged;
 mod temporary_delivery;
+mod tested_field;
 mod thread;
 mod value;
 mod when;
@@ -185,6 +188,8 @@ pub(super) struct Builder<'i, 'a> {
     entry_dead: BTreeMap<BlockRef, BTreeSet<UnitSymbolId>>,
     /// 每个循环出口上，`break` 边留下的外层视图。
     break_views: BTreeMap<BlockRef, Vec<View>>,
+    /// 字段或元素来源的父借用，按建立次序排列，与该循环的来源借用一同归还。
+    iteration_parents: BTreeMap<UnitStatementId, Vec<Slot>>,
     entry_this_dead: BTreeSet<BlockRef>,
     /// Blocks that hand control on after the receiver has been consumed or dropped.
     exit_this_dead: BTreeSet<BlockRef>,
@@ -194,6 +199,8 @@ pub(super) struct Builder<'i, 'a> {
     interpolation_owners: Vec<(Slot, usize)>,
     /// Receiver loans for the indices enclosing the AST expression being lowered.
     index_receiver_loans: Vec<Slot>,
+    /// 上述借用中字段接收者所在的字段链（从根开始）；只有仍被持有的借用有效。
+    index_receiver_paths: BTreeMap<Slot, container_for::IndexReceiverPath>,
     // Ordinary subscripts can also enclose an index without creating a new loan.
     index_receivers: Vec<IndexReceiver>,
     /// Borrowed result/range source loans kept alive until a local `borrow val` binding ends.

@@ -17,7 +17,7 @@ use lang_frontend::{
 fn original_source() -> String {
     let old = include_str!("../../refine_closure_tests/callable_control.rs");
     let body = old
-        .split_once("fn temporary_factory_callee_without_cleanup_is_rejected() {")
+        .split_once("fn returned_factory_callee_is_invoked_and_retired_once() {")
         .expect("historical exact source test")
         .1
         .split_once("let source = r#\"")

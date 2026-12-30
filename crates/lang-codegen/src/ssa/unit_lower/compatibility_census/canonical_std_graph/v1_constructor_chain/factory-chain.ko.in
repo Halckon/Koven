@@ -1,0 +1,5 @@
+class Value(val n: Long)
+fun make(): Value = Value(3L)
+fun main(): Unit {
+    println(make().n.toString())
+}

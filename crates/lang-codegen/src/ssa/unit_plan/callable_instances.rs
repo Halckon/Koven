@@ -87,6 +87,8 @@ pub(crate) struct UnitCallablePlan {
     when_membership_sites: BTreeMap<(SourceToken, UnitExpressionId), UnitFunctionInstanceKey>,
     returns: BTreeMap<SourceToken, UnitPlannedCallableReturn>,
     ordinary_identity: Option<ordinary_identity_candidate::WorklistReceipt>,
+    #[cfg(test)]
+    pub(in crate::ssa::unit_plan) direct_field: Option<super::direct_owned_field::PlannedField>,
     cursor_projection_returns: BTreeMap<DeclarationId, UnitSymbolId>,
     cursor_initializer_returns: BTreeMap<DeclarationId, UnitSymbolId>,
     runtime_callbacks: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, CallableToken>>,
@@ -871,12 +873,13 @@ impl<'a> CallablePlanner<'a> {
             .typed
             .call(expression)
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        let UnitCallTarget::Declaration(declaration) = call.target() else {
-            return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+        let target = match call.target() {
+            UnitCallTarget::Declaration(declaration) => {
+                UnitCallableTarget::Declaration(declaration)
+            }
+            UnitCallTarget::Symbol(symbol) => UnitCallableTarget::Symbol(symbol),
+            _ => return Err(lowering_error(LoweringErrorKind::MissingFact, span)),
         };
-        if call.receiver().is_some() {
-            return Err(lowering_error(LoweringErrorKind::MissingFact, span));
-        }
         let key = if let Some(route) = self.plan.call_site(caller, expression) {
             route
                 .dispatch_key()
@@ -897,13 +900,28 @@ impl<'a> CallablePlanner<'a> {
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let mut resolved = resolve_unit_call_instance(
+            let receiver = call
+                .receiver()
+                .map(|receiver| {
+                    resolve_concrete_type(
+                        self.typed,
+                        receiver.ty(),
+                        substitutions,
+                        current.static_self(),
+                        span,
+                    )
+                })
+                .transpose()?;
+            let mut resolved = call_routes::resolve_unit_call_instance_with_recipe_failures(
                 self.typed,
                 self.owned,
-                UnitCallableTarget::Declaration(declaration),
+                target,
                 arguments,
-                None,
+                receiver,
+                call_routes::ReceiverDispatch::at_call(self.typed, call),
                 span,
+                &UnitRecipeRootFacts::new(),
+                &mut Vec::new(),
             )?;
             if !self.specialize_call(caller, substitutions, call, &mut resolved, pending, span)? {
                 return Err(lowering_error(LoweringErrorKind::InvalidModel, span));

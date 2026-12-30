@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1238 份）"]
+subgraph Garchive["已完成（archive，1298 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1209,6 +1209,14 @@ subgraph Garchive["已完成（archive，1238 份）"]
   S1389["S1389<br/>when 分支条件中的 Map 键与 Range 值"]
   S1390["S1390<br/>枚举判等覆盖嵌套布局与收窄后的操作数"]
   S1391["S1391<br/>返回的闭包按资源类型活到作用域末尾"]
+  S1392["S1392<br/>class 字段里的容器作接收者"]
+  S1393["S1393<br/>字段与载荷作判空操作数和 when 主体"]
+  S1394["S1394<br/>判空后的可空值类按非空值类使用"]
+  S1395["S1395<br/>循环绑定与解构绑定按稳定 place 收窄"]
+  S1396["S1396<br/>Unit 作值"]
+  S1397["S1397<br/>顺序容器与 Box 判等"]
+  S1398["S1398<br/>firstOrNull 与 lastOrNull"]
+  S1399["S1399<br/>Elvis 左侧直接接调用与元素"]
   S1400["S1400<br/>可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持"]
   S1401["S1401<br/>MoveOnly enum class 的 owned Elvis 汇合"]
   S1402["S1402<br/>可空 IntRange? / LongRange? Elvis 右侧支持区间字面量回退"]
@@ -1232,6 +1240,7 @@ subgraph Garchive["已完成（archive，1238 份）"]
   S1422["S1422<br/>按锁准备 Git 源码与只读项目图"]
   S1423["S1423<br/>私有 Registry 按锁获取与缓存复核"]
   S1424["S1424<br/>冻结 V1 复写缺口分阶段修复"]
+  S1430["S1430<br/>复合赋值作 lambda 的尾 expression"]
   S1431["S1431<br/>标准流字节写入与字符空白判定"]
   S1432["S1432<br/>普通文件定位写与文件、目录同步"]
   S1433["S1433<br/>K02 生产接管评审"]
@@ -1247,10 +1256,68 @@ subgraph Garchive["已完成（archive，1238 份）"]
   S1443["S1443<br/>K02 多文件同名来源与整单元边界"]
   S1444["S1444<br/>真实程序的原始字节输出"]
   S1445["S1445<br/>K02 同型资源整值操作的有界验证"]
+  S1459["S1459<br/>V1 二进制管道与静态服务多连接回放"]
+  S1463["S1463<br/>V1 搜索、CSV 原始字节与分录日估值回放"]
+  S1473["S1473<br/>V1 字节匹配、原始记录和存储回放"]
+  S1478["S1478<br/>V1 流水排序、批次合计与 CSV 二进制字段"]
+  S1490["S1490<br/>V1 PNG 行滤波、定时起点与二进制标准输出回放"]
+  S1494["S1494<br/>V1 Ledger 终值、估值精度与预测截止"]
+  S1495["S1495<br/>V1 Ledger 期间汇总与 GoAWK 正则诊断"]
+  S1496["S1496<br/>V1 终端交互、矩阵取值、解压与 Ledger 估值回放"]
+  S1497["S1497<br/>V1 单位换算、正则属性与矩阵分块"]
+  S1498["S1498<br/>V1 原书搜索与线程池复写"]
+  S1499["S1499<br/>V1 Ledger 持仓损益与历史计价"]
+  S1500["S1500<br/>V1 LevelDB 批次日志写入与恢复"]
+  S1501["S1501<br/>V1 clox 会话恢复与求值栈"]
+  S1502["S1502<br/>V1 xsv 连接与索引回读"]
+  S1503["S1503<br/>V1 Ledger 多批次重估与显示精度"]
+  S1504["S1504<br/>V1 Ledger 历史估值与 jq 文件参数"]
+  S1520["S1520<br/>for 遍历字段、容器元素与 inout 形参"]
+  S1521["S1521<br/>借用结果直接用在只读位置"]
+  S1522["S1522<br/>排除一个 case 后读取另一个 case 的载荷"]
+  S1523["S1523<br/>前端接受的写法不再以内部错误结束"]
+  S1524["S1524<br/>枚举、值类与普通 class 经容器递归"]
+  S1525["S1525<br/>普通 class 的可空堆字段与可空借用实参"]
+  S1526["S1526<br/>V1 报表、字符和文件请求的增量对照"]
+  S1527["S1527<br/>V1 输入消费、字节直出与零价重估回放"]
+  S1528["S1528<br/>V1 标准输入程序对照与矩阵目标代码成本"]
+  S1529["S1529<br/>V1 累计分组与命令行文件输入"]
+  S1530["S1530<br/>V1 Ledger 固定报表清单与精度边界"]
+  S1531["S1531<br/>V1 jq 数字比较与 GoAWK 重定向"]
+  S1532["S1532<br/>V1 cronexpr 调度与 bbolt 只读参数"]
+  S1533["S1533<br/>V1 map-reduce 并发管道事件"]
+  S1534["S1534<br/>V1 Ledger 表达式复写"]
+  S1535["S1535<br/>V1 clox 函数调用与录制输入"]
+  S1536["S1536<br/>V1 Ledger 函数与调用作用域"]
+  S1537["S1537<br/>V1 Ledger 表达式错误定位与调用上下文"]
+  S1538["S1538<br/>V1 clox 异常后的开放捕获"]
+  S1539["S1539<br/>V1 jq 集合排序与 GoAWK 输出路径"]
+  S1540["S1540<br/>V1 程序清单、命令行与静态 HTTP"]
+  S1541["S1541<br/>V1 终端搜索、编辑和计时器回放"]
+  S1542["S1542<br/>V1 Ledger 会话名称与金额诊断"]
+  S1543["S1543<br/>V1 minigrep 路径和 jq 程序名"]
+  S1544["S1544<br/>V1 clox 交互标量与同键行选择"]
+  S1545["S1545<br/>V1 命令行文件错误与标准输入"]
+  S1546["S1546<br/>V1 CSV 切片与统计、拓扑排序合并输出"]
+  S1547["S1547<br/>V1 LevelDB 离线目录快照"]
+  S1548["S1548<br/>V1 PNG 交错写回与 pigz 列表"]
+  S1549["S1549<br/>V1 Ledger 批次来源与显示顺序"]
+  S1550["S1550<br/>V1 Ledger 交易级批次配对"]
+  S1560["S1560<br/>一个程序里 V? 只有一种布局"]
+  S1561["S1561<br/>自有 V? 的判空、移交与读取"]
+  S1562["S1562<br/>闭包与函数值的交付"]
+  S1563["S1563<br/>字段、元素与临时对象作操作数和循环来源"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
+  S1335["S1335<br/>E5 第三轮复审：上轮未查范围"]
+  S1336["S1336<br/>View 的 Copyable 元素下标与 List 一致"]
+  S1337["S1337<br/>并发 println 与多线程 abort 的输出"]
+  S1338["S1338<br/>同包不同文件的同名 private 与泛型 enum 值形式 case"]
+  S1339["S1339<br/>有符号整数 MIN_VALUE.checkedRem(-1) 与 % 溢出语义对齐"]
+  S1340["S1340<br/>无主体 when 条件分支与续流智能窄化"]
+  S1341["S1341<br/>非 Equatable 枚举在 when 中允许单元 case 值条件"]
   S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
   S1446["S1446<br/>CF-01 外层普通 guard 的互补资源退出"]
   S1447["S1447<br/>LP-01 两个不变外层 owner 与 fresh carrier 的裸 Return"]
@@ -2379,6 +2446,9 @@ S0331 --> S0341
 S0341 --> S0933
 S0341 --> S0934
 S0341 --> S0940
+S0341 --> S1339
+S0341 --> S1340
+S0341 --> S1341
 S0341 --> S1447
 S0341 --> S1448
 S0341 --> S1449
@@ -2399,6 +2469,8 @@ S0349 --> S0862
 S0354 --> S0349
 S0355 --> S0809
 S0355 --> S0864
+S0356 --> S1340
+S0356 --> S1341
 S0358 --> S0941
 S0358 --> S0952
 S0361 --> S0814
@@ -2412,6 +2484,7 @@ S0370 --> S0837
 S0371 --> S0746
 S0372 --> S0952
 S0378 --> S0952
+S0379 --> S1341
 S0380 --> S0932
 S0392 --> S0788
 S0392 --> S1330
@@ -2641,6 +2714,7 @@ S0817 --> S0758
 S0817 --> S0819
 S0818 --> S0951
 S0819 --> S0903
+S0819 --> S1339
 S0821 --> S0823
 S0821 --> S0827
 S0821 --> S0829
@@ -2951,6 +3025,10 @@ S1330 --> S1331
 S1330 --> S1332
 S1330 --> S1333
 S1330 --> S1334
+S1330 --> S1335
+S1333 --> S1336
+S1335 --> S1337
+S1335 --> S1338
 S1376 --> S1408
 S1381 --> S1491
 S1381 --> S1493
@@ -3001,12 +3079,54 @@ S1421 --> S1438
 S1421 --> S1467
 S1422 --> S1434
 S1423 --> S1436
+S1437 --> S1526
+S1444 --> S1526
 S1448 --> S1492
 S1456 --> S1458
 S1456 --> S1464
 S1458 --> S1460
+S1459 --> S1463
 S1461 --> S1462
+S1463 --> S1473
 S1464 --> S1466
+S1473 --> S1478
+S1478 --> S1527
+S1490 --> S1528
+S1494 --> S1495
+S1495 --> S1496
+S1496 --> S1497
+S1497 --> S1498
+S1498 --> S1499
+S1499 --> S1500
+S1500 --> S1501
+S1501 --> S1502
+S1502 --> S1503
+S1503 --> S1504
+S1504 --> S1529
+S1526 --> S1459
+S1527 --> S1490
+S1528 --> S1494
+S1529 --> S1530
+S1530 --> S1531
+S1531 --> S1532
+S1532 --> S1533
+S1533 --> S1534
+S1534 --> S1535
+S1535 --> S1536
+S1536 --> S1537
+S1537 --> S1538
+S1538 --> S1539
+S1539 --> S1540
+S1540 --> S1541
+S1541 --> S1542
+S1542 --> S1543
+S1543 --> S1544
+S1544 --> S1545
+S1545 --> S1546
+S1546 --> S1547
+S1547 --> S1548
+S1548 --> S1549
+S1549 --> S1550
 ```
 
 ## 节点链接
@@ -4213,6 +4333,14 @@ S1464 --> S1466
 | SPEC-1389 | archive | [1389-when-map-range-membership.md](1389-when-map-range-membership.md) |
 | SPEC-1390 | archive | [1390-v1-enum-equality-layouts.md](1390-v1-enum-equality-layouts.md) |
 | SPEC-1391 | archive | [1391-returned-closure-lexical-drop.md](1391-returned-closure-lexical-drop.md) |
+| SPEC-1392 | archive | [1392-v1-field-containers.md](1392-v1-field-containers.md) |
+| SPEC-1393 | archive | [1393-v1-n03-tested-fields.md](1393-v1-n03-tested-fields.md) |
+| SPEC-1394 | archive | [1394-v1-n03-nullable-value-class.md](1394-v1-n03-nullable-value-class.md) |
+| SPEC-1395 | archive | [1395-v1-n03-loop-binding-narrowing.md](1395-v1-n03-loop-binding-narrowing.md) |
+| SPEC-1396 | archive | [1396-v1-n08-unit-value.md](1396-v1-n08-unit-value.md) |
+| SPEC-1397 | archive | [1397-v1-container-equality.md](1397-v1-container-equality.md) |
+| SPEC-1398 | archive | [1398-v1-l20-first-last-or-null.md](1398-v1-l20-first-last-or-null.md) |
+| SPEC-1399 | archive | [1399-v1-n03-elvis-call-left.md](1399-v1-n03-elvis-call-left.md) |
 | SPEC-1400 | archive | [1400-v1-n03-nullable-range-elvis.md](1400-v1-n03-nullable-range-elvis.md) |
 | SPEC-1401 | archive | [1401-v1-n03-move-enum-owned-elvis.md](1401-v1-n03-move-enum-owned-elvis.md) |
 | SPEC-1402 | archive | [1402-v1-n03-nullable-range-elvis-literal-rhs.md](1402-v1-n03-nullable-range-elvis-literal-rhs.md) |
@@ -4236,6 +4364,7 @@ S1464 --> S1466
 | SPEC-1422 | archive | [1422-locked-project-driver.md](1422-locked-project-driver.md) |
 | SPEC-1423 | archive | [1423-private-registry-consumer.md](1423-private-registry-consumer.md) |
 | SPEC-1424 | archive | [1424-v1-survey-repairs.md](1424-v1-survey-repairs.md) |
+| SPEC-1430 | archive | [1430-v1-callback-compound-assignment-unit.md](1430-v1-callback-compound-assignment-unit.md) |
 | SPEC-1431 | archive | [1431-stream-bytes-char-whitespace.md](1431-stream-bytes-char-whitespace.md) |
 | SPEC-1432 | archive | [1432-positioned-file-write-and-sync.md](1432-positioned-file-write-and-sync.md) |
 | SPEC-1433 | archive | [1433-k02-takeover-review.md](1433-k02-takeover-review.md) |
@@ -4251,8 +4380,66 @@ S1464 --> S1466
 | SPEC-1443 | archive | [1443-k02-multifile.md](1443-k02-multifile.md) |
 | SPEC-1444 | archive | [1444-survey-byte-streams.md](1444-survey-byte-streams.md) |
 | SPEC-1445 | archive | [1445-k02-whole-move-matrix.md](1445-k02-whole-move-matrix.md) |
+| SPEC-1459 | archive | [1459-v1-stream-replay.md](1459-v1-stream-replay.md) |
+| SPEC-1463 | archive | [1463-v1-text-replay.md](1463-v1-text-replay.md) |
+| SPEC-1473 | archive | [1473-v1-record-replay.md](1473-v1-record-replay.md) |
+| SPEC-1478 | archive | [1478-v1-report-replay.md](1478-v1-report-replay.md) |
+| SPEC-1490 | archive | [1490-v1-codec-cli-replay.md](1490-v1-codec-cli-replay.md) |
+| SPEC-1494 | archive | [1494-v1-ledger-terminal.md](1494-v1-ledger-terminal.md) |
+| SPEC-1495 | archive | [1495-v1-period-replay.md](1495-v1-period-replay.md) |
+| SPEC-1496 | archive | [1496-v1-terminal-replay.md](1496-v1-terminal-replay.md) |
+| SPEC-1497 | archive | [1497-v1-exchange-patterns.md](1497-v1-exchange-patterns.md) |
+| SPEC-1498 | archive | [1498-v1-rust-book.md](1498-v1-rust-book.md) |
+| SPEC-1499 | archive | [1499-v1-ledger-positions.md](1499-v1-ledger-positions.md) |
+| SPEC-1500 | archive | [1500-v1-leveldb-log.md](1500-v1-leveldb-log.md) |
+| SPEC-1501 | archive | [1501-v1-clox-repl.md](1501-v1-clox-repl.md) |
+| SPEC-1502 | archive | [1502-v1-xsv-join.md](1502-v1-xsv-join.md) |
+| SPEC-1503 | archive | [1503-v1-ledger-revaluation.md](1503-v1-ledger-revaluation.md) |
+| SPEC-1504 | archive | [1504-v1-ledger-history-jq-files.md](1504-v1-ledger-history-jq-files.md) |
+| SPEC-1520 | archive | [1520-v1-s3-iterate-places.md](1520-v1-s3-iterate-places.md) |
+| SPEC-1521 | archive | [1521-v1-s3-borrowed-result-reads.md](1521-v1-s3-borrowed-result-reads.md) |
+| SPEC-1522 | archive | [1522-v1-n03-excluded-case-payload.md](1522-v1-n03-excluded-case-payload.md) |
+| SPEC-1523 | archive | [1523-v1-accepted-source-lowering.md](1523-v1-accepted-source-lowering.md) |
+| SPEC-1524 | archive | [1524-v1-recursive-container-storage.md](1524-v1-recursive-container-storage.md) |
+| SPEC-1525 | archive | [1525-v1-n03-nullable-owner-fields.md](1525-v1-n03-nullable-owner-fields.md) |
+| SPEC-1526 | archive | [1526-v1-program-replay.md](1526-v1-program-replay.md) |
+| SPEC-1527 | archive | [1527-v1-input-replay.md](1527-v1-input-replay.md) |
+| SPEC-1528 | archive | [1528-v1-stream-costs.md](1528-v1-stream-costs.md) |
+| SPEC-1529 | archive | [1529-v1-grouped-reports-and-file-inputs.md](1529-v1-grouped-reports-and-file-inputs.md) |
+| SPEC-1530 | archive | [1530-v1-ledger-report-coverage.md](1530-v1-ledger-report-coverage.md) |
+| SPEC-1531 | archive | [1531-v1-decimal-and-redirection.md](1531-v1-decimal-and-redirection.md) |
+| SPEC-1532 | archive | [1532-v1-schedules-and-bolt-flags.md](1532-v1-schedules-and-bolt-flags.md) |
+| SPEC-1533 | archive | [1533-v1-mapreduce-events.md](1533-v1-mapreduce-events.md) |
+| SPEC-1534 | archive | [1534-v1-ledger-eval.md](1534-v1-ledger-eval.md) |
+| SPEC-1535 | archive | [1535-v1-clox-recording.md](1535-v1-clox-recording.md) |
+| SPEC-1536 | archive | [1536-v1-ledger-calls.md](1536-v1-ledger-calls.md) |
+| SPEC-1537 | archive | [1537-v1-ledger-context.md](1537-v1-ledger-context.md) |
+| SPEC-1538 | archive | [1538-v1-clox-captures.md](1538-v1-clox-captures.md) |
+| SPEC-1539 | archive | [1539-v1-collection-outputs.md](1539-v1-collection-outputs.md) |
+| SPEC-1540 | archive | [1540-v1-command-http.md](1540-v1-command-http.md) |
+| SPEC-1541 | archive | [1541-v1-terminal-search.md](1541-v1-terminal-search.md) |
+| SPEC-1542 | archive | [1542-v1-ledger-session.md](1542-v1-ledger-session.md) |
+| SPEC-1543 | archive | [1543-v1-command-inputs.md](1543-v1-command-inputs.md) |
+| SPEC-1544 | archive | [1544-v1-clox-and-ties.md](1544-v1-clox-and-ties.md) |
+| SPEC-1545 | archive | [1545-v1-command-errors.md](1545-v1-command-errors.md) |
+| SPEC-1546 | archive | [1546-v1-slice-stats-graph.md](1546-v1-slice-stats-graph.md) |
+| SPEC-1547 | archive | [1547-v1-leveldb-snapshot.md](1547-v1-leveldb-snapshot.md) |
+| SPEC-1548 | archive | [1548-v1-png-pigz.md](1548-v1-png-pigz.md) |
+| SPEC-1549 | archive | [1549-v1-ledger-lots.md](1549-v1-ledger-lots.md) |
+| SPEC-1550 | archive | [1550-v1-ledger-matching.md](1550-v1-ledger-matching.md) |
+| SPEC-1560 | archive | [1560-v1-single-nullable-layout.md](1560-v1-single-nullable-layout.md) |
+| SPEC-1561 | archive | [1561-v1-nullable-owner-delivery.md](1561-v1-nullable-owner-delivery.md) |
+| SPEC-1562 | archive | [1562-v1-closure-delivery.md](1562-v1-closure-delivery.md) |
+| SPEC-1563 | archive | [1563-v1-place-and-temporary-operands.md](1563-v1-place-and-temporary-operands.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
+| SPEC-1335 | active | [1335-e5-third-layered-review.md](../../specs/active/1335-e5-third-layered-review.md) |
+| SPEC-1336 | active | [1336-view-copyable-index.md](../../specs/active/1336-view-copyable-index.md) |
+| SPEC-1337 | active | [1337-concurrent-output.md](../../specs/active/1337-concurrent-output.md) |
+| SPEC-1338 | active | [1338-file-private-names-enum-when.md](../../specs/active/1338-file-private-names-enum-when.md) |
+| SPEC-1339 | active | [1339-signed-min-rem-overflow.md](../../specs/active/1339-signed-min-rem-overflow.md) |
+| SPEC-1340 | active | [1340-subjectless-when-narrowing.md](../../specs/active/1340-subjectless-when-narrowing.md) |
+| SPEC-1341 | active | [1341-non-equatable-enum-unit-case-when.md](../../specs/active/1341-non-equatable-enum-unit-case-when.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |
 | SPEC-1446 | active | [1446-cf-guarded-complementary-resource.md](../../specs/active/1446-cf-guarded-complementary-resource.md) |
 | SPEC-1447 | active | [1447-lp01-two-invariant-outer-return.md](../../specs/active/1447-lp01-two-invariant-outer-return.md) |

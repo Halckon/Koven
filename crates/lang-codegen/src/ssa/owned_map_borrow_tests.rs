@@ -673,7 +673,7 @@ pub(in crate::ssa) mod unit_lower_container_element_tests {
     }
 
     #[test]
-    fn named_nested_element_borrow_passes_p3_but_keeps_the_p4_receiver_boundary() {
+    fn named_nested_element_borrow_lowers_with_its_exact_place() {
         use lang_frontend::{
             ownership_checking::{ElementIndexIdentity, LoanKind, UnitLoanTarget},
             type_checking::complete_compilation_unit_types,
@@ -716,7 +716,8 @@ pub(in crate::ssa) mod unit_lower_container_element_tests {
                 ElementIndexIdentity::Known(1)
             ]
         );
-        let error = match lower_scalar_unit_with_entry(
+        // SPEC-1523：内层容器就地借用，不移出。
+        lower_scalar_unit_with_entry(
             &sources,
             &inputs,
             &names,
@@ -724,20 +725,8 @@ pub(in crate::ssa) mod unit_lower_container_element_tests {
             &typed,
             &owned,
             declaration(&names, "test", "entry"),
-        ) {
-            Ok(_) => panic!("P3 path support does not grant a nested P4 container owner"),
-            Err(error) => error,
-        };
-        assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-        let receiver = text.find("xs[0]").unwrap();
-        assert_eq!(
-            error.span,
-            Some(
-                sources
-                    .span(source, receiver, receiver + "xs[0]".len())
-                    .unwrap()
-            )
-        );
+        )
+        .expect("a nested container element is read in place");
     }
 
     fn function<'a>(module: &'a super::super::model::Module, name: &str) -> &'a Function {

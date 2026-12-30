@@ -60,7 +60,9 @@ mod element_assign;
 mod element_field;
 mod element_operand;
 mod get_or_null;
+mod iteration_source;
 mod runtime_statement;
+mod span_query;
 mod standalone_array_for;
 mod swap;
 
@@ -99,7 +101,7 @@ impl Checker<'_, '_> {
         typed.container_construction(id).is_some()
             || typed.container_size(id).is_some()
             || typed.container_get_or_null(id).is_some()
-            || typed.element_place(id).is_some()
+            || self.inputs.value_element(id).is_some()
             || typed.container_append(id).is_some()
             || typed.container_clear(id).is_some()
             || typed.container_remove_at(id).is_some()
@@ -122,7 +124,7 @@ impl Checker<'_, '_> {
         if typed.container_get_or_null(id).is_some() {
             return self.container_get_or_null(expression);
         }
-        if typed.element_place(id).is_some() {
+        if self.inputs.value_element(id).is_some() {
             return self.container_index(expression);
         }
         if typed.container_append(id).is_some() {
@@ -307,10 +309,15 @@ impl Checker<'_, '_> {
             self.migrated |= ok;
             return ok;
         }
+        if let Some(ok) = self.temporary_field_operand(receiver, container_ty) {
+            return ok;
+        }
         let ok = (self
             .named_container_binding(receiver, container_ty)
             .is_some()
             || self.narrowed_container(receiver, container_ty)
+            || self.nested_element_container(receiver)
+            || self.nested_container(receiver)
             || self.expression(receiver))
             && self
                 .inputs
@@ -368,7 +375,7 @@ impl Checker<'_, '_> {
 
     fn container_index(&mut self, expression: ExpressionId) -> bool {
         let id = self.id(expression);
-        let Some(descriptor) = self.inputs.typed.element_place(id) else {
+        let Some((descriptor, range)) = self.inputs.value_element(id) else {
             return false;
         };
         let Some(container_ty) = self.expression_type_of(descriptor.receiver()) else {
@@ -380,32 +387,39 @@ impl Checker<'_, '_> {
             Copyability::MoveOnly => self.inputs.index_diverges(descriptor),
             Copyability::Unknown | Copyability::Error => false,
         };
+        let container_element = if range {
+            self.range_view_element(container_ty)
+        } else {
+            self.container_element(container_ty)
+        };
         if descriptor.expression() != id
             || descriptor.receiver().source_unit() != self.inputs.source_unit
             || descriptor.index().source_unit() != self.inputs.source_unit
-            || self.container_element(container_ty) != Some(element_ty)
+            || container_element != Some(element_ty)
             || self.expression_type(expression) != Some(element_ty)
             || !supported
         {
             return false;
         }
         let receiver = descriptor.receiver().expression();
-        let known_receiver = if self.inputs.is_field_projection(receiver) {
+        let known_receiver = if let Some(ok) = self.temporary_field_operand(receiver, container_ty)
+        {
+            ok
+        } else if self.inputs.is_field_projection(receiver) {
             self.stable_index_field_type(receiver) == Some(container_ty)
         } else {
             self.named_container_owner(receiver, container_ty, true)
                 .is_some()
                 || self.narrowed_container(receiver, container_ty)
-                || (descriptor.is_mutable()
-                    && self
-                        .named_container_binding(receiver, container_ty)
-                        .is_some_and(|symbol| {
-                            self.parameter_mode(symbol) == Some(ParameterMode::Inout)
-                        }))
+                || self
+                    .named_container_binding(receiver, container_ty)
+                    .is_some_and(|symbol| self.parameter_mode(symbol) == Some(ParameterMode::Inout))
+                || self.nested_element_container(receiver)
                 || (self.copyability_of(element_ty) == Copyability::Copyable
-                    && self.inputs.typed.expression_category(descriptor.receiver())
-                        == Some(ExpressionCategory::Temporary)
-                    && self.expression(receiver))
+                    && (self.nested_container(receiver)
+                        || (self.inputs.typed.expression_category(descriptor.receiver())
+                            == Some(ExpressionCategory::Temporary)
+                            && self.expression(receiver))))
         };
         if !known_receiver {
             return false;
@@ -695,18 +709,14 @@ impl Checker<'_, '_> {
         let source_id = self.id(source);
         let success_field = self.inputs.result_success_iteration_field(plan, source);
         let (place_root, is_temporary) = match plan.source() {
-            Some(UnitLoanTarget::Place(place)) if place.is_root() => (Some(place.root()), false),
             Some(UnitLoanTarget::Place(_)) if success_field.is_some() => (None, false),
-            Some(UnitLoanTarget::Place(place)) => {
-                let ty = self.c(descriptor.source_type());
-                let Some((owner, field)) = self.borrowed_container_field(source, ty) else {
-                    return false;
-                };
-                if place.root() != owner || place.as_field_path() != Some(&[field]) {
+            Some(UnitLoanTarget::Place(place)) if self.is_projected_source(source) => {
+                if !self.projected_source(source, self.c(descriptor.source_type()), place) {
                     return false;
                 }
                 (None, false)
             }
+            Some(UnitLoanTarget::Place(place)) if place.is_root() => (Some(place.root()), false),
             Some(UnitLoanTarget::Temporary(_)) => (None, true),
             _ => return false,
         };
@@ -720,7 +730,8 @@ impl Checker<'_, '_> {
             && self.scope_has_potentially_repeating_while()
             && !self.inert_prefix_projection_array(statement, plan)
             && if is_temporary {
-                !self.scope_requires_refine_without_when()
+                !self.constructs_nullable_elements(source)
+                    && !self.scope_requires_refine_without_when()
             } else {
                 !self.scope_requires_refine()
             };
@@ -736,6 +747,7 @@ impl Checker<'_, '_> {
                 plan.source_access(),
                 UnitIterationSourceAccess::Owned
                     | UnitIterationSourceAccess::Shared
+                    | UnitIterationSourceAccess::Exclusive
                     | UnitIterationSourceAccess::Temporary
             )
         {
@@ -763,7 +775,7 @@ impl Checker<'_, '_> {
         } else if let Some(root) = place_root {
             let narrowed = self.reference(self.ungrouped(source)) == Some(root)
                 && self.narrowed_container(source, container_ty);
-            if !narrowed && self.named_container_owner(source, container_ty, true) != Some(root) {
+            if !narrowed && self.named_container_binding(source, container_ty) != Some(root) {
                 return false;
             }
         }
@@ -844,16 +856,13 @@ impl Checker<'_, '_> {
         }
         // A reachable `?` needs Refine for this provider's own return cleanup.
         // A propagation in a sibling loop or nested callable cannot qualify it.
-        // 经 Elvis、`if`、`when` 或 `!!` 选出的来源只有 Refine 能降级，不需要其他依据。
+        let nullable_elements = is_temporary && self.constructs_nullable_elements(source);
+        self.has_nullable_element_for |= ok && nullable_elements;
+        // 经 Elvis、`if`、`when` 或 `!!` 选出的来源，以及含插值或 lambda 的函数里的
+        // 调用结果，只有 Refine 能降级，不需要其他依据。退出登记有副作用，必须先求值。
         self.has_temporary_for_requiring_anchor |=
             observed_array_gate!(self, source, "loop-body", ok)
                 && is_temporary
-                && !observed_array_gate!(
-                    self,
-                    source,
-                    "joined-source",
-                    self.inputs.is_joined_value(self.ungrouped(source))
-                )
                 && !observed_array_gate!(
                     self,
                     source,
@@ -865,6 +874,14 @@ impl Checker<'_, '_> {
                             "lines-explicit-return-anchor",
                             self.record_lines_explicit_returns(statement, plan)
                         )
+                )
+                && !nullable_elements
+                && !observed_array_gate!(
+                    self,
+                    source,
+                    "joined-source",
+                    self.inputs.is_joined_value(self.ungrouped(source))
+                        || self.is_refine_only_call_source(source)
                 )
                 && !observed_array_gate!(
                     self,
@@ -878,6 +895,19 @@ impl Checker<'_, '_> {
         }
         self.migrated |= ok;
         ok
+    }
+
+    /// 就地构造的可空元素容器要先把元素转换为可空表示，旧循环路线没有这一步。
+    fn constructs_nullable_elements(&self, source: ExpressionId) -> bool {
+        self.inputs
+            .typed
+            .container_construction(self.id(self.ungrouped(source)))
+            .is_some_and(|construction| {
+                matches!(
+                    self.kind(self.c(construction.element_type())),
+                    Some(UnitTypeKind::Nullable(_))
+                )
+            })
     }
 
     pub(super) fn span_has_control_transfer(&self, span: Span) -> bool {
@@ -941,39 +971,5 @@ impl Checker<'_, '_> {
                     )
             })
             .any(|(_, candidate)| !self.inside_enclosing_lambda(span, candidate.span()))
-    }
-
-    pub(super) fn span_has_result_propagation(&self, span: Span) -> bool {
-        self.inputs
-            .parsed
-            .ast()
-            .expressions()
-            .iter()
-            .any(|(id, candidate)| {
-                let target = candidate.span();
-                span.source_id() == target.source_id()
-                    && span.start() <= target.start()
-                    && target.end() <= span.end()
-                    && self.inputs.typed.result_propagation(self.id(id)).is_some()
-                    && !self.inside_enclosing_lambda(span, target)
-            })
-    }
-
-    fn inside_enclosing_lambda(&self, span: Span, target: Span) -> bool {
-        self.inputs
-            .parsed
-            .ast()
-            .expressions()
-            .iter()
-            .any(|(_, boundary)| {
-                let bspan = boundary.span();
-                matches!(boundary.payload(), Expression::Lambda { .. })
-                    && bspan != target
-                    && span.source_id() == bspan.source_id()
-                    && span.start() <= bspan.start()
-                    && bspan.end() <= span.end()
-                    && bspan.start() <= target.start()
-                    && target.end() <= bspan.end()
-            })
     }
 }

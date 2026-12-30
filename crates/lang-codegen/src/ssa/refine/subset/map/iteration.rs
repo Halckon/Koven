@@ -14,7 +14,7 @@ use super::super::Checker;
 
 impl Checker<'_, '_> {
     /// Match all element ends against the complete return of their own
-    /// sequential provider. A shared propagation may follow an explicit return.
+    /// sequential provider, for explicit returns and propagation alike.
     fn map_iteration_exits(&self, exits: &[UnitIterationExitPlan]) -> bool {
         let mut providers = BTreeMap::new();
         for exit in exits {
@@ -47,18 +47,15 @@ impl Checker<'_, '_> {
             let IterationProvider::Sequential(_) = seq.descriptor().provider() else {
                 return false;
             };
-            let mut shared_propagation = false;
             for exit in seq.exits() {
                 if let UnitIterationExitKind::Return(id) = exit.kind()
                     && let Some(expected) = returns.remove(&id)
+                    && exit != expected
                 {
-                    if exit != expected {
-                        return false;
-                    }
-                    shared_propagation |= self.inputs.typed.result_propagation(id).is_some();
+                    return false;
                 }
             }
-            if !shared_propagation || !returns.is_empty() {
+            if !returns.is_empty() {
                 return false;
             }
         }
@@ -96,6 +93,24 @@ impl Checker<'_, '_> {
         }
         match (plan.source_access(), plan.source_kind()) {
             (
+                UnitIterationSourceAccess::Owned
+                | UnitIterationSourceAccess::Shared
+                | UnitIterationSourceAccess::Exclusive,
+                IterationSource::BorrowedSource(UnitLoanTarget::Place(place)),
+            ) if self.is_projected_source(source) => {
+                if !self.projected_source(source, container_ty, place) {
+                    return false;
+                }
+            }
+            (
+                UnitIterationSourceAccess::Exclusive,
+                IterationSource::BorrowedSource(UnitLoanTarget::Place(place)),
+            ) if place.is_root() => {
+                if self.named_container_binding(source, container_ty) != Some(place.root()) {
+                    return false;
+                }
+            }
+            (
                 UnitIterationSourceAccess::Owned,
                 IterationSource::BorrowedSource(UnitLoanTarget::Place(place)),
             ) if place.is_root() => {
@@ -106,7 +121,7 @@ impl Checker<'_, '_> {
             (
                 UnitIterationSourceAccess::Shared,
                 IterationSource::BorrowedSource(UnitLoanTarget::Place(place)),
-            ) if place.is_root() => {
+            ) => {
                 let Some(symbol) = self.named_map_owner(source, container_ty, true) else {
                     return false;
                 };

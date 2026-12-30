@@ -117,7 +117,7 @@ exclusive loan 在调用点激活。payload 为标量或普通 class 的 `Rc<T>`
 非条件位置的 MoveOnly 空值比较、智能窄化 `class` 接收者的成员调用以及完备双分支布尔字面量 `when`。MoveOnly 局部可变重赋值与
 MoveOnly `enum class` `when`（SPEC-0379）：支持任意 `storage_type` 局部 `var` 绑定的重赋值（结束旧证明视图、消费
 `BeforeOverwrite` 并恢复槽位活跃追踪），以及携带任意 `storage_type` 载荷的 MoveOnly `enum class` 的构造、`is`/`!is` 判别、
-`when (subject)` 分支匹配（当 `subject` 在 `AfterExpression` 提前释放时先快照 `TaggedDiscriminant`）、标量载荷投影与
+`when (subject)` 分支匹配（当 `subject` 在 `AfterExpression` 提前释放时先快照 `TaggedDiscriminant`；无载荷 case 的值形式同样只比较判别值）、标量载荷投影与
 MoveOnly 载荷字段借用实参。`deinit` 析构体、多层字段借用、接口委托、无状态 `object`、`Map.withValue`、内联 `Inout` 接收者与一级字段 `replace`（SPEC-0380）：支持 `Item::Deinit`
 析构体与带 `deinit()` 的资源 `class`、多层 `class` 字段读取与借用（按层 `SharedHeapFieldLoan` 与逆序 `BorrowEnd`，含字段路径上的
 `String.clone()`）、含复合存储字段的 `value class` 与 `Box<T>` 载荷、MoveOnly 类型上的 `Value` 接收者成员调用（`own fun`、`this` 借用与
@@ -150,7 +150,7 @@ owner binding。既有 loop 内 When 的退出源位置与 pending 清理顺序�
 三份完整原文档逐字节抽为共用 fixture，保留原 native stdout、17 份边界输入及 helper 职责。
 24 个冻结函数的完整入口路由、single/project、输入正逆序和无关 sibling 均有定向验证。
 [共享可空普通类形参](../archive/specs/1082-v1-borrowed-nullable-class-when.md)的双臂 null/else 匹配在原形参槽判空。非空分支的子借用供同步共享调用和直接 Copyable 字段读取，离开该臂时结束。
-调用方保留原根。[自有可空普通类](../archive/specs/1099-v1-owned-nullable-class-fields.md)的字段读取与实参借用共用同一项核对，要求主体、赋值代次和非空分支一致。Inout、间接别名和跨循环证明仍受限，借用及 carrier 返回的既有检查保留。
+调用方保留原根。[自有可空普通类](../archive/specs/1099-v1-owned-nullable-class-fields.md)的字段读取与实参借用共用同一项核对，要求主体、赋值代次和非空分支一致。Inout、间接别名和跨循环证明仍受限，借用及 carrier 返回的既有检查保留。具名 MoveOnly 值类、枚举与 Map 借给 `T?` 形参时，`SharedReborrow` 在入口栈槽放一份带存在位的位拷贝，不拥有载荷，也不析构；准入限返回自有结果的调用（[SPEC-1525](../archive/specs/1525-v1-n03-nullable-owner-fields.md)）。
 
 ## Inout 整值替换
 

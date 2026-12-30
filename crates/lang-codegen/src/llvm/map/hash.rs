@@ -1,13 +1,15 @@
-//! Map hash and equality. Struct helpers are shared by concrete SSA type so repeated
+//! Map hash, and the value equality shared by Map keys and `==`. Struct helpers are shared by concrete SSA type so repeated
 //! inline fields do not cause repeated expansions in callers or in nested helpers.
 use super::*;
 use crate::llvm::adapter::integer_range;
-use inkwell::{module::Linkage, values::ValueKind};
+use inkwell::{FloatPredicate, module::Linkage, values::ValueKind};
 
 mod tagged_key;
 use tagged_key::TaggedKey;
 mod nullable_key;
 use nullable_key::NullableKey;
+mod owned_element;
+use owned_element::OwnedElement;
 
 /// 计算键的哈希值（返回 size_t IntValue）。
 #[allow(clippy::too_many_arguments)]
@@ -225,9 +227,10 @@ fn fnv_constants(size: IntType<'_>) -> (IntValue<'_>, IntValue<'_>) {
     (size.const_int(basis, false), size.const_int(prime, false))
 }
 
-/// 比较两个键是否相等（返回 i1 Boolean IntValue）。
+/// 按 Guide 03 比较同一类型的两个值（返回 i1 Boolean IntValue）。Map 键与 `==` 共用；
+/// 浮点、`Box<T>` 与顺序容器不能作键，只由 `==` 到达。只读取两侧，不取得所有权。
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_key_equal<'ctx>(
+pub(in crate::llvm) fn build_key_equal<'ctx>(
     context: &'ctx Context,
     llvm: &LlvmModule<'ctx>,
     builder: &Builder<'ctx>,
@@ -265,6 +268,28 @@ pub(super) fn build_key_equal<'ctx>(
                 right_int,
                 &format!("{name}.eq"),
             )?)
+        }
+        Some(SsaTypeKind::Float32 | SsaTypeKind::Float64) => Ok(builder.build_float_compare(
+            FloatPredicate::OEQ,
+            left.into_float_value(),
+            right.into_float_value(),
+            &format!("{name}.eq"),
+        )?),
+        Some(
+            SsaTypeKind::NullableHandle { .. }
+            | SsaTypeKind::HeapOwner { boxed: true, .. }
+            | SsaTypeKind::SequentialContainer { .. },
+        ) => {
+            let helper = OwnedElement {
+                context,
+                llvm,
+                types,
+                runtime,
+                module,
+                owner_ty: key_ty,
+            }
+            .equal()?;
+            call_key_helper(builder, helper, &[left.into(), right.into()], name)
         }
         Some(SsaTypeKind::Aggregate { .. }) if module.integer_range_endpoint(key_ty).is_some() => {
             let left = integer_range::fields(builder, left.into_struct_value(), "key.left")?;

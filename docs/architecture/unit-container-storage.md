@@ -22,7 +22,7 @@ Unit 表达式本身不交付载荷。普通类与值类的 [Unit? 字段](../ar
 [函数值的按值实参](../archive/specs/1077-v1-unit-by-value-call.md)使用同一零大小布局。普通 `basic_type` 仍拒绝 Unit。
 非 Unit element 复用原 basic type，foreign/unknown/Opaque identity 没有空表示 fallback。
 
-三种 container header 保持原 shape、size、field offsets 与 target alignment。
+三种 container header 保持原 shape、size、field offsets 与 target alignment。它们的布局不依赖元素：枚举或值类[经容器回到自身](../archive/specs/1524-v1-recursive-container-storage.md)时先声明再定义，元素步长在全部布局就绪后核对。
 空与非空 Unit buffer 都指向非空、对齐、module-private readonly sentinel；没有 Unit element
 GEP/store、buffer malloc/free call，也没有 Copyable Unit element drop loop。
 普通 Unit producer/entry 仍为 SSA returns `[]`、LLVM `void`，factory 返回既有 header。
@@ -71,11 +71,11 @@ CompilationUnit `for`、Inout/field source 与 MoveOnly ZST 完整析构仍不�
 ## Source size与unit String读取
 
 编译单元的 `.size` 使用带源码身份的 descriptor 和同步共享借用。`ContainerLength` 复用 Borrow 形参的 loan，结束本次新建的 loan，再执行 `CallReturn` 清理。
-[Copyable `getOrNull`](../archive/specs/0873-copyable-container-get-or-null.md) 复用此接收者路径，支持[稳定字段与活跃 Result 载荷](../archive/specs/0682-projected-copyable-get-or-null.md)。命中时复制元素，越界返回 null。已规划的整数 Range 查询在签名前登记可空结果，同型 Map 查询与它共用布局。标量结果可接[按需 Elvis 回退](../archive/specs/0904-copyable-get-or-null-elvis.md)，已有布局的 [Copyable 值类、枚举和整数 Range](../archive/specs/0841-aggregate-get-or-null-elvis.md)复用同一合流。下标中的 [Result 传播](../archive/specs/0876-result-propagation-in-container-index.md) 在 Err 边先结束索引借用再消费控制转移析构。
+[Copyable `getOrNull`](../archive/specs/0873-copyable-container-get-or-null.md) 复用此接收者路径，支持[稳定字段与活跃 Result 载荷](../archive/specs/0682-projected-copyable-get-or-null.md)。命中时复制元素，越界返回 null。[`firstOrNull` 与 `lastOrNull`](../archive/specs/1398-v1-l20-first-last-or-null.md)是同一描述符的两个固定位置，末位取长度减一，空容器落入负下标边；接收者另含 `View`。已规划的整数 Range 查询在签名前登记可空结果，同型 Map 查询与它共用布局。标量结果可接[按需 Elvis 回退](../archive/specs/0904-copyable-get-or-null-elvis.md)，已有布局的 [Copyable 值类、枚举和整数 Range](../archive/specs/0841-aggregate-get-or-null-elvis.md)复用同一合流。下标中的 [Result 传播](../archive/specs/0876-result-propagation-in-container-index.md) 在 Err 边先结束索引借用再消费控制转移析构。
 具名/Value/Borrow/group/temporary沿用同一header；Inout 形参以短期共享重借用读取长度。稳定字段由同次 size 的 shared Place 事实准入，读取后逆序结束字段投影链，再消费清理事实。unit Borrow String `==`/`!=`/`+`消费
 current binding，RHS CFG后使用重绑定loan，不隐式clone/消费源。前端replacement保护旧root
 至完整RHS完成；提前return仍按ControlTransfer清理。0274双宿主各37条公共命令及15项CI已通过；完整字节证据见[验收身份](https://github.com/Halckon/Koven/blob/8c6907c238cc0e040bed4541203e450a5f53552b/docs/development/evidence/word-frequency-0274/ci.json)。
-直接 Inout 形参复用独占形参 loan；当前 Inout receiver 的直接 `MutableList` 字段在交付元素后建立写回子 loan。SSA 拒绝有活跃派生借用的追加。见 [SPEC-0719](../archive/specs/0719-inout-mutable-list-field-append.md)。稳定字段的 Copyable 元素索引保留 receiver 到 index 求值结束；元素复制后结束投影 loan，提前退出按实际目标结束该次索引的借用。`||` 的 last-use 合流及其他投影仍有既有边界。 两个具名自有可变容器的元素交换按实参顺序检查下标并建立独占借用，两个旧值均加载后再写回。提前退出结束已建立的借用。与可变局部根交换时，新根值由 SSA 写回同一绑定。Inout 容器形参经父借用投影元素，父容器写回后旧元素地址失效。参见 [元素交换验收](../archive/specs/0392-compiler-layered-review.md#364-r4-具名自有顺序容器的元素-swap) 和 [混合交换验收](../archive/specs/0392-compiler-layered-review.md#365-r4-容器元素与可变局部根的混合-swap)。
+直接 Inout 形参复用独占形参 loan；当前 Inout receiver 的直接 `MutableList` 字段在交付元素后建立写回子 loan。SSA 拒绝有活跃派生借用的追加。见 [SPEC-0719](../archive/specs/0719-inout-mutable-list-field-append.md)。稳定字段的 Copyable 元素索引保留 receiver 到 index 求值结束；元素复制后结束投影 loan，提前退出按实际目标结束该次索引的借用。`||` 的 last-use 合流及其他投影仍有既有边界。 两个具名自有可变容器的元素交换按实参顺序检查下标并建立独占借用，两个旧值均加载后再写回。提前退出结束已建立的借用。与可变局部根交换时，新根值由 SSA 写回同一绑定。Inout 容器形参经父借用投影元素，父容器写回后旧元素地址失效。参见 [元素交换验收](../archive/specs/0392-compiler-layered-review.md#364-r4-具名自有顺序容器的元素-swap) 和 [混合交换验收](../archive/specs/0392-compiler-layered-review.md#365-r4-容器元素与可变局部根的混合-swap)。 声明调用的 `&xs[i]` 实参独占借用自有或 Inout 具名 `Array`、`MutableList` 的元素槽，元素留在容器存储中原地改写，不经读回。`xss[i][j]` 与 `xss[i].size` 在读取期间借用外层元素；外层容器是临时值时仍不支持。
 
 String 字段的 shared receiver 复用已有 owned 单层字段 place 校验，生成 BorrowBegin，
 不执行 MoveOnly 字段 Read；receiver 调用帧登记父 root，并沿既有 pending loan 协议清理。

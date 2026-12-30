@@ -1,0 +1,6 @@
+class Descriptor(val live: MutableMap<Int,Int>)
+class Replay(val meta: Descriptor)
+fun main(): Unit {
+    val catalog = Replay(Descriptor(mutableMapOf<Int,Int>()))
+    println(catalog.meta.live.size.toString())
+}

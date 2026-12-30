@@ -365,7 +365,8 @@ pub(crate) fn resolve_nominal_runtime_field_types(
 /// 递归 recipe 支持 `List`、单参数普通 class、直接 owner 参数，以及普通 class 的 `MutableList`。
 /// 顶层 nullable 另接受 String、Copyable 标量（SPEC-0946：`DirectoryEntry.size: Long?`）、
 /// direct owner parameter，或非泛型 ordinary class 中的非泛型
-/// class 与 value class（SPEC-0927：`NetError.endpoint: SocketAddr?`）；
+/// class 与 value class（SPEC-0927：`NetError.endpoint: SocketAddr?`）、enum class（SPEC-1393），
+/// 以及普通 class 中的可空容器、Map、`Box` 与 `Rc`（SPEC-1525）；
 /// 其余 nullable recipe 不因类型闭合而自动放行；可空堆句柄的 payload 定义由 type mapper 完成。
 fn supported_nested_runtime_field_recipe(
     typed: &CompilationUnitTypes,
@@ -379,37 +380,50 @@ fn supported_nested_runtime_field_recipe(
         {
             return true;
         }
-        if owner.kind() == NominalKind::ValueClass
-            && matches!(
-                typed.types().get(*inner),
-                Some(UnitTypeKind::Nominal { .. })
-            )
-        {
-            return supported_nested_runtime_field_recipe_with(
+        // 可空字段沿用非空字段的 recipe（SPEC-1525 堆句柄、SPEC-1561 名义类型），类型实参不另放宽。
+        return (nominal_payload(typed, *inner)
+            || (owner.kind() == NominalKind::Class && is_heap_intrinsic(typed, *inner)))
+            && supported_nested_runtime_field_recipe_with(
                 typed,
                 owner,
                 *inner,
                 &mut BTreeSet::new(),
             );
-        }
-        if owner.kind() != NominalKind::Class || !owner.type_parameters().is_empty() {
-            return false;
-        }
-        return matches!(
-            typed.types().get(*inner),
-            Some(UnitTypeKind::Nominal { declaration, arguments })
-                if arguments.is_empty()
-                    && typed
-                        .signatures()
-                        .declaration(*declaration)
-                        .and_then(|signature| signature.nominal())
-                        .is_some_and(|nested| {
-                            matches!(nested.kind(), NominalKind::Class | NominalKind::ValueClass)
-                                && nested.type_parameters().is_empty()
-                        })
-        );
     }
     supported_nested_runtime_field_recipe_with(typed, owner, template, &mut BTreeSet::new())
+}
+
+/// class、值类与枚举：它们的可空形式已有布局与析构规则。
+fn nominal_payload(typed: &CompilationUnitTypes, ty: UnitTypeId) -> bool {
+    matches!(
+        typed.types().get(ty),
+        Some(UnitTypeKind::Nominal { declaration, .. })
+            if typed
+                .signatures()
+                .declaration(*declaration)
+                .and_then(|signature| signature.nominal())
+                .is_some_and(|nominal| matches!(
+                    nominal.kind(),
+                    NominalKind::Class | NominalKind::ValueClass | NominalKind::EnumClass
+                ))
+    )
+}
+
+/// 顺序容器、Map、`Box` 与 `Rc`：它们的可空形式已有布局与析构规则。
+fn is_heap_intrinsic(typed: &CompilationUnitTypes, ty: UnitTypeId) -> bool {
+    matches!(
+        typed.types().get(ty),
+        Some(UnitTypeKind::Intrinsic {
+            constructor: IntrinsicTypeConstructor::Array
+                | IntrinsicTypeConstructor::List
+                | IntrinsicTypeConstructor::MutableList
+                | IntrinsicTypeConstructor::Map
+                | IntrinsicTypeConstructor::MutableMap
+                | IntrinsicTypeConstructor::Box
+                | IntrinsicTypeConstructor::Rc,
+            ..
+        })
+    )
 }
 
 /// SPEC-0946：直接可空字段的 Copyable 标量内层，与 `T?` 代入标量后同走 ADR-0033 内联可空布局

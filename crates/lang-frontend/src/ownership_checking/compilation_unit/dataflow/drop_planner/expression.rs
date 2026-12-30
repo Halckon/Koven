@@ -287,7 +287,11 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 ..
             } => self.expression(operand, DropExpressionUse::Read, state),
             Expression::TypeTest { expression, .. } => {
-                self.read_and_drop_temporary(expression, state)
+                if self.is_move_only_temporary(expression) {
+                    self.read_and_drop_temporary(expression, state)
+                } else {
+                    self.tested_operand(expression, state)
+                }
             }
             Expression::Propagate { value, .. } => {
                 let propagates = self
@@ -380,7 +384,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     self.drop_branch_exit(id, 0, &mut present);
                 }
                 let mut continuing = vec![present];
-                if self.expression(right, DropExpressionUse::Read, state)? {
+                if self.expression(right, self.elvis_fallback_use(id), state)? {
                     if branch_cleanup {
                         self.drop_branch_exit(id, 1, state);
                     }
@@ -397,7 +401,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             } if self
                 .checker
                 .uses_string_binary_operands(left, operator, right)
-                || self.checker.reads_element_operand(left, operator, right)? =>
+                || self.checker.reads_element_operand(left, operator, right)?
+                || self.checker.compares_borrow_result(left, operator, right)? =>
             {
                 let continues = self.string_binary(left, right, id, state)?;
                 if continues {
@@ -441,6 +446,9 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     .get(&self.checker.unit_expression(id)) =>
             {
                 self.element_copy_field(id, read, usage, state)
+            }
+            Expression::Member { receiver, .. } if self.reads_result_alone(id)? => {
+                self.copied_result_member(id, receiver, state)
             }
             Expression::Member { receiver, .. } => {
                 #[cfg(any(test, feature = "loan-observation-test-support"))]
@@ -919,15 +927,9 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     return Ok(false);
                 }
                 // The backing owner already exists if evaluating the index exits early.
-                if let Some(owner) = self.checker.temporary_element_owner(id)? {
-                    let origin = self
-                        .checker
-                        .parsed
-                        .ast()
-                        .expressions()
-                        .get(owner.expression())?
-                        .span();
-                    self.register_pending_temporary(id, owner.expression(), origin, false, state)?;
+                if let Some(owner) = self.indexed_temporary(id, receiver)? {
+                    let origin = self.checker.parsed.ast().expressions().get(owner)?.span();
+                    self.register_pending_temporary(id, owner, origin, false, state)?;
                 }
                 if !self.expression(index, DropExpressionUse::Read, state)? {
                     return Ok(false);
@@ -936,10 +938,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     .pending_temporaries
                     .retain(|pending| pending.control != id);
                 if usage != DropExpressionUse::Place
-                    && let Some(temporary) = self
-                        .checker
-                        .temporary_element_owner(id)?
-                        .map(UnitExpressionId::expression)
+                    && let Some(temporary) = self.indexed_temporary(id, receiver)?
                 {
                     self.push_fact(PlannerDropFact::new(
                         PlannerDropPoint::AfterExpression(id),
@@ -952,14 +951,10 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                             .span(),
                     ));
                 } else if usage != DropExpressionUse::Place
-                    && let Some(place) = self.checker.place(id)?
-                    && !self.liveness.expression_after[id.index()].contains(&place.root())
+                    && let Some(root) = self.checker.index_read_root(id)?
+                    && !self.liveness.expression_after[id.index()].contains(&root)
                 {
-                    self.drop_named_asap(
-                        PlannerDropPoint::AfterExpression(id),
-                        place.root(),
-                        state,
-                    );
+                    self.drop_named_asap(PlannerDropPoint::AfterExpression(id), root, state);
                 }
                 Ok(true)
             }

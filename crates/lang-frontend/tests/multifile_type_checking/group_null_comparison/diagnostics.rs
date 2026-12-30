@@ -70,10 +70,7 @@ pub(super) fn mismatch(fixture: &Fixture, argument: ExpressionId) -> Diagnostic 
         .add_label(
             &fixture.sources,
             parameter.span(),
-            format!(
-                "expected declaration#{0}, found declaration#{0}?",
-                declaration(&fixture.names, "Node").index(),
-            ),
+            "expected Node, found Node?",
         )
         .unwrap();
     expected

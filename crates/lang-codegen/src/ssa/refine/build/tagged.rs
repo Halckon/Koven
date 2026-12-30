@@ -1,5 +1,7 @@
 //! Copyable enums in the refined CFG (SPEC-0356 step 3): case construction, case tests on
 //! the discriminant and smart-cast payload reads through the case's payload place.
+mod borrowed_case;
+mod grouped_receiver;
 mod when_subject;
 use lang_frontend::{
     ast::{ExpressionId, TypeRefId},
@@ -24,21 +26,6 @@ use crate::ssa::{
 };
 
 impl Builder<'_, '_> {
-    pub(super) fn borrowed_case_loan(
-        &self,
-        case: crate::ssa::refine::borrowed_box::Case,
-        span: Span,
-    ) -> Result<Slot, LoweringError> {
-        self.borrowed_cases
-            .iter()
-            .rev()
-            .find_map(|(active, loan)| {
-                (*active == case && self.active_views.iter().any(|view| view.slot == *loan))
-                    .then_some(*loan)
-            })
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
-    }
-
     pub(super) fn enum_signature(
         &self,
         root: UnitTypeId,
@@ -298,33 +285,6 @@ impl Builder<'_, '_> {
         self.variant_test(owner, variant, negated, span)
     }
 
-    /// A payloadless case value compared with the subject: only its identity is used.
-    /// The test is anchored at the `when` entry, like a type test.
-    pub(super) fn case_value_test(
-        &mut self,
-        owner: Slot,
-        root: UnitTypeId,
-        expression: ExpressionId,
-        span: Span,
-    ) -> Result<Slot, LoweringError> {
-        let id = self.unit(self.ungrouped_expr(expression)?);
-        let descriptor = self
-            .inputs
-            .typed
-            .construction(id)
-            .filter(|descriptor| {
-                descriptor.expression() == id
-                    && descriptor.arguments().is_empty()
-                    && self.c(descriptor.result_type()) == root
-            })
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let UnitConstructionTarget::EnumCase(case) = descriptor.target() else {
-            return Err(error(LoweringErrorKind::MissingFact, span));
-        };
-        let (_, variant, _) = self.variant(root, case, span)?;
-        self.variant_test(owner, variant, false, span)
-    }
-
     /// `operand is C` as a Boolean value.
     pub(super) fn type_test_expression(
         &mut self,
@@ -333,6 +293,9 @@ impl Builder<'_, '_> {
         negated: bool,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
+        if let Some(tested) = self.field_type_test(operand, type_ref, negated, span)? {
+            return Ok(tested);
+        }
         let root = self.expression_type(operand)?;
         let mut operands = vec![operand];
         let mut inner = operand;
@@ -403,7 +366,7 @@ impl Builder<'_, '_> {
             if self.move_only(self.c(projection.ty())) {
                 return Err(error(LoweringErrorKind::UnsupportedNode, span));
             }
-            let base = self.borrowed_case_loan(field.case, span)?;
+            let (base, proof) = self.borrowed_case_loan(field, span)?;
             let target = self.ssa_type(self.c(projection.ty()), span)?;
             let loan = self.value(
                 ROp::SharedFieldLoan {
@@ -417,7 +380,9 @@ impl Builder<'_, '_> {
                 span,
             )?;
             let value = self.value(ROp::ReadLoan { loan }, EntityType::Value(target), span)?;
-            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            for loan in std::iter::once(loan).chain(proof) {
+                self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            }
             if let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() {
                 self.drops(UnitDropPoint::AfterExpression(receiver))?;
             }
@@ -453,6 +418,9 @@ impl Builder<'_, '_> {
                     Expression::Name => {
                         let symbol = self.reference(receiver_span)?;
                         self.narrowed_or_copyable_read(symbol, root, receiver_span)?
+                    }
+                    Expression::Group { .. } => {
+                        self.grouped_enum_payload_owner(projection, root, span)?
                     }
                     _ => return Err(error(LoweringErrorKind::UnsupportedNode, span)),
                 };

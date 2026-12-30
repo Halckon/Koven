@@ -16,6 +16,7 @@ use super::super::{
     CompilationUnitTypeError, SignatureCollector, UnitTypeId, UnitTypeKind, UnitTypeParameterBound,
     unwrapped_item,
 };
+use crate::type_checking::compilation_unit::type_display::declaration_names;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CapabilityState {
@@ -410,15 +411,17 @@ impl SignatureCollector<'_> {
             "inline value layout forms an infinite recursive cycle",
             closing.span,
         )?;
-        for edge in preceding {
+        // 整个环共用一次限定判定，避免同一个类型在相邻 label 中写法不同。
+        let ends = edges
+            .iter()
+            .flat_map(|edge| [edge.from, edge.to])
+            .collect::<Vec<_>>();
+        let names = declaration_names(&self.types, self.names, &ends);
+        for (edge, ends) in preceding.iter().zip(names.chunks_exact(2)) {
             diagnostic.add_label(
                 self.sources,
                 edge.span,
-                format!(
-                    "inline edge declaration#{} -> declaration#{}",
-                    edge.from.index(),
-                    edge.to.index()
-                ),
+                format!("inline edge {} -> {}", ends[0], ends[1]),
             )?;
         }
         self.diagnostics.push(diagnostic);

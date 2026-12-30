@@ -3,6 +3,7 @@
 mod borrow_return;
 mod carrier_return;
 mod map_direct_key;
+mod this_map_binding;
 
 use std::collections::BTreeSet;
 
@@ -16,9 +17,9 @@ use lang_frontend::{
     source::Span,
     type_checking::{
         BuiltinType, CallableResultSource, Copyability, IntrinsicTypeConstructor,
-        IterationProvider, ParameterMode, UnitConstructionTarget, UnitExpressionId,
-        UnitMapRequireValueDescriptor, UnitSequentialIterationBinding, UnitStatementId, UnitTypeId,
-        UnitTypeKind,
+        IterationProvider, ParameterMode, UnitConstructionTarget, UnitDisplayTarget,
+        UnitExpressionId, UnitInterpolationPart, UnitMapRequireValueDescriptor,
+        UnitSequentialIterationBinding, UnitStatementId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -98,11 +99,46 @@ impl Checker<'_, '_> {
                         matches!(
                             plan.descriptor().provider(),
                             IterationProvider::NumericRange(_)
-                        )
+                        ) || self.refine_only_place_source(plan)
                     })
             }
             _ => false,
         }
+    }
+
+    /// 旧循环路线只遍历具名所有者；来源是字段或元素，或经 `borrow val` 命名时只有 Refine 能降级。
+    fn refine_only_place_source(
+        &self,
+        plan: &lang_frontend::ownership_checking::UnitIterationOwnershipPlan,
+    ) -> bool {
+        let Some(UnitLoanTarget::Place(place)) = plan.source() else {
+            return false;
+        };
+        let source = plan.descriptor().source().expression();
+        self.is_projected_source(source)
+            || self
+                .inputs
+                .owned
+                .borrow_results()
+                .bindings()
+                .iter()
+                .any(|fact| {
+                    Some(fact.binding()) == self.reference(self.ungrouped(source))
+                        || fact.binding() == place.root()
+                })
+    }
+
+    /// 旧插值路线只格式化正常完成的 `Char` 名称。
+    fn interpolation_requires_refine(&self, id: UnitExpressionId) -> bool {
+        self.inputs
+            .typed
+            .interpolation_plan(id)
+            .is_some_and(|parts| {
+                parts.iter().any(|part| {
+                    matches!(part, UnitInterpolationPart::Format { target, .. }
+                    if !matches!(target, UnitDisplayTarget::Builtin(BuiltinType::Char)))
+                })
+            })
     }
 
     fn while_requires_refine(&self, condition: ExpressionId) -> bool {
@@ -154,6 +190,15 @@ impl Checker<'_, '_> {
                 .non_null_assertion(id)
                 .is_some_and(|d| self.map_kv(self.c(d.inner_type())).is_some())
             || typed.rc_operation(id).is_some()
+            // 借用枚举的 case 测试与载荷、循环绑定的非空读取只有 Refine 能降级（SPEC-1395）。
+            || self.inputs.borrowed_case_field(id).is_some()
+            || matches!(payload, Expression::TypeTest { expression, .. }
+                if self.expression_type(*expression).is_some_and(|root| {
+                    self.inputs.borrowed_enum_subject(*expression, root).is_some()
+                }))
+            || typed
+                .non_null_use(id)
+                .is_some_and(|fact| self.inputs.loop_lent_binding(fact.symbol()))
             // `RangeView.size` (SPEC-0393) and `String.clone()` (SPEC-0394) lower only here.
             || typed.range_size(id).is_some()
             || typed.string_operation(id).is_some()
@@ -187,6 +232,7 @@ impl Checker<'_, '_> {
             || typed.range_element_place(id).is_some()
             || typed.container_construction(id).is_some_and(|d| {
                 d.kind() == lang_frontend::type_checking::ContainerConstructionKind::RuntimeLength
+                    || self.wraps_nullable_elements(self.c(d.element_type()), payload)
             })
             || typed
                 .aggregate_projection(id)
@@ -216,11 +262,21 @@ impl Checker<'_, '_> {
                     || self.is_map_put_target(*target)
             }
             Expression::If { condition, .. } => self.if_requires_refine(*condition),
+            Expression::String { .. } => self.interpolation_requires_refine(id),
             Expression::When {
                 subject, entries, ..
             } if include_when => self.when_requires_refine(id, *subject, entries),
             _ => false,
         }
+    }
+
+    /// `listOf<T?>(null, v)` 有元素须装入可空层；旧路径按实参自身的布局建容器，没有这一步。
+    fn wraps_nullable_elements(&self, element: UnitTypeId, construction: &Expression) -> bool {
+        matches!(self.kind(element), Some(UnitTypeKind::Nullable(_)))
+            && matches!(construction, Expression::Call { arguments, .. }
+                if arguments
+                    .iter()
+                    .any(|argument| self.expression_type(argument.value) != Some(element)))
     }
 
     fn when_requires_refine(
@@ -373,9 +429,12 @@ impl Checker<'_, '_> {
                         .cursor_projection_initializer(&fact)
                         .is_some_and(|(root, _)| self.known.contains(&root))
             }
-            Some(source) => self.result_call(initializer, source),
+            Some(source) => {
+                self.result_call(initializer, source)
+                    || self.current_receiver_map_result_binding(&fact, initializer, source)
+            }
             None if self.inputs.is_cursor(symbol) => self.cursor_place(initializer),
-            None => self.result_place(initializer),
+            None => self.binding_place(initializer),
         };
         if ok {
             self.known.insert(symbol);
@@ -432,7 +491,8 @@ impl Checker<'_, '_> {
             .inputs
             .shared_field_operand_target(expression, receiver)
         {
-            !place.is_root()
+            // `this.m` 以字段自身为根，没有后续路径。
+            (!place.is_root() || self.inputs.stable_field_place(receiver))
                 && self
                     .stable_index_field_type(receiver)
                     .is_some_and(|map_ty| {
@@ -460,7 +520,15 @@ impl Checker<'_, '_> {
             "subset-independent-owned-string-key",
             Some(independent),
         );
-        independent || self.map_query_key(key, self.c(descriptor.key_type()))
+        let accepted = independent || self.map_query_key(key, self.c(descriptor.key_type()));
+        #[cfg(test)]
+        crate::ssa::refine::route_gate_trace::map_boundary::record(
+            self.inputs.parsed.source_id(),
+            id,
+            "subset-field-map-binding",
+            Some(field_receiver_ok && accepted),
+        );
+        accepted
     }
 
     fn map_require_receiver(&self, descriptor: UnitMapRequireValueDescriptor) -> bool {
@@ -587,7 +655,12 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let root = self.ungrouped(descriptor.receiver().expression());
+        self.range_view_receiver(descriptor.receiver().expression())
+    }
+
+    /// 已知的 View 绑定、形参，或 `View<T>` 接收者函数中的 `this`。
+    pub(super) fn range_view_receiver(&mut self, receiver: ExpressionId) -> bool {
+        let root = self.ungrouped(receiver);
         // `this.size` in a `View<T>` receiver function reads the receiver loan.
         if self.reference(root).is_none()
             && matches!(

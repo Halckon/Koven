@@ -2,10 +2,14 @@
 mod call_args;
 #[cfg(test)]
 mod cleanup_work;
+mod completed_left;
 mod copyable_fallback;
 mod fallback;
 mod named_owner;
+mod operand;
 mod position;
+#[cfg(test)]
+mod position_work;
 mod pure_read;
 mod read_only;
 use super::{RefineBody, RefineInputs};
@@ -228,8 +232,8 @@ pub(super) fn copyable_value_join(
         return Some(payload);
     }
     let call_temporary = lookup_payload_supported()
-        && (copyable_call_temporary(inputs, source, left, wrapper, true)
-            || call_args::exclusive_place_call(inputs, source, wrapper)
+        && (completed_left::completed_call(inputs, source, wrapper)
+            || completed_left::copied_element(inputs, source, wrapper)
             || nullable_operation
             || is_safe_call_temporary(inputs, source, left, wrapper)
             // SPEC-0931：`?.` 的结果同样是一次求值的自有 Copyable 可空值。
@@ -307,14 +311,16 @@ pub(super) fn copyable_value_join(
             // SPEC-1192 (N03): allow Copyable nullable Value/Borrow parameters in
             // general expression positions (initializers, arguments, arithmetic),
             // not only as the tail of a direct return expression.
-            if !inputs
-                .parameters
-                .iter()
-                .zip(&inputs.modes)
-                .any(|(parameter, mode)| {
-                    parameter == symbol
-                        && matches!(mode, ParameterMode::Value | ParameterMode::Borrow)
-                })
+            // 循环绑定以共享借用交付，读取方式与借用形参相同（SPEC-1395）。
+            if !inputs.loop_lent_binding(*symbol)
+                && !inputs
+                    .parameters
+                    .iter()
+                    .zip(&inputs.modes)
+                    .any(|(parameter, mode)| {
+                        parameter == symbol
+                            && matches!(mode, ParameterMode::Value | ParameterMode::Borrow)
+                    })
             {
                 return None;
             }
@@ -414,14 +420,12 @@ pub(super) fn copyable_value_join(
     }
 }
 
-/// A direct call with a Copyable result. Only an unconditional operand can
-/// borrow a class root whose last use might retire it in the caller.
+/// A direct call with a Copyable result and scalar actuals.
 fn copyable_call_temporary(
     inputs: &RefineInputs<'_>,
     source: ExpressionId,
     left: ExpressionId,
     result: UnitTypeId,
-    allow_shared_class: bool,
 ) -> bool {
     let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
     let Some(call) = inputs.typed.call(at(source)) else {
@@ -437,9 +441,7 @@ fn copyable_call_temporary(
         && call.result_source() == CallableResultSource::Owned
         && call.return_type() == result
         && inputs.owned.call_may_dispatch(at(source)) == Some(true)
-        && (call.arguments().is_empty()
-            || scalar_call_arguments(inputs, source)
-            || (allow_shared_class && position::shared_class_argument(inputs, source).is_some()))
+        && (call.arguments().is_empty() || scalar_call_arguments(inputs, source))
 }
 
 pub(super) fn initialized_int_val(
@@ -499,8 +501,10 @@ fn copyable_local_nullable_slot(
         .and_then(|source| source.resolution().symbols().get(symbol.symbol().index()))
         .is_some_and(|symbol| {
             let declaration = symbol.span();
-            symbol.kind() == SymbolKind::Variable
-                && declaration.source_id() == inputs.span.source_id()
+            matches!(
+                symbol.kind(),
+                SymbolKind::Variable | SymbolKind::DestructuringBinding
+            ) && declaration.source_id() == inputs.span.source_id()
                 && declaration.start() >= inputs.span.start()
                 && declaration.end() <= span.start()
         })
@@ -704,10 +708,7 @@ pub(super) fn owned_call_temporary_join(
     left: ExpressionId,
     right: ExpressionId,
 ) -> Option<(ExpressionId, UnitTypeId)> {
-    if inputs.borrow_return.is_some()
-        || inputs.carrier_return.is_some()
-        || inputs.constant_owned.is_some()
-    {
+    if inputs.borrow_return.is_some() || inputs.carrier_return.is_some() {
         return None;
     }
     let ast = inputs.parsed.ast();
@@ -735,21 +736,6 @@ pub(super) fn owned_call_temporary_join(
             && op.expression() == at(source)
             && inputs.concrete(op.result_type()) == Some(nullable)
     });
-    let ordinary_call = !safe_string_clone
-        && inputs.typed.call(at(source)).is_some_and(|call| {
-            matches!(call.target(), UnitCallTarget::Declaration(_))
-                && call.receiver().is_none()
-                && call.instance().type_arguments().is_empty()
-                && !call.aborts()
-                && call.result_source() == CallableResultSource::Owned
-                && inputs.concrete(call.return_type()) == Some(nullable)
-                && inputs.owned.call_may_dispatch(at(source)) == Some(true)
-                && (call.arguments().is_empty()
-                    || call_args::closed_string_call_arguments(inputs, source)
-                    || call_args::shared_string_argument(inputs, source).is_some())
-        });
-    let exclusive_call =
-        !safe_string_clone && call_args::exclusive_place_call(inputs, source, nullable);
     let safe_call = !safe_string_clone && is_safe_call_temporary(inputs, source, left, nullable);
     let unplanned = !inputs
         .owned
@@ -765,10 +751,13 @@ pub(super) fn owned_call_temporary_join(
         && inputs.typed.expression_category(at(source)) == Some(ExpressionCategory::Temporary)
         && inputs.typed.expression_falls_through(at(source)) == Some(true)
         && inputs.typed.expression_falls_through(at(left)) == Some(true)
-        && (ordinary_call || exclusive_call || safe_call || safe_string_clone)
+        && (safe_call
+            || safe_string_clone
+            || completed_left::completed_call(inputs, source, nullable)
+            || completed_left::removed_entry(inputs, source, nullable))
         && unplanned
         && branch_exits_balanced(inputs, expression, right, None)
-        && !fallback_moves_place(inputs, right)
+        && fallback_is_delivered(inputs, right)
         && owned_join_payload(inputs, payload))
     .then_some((source, payload))
 }
@@ -836,27 +825,19 @@ fn branch_exits_balanced(
         })
 }
 
-/// SPEC-0921/0964: the frontend plans an unselected Elvis fallback as a read, so a
-/// fallback that is itself a MoveOnly place (`s() ?: loc`) would deliver a binding the
-/// planner still owns. Calls, operators and projections inside the fallback produce
-/// fresh values and are planned normally.
-fn fallback_moves_place(inputs: &RefineInputs<'_>, mut right: ExpressionId) -> bool {
-    let ast = inputs.parsed.ast();
-    while let Ok(Expression::Group { expression }) =
-        ast.expressions().get(right).map(|node| node.payload())
-    {
-        right = *expression;
-    }
-    let at = UnitExpressionId::new(inputs.source_unit, right);
-    inputs.typed.expression_category(at) != Some(ExpressionCategory::Temporary)
+/// 右侧是具名位置时，前端须已按移交规划它。含类型参数的结果仍按读取规划（SPEC-1561），
+/// 交付它会留下前端还要析构的绑定。
+fn fallback_is_delivered(inputs: &RefineInputs<'_>, right: ExpressionId) -> bool {
+    let at = UnitExpressionId::new(inputs.source_unit, position::ungroup_expr(inputs, right));
+    inputs.typed.expression_category(at) == Some(ExpressionCategory::Temporary)
         || inputs
             .typed
             .expression_type(at)
-            .is_none_or(|ty| inputs.typed.copyability(ty) != Copyability::MoveOnly)
+            .is_some_and(|ty| inputs.concrete(ty) == Some(ty))
 }
 
 /// The owned joins carry a MoveOnly String, concrete class, enum class, sequential
-/// container, or map payload.
+/// container, map, `Box` or `Rc` payload.
 fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
     if inputs.typed.copyability(payload) != Copyability::MoveOnly
         || inputs.typed.is_resource_type(payload).is_none()
@@ -872,6 +853,8 @@ fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
                 | lang_frontend::type_checking::IntrinsicTypeConstructor::Array
                 | lang_frontend::type_checking::IntrinsicTypeConstructor::Map
                 | lang_frontend::type_checking::IntrinsicTypeConstructor::MutableMap
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::Box
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::Rc
         ),
         Some(UnitTypeKind::Nominal { declaration, .. }) => inputs
             .typed
@@ -879,7 +862,10 @@ fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
             .declaration(*declaration)
             .and_then(|signature| signature.nominal())
             .is_some_and(|nominal| {
-                matches!(nominal.kind(), NominalKind::Class | NominalKind::EnumClass)
+                matches!(
+                    nominal.kind(),
+                    NominalKind::Class | NominalKind::ValueClass | NominalKind::EnumClass
+                )
             }),
         _ => false,
     }

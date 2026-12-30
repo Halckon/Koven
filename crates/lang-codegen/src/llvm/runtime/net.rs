@@ -4,7 +4,8 @@
 //! - `i64 koven.net.tcp_open(i64 high, i64 low, i64 family_port)`：端点字 `family_port` 的位 0..16 为
 //!   端口、位 16..32 为 family（4 或 6）、位 32..64 为 IPv6 scope id（SPEC-1033，写入 `sin6_scope_id`；
 //!   IPv4 时须为 0，否则 InvalidInput）；socket、`SO_REUSEADDR`、IPv6 时 `IPV6_V6ONLY`、bind、
-//!   `listen(SOMAXCONN)`。成功返回描述符；任一步失败时先关闭已创建的描述符，再返回负状态码。
+//!   `listen(SOMAXCONN)`；macOS 另设 `SO_NOSIGPIPE`，由 accept 得到的流继承（见 [`stream`]）。
+//!   成功返回描述符；任一步失败时先关闭已创建的描述符，再返回负状态码。
 //! - `i32 koven.net.local_addr(i64 fd, ptr raw, i64 length)`：一次 getsockname，把完整本端地址写入
 //!   调用方独占借用的字节数组：`raw[0]` 为 4 或 6，`raw[1..3]` 为网络序端口，`raw[3..19)` 为网络序地址
 //!   （IPv4 只用前 4 字节），`raw[19..23)` 为网络序 IPv6 scope id（IPv4 与无 scope 时为 0；SPEC-1033
@@ -788,6 +789,7 @@ impl<'ctx> Natives<'ctx> {
                 b.build_int_compare(IntPredicate::SLT, reuse, self.constant(0), "reuse_error")?;
             b.build_conditional_branch(error, failed, reuse_ok)?;
             b.position_at_end(reuse_ok);
+            self.set_nosigpipe(b, function, descriptor, failed)?;
         }
         b.build_conditional_branch(is_v6, v6only, do_bind)?;
 

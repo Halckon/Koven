@@ -53,12 +53,7 @@ fn classify(
     typed: &CompilationUnitTypes,
     declaration: DeclarationId,
 ) -> Option<(NativeUnitEntry, EntryReturn)> {
-    let callable = typed.signatures().declaration(declaration)?.callable()?;
-    if callable.target() != UnitCallableTarget::Declaration(declaration)
-        || !callable.type_parameters().is_empty()
-    {
-        return None;
-    }
+    let callable = typed.process_entry_callable(declaration)?;
     let returned = if typed.types().get(callable.return_type())
         == Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
     {
@@ -66,22 +61,10 @@ fn classify(
     } else {
         EntryReturn::Result(typed.process_result_display(names, callable.return_type())?)
     };
-    let shape = match callable.parameters() {
-        [] => NativeUnitEntry::NoArguments(declaration),
-        [parameter]
-            if parameter.mode() == ParameterMode::Borrow
-                && matches!(
-                    typed.types().get(parameter.ty()),
-                    Some(UnitTypeKind::Intrinsic {
-                        constructor: IntrinsicTypeConstructor::Array,
-                        arguments,
-                    }) if matches!(arguments.as_slice(), [string]
-                        if typed.types().get(*string) == Some(&UnitTypeKind::Builtin(BuiltinType::String)))
-                ) =>
-        {
-            NativeUnitEntry::BorrowedArguments(declaration)
-        }
-        _ => return None,
+    let shape = if callable.parameters().is_empty() {
+        NativeUnitEntry::NoArguments(declaration)
+    } else {
+        NativeUnitEntry::BorrowedArguments(declaration)
     };
     Some((shape, returned))
 }

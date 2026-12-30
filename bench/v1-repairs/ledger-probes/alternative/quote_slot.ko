@@ -1,0 +1,13 @@
+class Price(val text: String)
+
+fun show(env: MutableMap<String,Price>): Unit {
+    for ((slot,price) in env) {
+        println(slot)
+    }
+}
+
+fun main(): Unit {
+    var env: MutableMap<String,Price> = mutableMapOf()
+    env["AAPL"] = Price("12")
+    show(env)
+}

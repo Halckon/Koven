@@ -60,6 +60,55 @@ impl RefineInputs<'_> {
                 == Some(*inner)
     }
 
+    /// `f(s)` 把 `T` 借给 `T?` 形参。同布局的直接改视图；含资源的值类、枚举与 `Map` 的可空值
+    /// 另带存在位，借出的是调用期间有效的栈上视图，所以调用不得返回由它派生的借用（SPEC-1525）。
+    pub(in crate::ssa::refine) fn nullable_borrow_adaptation(
+        &self,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+        parameter: UnitTypeId,
+    ) -> bool {
+        use lang_frontend::type_checking::{
+            CallableResultSource, IntrinsicTypeConstructor, NominalKind,
+        };
+        if self.niche_borrow_adaptation(argument, parameter) {
+            return true;
+        }
+        let types = self.typed.types();
+        let Some(UnitTypeKind::Nullable(inner)) = types.get(parameter) else {
+            return false;
+        };
+        let tagged = match types.get(*inner) {
+            Some(UnitTypeKind::Intrinsic { constructor, .. }) => matches!(
+                constructor,
+                IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap
+            ),
+            Some(UnitTypeKind::Nominal { declaration, .. }) => self
+                .typed
+                .signatures()
+                .declaration(*declaration)
+                .and_then(|signature| signature.nominal())
+                .is_some_and(|nominal| {
+                    matches!(
+                        nominal.kind(),
+                        NominalKind::ValueClass | NominalKind::EnumClass
+                    )
+                }),
+            _ => false,
+        };
+        tagged
+            && self.typed.copyability(*inner) == Copyability::MoveOnly
+            && self
+                .typed
+                .expression_type(argument)
+                .and_then(|ty| self.concrete(ty))
+                == Some(*inner)
+            && self
+                .typed
+                .call(call)
+                .is_some_and(|call| call.result_source() == CallableResultSource::Owned)
+    }
+
     /// 安全成员的 receiver 是调用得到的自有临时值，且恰由该读取之后的清理事实析构。
     pub(in crate::ssa::refine) fn temporary_receiver(
         &self,
@@ -80,15 +129,16 @@ impl RefineInputs<'_> {
             })
     }
 
-    /// 借给 `parameter` 时实际取得借用的类型：同布局的 `T -> T?` 先借 `T`，再改视图。
+    /// 借给 `parameter` 时实际取得借用的类型：`T -> T?` 先借 `T`，再改成可空视图。
     pub(in crate::ssa::refine) fn lent_borrow_type(
         &self,
+        call: UnitExpressionId,
         argument: UnitExpressionId,
         parameter: UnitTypeId,
     ) -> UnitTypeId {
         match self.typed.types().get(parameter) {
             Some(UnitTypeKind::Nullable(inner))
-                if self.niche_borrow_adaptation(argument, parameter) =>
+                if self.nullable_borrow_adaptation(call, argument, parameter) =>
             {
                 *inner
             }
@@ -138,7 +188,7 @@ impl RefineInputs<'_> {
         symbol: UnitSymbolId,
         parameter: UnitTypeId,
     ) -> bool {
-        self.niche_borrow_adaptation(argument, parameter)
+        self.nullable_borrow_adaptation(call, argument, parameter)
             && self.typed.expression_category(argument) == Some(ExpressionCategory::Place)
             && self.owned.loans().iter().any(|loan| {
                 loan.call() == call

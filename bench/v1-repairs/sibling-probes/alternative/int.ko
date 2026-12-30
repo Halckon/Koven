@@ -1,0 +1,12 @@
+class Book(val names: Int, var styles: Int)
+fun record(names: Int, inout styles: Int): Unit {
+    styles = names
+}
+fun draft(inout book: Book): Unit {
+    record(book.names,&book.styles)
+}
+fun main(): Unit {
+    var book = Book(1,2)
+    draft(&book)
+    println(book.styles.toString())
+}

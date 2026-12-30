@@ -128,4 +128,34 @@ impl RefineInputs<'_> {
             begin,
         })
     }
+
+    /// `inout_field` 中由当前函数独占的根；`inout` 形参的字段沿既有借用逐层借出，不走这里。
+    pub(super) fn owned_inout_field(
+        &self,
+        call: UnitExpressionId,
+        argument: ExpressionId,
+        parameter: UnitTypeId,
+    ) -> Option<InoutField> {
+        self.inout_field(call, argument, parameter)
+            .filter(|field| !self.is_inout_parameter(field.owner))
+    }
+
+    /// 前端为 `argument` 登记了覆盖整个 `call` 的独占借用，或把它作为独占扩展接收者。
+    pub(super) fn lent_exclusively(
+        &self,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+    ) -> bool {
+        self.owned.loans().iter().any(|loan| {
+            loan.call() == call
+                && loan.argument() == argument
+                && loan.kind() == LoanKind::Exclusive
+                && matches!(loan.target(), UnitLoanTarget::Place(place) if place.element().is_none())
+        }) || self.owned.receiver_fact(call).is_some_and(|fact| {
+            fact.source() == UnitCallReceiverOrigin::Expression(argument)
+                && fact.kind() == UnitReceiverOwnershipKind::ExclusiveLoan
+                && matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
+                    if place.element().is_none())
+        })
+    }
 }

@@ -12,8 +12,7 @@ use lang_frontend::{
     parser::{BinaryOperator, Expression},
     type_checking::{
         BuiltinType, Copyability, ExpressionCategory, IntrinsicTypeConstructor, ParameterMode,
-        UnitAggregateProjectionReceiver, UnitCallReceiverOrigin, UnitExpressionId,
-        UnitMapContainsForm, UnitTypeId, UnitTypeKind,
+        UnitCallReceiverOrigin, UnitExpressionId, UnitMapContainsForm, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -26,7 +25,7 @@ mod field_presence_work;
 
 impl Checker<'_, '_> {
     /// A concrete `Map<K, V>` or `MutableMap<K, V>` with supported Hashable keys and any
-    /// non-recursive supported storage value `V`, including nullable scalars and owner handles.
+    /// supported storage value `V`, including nullable scalars and owner handles.
     pub(super) fn map_kv(&self, ty: UnitTypeId) -> Option<(UnitTypeId, UnitTypeId)> {
         self.map_kv_seen(ty, &mut BTreeSet::new())
     }
@@ -52,9 +51,12 @@ impl Checker<'_, '_> {
                 .typed
                 .signatures()
                 .satisfies_hashable_bound(*key)
-            || !active.insert(ty)
         {
             return None;
+        }
+        if !active.insert(ty) {
+            // SPEC-1524：值经 class、值类或枚举回到同一 Map；其余成员由外层那次检查。
+            return Some((*key, *value));
         }
         let nullable_ok = match self.kind(*value) {
             Some(UnitTypeKind::Nullable(inner)) => {
@@ -231,8 +233,11 @@ impl Checker<'_, '_> {
                 .has_shared_field_operand_loan(expression, recv_expr)
             {
                 self.shared_container_size_field(recv_expr, map_ty)
+            } else if let Some(ok) = self.temporary_field_operand(recv_expr, map_ty) {
+                ok
             } else {
                 self.named_map_owner(recv_expr, map_ty, true).is_some()
+                    || self.nested_container(recv_expr)
                     || (self.expression_type_of(descriptor.receiver()) == Some(map_ty)
                         && self.expression(recv_expr))
             };
@@ -240,28 +245,33 @@ impl Checker<'_, '_> {
         ok
     }
 
-    /// `r.success` 一类已收窄 case 的 Map 载荷：查询尚无对应的借用降级，必须明确拒绝，
-    /// 否则构建器会把载荷当成临时 owner 并产生无效 SSA。`.size` 已有借用路径。
-    fn map_payload_receiver(&self, receiver: ExpressionId) -> bool {
-        let id = self.id(self.ungrouped(receiver));
-        let Some(projection) = self.inputs.typed.aggregate_projection(id) else {
-            return false;
-        };
-        let UnitAggregateProjectionReceiver::Expression(owner) = projection.receiver() else {
-            return false;
-        };
-        self.inputs
-            .typed
-            .expression_type(owner)
-            .is_some_and(|ty| matches!(self.kind(ty), Some(UnitTypeKind::EnumCase { .. })))
+    /// 就地借用的 Map：具名绑定，或对象的字段。
+    fn borrowed_map_receiver(&mut self, receiver: ExpressionId, map_ty: UnitTypeId) -> bool {
+        self.named_map_owner(receiver, map_ty, true).is_some()
+            || (self.inputs.stable_field_place(receiver)
+                && self.shared_field_read_type(receiver, None) == Some(map_ty))
     }
 
+    /// 可以原地写入或移除的 Map：具名绑定，或可独占对象的字段。
+    fn map_mutation_receiver(&self, receiver: ExpressionId, map_ty: UnitTypeId) -> bool {
+        self.mutable_container_binding(receiver, map_ty)
+            || self.mutable_field_projection(receiver, map_ty)
+    }
+
+    /// 只读查询的接收者：就地借用的对象字段或具名 Map，或求值得到的临时 Map。
+    /// `r.success` 一类 case 载荷尚无对应的借用降级，必须明确拒绝，否则构建器会把载荷
+    /// 当成临时 owner 并产生无效 SSA。`.size` 已有借用路径。
     fn map_lookup_owner(&mut self, receiver: ExpressionId, map_ty: UnitTypeId) -> bool {
+        if let Some(ok) = self.temporary_field_operand(receiver, map_ty) {
+            return ok;
+        }
         if self.inputs.is_field_projection(receiver) {
-            return !self.map_payload_receiver(receiver)
+            return !self.inputs.is_case_payload(receiver)
                 && self.shared_field_read_type(receiver, None) == Some(map_ty);
         }
-        self.named_map_owner(receiver, map_ty, true).is_some() || self.expression(receiver)
+        self.named_map_owner(receiver, map_ty, true).is_some()
+            || self.nested_container(receiver)
+            || self.expression(receiver)
     }
 
     fn map_lookup_key(&mut self, key: ExpressionId, key_ty: UnitTypeId) -> bool {
@@ -272,7 +282,9 @@ impl Checker<'_, '_> {
             if self.copyability_of(key_ty) == Copyability::MoveOnly
                 && self.inputs.is_field_projection(key)
             {
-                return self.shared_field_read_type(key, None) == Some(key_ty);
+                return self
+                    .temporary_field_operand(key, key_ty)
+                    .unwrap_or_else(|| self.shared_field_read_type(key, None) == Some(key_ty));
             }
         }
         self.map_query_key(key, key_ty)
@@ -332,8 +344,7 @@ impl Checker<'_, '_> {
                     ..
                 })
             )
-            || !(self.mutable_container_binding(descriptor.receiver().expression(), map_ty)
-                || self.mutable_field_projection(descriptor.receiver().expression(), map_ty))
+            || !self.map_mutation_receiver(descriptor.receiver().expression(), map_ty)
         {
             return false;
         }
@@ -363,6 +374,13 @@ impl Checker<'_, '_> {
         if self.move_only_key_as_nullable(key, key_ty) {
             return self.lent_nullable_key(key, key_ty) || self.temporary_key(key);
         }
+        // `mk().n in m`：可复制字段按值读出，父对象由查询完成点析构。
+        if self.copyability_of(key_ty) == Copyability::Copyable
+            && let Some(field) = self.expression_type(key)
+            && let Some(ok) = self.temporary_field_operand(key, field)
+        {
+            return ok && self.key_or_nothing(key, key_ty);
+        }
         self.key_or_nothing(key, key_ty)
             && (self.borrowed_string_name(key)
                 || (matches!(
@@ -371,7 +389,20 @@ impl Checker<'_, '_> {
                 ) && self.reference(self.ungrouped(key)).is_some_and(|symbol| {
                     self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
                 }) && self.borrowed_move_only_name(key, key_ty))
+                || self.map_field_key(key, key_ty)
                 || self.expression(key))
+    }
+
+    /// 对象字段作查询键：就地借出，不移出对象。
+    fn map_field_key(&mut self, key: ExpressionId, key_ty: UnitTypeId) -> bool {
+        self.copyability_of(key_ty) != Copyability::Copyable
+            && self.expression_type(key) == Some(key_ty)
+            && self
+                .temporary_field_operand(key, key_ty)
+                .unwrap_or_else(|| {
+                    self.inputs.stable_field_place(key)
+                        && self.shared_field_read_type(key, None) == Some(key_ty)
+                })
     }
 
     /// MoveOnly 的 `T` 用于 `T?` 键。
@@ -399,7 +430,6 @@ impl Checker<'_, '_> {
             .is_some_and(|(symbol, _)| {
                 self.known.contains(&symbol)
                     && !self.callables.contains(&symbol)
-                    && !self.is_map_remove_symbol(symbol)
                     && self.parameter_mode(symbol) != Some(ParameterMode::Inout)
             })
     }
@@ -550,6 +580,7 @@ impl Checker<'_, '_> {
                     ))
                 )
                 || self.range_type(value_ty)
+                || self.enum_type(value_ty)
                 || self.value_class(value_ty)
                 || self.view_inner(value_ty))
             || !matches!(
@@ -563,7 +594,7 @@ impl Checker<'_, '_> {
                     ..
                 })
             )
-            || !self.mutable_container_binding(descriptor.receiver().expression(), map_ty)
+            || !self.map_mutation_receiver(descriptor.receiver().expression(), map_ty)
         {
             return false;
         }
@@ -605,9 +636,7 @@ impl Checker<'_, '_> {
                     Some(UnitTypeKind::Builtin(BuiltinType::Boolean))
                 )
             })
-            || self
-                .named_map_owner(descriptor.receiver().expression(), map_ty, true)
-                .is_none()
+            || !self.borrowed_map_receiver(descriptor.receiver().expression(), map_ty)
         {
             return false;
         }
@@ -809,6 +838,9 @@ impl Checker<'_, '_> {
                     return true;
                 }
             }
+            if self.inputs.tested_field(operand).is_some() {
+                return self.tested_field_read(operand, ty);
+            }
             if !(self.nothing(inner)
                 || self.unit(inner)
                 || self.nullable_scalar_inner(inner)
@@ -932,36 +964,6 @@ impl Checker<'_, '_> {
                 } if *name_span == symbol_span => {
                     let root = self.ungrouped(*initializer);
                     self.inputs.typed.map_remove(self.id(root)).is_some()
-                }
-                _ => false,
-            })
-    }
-
-    pub(super) fn is_direct_statement_call(&self, call: ExpressionId) -> bool {
-        let nodes = self.inputs.parsed.ast().expressions();
-        let Ok(call_node) = nodes.get(call) else {
-            return false;
-        };
-        let call_span = call_node.span();
-        if nodes.iter().any(|(id, node)| {
-            id != call
-                && node.span().start() <= call_span.start()
-                && call_span.end() <= node.span().end()
-                && !matches!(
-                    node.payload(),
-                    Expression::Group { .. } | Expression::If { .. }
-                )
-        }) {
-            return false;
-        }
-        self.inputs
-            .parsed
-            .ast()
-            .statements()
-            .iter()
-            .any(|(_, statement)| match statement.payload() {
-                lang_frontend::parser::Statement::Expression { expression } => {
-                    self.ungrouped(*expression) == call
                 }
                 _ => false,
             })

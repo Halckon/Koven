@@ -93,7 +93,7 @@ use crate::{
 
 pub use borrow_result::{
     BorrowBindingEndFact, BorrowBindingFact, BorrowBindingStorage, BorrowCallUseFact,
-    BorrowRebindFact, BorrowResultFacts, BorrowReturnOriginFact, BorrowSourceLoan,
+    BorrowReadFact, BorrowRebindFact, BorrowResultFacts, BorrowReturnOriginFact, BorrowSourceLoan,
     NamedRangeLoopTransfer, RangeReturnOriginFact, RangeUseFact, RangeUseSite,
 };
 pub use callable_provenance::{
@@ -113,6 +113,9 @@ pub use compilation_unit::loop_no_carry::{
     UnitLoopBreakBranchNoCarryFact, UnitLoopBreakPrefixFact, UnitLoopCounterBranchNoCarryFact,
     UnitLoopCounterBreakBranchNoCarryFact, UnitLoopNoCarryExitKind, UnitLoopPrefixCounterBreakFact,
 };
+#[cfg(feature = "e2-two-source-test-support")]
+#[doc(hidden)]
+pub use compilation_unit::with_private_factory_pair;
 pub use compilation_unit::{
     CompilationUnitConstantOwnership, CompilationUnitOwnership, ConstEnabledOwnedUnit,
     ReturnBorrowRetirement, UnitAuxiliarySourceState, UnitBindingUseReturn,
@@ -271,7 +274,13 @@ pub use compilation_unit::loan_observation_test_support::{
 pub use compilation_unit::{AlternativeOwnedTerminalPlan, ConditionalBreakInputs};
 #[cfg(feature = "loan-observation-test-support")]
 #[doc(hidden)]
-pub use compilation_unit::{Brx04PrivateProjection, with_brx04_private_projection};
+pub use compilation_unit::{
+    Brx04PrivateProjection, with_brx04_private_lowering_facts, with_brx04_private_projection,
+};
+
+#[cfg(feature = "loan-observation-test-support")]
+#[doc(hidden)]
+pub use compilation_unit::with_1498_private_lexical_facts;
 
 #[cfg(any(test, feature = "loan-observation-test-support"))]
 mod research_borrow_frame;

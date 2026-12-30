@@ -13,11 +13,32 @@ impl Checker<'_> {
     /// Evaluate only the address: receiver as a place, then the index as a
     /// read on its normal edge. Callers still must check the requested
     /// access separately, and cannot use an error or abnormal edge as proof.
+    /// A projected receiver must not be written while the index is evaluated.
     pub(super) fn evaluate_element_address(
         &mut self,
         address: UnitElementPlaceDescriptor,
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
+        let receiver = address.receiver().expression();
+        let flows = self.check_expression(
+            receiver,
+            state,
+            ExpressionUse::Place {
+                parameter_span: None,
+            },
+        )?;
+        self.check_index_with_receiver(address, flows)
+    }
+
+    /// `container[i] = value` 在右值之后才形成元素 place（Guide 12），最外层下标可以改写容器。
+    pub(super) fn check_assignment_address(
+        &mut self,
+        target: crate::ast::ExpressionId,
+        state: State,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        let Some(address) = self.qualified_element_address(target)? else {
+            return Ok(Flows::next(state));
+        };
         let flows = self.check_expression(
             address.receiver().expression(),
             state,
@@ -88,6 +109,18 @@ impl Checker<'_> {
             }
         }
         if !move_only {
+            // SPEC-1523：`hs[0].xs[1]` 复制内层元素，读取期间只需外层元素可读。
+            let receiver = descriptor.receiver().expression();
+            if !self.is_element_field_projection(receiver)? {
+                return Ok(flows);
+            }
+            let Some(place) = self.element_field_place(receiver)? else {
+                self.reject_unnamed_element_field(primary)?;
+                return Ok(flows);
+            };
+            if self.access_place(&place, AccessKind::Read, primary, parameter_span, state)? {
+                self.prove_element_field(receiver)?;
+            }
             return Ok(flows);
         }
 

@@ -3,7 +3,7 @@
 use super::{OsStr, TestDirectory, assert_both_native_entries, fs, run};
 
 /// `check` 单文件，返回 (退出码, stderr)。
-fn check(text: &str) -> (Option<i32>, String) {
+pub(super) fn check(text: &str) -> (Option<i32>, String) {
     let directory = TestDirectory::create();
     let source = directory.join("main.ko");
     fs::write(&source, text).unwrap();

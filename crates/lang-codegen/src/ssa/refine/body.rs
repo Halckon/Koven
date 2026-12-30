@@ -62,6 +62,11 @@ pub(super) enum ROp {
         left: Slot,
         right: Slot,
     },
+    /// Guide 03 equality through two `Box<T>` or sequential container loans.
+    StructuralEqual {
+        left: Slot,
+        right: Slot,
+    },
     /// SPEC-0962：`<`/`<=`/`>`/`>=` over two String views by UTF-8 bytes; neither is consumed.
     StringCompare {
         operator: ComparisonOperator,

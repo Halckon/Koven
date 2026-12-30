@@ -48,6 +48,51 @@ impl Checker<'_> {
         })
     }
 
+    /// 元素字段，或元素字段里的容器再取下标（`hs[0].names[1]`）。两者都没有可表示的借用来源，
+    /// 消费者按未支持的借用报告，不当作内部错误。
+    pub(super) fn projects_into_element(
+        &self,
+        expression: ExpressionId,
+    ) -> Result<bool, OwnershipCheckingError> {
+        if self.is_element_field_projection(expression)? {
+            return Ok(true);
+        }
+        match self.element_place_descriptor(expression)? {
+            Some(descriptor) => {
+                self.is_element_field_projection(descriptor.receiver().expression())
+            }
+            None => Ok(false),
+        }
+    }
+
+    /// 临时容器没有具名根，读取其元素字段（`make()[0].n`）时给出结构化诊断。
+    pub(super) fn reject_unnamed_element_field(
+        &mut self,
+        span: Span,
+    ) -> Result<(), OwnershipCheckingError> {
+        self.emit_borrow_binding_diagnostic(
+            crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+            "reading a field of a container element without a named owner is not yet supported",
+            span,
+        )
+    }
+
+    /// 下标读取所访问的具名根：元素自身的 place，或 `hs[0].xs[1]` 中内层容器所在的外层元素。
+    pub(super) fn index_read_root(
+        &self,
+        index: ExpressionId,
+    ) -> Result<Option<UnitSymbolId>, OwnershipCheckingError> {
+        if let Some(place) = self.place(index)? {
+            return Ok(Some(place.root()));
+        }
+        let Some(descriptor) = self.element_place_descriptor(index)? else {
+            return Ok(None);
+        };
+        Ok(self
+            .element_field_place(descriptor.receiver().expression())?
+            .map(|place| place.root()))
+    }
+
     /// 方法 receiver 的借用 place。元素字段只能作共享借用的 receiver，独占或按值 receiver 返回
     /// `None`，由调用方按未支持拒绝。登记先于访问检查：检查失败必有诊断，不会进入后端。
     pub(super) fn receiver_loan_place(
@@ -158,10 +203,14 @@ impl Checker<'_> {
         let mut flows = self.evaluate_element_address(address, state)?;
         if self.diagnostics.len() == diagnostic_count
             && let Some(state) = flows.next.as_mut()
-            && let Some(place) = self.place(element)?
-            && self.access_place(&place, AccessKind::Read, span, None, state)?
         {
-            self.prove_element_field(member)?;
+            let Some(place) = self.place(element)? else {
+                self.reject_unnamed_element_field(span)?;
+                return Ok(flows);
+            };
+            if self.access_place(&place, AccessKind::Read, span, None, state)? {
+                self.prove_element_field(member)?;
+            }
         }
         Ok(flows)
     }

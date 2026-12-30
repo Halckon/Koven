@@ -124,11 +124,35 @@ impl CompilationUnitOwnership {
         {
             return None;
         }
+        #[cfg(any(test, feature = "e2-two-source-test-support"))]
+        let factory_index = (super::super::prepared_partial_resource::factory::private_pair()
+            .is_some()
+            && self.prepared_partial_resources.len() == 1
+            && self
+                .prepared_partial_resources
+                .values()
+                .any(PreparedPartialResource::has_unconsumed_factory))
+        .then(|| {
+            super::super::prepared_partial_resource::factory::FactoryPlans::new(
+                &self.construction_plans,
+            )
+        });
         let mut controls = std::collections::BTreeMap::new();
         let mut callers = std::collections::BTreeMap::new();
         let mut ordered = std::collections::HashMap::new();
         let mut empty_exits = std::collections::HashSet::new();
         for (&key, proof) in &self.prepared_partial_resources {
+            #[cfg(any(test, feature = "e2-two-source-test-support"))]
+            if proof.has_unconsumed_factory()
+                && (!proof.private_scope_matches()
+                    || !factory_index.as_ref().is_some_and(|plans| {
+                        proof
+                            .checked_pending_factory(typed.types(), plans)
+                            .is_some()
+                    }))
+            {
+                return None;
+            }
             if let Some(guarded) = proof.guarded_complementary() {
                 let roots = guarded.roots();
                 let carries = |root| {

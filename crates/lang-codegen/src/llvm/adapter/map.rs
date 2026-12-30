@@ -423,7 +423,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 self.values.insert(*result, new_owner.into());
                 let removed_value = if self
                     .module
-                    .presence_payload_type(value_type(self.function, *removed)?)
+                    .tagged_nullable_payload(value_type(self.function, *removed)?)
                     .is_some()
                 {
                     self.build_map_result(*removed, present, removed_value)?
@@ -464,7 +464,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 self.builder.build_store(pointer, updated)?;
                 let removed_value = if self
                     .module
-                    .presence_payload_type(value_type(self.function, *removed)?)
+                    .tagged_nullable_payload(value_type(self.function, *removed)?)
                     .is_some()
                 {
                     self.build_map_result(*removed, present, removed_value)?
@@ -486,7 +486,12 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         payload: BasicValueEnum<'ctx>,
     ) -> Result<BasicValueEnum<'ctx>, LlvmAdapterError> {
         let ty = value_type(self.function, result)?;
-        let header = self.dependencies.type_map.aggregate_type(ty)?.const_zero();
+        let header = self
+            .dependencies
+            .type_map
+            .basic_type(ty)?
+            .into_struct_type()
+            .const_zero();
         let header = self
             .builder
             .build_insert_value(header, present, 0, "map.result.tag")?;

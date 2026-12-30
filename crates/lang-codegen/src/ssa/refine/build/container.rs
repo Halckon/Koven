@@ -22,7 +22,7 @@ use crate::ssa::{
 
 pub(super) mod element_operand;
 mod get_or_null;
-mod mutate;
+pub(super) mod mutate;
 pub(super) mod narrowed_owner;
 mod sequential_membership;
 mod swap;
@@ -44,8 +44,8 @@ impl Builder<'_, '_> {
         if typed.container_get_or_null(id).is_some() {
             return self.container_get_or_null(expression, span).map(Some);
         }
-        if let Some(place) = typed.element_place(id) {
-            return self.container_index(place, span).map(Some);
+        if let Some((place, range)) = self.inputs.value_element(id) {
+            return self.container_index(place, range, span).map(Some);
         }
         if typed.container_append(id).is_some() {
             return self.container_append(expression, span).map(Some);
@@ -116,7 +116,11 @@ impl Builder<'_, '_> {
             ContainerConstructionKind::ListForm => {
                 let mut delivered = Vec::with_capacity(arguments.len());
                 for argument in arguments {
-                    let Some(value) = self.required_element(argument.value)? else {
+                    // SPEC-1523：`null` 元素取元素自己的 `?`，不取外层 `List<E>?` 的。
+                    let element = self.with_expected_nullable(element_ty, span, |this| {
+                        this.required_element(argument.value)
+                    })?;
+                    let Some(value) = element else {
                         return Ok(Lowered::Diverged);
                     };
                     let value = self.adapt(value, argument.value, element_ty)?;
@@ -483,6 +487,7 @@ impl Builder<'_, '_> {
             .inputs
             .has_shared_field_operand_loan(expression, receiver)
             || self.inputs.get_or_null_field_receiver(expression, receiver)
+            || self.inputs.field_chain_temporary(receiver).is_some()
         {
             let root = self.ungrouped_expr(receiver)?;
             if self.is_enum_projection(root) {
@@ -495,6 +500,11 @@ impl Builder<'_, '_> {
             (loan, Vec::new(), Vec::new())
         } else if let Some(view) = self.narrowed_view(receiver)? {
             (view, Vec::new(), Vec::new())
+        } else if let Some(parent) = self.inputs.move_only_element(receiver) {
+            let Some(loan) = self.element_loan(&parent, receiver_span)? else {
+                return Ok(None);
+            };
+            loan
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
             if let Some(source) = self.inout_loan(symbol) {
                 let loan = self.value(
@@ -531,6 +541,8 @@ impl Builder<'_, '_> {
                 )?;
                 (loan, vec![loan], Vec::new())
             }
+        } else if let Some(element) = self.inputs.move_only_element(receiver) {
+            return self.element_loan(&element, receiver_span);
         } else {
             let Some(owner) = self.required(receiver)? else {
                 return Ok(None);
@@ -559,14 +571,27 @@ impl Builder<'_, '_> {
     fn container_index(
         &mut self,
         descriptor: UnitElementPlaceDescriptor,
+        range: bool,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let receiver = descriptor.receiver().expression();
         let field_receiver = self.inputs.is_field_projection(receiver);
-        let (owner, created, field_receivers) = if field_receiver {
-            self.field_projection_loan(receiver, self.span(receiver))?
+        let (owner, mut created, field_receivers) = if field_receiver {
+            let held = self.field_projection_loan(receiver, self.span(receiver))?;
+            self.note_index_receiver(receiver, &held.1)?;
+            held
         } else if let Some(view) = self.narrowed_view(receiver)? {
             (view, Vec::new(), Vec::new())
+        } else if range {
+            let symbol = self.named_container_symbol(receiver, span)?;
+            let (view, created) = self.view_descriptor_loan(symbol, span)?;
+            (view, created, Vec::new())
+        } else if let Some(parent) = self.inputs.move_only_element(receiver) {
+            // `xss[i][j]`：外层元素借用到内层元素读完为止。
+            let Some(loan) = self.element_loan(&parent, self.span(receiver))? else {
+                return Ok(Lowered::Diverged);
+            };
+            loan
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
             let owner = self
                 .borrowed
@@ -575,6 +600,12 @@ impl Builder<'_, '_> {
                 .copied()
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             (owner, Vec::new(), Vec::new())
+        } else if let Some(element) = self.inputs.move_only_element(receiver) {
+            let Some(loan) = self.element_loan(&element, self.span(receiver))? else {
+                return Ok(Lowered::Diverged);
+            };
+            self.note_index_receiver(receiver, &loan.1)?;
+            loan
         } else {
             let Some(owner) = self.required(receiver)? else {
                 return Ok(Lowered::Diverged);
@@ -584,10 +615,16 @@ impl Builder<'_, '_> {
         let Some(index) = self.lower_element_read_index(descriptor, &created, span)? else {
             return Ok(Lowered::Diverged);
         };
+        let owner = self.list_read_owner(owner, &mut created, span)?;
         let element_ty = self.c(descriptor.element_type());
         let element = self.ssa_type(element_ty, span)?;
         let place = self.value(
-            ROp::ContainerElementPlace { owner, index },
+            // `View` 的索引相对范围起点，由专用地址操作检查边界。
+            if range {
+                ROp::RangeElementPlace { view: owner, index }
+            } else {
+                ROp::ContainerElementPlace { owner, index }
+            },
             EntityType::Place(element),
             span,
         )?;
@@ -609,6 +646,24 @@ impl Builder<'_, '_> {
             self.drops(UnitDropPoint::AfterExpression(descriptor.receiver()))?;
         }
         Ok(value)
+    }
+
+    /// `View` 元素地址只接受描述符的共享借用。Borrow 形参本身就是借用；`borrow val` 绑定
+    /// 持有内联描述符，须为这一次读取临时借出，由调用方随读取归还。
+    pub(super) fn view_descriptor_loan(
+        &mut self,
+        symbol: UnitSymbolId,
+        span: Span,
+    ) -> Result<(Slot, Vec<Slot>), LoweringError> {
+        if let Some(&view) = self.range_views.get(&symbol) {
+            let loan = self.lend(view, LoanKind::Shared, span)?.loan;
+            return Ok((loan, vec![loan]));
+        }
+        let loan = *self
+            .borrowed
+            .get(&symbol)
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        Ok((loan, Vec::new()))
     }
 
     pub(super) fn end_enclosing_index_receiver_loans(
@@ -657,11 +712,8 @@ impl Builder<'_, '_> {
         }
         let (owner, mut created, mut reads) = if descriptor.range {
             let symbol = self.named_container_symbol(receiver, span)?;
-            let view = *self
-                .borrowed
-                .get(&symbol)
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-            (view, Vec::new(), Vec::new())
+            let (view, created) = self.view_descriptor_loan(symbol, span)?;
+            (view, created, Vec::new())
         } else if self.is_enum_projection(receiver_root)
             || self.inputs.is_field_projection(receiver)
         {
@@ -669,6 +721,7 @@ impl Builder<'_, '_> {
             let (owner, created, mut reads) = self
                 .borrowed_string_field_loan(receiver, container_ty, span)?
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            self.note_index_receiver(receiver, &created)?;
             reads.push(receiver);
             (owner, created, reads)
         } else if self.inputs.move_only_element(receiver).is_some() {
@@ -677,6 +730,7 @@ impl Builder<'_, '_> {
             else {
                 return Ok(None);
             };
+            self.note_index_receiver(receiver, &outer.1)?;
             outer
         } else if let Some(view) = self.narrowed_view(receiver)? {
             (view, Vec::new(), Vec::new())
@@ -688,6 +742,12 @@ impl Builder<'_, '_> {
                 .copied()
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             (owner, Vec::new(), Vec::new())
+        } else if let Some(parent) = self.inputs.move_only_element(receiver) {
+            // `f(xss[i][j])`：外层元素不可读出，只能沿借用继续投影。
+            let Some(loan) = self.element_loan(&parent, self.span(receiver))? else {
+                return Ok(None);
+            };
+            loan
         } else {
             let Some(owner) = self.required(receiver)? else {
                 return Ok(None);
@@ -702,6 +762,7 @@ impl Builder<'_, '_> {
         else {
             return Ok(None);
         };
+        let owner = self.list_read_owner(owner, &mut created, span)?;
         let element = self.ssa_type(parameter, span)?;
         let arg_span = self.span(expression);
         let place = self.value(

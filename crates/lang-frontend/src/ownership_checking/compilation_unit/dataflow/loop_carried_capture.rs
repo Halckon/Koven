@@ -32,14 +32,16 @@ struct Carried {
 }
 
 impl Checker<'_> {
-    /// 只记录循环内、可能与某个闭包的共享捕获冲突的访问；其余访问没有额外成本。
+    /// 每次获准的访问都经过这里：先登记对下标接收者的改写，再记录循环内、
+    /// 可能与某个闭包的共享捕获冲突的访问；其余访问没有额外成本。
     pub(super) fn record_loop_access(
         &mut self,
         target: ActiveLoanTarget,
         access: AccessKind,
         span: Span,
-        state: &State,
+        state: &mut State,
     ) {
+        self.note_index_receiver_write(&target, access, span, state);
         if self.capture_index.is_empty()
             || !matches!(
                 access,

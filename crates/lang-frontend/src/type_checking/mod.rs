@@ -183,6 +183,7 @@ mod range_construction;
 pub use range_construction::{RangeConstructionDescriptor, RangeSizeDescriptor, RangeSourceKind};
 mod display;
 pub use display::ProcessResultDisplay;
+mod process_entry;
 mod range_extension;
 pub use range_extension::RangeExtensionBinding;
 mod trusted_extension;

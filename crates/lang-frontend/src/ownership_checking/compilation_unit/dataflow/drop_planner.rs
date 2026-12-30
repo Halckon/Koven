@@ -15,6 +15,10 @@ mod branch_exit;
 mod branch_forward_scope;
 #[cfg(test)]
 mod c1_raw_join_probe;
+#[cfg(any(test, feature = "loan-observation-test-support"))]
+mod private_lexical_1498;
+#[cfg(feature = "loan-observation-test-support")]
+pub use private_lexical_1498::with_1498_private_lexical_facts;
 mod call_loan_end;
 pub(in crate::ownership_checking::compilation_unit) mod callback_prefix_cleanup;
 mod cb_retained_map_planner;
@@ -360,7 +364,6 @@ struct DropPlanner<'a, 'checker> {
     loan_provenance: PlannerIndex<std::cell::OnceCell<loan_provenance::LoanProvenance>>,
     imported_boolean_sites: PlannerIndex<std::cell::OnceCell<call_loan_end::ImportedBooleanSites>>,
     held_literal_locals: PlannerIndex<std::cell::OnceCell<call_loan_end::HeldLiteralLocals>>,
-    factory_callee_deliveries: PlannerIndex<std::cell::OnceCell<factory_callee::Deliveries>>,
     loan_region_index: PlannerIndex<std::cell::OnceCell<loan_region::AdmissionIndex>>,
     borrow_forward_index: PlannerIndex<std::cell::OnceCell<loan_provenance::BorrowForwardIndex>>,
     liveness: PlannerLiveness,
@@ -535,10 +538,6 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             loan_provenance: index!(loan_provenance, std::cell::OnceCell::new()),
             imported_boolean_sites: index!(imported_boolean_sites, std::cell::OnceCell::new()),
             held_literal_locals: index!(held_literal_locals, std::cell::OnceCell::new()),
-            factory_callee_deliveries: index!(
-                factory_callee_deliveries,
-                std::cell::OnceCell::new()
-            ),
             loan_region_index: index!(loan_region_index, std::cell::OnceCell::new()),
             borrow_forward_index: index!(borrow_forward_index, std::cell::OnceCell::new()),
             liveness,

@@ -34,6 +34,34 @@ impl Checker<'_, '_> {
             })
     }
 
+    /// `mk().f` 作内建只读运算的操作数时，须保留到运算完成的自有临时父对象。
+    pub(in crate::ssa::refine::subset) fn temporary_operand_parent(
+        &self,
+        operand: ExpressionId,
+    ) -> Option<lang_frontend::type_checking::UnitExpressionId> {
+        self.inputs.field_chain_temporary(operand).filter(|parent| {
+            self.inputs.is_temporary_field_operand(operand)
+                && self
+                    .inputs
+                    .is_retired_parent(self.ungrouped(parent.expression()))
+        })
+    }
+
+    /// 临时父对象的字段就地借用到运算完成；提前退出时构造端先归还借用，再析构父对象。
+    pub(in crate::ssa::refine::subset) fn temporary_field_operand(
+        &mut self,
+        operand: ExpressionId,
+        field: lang_frontend::type_checking::UnitTypeId,
+    ) -> Option<bool> {
+        let parent = self.temporary_operand_parent(operand)?;
+        let ok = self.shared_field_read_type(operand, Some(parent)) == Some(field);
+        if ok {
+            self.temporary_field_parents.insert(parent);
+        }
+        self.migrated |= ok;
+        Some(ok)
+    }
+
     /// Preserve the existing factory-prefix cleanup proof before the generic
     /// non-completing receiver path. None leaves all other main routes unchanged.
     /// Once matched, failure is final: expression checking may mutate this checker.

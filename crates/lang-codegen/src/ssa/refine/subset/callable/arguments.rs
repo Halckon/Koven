@@ -157,7 +157,7 @@ impl Checker<'_, '_> {
                 {
                     let ok = self
                         .expression_type(parent)
-                        .is_some_and(|ty| self.class(ty))
+                        .is_some_and(|ty| self.class(ty) || self.move_value_class(ty))
                         && self.expression(parent);
                     if ok {
                         self.temporary_field_parents.insert(self.id(parent));
@@ -193,7 +193,7 @@ impl Checker<'_, '_> {
                             .borrowed_box_operand(self.id(call), self.id(value), parameter)
                 {
                     self.migrated = true;
-                    return self.borrowed_cases.contains(&field.case);
+                    return self.active_borrowed_case(&field);
                 }
                 if mode == ParameterMode::Borrow
                     && let Some(access) = self.inputs.box_value_argument(call, value, parameter)
@@ -258,9 +258,7 @@ impl Checker<'_, '_> {
                     return self.c(fact.narrowed_type()) == parameter
                         && self.reference(root) == Some(fact.symbol())
                         && self.known.contains(&fact.symbol())
-                        && self.view_symbols.contains(&fact.symbol())
-                        && (!self.is_map_remove_symbol(fact.symbol())
-                            || self.is_direct_statement_call(call));
+                        && self.view_symbols.contains(&fact.symbol());
                 }
                 if mode == ParameterMode::Value
                     && let Some(symbol) = self.inputs.narrowed_owner_delivery(

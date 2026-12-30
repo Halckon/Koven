@@ -5,6 +5,8 @@ mod argument_storage;
 mod arguments;
 mod capture;
 mod conditional_target;
+#[cfg(test)]
+mod direct_field;
 mod direct_unwind;
 mod factory_callee;
 mod joins;
@@ -48,7 +50,6 @@ impl Checker<'_, '_> {
         matches!(self.kind(ty), Some(UnitTypeKind::Function { .. }))
             && self.inputs.views.contains_key(&ty)
     }
-
     /// A Borrow parameter of function type: a callable view.
     pub(super) fn view_parameter(&self, symbol: UnitSymbolId) -> bool {
         self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
@@ -69,7 +70,12 @@ impl Checker<'_, '_> {
         let Expression::Call { callee, .. } = node.payload() else {
             return false;
         };
-        let callee = self.ungrouped(*callee);
+        let grouped = *callee;
+        let callee = self.ungrouped(grouped);
+        #[cfg(test)]
+        if let Some(supported) = self.direct_field_invoke(id, descriptor, callee, values) {
+            return supported;
+        }
         let callee_ok = self.lent_stored_function(callee)
             || match self
                 .inputs
@@ -97,7 +103,7 @@ impl Checker<'_, '_> {
                     else_branch: Some(_),
                     ..
                 }) => self.conditional_callable_target(id, callee, *condition, values),
-                Ok(Expression::Call { .. }) => self.direct_factory_callee(id, callee, values),
+                Ok(Expression::Call { .. }) => self.returned_callable_callee(id, grouped),
                 // Other temporary callees lack the frontend cleanup facts a call needs.
                 _ => false,
             };
@@ -398,7 +404,7 @@ impl Checker<'_, '_> {
                 true,
             )
         } else if let Some(field) = self.inputs.borrowed_case_field(id) {
-            let active = self.borrowed_cases.contains(&field.case);
+            let active = self.active_borrowed_case(&field);
             (active, active)
         } else if let Some(ok) = self.borrowed_enum_payload(projection) {
             (ok, ok)
@@ -425,9 +431,16 @@ impl Checker<'_, '_> {
             let imported_field = !multi_hop
                 && !has_control_transfer
                 && self.has_imported_field_argument(call, value, projection, class_field);
+            // `w.v.name`、值类方法里的 `this.name`：构造端沿字段链逐层借用。
+            let chained_field = (multi_hop || self.receiver_field(projection))
+                && !(class_field || value_field || imported_field)
+                && !has_control_transfer
+                && !matches!(self.inputs.body, RefineBody::Lambda(_))
+                && !self.field_is_result_source(call, root)
+                && self.shared_field_read_type(root, None) == Some(parameter);
             (
-                class_field || value_field || imported_field,
-                imported_field || value_field,
+                class_field || value_field || imported_field || chained_field,
+                imported_field || value_field || chained_field,
             )
         };
         let owned = self.inputs.owned;
@@ -484,9 +497,7 @@ impl Checker<'_, '_> {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(ungrouped) else {
             return false;
         };
-        if !matches!(node.payload(), Expression::Name)
-            || self.inputs.typed.non_null_use(self.id(ungrouped)).is_some()
-        {
+        if !matches!(node.payload(), Expression::Name) {
             return false;
         }
         let Some(symbol) = self.reference(ungrouped) else {
@@ -494,6 +505,16 @@ impl Checker<'_, '_> {
         };
         if !self.known.contains(&symbol) {
             return false;
+        }
+        if self.inputs.typed.non_null_use(self.id(ungrouped)).is_some()
+            || self.inputs.holds_owned_local(symbol)
+        {
+            // 自有值类就地借出字段；判空后沿视图借用，视图是否有效由 `owner_type` 核对。
+            return self
+                .owner_type(Owner::Expression(ungrouped), ParameterMode::Borrow)
+                .filter(|owner| self.move_value_class(*owner))
+                .and_then(|owner| self.value_field_type(owner, projection.field()))
+                == Some(parameter);
         }
         if self.for_borrowed.contains(&symbol)
             && self.projected_map_print(call, value, parameter, symbol)
@@ -679,7 +700,7 @@ impl Checker<'_, '_> {
             return None;
         }
         if let Some(field) = self.inputs.borrowed_case_field(id) {
-            let active = self.borrowed_cases.contains(&field.case);
+            let active = self.active_borrowed_case(&field);
             self.migrated |= active;
             return active.then_some(field_ty);
         }

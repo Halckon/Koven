@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::{
     ast::{ExpressionId, ItemId, StatementId},
     name_resolution::UnitSymbolId,
+    ownership_checking::UnitLoanTarget,
     parser::{
         AssignmentOperator, Expression, FunctionBody, FunctionForm, Item, Statement, StringPart,
         WhenCondition,
@@ -489,7 +490,13 @@ impl Builder<'_, '_> {
                         subject = *expression;
                     }
                     let node = self.checker.parsed.ast().expressions().get(subject)?;
-                    if matches!(node.payload(), Expression::Name) {
+                    // 字段主体由其根所有者保活（SPEC-1393）。
+                    if let Some(UnitLoanTarget::Place(place)) =
+                        self.checker.string_binary_field_target(subject)?
+                    {
+                        Some(place.root())
+                            .filter(|&symbol| self.checker.is_move_only_variable(symbol))
+                    } else if matches!(node.payload(), Expression::Name) {
                         self.checker
                             .reference_symbol(node.span())
                             .filter(|&symbol| self.checker.is_move_only_variable(symbol))
@@ -648,7 +655,8 @@ impl Builder<'_, '_> {
                 } else {
                     live_after.clone()
                 };
-                let mut live = self.expression(right, ExpressionUse::Read, right_after)?;
+                let usage = self.checker.elvis_fallback_use(id);
+                let mut live = self.expression(right, usage, right_after)?;
                 live.extend(live_after);
                 self.expression(left, ExpressionUse::Read, live)
             }
@@ -928,10 +936,10 @@ impl Builder<'_, '_> {
                 let outer_roots = self.index_roots.len();
                 if !index_diverges
                     && self.checker.element_place_descriptor(id)?.is_some()
-                    && let Some(place) = self.checker.place(id)?
+                    && let Some(root) = self.checker.index_read_root(id)?
                 {
                     // The actual element access follows index evaluation.
-                    self.index_roots.push(place.root());
+                    self.index_roots.push(root);
                 }
                 let live = self.expression(index, ExpressionUse::Read, index_after);
                 self.index_roots.truncate(outer_roots);

@@ -8,6 +8,7 @@ mod model;
 mod shapes;
 mod signatures;
 mod storage_requirements;
+mod type_display;
 
 pub use bodies::*;
 pub use error::CompilationUnitTypeError;

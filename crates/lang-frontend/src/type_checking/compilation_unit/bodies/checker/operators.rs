@@ -406,6 +406,7 @@ impl BodyChecker<'_> {
                 .payload(),
             Expression::Literal(LiteralKind::Boolean(_))
         );
+        let right_entry = self.logical_rhs_conditions(source, left, operator, right_entry)?;
         let baseline = (!rhs_is_boolean_literal).then(|| {
             if right_entry.is_empty()
                 && let Some(entry) = restored.as_ref()
@@ -415,7 +416,7 @@ impl BodyChecker<'_> {
             }
             let entered = self
                 .flow_facts
-                .with_conditions(self.signatures.types(), right_entry);
+                .with_conditions(self.signatures.types(), &right_entry);
             let baseline = std::mem::replace(&mut self.flow_facts, entered);
             if let Some(BypassedWrites {
                 before,
@@ -916,6 +917,7 @@ impl BodyChecker<'_> {
         right_ty: UnitTypeId,
     ) -> Result<(), CompilationUnitTypeError> {
         let code = codes::catalog()?.resolve(codes::INVALID_OPERAND_TYPES)?;
+        let [left_name, right_name] = self.type_names([left_ty, right_ty]);
         let mut diagnostic = Diagnostic::new(
             self.sources,
             Severity::Error,
@@ -931,7 +933,7 @@ impl BodyChecker<'_> {
                 .get(left)
                 .map_err(TypeCheckingError::from)?
                 .span(),
-            format!("left operand has type {}", self.type_name(left_ty)),
+            format!("left operand has type {left_name}"),
         )?;
         diagnostic.add_label(
             self.sources,
@@ -941,12 +943,11 @@ impl BodyChecker<'_> {
                 .get(right)
                 .map_err(TypeCheckingError::from)?
                 .span(),
-            format!("right operand has type {}", self.type_name(right_ty)),
+            format!("right operand has type {right_name}"),
         )?;
         self.diagnostics.push(diagnostic);
         Ok(())
     }
-
     pub(super) fn is_integer(&self, ty: UnitTypeId) -> bool {
         matches!(
             self.signatures.types().get(ty),

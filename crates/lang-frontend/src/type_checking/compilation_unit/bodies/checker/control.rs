@@ -95,6 +95,14 @@ impl BodyChecker<'_> {
             });
         }
         let normal_return = match value {
+            // Guide 03：`return Unit` 与裸 `return` 等价；其他带值形式仍报 L0087。
+            Some(value)
+                if self.is_builtin(return_type, BuiltinType::Unit)
+                    && self.is_unit_value(source, value) =>
+            {
+                self.check_expression(source, value, None, None, return_type)?;
+                true
+            }
             Some(value) if self.is_builtin(return_type, BuiltinType::Unit) => {
                 self.check_expression(source, value, None, None, return_type)?;
                 let primary = self
@@ -435,7 +443,10 @@ impl BodyChecker<'_> {
                 "control branches do not have a common type",
                 primary,
                 Some(first),
-                format!("first branch has type {}", self.type_name(then_result.ty)),
+                format!(
+                    "first branch has type {}",
+                    self.type_names([then_result.ty, else_result.ty])[0]
+                ),
             )?;
             self.error_type()
         };
@@ -646,11 +657,7 @@ impl BodyChecker<'_> {
             "expression type does not match the expected type",
             body_span,
             expected_span,
-            format!(
-                "expected {}, found {}",
-                self.type_name(expected),
-                self.type_name(unit)
-            ),
+            self.mismatch_label(expected, unit),
         )?;
         Ok(self.error_type())
     }

@@ -1,0 +1,163 @@
+//! SPEC-1392：class 字段里的 Map 与对象字段键。查询时共享借用字段，不移出父对象。
+use lang_frontend::{
+    ast::ExpressionId,
+    name_resolution::UnitSymbolId,
+    ownership_checking::UnitDropPoint,
+    parser::Expression,
+    type_checking::{
+        UnitAggregateProjectionDescriptor, UnitAggregateProjectionReceiver, UnitTypeId,
+    },
+};
+
+use crate::ssa::{
+    lowering_support::{LoweringError, LoweringErrorKind, error},
+    model::{EntityType, LoanKind},
+    refine::{
+        body::{ROp, Slot},
+        build::{Builder, value::field::OwnerLoan},
+    },
+};
+
+/// `root.f1...fn`：根是具名所有者，`None` 表示当前 `this`；字段按从外到内排列。
+struct FieldPath {
+    root: Option<UnitSymbolId>,
+    fields: Vec<UnitAggregateProjectionDescriptor>,
+}
+
+/// 一次查询借用的 Map；`parents` 只在接收者是字段时存在，借用本身登记在 `pending_call_loans`。
+pub(super) struct FieldMap {
+    pub(super) loan: Slot,
+    parents: Vec<ExpressionId>,
+}
+
+impl Builder<'_, '_> {
+    /// 借用字段里的 Map；接收者不是字段时返回 `None`。
+    pub(super) fn field_map(
+        &mut self,
+        receiver: ExpressionId,
+    ) -> Result<Option<FieldMap>, LoweringError> {
+        if !self.inputs.stable_field_place(receiver) {
+            return Ok(None);
+        }
+        let (loan, created, parents) = self.field_projection_loan(receiver, self.span(receiver))?;
+        self.pending_call_loans.extend(created);
+        Ok(Some(FieldMap { loan, parents }))
+    }
+
+    /// 查询完成：字段链上各父对象在最后一次使用后析构。
+    pub(super) fn finish_field_map(
+        &mut self,
+        map: FieldMap,
+        receiver: ExpressionId,
+    ) -> Result<(), LoweringError> {
+        for parent in map.parents.into_iter().chain([receiver]) {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(parent)))?;
+        }
+        Ok(())
+    }
+
+    /// 对象字段作查询键时就地借出；借用登记在 `pending_call_loans`。
+    pub(super) fn field_key_loan(
+        &mut self,
+        key: ExpressionId,
+        key_ty: UnitTypeId,
+    ) -> Result<Option<Slot>, LoweringError> {
+        if !self.move_only(key_ty)
+            || !(self.inputs.stable_field_place(key) || self.inputs.is_temporary_field_operand(key))
+        {
+            return Ok(None);
+        }
+        let (loan, created, _) = self.field_projection_loan(key, self.span(key))?;
+        self.pending_call_loans.extend(created);
+        Ok(Some(loan))
+    }
+
+    /// 键与被改写的 Map 出自同一个所有者：Map 的独占借用会占住整个父对象，键不能再另借一次根。
+    pub(super) fn sibling_field_key(
+        &self,
+        key: ExpressionId,
+        key_ty: UnitTypeId,
+        receiver: ExpressionId,
+    ) -> bool {
+        let key_ty = self.c(key_ty);
+        self.move_only(key_ty)
+            && self.expression_type(key).is_ok_and(|ty| ty == key_ty)
+            && self.inputs.stable_field_place(key)
+            && self
+                .field_path(key)
+                .zip(self.field_path(receiver))
+                .is_some_and(|(key, receiver)| key.root == receiver.root)
+    }
+
+    /// 从 `owners`（接收者从根到 Map 逐层取得的独占借用）里最深的公共父对象共享借出键字段。
+    /// 两条路径在此之后互不相交，SSA 校验照常核对。借用登记在 `pending_call_loans`。
+    pub(super) fn sibling_key_loan(
+        &mut self,
+        key: ExpressionId,
+        receiver: ExpressionId,
+        owners: &[OwnerLoan],
+    ) -> Result<Slot, LoweringError> {
+        let span = self.span(key);
+        let missing = || error(LoweringErrorKind::MissingFact, span);
+        let key = self.field_path(key).ok_or_else(missing)?.fields;
+        let receiver = self.field_path(receiver).ok_or_else(missing)?.fields;
+        let shared = key
+            .iter()
+            .zip(&receiver)
+            .take_while(|(key, map)| key.field() == map.field())
+            .count();
+        if owners.len() != receiver.len() + 1 || shared >= receiver.len().min(key.len()) {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        let mut loan = owners[shared].loan;
+        for projection in &key[shared..] {
+            let (_, owner, _) = self.projection_owner(projection.receiver(), span)?;
+            let field = *self
+                .types
+                .field_indices
+                .get(&(owner, projection.field()))
+                .ok_or_else(missing)?;
+            let op = if self.is_value_class(owner) {
+                ROp::SharedFieldLoan { base: loan, field }
+            } else {
+                ROp::SharedHeapFieldLoan { base: loan, field }
+            };
+            let target = self.ssa_type(self.c(projection.ty()), span)?;
+            loan = self.value(
+                op,
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                },
+                span,
+            )?;
+            self.pending_call_loans.push(loan);
+        }
+        Ok(loan)
+    }
+
+    /// 根不是名字或 `this`（如 `rc.value.f`）时返回 `None`。
+    fn field_path(&self, expression: ExpressionId) -> Option<FieldPath> {
+        let mut fields = Vec::new();
+        let mut next = expression;
+        let root = loop {
+            let Some(projection) = self.field_projection(next) else {
+                let (payload, span) = self.node(self.ungrouped_expr(next).ok()?).ok()?;
+                break match payload {
+                    Expression::This => None,
+                    Expression::Name => Some(self.reference(span).ok()?),
+                    _ => return None,
+                };
+            };
+            fields.push(projection);
+            match projection.receiver() {
+                UnitAggregateProjectionReceiver::Expression(receiver) => {
+                    next = receiver.expression();
+                }
+                UnitAggregateProjectionReceiver::This(_) => break None,
+            }
+        };
+        fields.reverse();
+        Some(FieldPath { root, fields })
+    }
+}

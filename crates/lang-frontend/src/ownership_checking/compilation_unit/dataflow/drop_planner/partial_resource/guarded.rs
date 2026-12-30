@@ -560,6 +560,8 @@ impl Watch {
             return None;
         }
         let proof = PreparedPartialResource {
+            #[cfg(any(test, feature = "e2-two-source-test-support"))]
+            pending_factory: None,
             guarded: Some(self.row),
             callable: self.callable,
             control: self.inner,

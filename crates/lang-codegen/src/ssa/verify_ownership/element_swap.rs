@@ -31,6 +31,7 @@ pub(super) fn check_provider(
         inout::is_parameter_loan(function, reborrows, loan)
             || receiver_field_exchange::is_current_receiver_field_loan(function, reborrows, loan)
             || is_exclusive_field_loan(function, reborrows, loan)
+            || is_owned_field_loan(function, reborrows, loan)
             || is_inside_element(function, loan),
     ) {
         lang_codegen_kernel::element_swap_gate::ElementProviderVerdict::LoanInactive => {
@@ -425,7 +426,7 @@ fn is_mutable_projection(module: &Module, function: &Function, loan: LoanId) -> 
         || receiver_field_exchange::exclusive_field_base(function, loan).is_some()
 }
 
-fn is_owned_field_origin(function: &Function, loan: LoanId) -> bool {
+pub(super) fn is_owned_field_origin(function: &Function, loan: LoanId) -> bool {
     exclusive_borrow_place(function, loan)
         .and_then(|place| operation_of(function, EntityId::Place(place)))
         .is_some_and(|operation| {
@@ -450,7 +451,8 @@ pub(super) fn loan_parameter_requirement(
                 function,
                 dependencies,
                 loan,
-            ) && !is_exclusive_field_loan(function, dependencies, loan) =>
+            ) && !is_exclusive_field_loan(function, dependencies, loan)
+                && !is_owned_field_loan(function, dependencies, loan) =>
         {
             Some(
                 "ContainerAppendInout requires an Inout parameter loan or a direct mutable field loan",
@@ -473,7 +475,7 @@ pub(super) fn is_exclusive_field_loan(
     })
 }
 
-fn is_owned_field_loan(
+pub(super) fn is_owned_field_loan(
     function: &Function,
     reborrows: &ReborrowDependencies,
     loan: LoanId,
@@ -607,7 +609,8 @@ pub(super) fn verify_container_mutate_inout(
     let valid_loan =
         receiver_field_exchange::is_current_receiver_field_loan(function, reborrows, loan)
             || inout::is_parameter_loan(function, reborrows, loan)
-            || is_exclusive_field_loan(function, reborrows, loan);
+            || is_exclusive_field_loan(function, reborrows, loan)
+            || is_owned_field_loan(function, reborrows, loan);
     if !valid_loan {
         errors.push(error(
             VerifyErrorKind::OperationContract {

@@ -1,5 +1,7 @@
 //! Typed direct swap operands and their exact ownership receipts.
-use super::{RefineInputs, inout_field::InoutField, receiver_field_replace::ReceiverField};
+use super::{
+    RefineBody, RefineInputs, inout_field::InoutField, receiver_field_replace::ReceiverField,
+};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
@@ -7,8 +9,8 @@ use lang_frontend::{
     parser::{CallArgument, Expression},
     source::Span,
     type_checking::{
-        BuiltinType, IntrinsicTypeConstructor, OwnershipPrimitiveKind, ParameterMode,
-        UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
+        IntrinsicTypeConstructor, OwnershipPrimitiveKind, ParameterMode, UnitCallTarget,
+        UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -55,7 +57,7 @@ impl RefineInputs<'_> {
         }
     }
 
-    fn is_inout_parameter(&self, symbol: UnitSymbolId) -> bool {
+    pub(super) fn is_inout_parameter(&self, symbol: UnitSymbolId) -> bool {
         self.parameters
             .iter()
             .zip(&self.modes)
@@ -288,36 +290,53 @@ impl RefineInputs<'_> {
         Some(operands)
     }
 
-    /// Ordinary Unit call with a single Copyable fixed-Array element reborrow.
-    /// The checker publishes the same precise call-site place receipt as swap.
-    pub(super) fn inout_array_element_argument(
+    /// 声明调用中的 `&xs[i]` 实参：独占借用自有或 `inout` 具名 `Array` / `MutableList` 的
+    /// 元素槽，被调方原地改写，调用后无需读回。
+    pub(super) fn inout_element_argument(
         &self,
         call: UnitExpressionId,
         argument: ExpressionId,
         parameter: UnitTypeId,
     ) -> Option<ElementOperand> {
+        let nodes = self.parsed.ast().expressions();
         let descriptor = self.typed.call(call)?;
-        let [mapping] = descriptor.arguments() else {
+        let Expression::Call { arguments, .. } = nodes.get(call.expression()).ok()?.payload()
+        else {
             return None;
         };
-        if !matches!(descriptor.target(), UnitCallTarget::Declaration(_))
-            || descriptor.receiver().is_some()
-            || mapping.mode() != ParameterMode::Inout
-            || self.concrete(mapping.parameter_type())? != self.concrete(parameter)?
-            || self
-                .typed
-                .types()
-                .get(self.concrete(descriptor.return_type())?)
-                != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
-            || !matches!(
-                self.typed.types().get(self.concrete(parameter)?),
-                Some(UnitTypeKind::Builtin(BuiltinType::Int | BuiltinType::UByte))
-            )
+        let position = arguments
+            .iter()
+            .position(|candidate| candidate.value == argument)?;
+        let mapping = descriptor
+            .arguments()
+            .iter()
+            .find(|mapping| mapping.argument_index() == position)?;
+        let parameter = self.concrete(parameter)?;
+        // 顶层函数与成员方法都以源码声明体降级；函数值与外部目标没有元素借用合同。
+        if !matches!(
+            descriptor.target(),
+            UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+        ) || mapping.mode() != ParameterMode::Inout
+            || self.concrete(mapping.parameter_type())? != parameter
         {
             return None;
         }
-
-        self.checked_inout_array_element(call, argument, mapping.parameter_type())
+        let operand = self.checked_element_operand(call, argument, mapping.parameter_type())?;
+        let receiver = UnitExpressionId::new(self.source_unit, operand.receiver);
+        let UnitTypeKind::Intrinsic {
+            constructor: IntrinsicTypeConstructor::Array | IntrinsicTypeConstructor::MutableList,
+            arguments,
+        } = self.typed.types().get(operand.container)?
+        else {
+            return None;
+        };
+        // 闭包捕获的容器只有环境借用，没有可独占借用的元素来源。
+        let captured = matches!(&self.body, RefineBody::Lambda(thunk)
+            if thunk.captures.iter().any(|capture| capture.symbol == operand.owner));
+        (arguments.as_slice() == [parameter]
+            && !captured
+            && self.typed.non_null_use(receiver).is_none())
+        .then_some(operand)
     }
 
     /// Reuse normal call-site place and value-delivery facts; indexed places

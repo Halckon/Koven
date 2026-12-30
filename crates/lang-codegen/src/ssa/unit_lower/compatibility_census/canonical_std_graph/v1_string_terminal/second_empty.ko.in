@@ -1,0 +1,7 @@
+import koven.system.exitProcess
+
+fun main() {
+    val text = if (true) "a" else "b"
+    if (true) {}
+    exitProcess(2)
+}
