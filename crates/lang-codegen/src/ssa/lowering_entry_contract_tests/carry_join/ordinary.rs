@@ -1,6 +1,6 @@
 //! Actual ordinary Refine uses distinct arm transport columns even when
 //! their Copyable values have the same authentic entry seed. The historical
-//! forced per-family raw-column oracle remains in the parent module.
+//! forced per-family raw-column oracle is retired for this migrated test only.
 use super::*;
 use crate::ssa::model::{Instruction, Module};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -273,7 +273,7 @@ fn check_mutation(
         .unwrap() = wrong;
     let verified = crate::ssa::verify::verify_program(program);
     let rejected = catch_unwind(AssertUnwindSafe(|| {
-        scalar_join(sources, parsed, program, entry, modes, same, true)
+        scalar_join(sources, parsed, program, entry, modes, same)
     }))
     .is_err();
     *program

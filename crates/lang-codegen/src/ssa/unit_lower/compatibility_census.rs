@@ -18,6 +18,7 @@ mod dead_callable_returning_if;
 mod direct_factory_callee;
 mod direct_unit_abi;
 mod dormant_prefix;
+pub(crate) use dormant_prefix::assert_original_dormant_prefix_native;
 mod equatable_bound;
 mod factory_array_formal_return;
 mod first_class_range_when;

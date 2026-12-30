@@ -19,15 +19,15 @@ fn original_source() -> &'static str {
         .0
 }
 
-#[test]
-#[ignore = "finite D10 ordinary dormant-prefix diagnostic; original forced test remains"]
-fn original_dormant_prefix_observes_ordinary_route_and_native_output() {
+// Shared by the original native test, replacing only its forced native lower.
+// All already-observed physical and native assertions remain on one ordinary product.
+pub(crate) fn assert_original_dormant_prefix_native(source: &str) {
     use crate::native_tests::{TestDirectory, boxed_enum_tests::assert_success};
     use std::{
         panic::{AssertUnwindSafe, catch_unwind},
         process::Command,
     };
-    let source = original_source();
+    assert_eq!(source, original_source(), "original native fixture bytes");
     let unit = UnitSource::analyze("dormant-callback-callee.ko", source)
         .expect("FAIL: exact original MemoryDocument frontend");
     unit.assert_frontend_clean();
