@@ -13,7 +13,7 @@ impl Checker<'_, '_> {
     /// The exact supported prefix is one completed scalar, the authored
     /// scalar-valued Return, then one unreachable callable literal. No
     /// general skipping rule for arbitrary operands or callable bodies.
-    pub(super) fn linear_scalar_abandoned_call_prefix(
+    pub(in crate::ssa::refine::subset) fn linear_scalar_abandoned_call_prefix(
         &self,
         expression: ExpressionId,
     ) -> Option<[ExpressionId; 2]> {

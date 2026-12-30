@@ -523,6 +523,23 @@ pub(super) fn bounded_receiver_call(inputs: &RefineInputs<'_>) -> Option<UnitExp
     };
     Some(UnitExpressionId::new(inputs.source_unit, *expression))
 }
+#[cfg(test)]
+pub(super) fn observe_abandoned_prefix_probe(inputs: &RefineInputs<'_>) {
+    use super::route_gate_trace::abandoned_prefix;
+    let Some((id, span)) = abandoned_prefix::requested(inputs.span) else {
+        return;
+    };
+    assert_eq!(id.source_unit(), inputs.source_unit);
+    let ast = inputs.parsed.ast();
+    let node = ast.expressions().get(id.expression()).unwrap();
+    assert_eq!(node.span(), span);
+    assert!(matches!(node.payload(), Expression::Call { .. }));
+    let nominated = query_checker(inputs)
+        .linear_scalar_abandoned_call_prefix(id.expression())
+        .is_some();
+    abandoned_prefix::record(inputs.span, id, span, nominated);
+}
+
 fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
     Checker::new(inputs, BTreeSet::new(), LoopRoute::Existing)
 }

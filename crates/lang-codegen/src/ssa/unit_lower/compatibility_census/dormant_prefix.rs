@@ -206,12 +206,6 @@ fn original_dormant_prefix_observes_first_gate_and_operand_frontier() {
     let choose = declaration("choose");
     let span = unit.declaration_span(choose);
     assert_eq!((span.start(), span.end()), (129, 214));
-    // Capture actual decision first so an unexpected factual frontier cannot
-    // hide the real first rejecting gate.
-    let ((lowered, routes), visited) = route_gate_trace::observe_partial(&[span], || {
-        observe(|| unit.lower_entry(declaration("main")))
-    });
-    assert!(visited, "missing exact actual choose admission evidence");
     let source_unit = unit.names().names().index().declarations()[choose.index()].source_unit();
     let ast = unit.parsed().ast();
     let exact = |text: &str| {
@@ -236,6 +230,22 @@ fn original_dormant_prefix_observes_first_gate_and_operand_frontier() {
     let tick = exact("tick()");
     let exit = exact("return 7");
     let dead = exact(r#"{ println("dead") }"#);
+    // Query the exact new helper on the real prepared input, independent of
+    // whether another family short-circuits the ordinary route. Same lowering.
+    let call_span = ast.expressions().get(call.expression()).unwrap().span();
+    let (((lowered, routes), visited), nominations) =
+        route_gate_trace::abandoned_prefix::observe((span, call, call_span), || {
+            route_gate_trace::observe_partial(&[span], || {
+                observe(|| unit.lower_entry(declaration("main")))
+            })
+        });
+    assert!(visited, "missing exact actual choose admission evidence");
+    assert_eq!(
+        nominations,
+        [true],
+        "exact new predicate nominates the real abandoned prefix"
+    );
+
     let Expression::Call { arguments, .. } =
         ast.expressions().get(call.expression()).unwrap().payload()
     else {
@@ -326,4 +336,87 @@ fn original_dormant_prefix_observes_first_gate_and_operand_frontier() {
         ["refine"],
         "OBSERVED (nonpass): actual route trace, no native replay"
     );
+}
+
+#[test]
+fn original_completed_callback_prefix_rejects_abandoned_prefix_nomination() {
+    use crate::native_tests::return_control_tests::completed_callback_prefix_source;
+    use crate::ssa::refine::route_gate_trace::abandoned_prefix;
+    use lang_frontend::{
+        parser::Expression,
+        type_checking::{UnitCallTarget, UnitExpressionId},
+    };
+
+    // Exactly the plain-source variant of the existing native callable-view
+    // prefix test. It already forms a real borrowed callable before returning.
+    let source = completed_callback_prefix_source("{ println(marker) }");
+    let unit = UnitSource::analyze("completed-callback-prefix.ko", &source)
+        .expect("original legal completed callback prefix");
+    unit.assert_frontend_clean();
+    assert_eq!(
+        unit.sources().source_text(unit.parsed().source_id()),
+        Ok(source.as_str())
+    );
+    let choose = unit.declaration("choose", SymbolKind::Function);
+    let span = unit.declaration_span(choose);
+    let source_unit = unit.names().names().index().declarations()[choose.index()].source_unit();
+    let ast = unit.parsed().ast();
+    let calls = ast
+        .expressions()
+        .iter()
+        .filter_map(|(id, node)| {
+            let call_span = node.span();
+            (call_span.source_id() == span.source_id()
+                && call_span.start() >= span.start()
+                && call_span.end() <= span.end()
+                && unit.sources().slice(call_span) == Ok("dormant({ println(marker) }, return 7)"))
+            .then_some((UnitExpressionId::new(source_unit, id), call_span))
+        })
+        .collect::<Vec<_>>();
+    let [(call, call_span)] = calls.as_slice() else {
+        panic!("one exact adjacent call")
+    };
+    let Expression::Call { arguments, .. } =
+        ast.expressions().get(call.expression()).unwrap().payload()
+    else {
+        panic!("actual call")
+    };
+    let [formed, exit] = arguments.as_slice() else {
+        panic!("two actual operands")
+    };
+    let lambda = UnitExpressionId::new(source_unit, formed.value);
+    let returning = UnitExpressionId::new(source_unit, exit.value);
+    assert!(matches!(
+        ast.expressions().get(formed.value).unwrap().payload(),
+        Expression::Lambda { .. }
+    ));
+    assert!(matches!(
+        ast.expressions().get(exit.value).unwrap().payload(),
+        Expression::Return { .. }
+    ));
+    let owned = unit.ownership();
+    let typed = unit.types();
+    assert_eq!(
+        typed.call(*call).unwrap().target(),
+        UnitCallTarget::Declaration(unit.declaration("dormant", SymbolKind::Function))
+    );
+    assert!(owned.call_site_was_entered(*call));
+    assert_eq!(owned.call_may_dispatch(*call), Some(false));
+    assert!(owned.call_argument_completed(lambda));
+    assert!(owned.lambda_was_entered(lambda));
+    assert!(!owned.call_argument_completed(returning));
+    assert_eq!(typed.expression_falls_through(returning), Some(false));
+    let (lowered, nominations) = abandoned_prefix::observe((span, *call, *call_span), || {
+        unit.lower_entry(unit.declaration("main", SymbolKind::Function))
+    });
+    assert_eq!(
+        nominations,
+        [false],
+        "the exact new predicate must reject the already-formed callable prefix"
+    );
+    let (program, entry) = lowered.expect("existing ordinary callable prefix still lowers");
+    verify_program(&program).expect("existing actual SSA still verifies");
+    crate::llvm::render_verified_program_with_entry(&program, entry)
+        .expect("existing actual LLVM still verifies");
+    // No assertion on overall route: independent families may support it.
 }

@@ -347,11 +347,9 @@ fun main(): Unit {
     assert_success(&output, b"prefix\nok\n");
 }
 
-#[test]
-fn an_exiting_call_prefix_can_form_a_callable_view_before_returning() {
-    for operand in ["{ println(marker) }", "({ println(marker) })"] {
-        let source = format!(
-            r#"
+pub(crate) fn completed_callback_prefix_source(operand: &str) -> String {
+    format!(
+        r#"
 fun dormant(callback: () -> Unit, second: Int): Unit {{ callback() }}
 fun choose(): Int {{
     val marker = "callback body"
@@ -363,7 +361,13 @@ fun main(): Unit {{
     println("ok")
 }}
 "#
-        );
+    )
+}
+
+#[test]
+fn an_exiting_call_prefix_can_form_a_callable_view_before_returning() {
+    for operand in ["{ println(marker) }", "({ println(marker) })"] {
+        let source = completed_callback_prefix_source(operand);
         assert_success(
             &emit_link_and_run("completed-callback-prefix.ko", &source, "main"),
             b"ok\n",

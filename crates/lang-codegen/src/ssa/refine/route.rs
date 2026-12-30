@@ -28,6 +28,8 @@ pub(in crate::ssa) enum CallableRoute {
 /// Qualify the current callable before choosing a lowering path. The compatibility path
 /// supports mixed bodies whose validated facts do not fit the complete refine subset.
 pub(in crate::ssa) fn route(inputs: &RefineInputs<'_>) -> CallableRoute {
+    #[cfg(test)]
+    subset::observe_abandoned_prefix_probe(inputs);
     // SPEC-1446 has its own sealed ordinary-body authority. A specialized
     // worker or fallback cannot substitute for the actual subset check.
     if inputs
