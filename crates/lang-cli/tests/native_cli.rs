@@ -953,3 +953,6 @@ mod v1_lines_provider_1499;
 
 #[path = "native_cli/v1_join_terminal_regression.rs"]
 mod v1_join_terminal_regression;
+
+#[path = "native_cli/replace_sibling_element.rs"]
+mod replace_sibling_element;

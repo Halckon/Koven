@@ -771,13 +771,13 @@ fn project_output_preflight_and_operational_errors_are_non_clobbering() {
     assert_eq!(missing_text.lines().count(), 1);
     assert!(!missing_output.exists());
 
-    // 前端接受、原生后端仍拒绝的见证：见已知限制 `replace-sibling-element`。
+    // 前端接受、原生后端仍拒绝的见证：遍历值类字段时不能整体替换值类的另一字段。
     project.write(
         "src/app/Unsupported.ko",
         r#"package app
-class H(val g: MutableList<MutableList<Int>>)
-fun unsupported(): Unit { val h = H(mutableListOf(mutableListOf(1), mutableListOf(2)))
-    for (x in h.g[0]) { h.g[1] = mutableListOf(x, 9) } }
+value class V(val xs: MutableList<Int>, var n: Int)
+fun unsupported(): Unit { var v = V(mutableListOf(1, 2), 0)
+    for (x in v.xs) { v.n = x } }
 "#,
     );
     let unsupported_output = project.join("unsupported");
