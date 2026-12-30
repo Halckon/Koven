@@ -470,20 +470,45 @@ fn target_triple_parsing_linker_prefixes_and_scalar_metadata_are_exact() {
     assert_eq!(CTarget::Aarch64AppleDarwin.linker_symbol_prefix(), "_");
 
     let expected_scalars = [
-        (CScalarType::Int8, 1, true, "int8_t", Some("signext")),
-        (CScalarType::Uint8, 1, false, "uint8_t", Some("zeroext")),
-        (CScalarType::Int16, 2, true, "int16_t", Some("signext")),
-        (CScalarType::Uint16, 2, false, "uint16_t", Some("zeroext")),
-        (CScalarType::Int32, 4, true, "int32_t", None),
-        (CScalarType::Uint32, 4, false, "uint32_t", None),
-        (CScalarType::Int64, 8, true, "int64_t", None),
-        (CScalarType::Uint64, 8, false, "uint64_t", None),
+        (CScalarType::Bool, 1, false, false, "bool", Some("zeroext")),
+        (CScalarType::Int8, 1, true, false, "int8_t", Some("signext")),
+        (
+            CScalarType::Uint8,
+            1,
+            false,
+            false,
+            "uint8_t",
+            Some("zeroext"),
+        ),
+        (
+            CScalarType::Int16,
+            2,
+            true,
+            false,
+            "int16_t",
+            Some("signext"),
+        ),
+        (
+            CScalarType::Uint16,
+            2,
+            false,
+            false,
+            "uint16_t",
+            Some("zeroext"),
+        ),
+        (CScalarType::Int32, 4, true, false, "int32_t", None),
+        (CScalarType::Uint32, 4, false, false, "uint32_t", None),
+        (CScalarType::Int64, 8, true, false, "int64_t", None),
+        (CScalarType::Uint64, 8, false, false, "uint64_t", None),
+        (CScalarType::Float32, 4, false, true, "float", None),
+        (CScalarType::Float64, 8, false, true, "double", None),
     ];
     for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
-        for (ty, bytes, signed, c_name, llvm_attr) in expected_scalars {
+        for (ty, bytes, signed, is_float, c_name, llvm_attr) in expected_scalars {
             assert_eq!(ty.size_bytes(), bytes);
             assert_eq!(ty.alignment(), bytes);
             assert_eq!(ty.is_signed(), signed);
+            assert_eq!(ty.is_float(), is_float);
             assert_eq!(ty.c_type_name(), c_name);
             assert_eq!(
                 CArgExtension::for_scalar(target, ty).llvm_attribute_name(),
@@ -500,8 +525,8 @@ fn classifier_rejects_unsupported_returns_multi_return_and_missing_entry_block()
     let module = program.module_mut(module_id).expect("module");
 
     let str_ret_id = add_simple_fn(module, "ret_str", &[], Some(SsaTypeKind::StringOwner));
-    let bool_ret_id = add_simple_fn(module, "ret_bool", &[], Some(SsaTypeKind::Boolean));
-    let bool_arg_id = add_simple_fn(module, "arg_bool", &[SsaTypeKind::Boolean], None);
+    let char_ret_id = add_simple_fn(module, "ret_char", &[], Some(SsaTypeKind::Char));
+    let char_arg_id = add_simple_fn(module, "arg_char", &[SsaTypeKind::Char], None);
 
     let i32_ty = module.intern_type(SsaTypeKind::Integer {
         bits: 32,
@@ -543,8 +568,8 @@ fn classifier_rejects_unsupported_returns_multi_return_and_missing_entry_block()
             classify_c_fn_abi(
                 target,
                 module,
-                module.function(bool_ret_id).expect("bool_ret"),
-                "c_ret_bool",
+                module.function(char_ret_id).expect("char_ret"),
+                "c_ret_char",
             ),
             Err(CAbiError::UnsupportedReturn { .. })
         ));
@@ -552,8 +577,8 @@ fn classifier_rejects_unsupported_returns_multi_return_and_missing_entry_block()
             classify_c_fn_abi(
                 target,
                 module,
-                module.function(bool_arg_id).expect("bool_arg"),
-                "c_arg_bool",
+                module.function(char_arg_id).expect("char_arg"),
+                "c_arg_char",
             ),
             Err(CAbiError::UnsupportedParameter { index: 0, .. })
         ));
@@ -583,8 +608,13 @@ fn classifier_rejects_unsupported_returns_multi_return_and_missing_entry_block()
 }
 
 #[test]
-fn export_wrapper_and_reverse_import_are_symmetric_across_all_8_scalars_and_both_targets() {
+fn export_wrapper_and_reverse_import_are_symmetric_across_all_11_scalars_and_both_targets() {
     let all_ssa_scalars = [
+        (
+            SsaTypeKind::Boolean,
+            CScalarType::Bool,
+            CArgExtension::ZeroExt,
+        ),
         (
             SsaTypeKind::Integer {
                 bits: 8,
@@ -649,10 +679,20 @@ fn export_wrapper_and_reverse_import_are_symmetric_across_all_8_scalars_and_both
             CScalarType::Uint64,
             CArgExtension::None,
         ),
+        (
+            SsaTypeKind::Float32,
+            CScalarType::Float32,
+            CArgExtension::None,
+        ),
+        (
+            SsaTypeKind::Float64,
+            CScalarType::Float64,
+            CArgExtension::None,
+        ),
     ];
 
     let mut program = Program::default();
-    let module_id = program.add_module("c_abi_symmetry_all8");
+    let module_id = program.add_module("c_abi_symmetry_all11");
     let module = program.module_mut(module_id).expect("module");
     let fn_ids: Vec<_> = all_ssa_scalars
         .iter()
@@ -697,4 +737,61 @@ fn export_wrapper_and_reverse_import_are_symmetric_across_all_8_scalars_and_both
             assert_eq!(export_site.result, import_site.result);
         }
     }
+}
+
+#[test]
+fn header_includes_stdbool_only_when_bool_is_used() {
+    let float_only = CLibraryExportPlan::from_signatures(
+        CTarget::Aarch64AppleDarwin,
+        &[(
+            "mix_fp",
+            &[CScalarType::Float32, CScalarType::Float64],
+            CResultPlan::Direct {
+                ty: CScalarType::Float64,
+                extension: CArgExtension::None,
+            },
+        )],
+    )
+    .expect("float plan");
+    assert!(!float_only.uses_bool());
+    let fp_header = float_only.render_c_header("KOVEN_FP_ONLY_H");
+    assert!(fp_header.contains("#include <stdint.h>\n\n"));
+    assert!(!fp_header.contains("<stdbool.h>"));
+    assert!(fp_header.contains("KOVEN_API double mix_fp(float arg0, double arg1);"));
+
+    let with_bool_param = CLibraryExportPlan::from_signatures(
+        CTarget::X86_64LinuxGnu,
+        &[(
+            "toggle",
+            &[CScalarType::Bool],
+            CResultPlan::Direct {
+                ty: CScalarType::Bool,
+                extension: CArgExtension::ZeroExt,
+            },
+        )],
+    )
+    .expect("bool plan");
+    assert!(with_bool_param.uses_bool());
+    let bool_header = with_bool_param.render_c_header("KOVEN_BOOL_H");
+    assert!(bool_header.contains("#include <stdint.h>\n#include <stdbool.h>\n\n"));
+    assert!(bool_header.contains("KOVEN_API bool toggle(bool arg0);"));
+
+    let with_bool_return_only = CLibraryExportPlan::from_signatures(
+        CTarget::Aarch64AppleDarwin,
+        &[(
+            "is_positive",
+            &[CScalarType::Float64],
+            CResultPlan::Direct {
+                ty: CScalarType::Bool,
+                extension: CArgExtension::ZeroExt,
+            },
+        )],
+    )
+    .expect("bool ret plan");
+    assert!(with_bool_return_only.uses_bool());
+    assert!(
+        with_bool_return_only
+            .render_c_header("KOVEN_BOOL_RET_H")
+            .contains("#include <stdbool.h>")
+    );
 }

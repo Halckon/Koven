@@ -725,3 +725,110 @@ fn c_export_wrappers_emit_narrow_return_extensions_shared_loan_alloca_and_multi_
         "library IR must not synthesize main:\n{ir}"
     );
 }
+
+#[test]
+fn c_export_wrappers_emit_v02_bool_float_double_and_shared_loan_alloca_ir() {
+    use crate::ssa::model::{EntityId, LoanKind, PlaceAccess};
+
+    let mut sources = SourceMap::default();
+    let source_id = sources
+        .add_source("v02_scalars.ko", "fun id_b(x: Boolean): Boolean = x\n")
+        .expect("add source");
+    let origin = Origin::Source(sources.span(source_id, 0, 12).expect("span"));
+
+    let mut program = Program::default();
+    let module_id = program.add_module("v02_scalars_lib");
+    let module = program.module_mut(module_id).expect("module");
+
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+    let f32_ty = module.intern_type(SsaTypeKind::Float32);
+    let f64_ty = module.intern_type(SsaTypeKind::Float64);
+
+    for (name, ty) in [("id_bool", bool_ty), ("id_f32", f32_ty), ("id_f64", f64_ty)] {
+        let id = module
+            .add_function(name, vec![ty], origin.clone())
+            .expect(name);
+        let f = module.function_mut(id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(ty)], origin.clone())
+            .expect("entry");
+        let arg = value(f.block(entry).expect("b").parameters[0]);
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![arg] },
+            origin.clone(),
+        )
+        .expect("ret");
+    }
+
+    for (name, ty) in [
+        ("shared_bool", bool_ty),
+        ("shared_f32", f32_ty),
+        ("shared_f64", f64_ty),
+    ] {
+        let id = module
+            .add_function(name, vec![ty], origin.clone())
+            .expect(name);
+        let f = module.function_mut(id).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: ty,
+                }],
+                origin.clone(),
+            )
+            .expect("entry");
+        let loan_id = match f.block(entry).expect("b").parameters[0] {
+            EntityId::Loan(loan) => loan,
+            other => panic!("expected loan parameter, got {other:?}"),
+        };
+        let loaded = append(
+            f,
+            entry,
+            Operation::Read {
+                source: PlaceAccess::Loan(loan_id),
+            },
+            vec![EntityType::Value(ty)],
+            &origin,
+        );
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return {
+                values: vec![value(loaded[0])],
+            },
+            origin.clone(),
+        )
+        .expect("ret");
+    }
+
+    let specs = vec![
+        CExportSpec::renamed("id_bool", "c_id_bool"),
+        CExportSpec::renamed("id_f32", "c_id_f32"),
+        CExportSpec::renamed("id_f64", "c_id_f64"),
+        CExportSpec::renamed("shared_bool", "c_shared_bool"),
+        CExportSpec::renamed("shared_f32", "c_shared_f32"),
+        CExportSpec::renamed("shared_f64", "c_shared_f64"),
+    ];
+    let target = CTarget::host().expect("supported host target");
+    let export_plan = plan_c_library_exports(target, module, &specs).expect("export plan");
+    let ir = render_verified_library_program_with_debug(&program, &sources, &export_plan)
+        .expect("verified library IR with debug");
+
+    for needle in [
+        "define zeroext i1 @c_id_bool(i1 zeroext %arg0)",
+        "define float @c_id_f32(float %arg0)",
+        "define double @c_id_f64(double %arg0)",
+        "define zeroext i1 @c_shared_bool(i1 zeroext %arg0)",
+        "define float @c_shared_f32(float %arg0)",
+        "define double @c_shared_f64(double %arg0)",
+        "alloca i1",
+        "store i1 %arg0, ptr",
+        "alloca float",
+        "store float %arg0, ptr",
+        "alloca double",
+        "store double %arg0, ptr",
+    ] {
+        assert_diagnostic!(ir.contains(needle), "missing `{needle}` in IR:\n{ir}");
+    }
+}

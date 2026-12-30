@@ -84,9 +84,11 @@ impl CTarget {
     }
 }
 
-/// Fixed-width integer scalar types permitted across the v0.1 C ABI boundary.
+/// Scalar types permitted across the C ABI boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CScalarType {
+    /// C11/C++ `bool` (`_Bool`, 1-byte ABI storage, `i1 zeroext` in LLVM IR).
+    Bool,
     /// Signed 8-bit integer (`int8_t`).
     Int8,
     /// Unsigned 8-bit integer (`uint8_t`).
@@ -103,12 +105,17 @@ pub enum CScalarType {
     Int64,
     /// Unsigned 64-bit integer (`uint64_t`).
     Uint64,
+    /// IEEE 754 binary32 floating-point (`float`).
+    Float32,
+    /// IEEE 754 binary64 floating-point (`double`).
+    Float64,
 }
 
 impl CScalarType {
-    /// Maps an SSA type kind to a v0.1 C ABI scalar type.
+    /// Maps an SSA type kind to a C ABI scalar type.
     pub(crate) fn from_ssa_kind(kind: &SsaTypeKind) -> Option<Self> {
         match kind {
+            SsaTypeKind::Boolean => Some(Self::Bool),
             SsaTypeKind::Integer {
                 bits: 8,
                 signed: true,
@@ -141,18 +148,20 @@ impl CScalarType {
                 bits: 64,
                 signed: false,
             } => Some(Self::Uint64),
+            SsaTypeKind::Float32 => Some(Self::Float32),
+            SsaTypeKind::Float64 => Some(Self::Float64),
             _ => None,
         }
     }
 
-    /// Bit width of this fixed-width integer.
+    /// ABI storage bit width of this scalar type.
     #[must_use]
     pub const fn bits(self) -> u16 {
         match self {
-            Self::Int8 | Self::Uint8 => 8,
+            Self::Bool | Self::Int8 | Self::Uint8 => 8,
             Self::Int16 | Self::Uint16 => 16,
-            Self::Int32 | Self::Uint32 => 32,
-            Self::Int64 | Self::Uint64 => 64,
+            Self::Int32 | Self::Uint32 | Self::Float32 => 32,
+            Self::Int64 | Self::Uint64 | Self::Float64 => 64,
         }
     }
 
@@ -162,22 +171,29 @@ impl CScalarType {
         (self.bits() / 8) as usize
     }
 
-    /// Natural alignment in bytes on supported v0.1 targets.
+    /// Natural alignment in bytes on supported targets.
     #[must_use]
     pub const fn alignment(self) -> usize {
         self.size_bytes()
     }
 
-    /// Whether this integer is signed.
+    /// Whether this scalar is a signed integer.
     #[must_use]
     pub const fn is_signed(self) -> bool {
         matches!(self, Self::Int8 | Self::Int16 | Self::Int32 | Self::Int64)
     }
 
-    /// Standard `<stdint.h>` C type spelling.
+    /// Whether this scalar is an IEEE 754 floating-point type.
+    #[must_use]
+    pub const fn is_float(self) -> bool {
+        matches!(self, Self::Float32 | Self::Float64)
+    }
+
+    /// Standard C11/C++ type spelling.
     #[must_use]
     pub const fn c_type_name(self) -> &'static str {
         match self {
+            Self::Bool => "bool",
             Self::Int8 => "int8_t",
             Self::Uint8 => "uint8_t",
             Self::Int16 => "int16_t",
@@ -186,18 +202,20 @@ impl CScalarType {
             Self::Uint32 => "uint32_t",
             Self::Int64 => "int64_t",
             Self::Uint64 => "uint64_t",
+            Self::Float32 => "float",
+            Self::Float64 => "double",
         }
     }
 }
 
-/// Narrow-integer extension attribute required at the LLVM C ABI boundary.
+/// Narrow-integer / boolean extension attribute required at the LLVM C ABI boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CArgExtension {
-    /// No extension attribute required (32-bit and 64-bit integers).
+    /// No extension attribute required (32/64-bit integers and IEEE 754 floats).
     None,
     /// Sign-extend narrow signed integer (`signext`).
     SignExt,
-    /// Zero-extend narrow unsigned integer (`zeroext`).
+    /// Zero-extend boolean or narrow unsigned integer (`zeroext`).
     ZeroExt,
 }
 
@@ -206,15 +224,16 @@ impl CArgExtension {
     #[must_use]
     pub const fn for_scalar(target: CTarget, ty: CScalarType) -> Self {
         let _ = target;
-        // Both SysV AMD64 and AAPCS64 Darwin require signext/zeroext on <32-bit integers.
-        if ty.bits() < 32 {
-            if ty.is_signed() {
-                Self::SignExt
-            } else {
-                Self::ZeroExt
-            }
-        } else {
-            Self::None
+        // Both SysV AMD64 and AAPCS64 Darwin require signext/zeroext on bool and <32-bit integers.
+        match ty {
+            CScalarType::Int8 | CScalarType::Int16 => Self::SignExt,
+            CScalarType::Bool | CScalarType::Uint8 | CScalarType::Uint16 => Self::ZeroExt,
+            CScalarType::Int32
+            | CScalarType::Uint32
+            | CScalarType::Int64
+            | CScalarType::Uint64
+            | CScalarType::Float32
+            | CScalarType::Float64 => Self::None,
         }
     }
 
@@ -461,13 +480,35 @@ impl CLibraryExportPlan {
             .and_then(|export| export.internal_function)
     }
 
+    /// Returns true if any exported signature uses `bool`.
+    #[must_use]
+    pub fn uses_bool(&self) -> bool {
+        self.exports.iter().any(|export| {
+            export
+                .parameters
+                .iter()
+                .any(|param| param.ty == CScalarType::Bool)
+                || matches!(
+                    export.result,
+                    CResultPlan::Direct {
+                        ty: CScalarType::Bool,
+                        ..
+                    }
+                )
+        })
+    }
+
     /// Renders a C11/C++ compatible public header matching the validated export table.
     #[must_use]
     pub fn render_c_header(&self, header_guard: &str) -> String {
         let guard = symbols::sanitize_header_guard(header_guard);
         let mut out = String::new();
         out.push_str(&format!("#ifndef {guard}\n#define {guard}\n\n"));
-        out.push_str("#include <stdint.h>\n\n");
+        out.push_str("#include <stdint.h>\n");
+        if self.uses_bool() {
+            out.push_str("#include <stdbool.h>\n");
+        }
+        out.push('\n');
         out.push_str("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
         out.push_str("#ifndef KOVEN_API\n");
         out.push_str("  #if defined(__GNUC__) || defined(__clang__)\n");
@@ -657,7 +698,7 @@ pub(crate) fn classify_c_fn_abi(
             return Err(CAbiError::UnsupportedParameter {
                 export_name: export_name.to_owned(),
                 index,
-                reason: "only fixed-width 8/16/32/64-bit integers are supported in v0.1",
+                reason: "only fixed-width 8/16/32/64-bit integers, Boolean, Float, and Double are supported",
             });
         };
         let extension = CArgExtension::for_scalar(target, scalar);
@@ -691,7 +732,7 @@ pub(crate) fn classify_c_fn_abi(
                     let Some(scalar) = CScalarType::from_ssa_kind(kind) else {
                         return Err(CAbiError::UnsupportedReturn {
                             export_name: export_name.to_owned(),
-                            reason: "only Unit (void) and fixed-width 8/16/32/64-bit integers are supported in v0.1",
+                            reason: "only Unit (void), fixed-width 8/16/32/64-bit integers, Boolean, Float, and Double are supported",
                         });
                     };
                     CResultPlan::Direct {
