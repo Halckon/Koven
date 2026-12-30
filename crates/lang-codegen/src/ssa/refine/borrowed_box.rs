@@ -88,8 +88,17 @@ impl RefineInputs<'_> {
         {
             return Some(symbol);
         }
+        let captured_shared = matches!(&self.body, super::RefineBody::Lambda(thunk)
+        if thunk.captures.iter().any(|capture| {
+            capture.symbol == symbol
+                && capture.mode
+                    == lang_frontend::ownership_checking::ClosureCaptureMode::Shared
+                && capture.borrow_kind
+                    == Some(lang_frontend::ownership_checking::LoanKind::Shared)
+        }));
         (self.typed.copyability(root) == Copyability::MoveOnly
             && (self.lends_shared_storage(symbol)
+                || captured_shared
                 || self
                     .parameters
                     .iter()
