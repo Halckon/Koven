@@ -548,6 +548,12 @@ impl PrivateSourceIdentity {
 
 #[test]
 fn concrete_value_field_authority_is_exact_and_excludes_unapproved_neighbors() {
+    for rooted in [false, true] {
+        check_concrete_value_field_authority(rooted);
+    }
+}
+
+fn check_concrete_value_field_authority(rooted: bool) {
     use crate::ssa::unit_lower_test_support::{analyze, parsed};
     use lang_frontend::{
         name_resolution::SourceUnitInput, ownership_checking::owned_compilation_unit_view,
@@ -566,7 +572,11 @@ fun neighbor(inout x: W) { x.xs.add(6) }
 "#;
     let mut sources = SourceMap::new();
     let (id, file) = parsed(&mut sources, "p/main.ko", source);
-    let inputs = [SourceUnitInput::new("root", "p/main.ko", id, &file)];
+    let inputs = [if rooted {
+        SourceUnitInput::new("root", "p/main.ko", id, &file)
+    } else {
+        SourceUnitInput::memory_document(id, &file)
+    }];
     let (names_env, types_env) = standard_environments();
     let (names, typed, owned) = analyze(&sources, &inputs, &names_env, &types_env);
     let view =
@@ -720,12 +730,11 @@ fun neighbor(inout x: W) { x.xs.add(6) }
     );
     let mut foreign_sources = SourceMap::new();
     let (foreign_id, foreign_file) = parsed(&mut foreign_sources, "p/main.ko", source);
-    let foreign_inputs = [SourceUnitInput::new(
-        "root",
-        "p/main.ko",
-        foreign_id,
-        &foreign_file,
-    )];
+    let foreign_inputs = [if rooted {
+        SourceUnitInput::new("root", "p/main.ko", foreign_id, &foreign_file)
+    } else {
+        SourceUnitInput::memory_document(foreign_id, &foreign_file)
+    }];
     assert!(
         owned_compilation_unit_view(
             &foreign_sources,

@@ -6,8 +6,8 @@ use crate::{
     parser::{Item, NameMarker, VariableKind},
     source::{SourceId, Span},
     type_checking::{
-        Copyability, IntrinsicTypeConstructor, SequentialContainerKind,
-        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitExpressionId,
+        IntrinsicTypeConstructor, SequentialContainerKind, UnitAggregateProjectionKind,
+        UnitAggregateProjectionReceiver, UnitExpressionId,
     },
 };
 use std::cell::RefCell;
@@ -123,7 +123,16 @@ fn exact(
     }
     let index = checker.indexed_lexical_index?;
     let projection = index.vpl_field(typed, site.operand)?;
-    if projection.expression() != site.operand
+    if site.call.source_unit() != checker.source_unit
+        || site.operand.source_unit() != checker.source_unit
+        || site.parent.source_unit() != checker.source_unit
+        || site
+            .index
+            .is_some_and(|index| index.source_unit() != checker.source_unit)
+        || site.root.source_unit() != checker.source_unit
+        || site.source != checker.parsed.source_id()
+        || projection.kind() != UnitAggregateProjectionKind::Field
+        || projection.expression() != site.operand
         || projection.field() != site.field
         || projection.receiver() != UnitAggregateProjectionReceiver::Expression(site.parent)
         || checker.field_kinds.get(&site.field) != Some(&VariableKind::Var)
@@ -140,12 +149,20 @@ fn exact(
     };
     if *declaration != site.declaration
         || !arguments.is_empty()
+        || index.vpl_nominal(typed, owner) != Some((site.field, projection.ty()))
         || typed
             .signatures()
             .declaration(*declaration)?
             .nominal()?
             .kind()
             != NominalKind::ValueClass
+    {
+        return None;
+    }
+    // The same-analysis indexed descriptor and actual pending token suffice:
+    // do not reconstruct a generic Place (which repeatedly scans typed rows).
+    let member = ast.expressions().get(site.operand.expression()).ok()?;
+    if !matches!(member.payload(), Expression::Member { receiver, safe: false, .. } if *receiver == site.parent.expression())
     {
         return None;
     }
@@ -160,6 +177,11 @@ fn exact(
         {
             return None;
         }
+        let node = ast.expressions().get(site.parent.expression()).ok()?;
+        if !matches!(node.payload(), Expression::Index { receiver, index: written } if *receiver == element.receiver().expression() && *written == index.expression())
+        {
+            return None;
+        }
         element.receiver()
     } else {
         site.parent
@@ -171,9 +193,17 @@ fn exact(
     {
         return None;
     }
-    let actual = checker
-        .borrowed_operand_place(site.operand.expression())
-        .ok()??;
+    let actual = match action {
+        Action::EndReceiverLoan(fact) => match fact.target() {
+            UnitReceiverOwnershipTarget::Place(place) => place,
+            _ => return None,
+        },
+        Action::EndCallLoan(loan) => match loan.target() {
+            UnitLoanTarget::Place(place) => place,
+            _ => return None,
+        },
+        _ => return None,
+    };
     if actual.root() != site.root {
         return None;
     }
@@ -217,7 +247,6 @@ fn exact(
                 || !fact.is_receiver_reservation()
                 || fact.activation_point() != Some(site.call)
                 || fact.receiver_type() != projection.ty()
-                || !matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place) if place == &actual)
                 || contract.source() != fact.source()
                 || contract.receiver_span() != operand_span
                 || fact.begin_span() != contract.receiver_span()
@@ -249,7 +278,6 @@ fn exact(
                 || loan.argument() != site.operand
                 || loan.kind() != LoanKind::Exclusive
                 || !checker.completed_arguments.contains(&site.operand)
-                || !matches!(loan.target(), UnitLoanTarget::Place(place) if place == &actual)
                 || contracts.next().is_some()
                 || contract.kind()
                     != crate::ownership_checking::UnitCallArgumentOwnershipKind::ExclusiveLoan
@@ -401,44 +429,13 @@ fn nominate(planner: &DropPlanner<'_, '_>, action: &Action) -> Option<Vpl01Site>
     else {
         return None;
     };
-    let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
     let int = typed.types().builtin(BuiltinType::Int)?;
     let is_list = |ty, element| matches!(typed.types().get(ty), Some(UnitTypeKind::Intrinsic { constructor: IntrinsicTypeConstructor::MutableList, arguments }) if arguments.as_slice() == [element]);
     if !arguments.is_empty()
-        || !nominal.type_parameters().is_empty()
-        || nominal.kind() != NominalKind::ValueClass
         || checker.imported_grouped_field_rows().has_non_null(parent)
         || !is_list(projection.ty(), int)
+        || index.vpl_nominal(typed, owner) != Some((projection.field(), projection.ty()))
     {
-        return None;
-    }
-    let mut resources = 0;
-    let mut selected = 0;
-    for field in nominal.fields() {
-        if field.symbol() == projection.field() {
-            if field.ty() != projection.ty() {
-                return None;
-            }
-            selected += 1;
-            continue;
-        }
-        if typed.copyability(field.ty()) == Copyability::Copyable {
-            continue;
-        }
-        let UnitTypeKind::Nominal {
-            declaration,
-            arguments,
-        } = typed.types().get(field.ty())?
-        else {
-            return None;
-        };
-        let class = typed.signatures().declaration(*declaration)?.nominal()?;
-        if !arguments.is_empty() || class.kind() != NominalKind::Class || !class.has_deinit() {
-            return None;
-        }
-        resources += 1;
-    }
-    if selected != 1 || resources != 1 {
         return None;
     }
     let (root_expression, index) = if let Some(element) = index.vpl_element(typed, parent) {

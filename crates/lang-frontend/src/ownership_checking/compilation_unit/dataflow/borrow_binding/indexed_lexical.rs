@@ -44,6 +44,7 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) struct Index {
     pub(super) analysis: Arc<()>,
     pub(super) fields: Unique<UnitExpressionId, UnitAggregateProjectionDescriptor>,
     appends: Unique<UnitExpressionId, UnitContainerAppendDescriptor>,
+    vpl_nominals: Unique<UnitTypeId, (UnitSymbolId, UnitTypeId)>,
     pub(super) elements: Unique<UnitExpressionId, UnitElementPlaceDescriptor>,
     pub(super) formations:
         Unique<UnitExpressionId, crate::type_checking::UnitContainerConstructionDescriptor>,
@@ -60,6 +61,7 @@ impl Index {
             analysis: typed.analysis_owner().clone(),
             fields: BTreeMap::new(),
             appends: BTreeMap::new(),
+            vpl_nominals: BTreeMap::new(),
             elements: BTreeMap::new(),
             formations: BTreeMap::new(),
             bodies: BTreeMap::new(),
@@ -81,6 +83,13 @@ impl Index {
             let Some(nominal) = declaration.nominal() else {
                 continue;
             };
+            if nominal.kind() == NominalKind::ValueClass && nominal.type_parameters().is_empty() {
+                result
+                    .vpl_nominals
+                    .entry(nominal.ty())
+                    .and_modify(|row| *row = None)
+                    .or_insert_with(|| vpl_nominal_field(typed, nominal));
+            }
             if nominal.kind() != NominalKind::Class || !nominal.type_parameters().is_empty() {
                 continue;
             }
@@ -164,6 +173,14 @@ impl Index {
     }
     // Reuse the same-analysis duplicate-aware aggregate/element indexes for
     // the exact VPL pending loan; no new unit-wide scan per candidate.
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn vpl_nominal(
+        &self,
+        typed: &CompilationUnitTypes,
+        owner: UnitTypeId,
+    ) -> Option<(UnitSymbolId, UnitTypeId)> {
+        Arc::ptr_eq(&self.analysis, typed.analysis_owner()).then_some(())?;
+        self.vpl_nominals.get(&owner).copied().flatten()
+    }
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn vpl_field(
         &self,
         typed: &CompilationUnitTypes,
@@ -188,6 +205,48 @@ impl Index {
         Arc::ptr_eq(&self.analysis, typed.analysis_owner()).then_some(())?;
         self.appends.get(&expr).copied().flatten()
     }
+}
+
+// Classify each concrete nominal once in the unit index. A VPL-01 value
+// has exactly one MutableList<Int> field, one ordinary non-null Resource
+// sibling with deinit, and only Copyable other fields.
+fn vpl_nominal_field(
+    typed: &CompilationUnitTypes,
+    nominal: &crate::type_checking::UnitNominalSignature,
+) -> Option<(UnitSymbolId, UnitTypeId)> {
+    use crate::type_checking::Copyability;
+    if typed.copyability(nominal.ty()) != Copyability::MoveOnly {
+        return None;
+    }
+    let int = typed.types().builtin(BuiltinType::Int)?;
+    let mut selected = None;
+    let mut resources = 0;
+    for field in nominal.fields() {
+        if matches!(typed.types().get(field.ty()), Some(UnitTypeKind::Intrinsic { constructor: IntrinsicTypeConstructor::MutableList, arguments }) if arguments.as_slice() == [int])
+        {
+            if selected.replace((field.symbol(), field.ty())).is_some() {
+                return None;
+            }
+            continue;
+        }
+        if typed.copyability(field.ty()) == Copyability::Copyable {
+            continue;
+        }
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = typed.types().get(field.ty())?
+        else {
+            return None;
+        };
+        let resource = typed.signatures().declaration(*declaration)?.nominal()?;
+        if !arguments.is_empty() || resource.kind() != NominalKind::Class || !resource.has_deinit()
+        {
+            return None;
+        }
+        resources += 1;
+    }
+    (resources == 1).then_some(selected).flatten()
 }
 
 fn local(
