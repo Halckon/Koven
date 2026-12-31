@@ -269,6 +269,10 @@ fn append_demanded_standard_sources(
         types
             .authorize_file_source(sources, file)
             .map_err(UnitBuildError::StandardSource)?;
+        // SPEC-1593：`FileHandle` 只在实际加载的 file 源内可命名。
+        names
+            .authorize_file_handle_source(sources, file)
+            .map_err(UnitBuildError::Source)?;
         descriptors.push(UnitSourceDescriptor::new(&root, FILE_PATH, file));
     }
     // SPEC-0927：koven.net 追加在末尾，既有标准 descriptor 位置不变；token 类型与 socket 原语

@@ -334,6 +334,10 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::WriteAt
                     | FileOperation::Sync
                     | FileOperation::DirectorySync
+                    | FileOperation::SinkOpen
+                    | FileOperation::Adopt
+                    | FileOperation::SinkWrite
+                    | FileOperation::Close
             )
         })
         .map(|operation| {
@@ -406,6 +410,22 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
             IntrinsicCallable::Primitive(StandardPrimitiveKind::File(operation)),
         ));
     }
+    // SPEC-1593：FileSink 的凭据类型与四个原语追加在末尾，既有符号编号不变。
+    let file_handle = names.register_file_handle_name();
+    for operation in [
+        FileOperation::SinkOpen,
+        FileOperation::Adopt,
+        FileOperation::SinkWrite,
+        FileOperation::Close,
+    ] {
+        let symbol = names
+            .declare_function(operation.primitive_name())
+            .expect("file primitive names must remain unique");
+        file_primitives.push((
+            symbol,
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::File(operation)),
+        ));
+    }
     let mut types = TypeEnvironment::new(&names);
     for (symbol, constructor) in [
         (concurrent.thread, IntrinsicTypeConstructor::Thread),
@@ -430,6 +450,9 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
     types
         .bind_intrinsic(net.handle, IntrinsicTypeConstructor::NetHandle)
         .expect("the koven.net token symbol must match its type environment");
+    types
+        .bind_intrinsic(file_handle, IntrinsicTypeConstructor::FileHandle)
+        .expect("the koven.io file token symbol must match its type environment");
     for (symbol, kind) in [
         (net.tcp_open, StandardPrimitiveKind::NetTcpOpen),
         (net.adopt, StandardPrimitiveKind::NetAdopt),

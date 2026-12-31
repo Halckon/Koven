@@ -1,8 +1,8 @@
-# Koven v0.105：程序入口、Runtime 与标准库
+# Koven v0.106：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.105） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.106） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.105 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.106 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -392,8 +392,7 @@ Path.join 若结果长度超限返回分类 LimitExceeded 的 IoError。解码�
 
 ### 同步 IO 与资源责任
 
-便利文件与标准流同步阻塞，不隐式创建线程。显式流 owner 与 close 仍由后继合同定义。
-路径使用 UTF-8 String，拒绝内嵌 NUL，不展开 `~`、环境变量或通配符。相对路径以进程工作目录解释，不规范化大小写，不承诺沙箱隔离或消除检查与使用之间的竞争。
+便利文件、标准流与[文件输出流](#文件输出流-filesink)同步阻塞，不隐式创建线程。`FileSink`（v0.106）是第一个显式流 owner；读流与其余流 owner 仍由后继合同定义。路径使用 UTF-8 String，拒绝内嵌 NUL，不展开 `~`、环境变量或通配符。相对路径以进程工作目录解释，不规范化大小写，不承诺沙箱隔离或消除检查与使用之间的竞争。
 
 | 公开接口 | 合同 |
 |---|---|
@@ -404,6 +403,7 @@ Path.join 若结果长度超限返回分类 LimitExceeded 的 IoError。解码�
 | `File.writeBytesAt(path: String, offset: Long, bytes: Array<UByte>): Result<Unit, IoError>` | 在已有普通文件内[定位写入](#定位写与同步)，文件长度不变 |
 | `File.sync(path: String): Result<Unit, IoError>` | 对已有普通文件执行 [fsync](#定位写与同步) |
 | `Directory.sync(path: String): Result<Unit, IoError>` | 对已有目录执行 [fsync](#定位写与同步) |
+| `File.sink(path: String, append: Boolean): Result<FileSink, IoError>`（v0.106） | 返回前真实打开；`append = false` 创建或截断，`true` 创建或追加，`FileSink` 的 `write`、`writeBytes`、`flush` 与 `own close` 见[文件输出流](#文件输出流-filesink) |
 | `Directory.list(path: String, maxEntries: Int): Result<Array<DirectoryEntry>, IoError>` | 非递归；排除 . 与 ..；超过显式非负上限报错；结果本身无顺序保证 |
 | `Path.join(parent: String, child: String): Result<String, IoError>` | 词法拼接，遵循下文 [Path.join](#pathjoin-词法拼接) 合同 |
 | `stdout.write(text: String)`／`stderr.write(text: String)` | 返回 Result<Unit, IoError>；write-all，不自动加换行；不改变现有 println 行为 |
@@ -576,6 +576,12 @@ EINTR 自动重试，File 不产生 Interrupted。`writeBytes` 和 `writeText` �
 
 时钟读取与 `sleep` 系统调用只经 runtime 平台适配层（不开放用户 FFI）。
 
+#### 文件输出流 `FileSink`
+
+`koven.io.FileSink`（v0.106）是 move-only `value class`，表示一个已打开的输出文件；构造器与字段不向用户公开，用户不能构造、复制、解构它或取得描述符，它只由 `File.sink` 产生并按词法作用域析构。`File.sink(path, append)` 以 Borrow 读取实参，错误的 `operation` 为 `"File.sink"`，`path` 独立持有原路径，按序检查：（1）路径含 NUL 时返回 InvalidInput，不访问宿主，空路径交给宿主（ENOENT → NotFound）；（2）返回 Ok 前完成一次真实打开，截断模式为 `O_WRONLY | O_CREAT | O_TRUNC`、追加模式为 `O_WRONLY | O_CREAT | O_APPEND`，均带 close-on-exec，新文件权限 0666 并受 umask 约束，截断在打开时生效，追加由宿主原生完成，失败按[宿主原因表](#便利文件读写)分类，EINTR 重试；（3）末段符号链接按宿主规则跟随（同便利写入），FIFO、字符设备等可写目标都接受且不做类型预检，目录由宿主拒绝（Other），没有读者的 FIFO 阻塞到读者出现，每个 sink 只打开一次。每次 `File.sink` 是独立的打开文件描述：截断写者各自从开头写，追加写者每次写到当前末尾，sink 绑定打开时的文件，此后路径改名或重建不影响它。
+
+`write(text)` 写出 text 的全部 UTF-8 字节（含 U+0000，不加换行），`writeBytes(bytes)` 原样写出数组；两者返回 `Result<Unit, IoError>`，只在调用期间共享借用 sink 与实参（因此可经 `Map` 的借用视图写入）。空输入直接成功且不调用宿主；非空输入沿用[标准输出](#无库缓冲的-stdout)的写尽、短写续写、EINTR 重试与零进度返回 Other，失败时已写前缀保留，不回滚、不报告前缀长度；破管（EPIPE）返回 Err 而进程不因 SIGPIPE 终止，超过 `RLIMIT_FSIZE` 返回 LimitExceeded 而不因 SIGXFSZ 终止。写错误按宿主原因表分类，`operation` 为 `"FileSink.write"` 或 `"FileSink.writeBytes"`，`path` 独立持有打开时的原路径。`flush()` 无库缓冲，直接成功，不调用宿主，也不是 fsync。`close()` 以 `own` 接收者消费 sink，Ok 与 Err 都不交回描述符；宿主 close 恰好一次，被中断也不重试（描述符数字可能已复用），失败按宿主原因表分类，`operation` 为 `"FileSink.close"`。未 close 的 sink 在作用域末尽力关闭，丢弃错误，不输出、不 abort；`exitProcess` 不运行析构。关闭后使用与重复关闭为 L0131，活动借用期间关闭为 L0135。`FileSink` 不能跨线程转移，并发写顺序不作承诺；读流、同句柄 sync、定位、截断、改名与删除不在本版。
+
 #### 标准流与便利文件
 
 readLine 上限按终止符之前的原始字节计；超额／编码错误后 stdin 状态未恢复，不保证下一次调用续行。
@@ -586,7 +592,7 @@ EOF 前的孤立 CR 不是终止符，计入内容。readLine 不做库缓冲，
 宿主 EINTR 在无进展时重试，已读写部分保留进度；无法重试的中断才返回 Interrupted。
 
 便利文件 API 在所有正常返回路径关闭自己打开的句柄。操作与关闭都失败时保留操作错误，只有关闭失败时返回关闭错误。关闭失败不得无条件重试，以免误关已复用句柄。
-标准流不归调用者所有，不关闭宿主标准句柄。显式可关闭流 owner 的独立后继合同须定义 close 幂等性、drop 的尽力清理及不可观测错误，不能由 RAII 推导关闭必成功。
+标准流不归调用者所有，不关闭宿主标准句柄。显式可关闭流 owner 须定义 close 次数、drop 的尽力清理及不可观测错误，不能由 RAII 推导关闭必成功；[`FileSink`](#文件输出流-filesink) 是第一个按此定义的 owner。
 
 `koven.io.DirectoryEntryKind` 公开 File、Directory、Symlink、Other 四个 case。普通 MoveOnly class
 `DirectoryEntry(name: String, kind: DirectoryEntryKind, size: Long?)` 持有 name，提供同名公开只读字段与普通构造器。

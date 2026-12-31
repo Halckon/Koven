@@ -318,6 +318,9 @@ mod guide_box_case;
 mod io_directory;
 #[path = "native_cli/io_file.rs"]
 mod io_file;
+#[cfg(unix)]
+#[path = "native_cli/io_file_sink.rs"]
+mod io_file_sink;
 #[path = "native_cli/io_path.rs"]
 mod io_path;
 #[path = "native_cli/io_stderr.rs"]

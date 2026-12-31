@@ -458,7 +458,8 @@ impl Checker<'_> {
             | IntrinsicTypeConstructor::Thread
             | IntrinsicTypeConstructor::Sender
             | IntrinsicTypeConstructor::Receiver
-            | IntrinsicTypeConstructor::NetHandle => None,
+            | IntrinsicTypeConstructor::NetHandle
+            | IntrinsicTypeConstructor::FileHandle => None,
         }
     }
 

@@ -294,6 +294,11 @@ impl UnitTypeLowering {
                 constructor: IntrinsicTypeConstructor::NetHandle,
                 ..
             } => module.intern_type(SsaTypeKind::NetHandle),
+            // SPEC-1593：`FileHandle` 同为不带类型实参的宿主描述符 token。
+            UnitTypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::FileHandle,
+                ..
+            } => module.intern_type(SsaTypeKind::FileHandle),
             // SPEC-0918：`Thread<T>` 的句柄布局只依赖结果类型。
             UnitTypeKind::Intrinsic {
                 constructor: IntrinsicTypeConstructor::Thread,

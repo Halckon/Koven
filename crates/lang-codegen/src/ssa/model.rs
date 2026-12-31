@@ -262,7 +262,8 @@ pub(crate) enum SsaTypeKind {
         element: SsaTypeId,
         end: ChannelEnd,
     },
-    NetHandle, // SPEC-0927 socket 描述符（i64，MoveOnly）；析构安静关闭，Close 取结果。
+    NetHandle,  // SPEC-0927 socket 描述符（i64，MoveOnly）；析构安静关闭，Close 取结果。
+    FileHandle, // SPEC-1593 文件描述符（i64，MoveOnly）；析构安静关闭，Close 取结果。
     ConcreteClosure {
         name: String,
         signature: CallableSignature,

@@ -158,14 +158,15 @@ struct LayoutCalculator<'a, 'ctx> {
 
 impl LayoutCalculator<'_, '_> {
     fn layout(&mut self, ty: SsaTypeId) -> Result<RawLayout, LlvmAdapterError> {
+        use SsaTypeKind::{FileHandle, NetHandle};
         let layout = match self.module.type_kind(ty) {
             Some(SsaTypeKind::Unit | SsaTypeKind::Uninhabited) => {
                 self.llvm_layout(self.context.struct_type(&[], false).into())
             }
             Some(SsaTypeKind::Boolean) => self.llvm_layout(self.context.bool_type().into()),
             Some(SsaTypeKind::Char) => self.llvm_layout(self.context.i32_type().into()),
-            // SPEC-0927：描述符按 i64 存放，与 Koven `Long` 同布局。
-            Some(SsaTypeKind::NetHandle) => self.llvm_layout(self.context.i64_type().into()),
+            // SPEC-0927、SPEC-1593：描述符按 i64 存放，与 Koven `Long` 同布局。
+            Some(NetHandle | FileHandle) => self.llvm_layout(self.context.i64_type().into()),
             Some(SsaTypeKind::Float32) => self.llvm_layout(self.context.f32_type().into()),
             Some(SsaTypeKind::Float64) => self.llvm_layout(self.context.f64_type().into()),
             Some(SsaTypeKind::Integer { bits, .. }) => {
@@ -522,6 +523,7 @@ pub(crate) mod type_map {
             let pointer = context.ptr_type(AddressSpace::default());
             let size_type = context.ptr_sized_int_type(target, None);
 
+            use SsaTypeKind::{FileHandle, NetHandle};
             for (index, kind) in module.types.iter().enumerate() {
                 let id = SsaTypeId {
                     module: module.id,
@@ -530,7 +532,7 @@ pub(crate) mod type_map {
                 let ty = match kind {
                     SsaTypeKind::Boolean => Some(context.bool_type().into()),
                     SsaTypeKind::Char => Some(context.i32_type().into()),
-                    SsaTypeKind::NetHandle => Some(context.i64_type().into()),
+                    NetHandle | FileHandle => Some(context.i64_type().into()),
                     SsaTypeKind::Float32 => Some(context.f32_type().into()),
                     SsaTypeKind::Float64 => Some(context.f64_type().into()),
                     SsaTypeKind::Integer { bits, .. } => Some(integer_type(context, *bits)?.into()),

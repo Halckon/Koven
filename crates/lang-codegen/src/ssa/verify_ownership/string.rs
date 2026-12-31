@@ -85,14 +85,29 @@ pub(super) fn apply(
                     errors,
                 );
             }
-            if let Some(bytes) = call.bytes()
-                && !state.loans.contains(&bytes)
-            {
-                errors.push(error(
-                    VerifyErrorKind::LoanInactive { loan: bytes },
+            // SPEC-1593：凭据 loan 与字节 loan 同样须活跃；`Close` 按值消费凭据。
+            for loan in call.bytes().into_iter().chain(call.handle_loan()) {
+                if !state.loans.contains(&loan) {
+                    errors.push(error(
+                        VerifyErrorKind::LoanInactive { loan },
+                        location.clone(),
+                        origin,
+                    ));
+                }
+            }
+            if let Some(handle) = call.consumed_handle() {
+                consume_value(
+                    module,
+                    function,
+                    handle,
+                    aliases,
+                    state,
+                    &BTreeSet::new(),
+                    &BTreeSet::new(),
                     location,
                     origin,
-                ));
+                    errors,
+                );
             }
         }
         Operation::PrintString { value }

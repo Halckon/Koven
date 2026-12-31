@@ -317,7 +317,8 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                                         || matches!(
                                             checker.kind(ty),
                                             Some(UnitTypeKind::Intrinsic {
-                                                constructor: lang_frontend::type_checking::IntrinsicTypeConstructor::NetHandle,
+                                                constructor: lang_frontend::type_checking::IntrinsicTypeConstructor::NetHandle
+                                                    | lang_frontend::type_checking::IntrinsicTypeConstructor::FileHandle,
                                                 ..
                                             })
                                         )

@@ -249,6 +249,7 @@ impl Module {
             | SsaTypeKind::Thread { .. }
             | SsaTypeKind::ChannelEndpoint { .. }
             | SsaTypeKind::NetHandle
+            | SsaTypeKind::FileHandle
             // 不可复制：独占访问只随闭包环境存在一份。
             | SsaTypeKind::ExclusiveReference { .. } => Some(Ownership::MoveOnly),
             SsaTypeKind::Unit

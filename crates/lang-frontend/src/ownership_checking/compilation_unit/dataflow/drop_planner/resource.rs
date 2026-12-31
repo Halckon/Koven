@@ -120,7 +120,8 @@ impl DropPlanner<'_, '_> {
                     typed.types().get(UnitTypeId::new(index)),
                     Some(UnitTypeKind::Intrinsic {
                         constructor: IntrinsicTypeConstructor::Thread
-                            | IntrinsicTypeConstructor::NetHandle,
+                            | IntrinsicTypeConstructor::NetHandle
+                            | IntrinsicTypeConstructor::FileHandle,
                         ..
                     })
                 )

@@ -657,7 +657,8 @@ impl SignatureCollector<'_> {
                     IntrinsicTypeConstructor::Rc
                     | IntrinsicTypeConstructor::View
                     | IntrinsicTypeConstructor::Thread
-                    | IntrinsicTypeConstructor::NetHandle,
+                    | IntrinsicTypeConstructor::NetHandle
+                    | IntrinsicTypeConstructor::FileHandle,
                 ..
             }) => CapabilityState::No,
             Some(UnitTypeKind::Intrinsic { arguments, .. }) => {

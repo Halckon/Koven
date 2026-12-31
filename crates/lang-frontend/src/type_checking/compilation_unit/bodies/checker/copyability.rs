@@ -424,7 +424,8 @@ impl CapabilityQuery<'_> {
                     crate::type_checking::IntrinsicTypeConstructor::Rc
                     | crate::type_checking::IntrinsicTypeConstructor::View
                     | crate::type_checking::IntrinsicTypeConstructor::Thread
-                    | crate::type_checking::IntrinsicTypeConstructor::NetHandle,
+                    | crate::type_checking::IntrinsicTypeConstructor::NetHandle
+                    | crate::type_checking::IntrinsicTypeConstructor::FileHandle,
                 ..
             }) => UnitTransferability::NotTransferable,
             Some(UnitTypeKind::Intrinsic { arguments, .. }) => {

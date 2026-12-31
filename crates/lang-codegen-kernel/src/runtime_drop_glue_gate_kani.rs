@@ -3,7 +3,7 @@ use crate::runtime_drop_glue_gate::{
 };
 
 fn any_kind() -> DropGlueTypeKind {
-    match kani::any::<u8>() % 21 {
+    match kani::any::<u8>() % 22 {
         0 => DropGlueTypeKind::Aggregate,
         1 => DropGlueTypeKind::TaggedUnion,
         2 => DropGlueTypeKind::HeapOwner,
@@ -24,6 +24,7 @@ fn any_kind() -> DropGlueTypeKind {
         17 => DropGlueTypeKind::Thread,
         18 => DropGlueTypeKind::ChannelEndpoint,
         19 => DropGlueTypeKind::NetHandle,
+        20 => DropGlueTypeKind::FileHandle,
         _ => DropGlueTypeKind::PrimitiveOrUnknown,
     }
 }

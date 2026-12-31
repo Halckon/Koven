@@ -160,11 +160,20 @@ pub enum FileOperation {
     Sync,
     /// Synchronize an existing directory's entries.
     DirectorySync,
+    /// SPEC-1593：`fileSinkOpen(path, append)` 以写方式打开（`append` 非零时追加，否则截断），
+    /// 返回非负描述符或负分类码；失败时不留下描述符。
+    SinkOpen,
+    /// SPEC-1593：`fileAdopt(fd)` 把 `SinkOpen` 刚返回的非负描述符收为 `FileHandle`，不做系统调用。
+    Adopt,
+    /// SPEC-1593：`fileSinkWrite(handle, bytes)` 共享借用凭据与数组，写尽全部字节；返回 0 或负分类码。
+    SinkWrite,
+    /// SPEC-1593：`fileClose(own handle)` 消费凭据，恰好一次调用宿主 close，返回 0 或负分类码。
+    Close,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 18] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -179,6 +188,10 @@ impl FileOperation {
         Self::WriteAt,
         Self::Sync,
         Self::DirectorySync,
+        Self::SinkOpen,
+        Self::Adopt,
+        Self::SinkWrite,
+        Self::Close,
     ];
 
     /// 宿主原语名；只在授权的对应标准源内可调用。
@@ -198,6 +211,10 @@ impl FileOperation {
             Self::WriteAt => "fileWriteAt",
             Self::Sync => "fileSync",
             Self::DirectorySync => "directorySync",
+            Self::SinkOpen => "fileSinkOpen",
+            Self::Adopt => "fileAdopt",
+            Self::SinkWrite => "fileSinkWrite",
+            Self::Close => "fileClose",
         }
     }
 }
@@ -270,12 +287,14 @@ pub(crate) enum PrimitiveOperandType {
     Bytes,
     /// SPEC-0927 的 release token。
     NetHandle,
+    /// SPEC-1593 的文件 release token。
+    FileHandle,
 }
 
 impl StandardPrimitiveKind {
     pub(crate) fn signature(self) -> (&'static [PrimitiveOperandType], PrimitiveOperandType) {
         use BuiltinType::{Double, Float, Int, Long, String, UByte};
-        use PrimitiveOperandType::{Builtin as B, Bytes, NetHandle};
+        use PrimitiveOperandType::{Builtin as B, Bytes, FileHandle, NetHandle};
         match self {
             Self::Math {
                 operation,
@@ -304,6 +323,10 @@ impl StandardPrimitiveKind {
                 (&[B(Int)], B(Long))
             }
             Self::File(FileOperation::TimeSleepNanos) => (&[B(Long)], B(Int)),
+            Self::File(FileOperation::SinkOpen) => (&[B(String), B(Int)], B(Long)),
+            Self::File(FileOperation::Adopt) => (&[B(Long)], FileHandle),
+            Self::File(FileOperation::SinkWrite) => (&[FileHandle, Bytes], B(Int)),
+            Self::File(FileOperation::Close) => (&[FileHandle], B(Int)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset | Self::StdoutWriteBytes | Self::StderrWriteBytes => {
@@ -357,9 +380,9 @@ impl StandardPrimitiveKind {
         }
     }
 
-    /// 只有 `NetClose` 消费其 token 形参；其余原语形参全部是共享借用。
+    /// 只有 `NetClose` 与 `fileClose` 消费其 token 形参；其余原语形参全部是共享借用。
     pub(crate) const fn consumes_operands(self) -> bool {
-        matches!(self, Self::NetClose)
+        matches!(self, Self::NetClose | Self::File(FileOperation::Close))
     }
 
     /// 第 `index` 个形参是否独占借用（`inout`）；只有地址查询、`NetRead`／`NetReadRange`／`NetReadTimed`

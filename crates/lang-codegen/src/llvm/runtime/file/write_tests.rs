@@ -1,4 +1,5 @@
-//! Guide 13：在打开成功之后注入 write 错误，隔离文件与标准流的分类合同。
+//! Guide 13：在打开成功之后注入 write 错误，隔离文件与标准流的分类合同。SPEC-1593 的 `FileSink`
+//! helper 复用同一组桩：短写、EINTR、零进度、写错误与 close 失败（不重试）。
 
 use std::{fs, process::Command};
 
@@ -47,6 +48,9 @@ fn file_write_classifies_write_errno_before_closing() {
         ("write_at", files.write_at),
         ("sync_file", files.sync),
         ("sync_directory", files.directory_sync),
+        ("sink_open", files.sink_open),
+        ("sink_write", files.sink_write),
+        ("file_close", files.close),
         ("stdout_write", helper(StandardStream::Stdout)),
         ("stderr_write", helper(StandardStream::Stderr)),
     ] {

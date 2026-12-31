@@ -441,7 +441,8 @@ impl Checker<'_> {
                     IntrinsicTypeConstructor::Rc
                     | IntrinsicTypeConstructor::View
                     | IntrinsicTypeConstructor::Thread
-                    | IntrinsicTypeConstructor::NetHandle,
+                    | IntrinsicTypeConstructor::NetHandle
+                    | IntrinsicTypeConstructor::FileHandle,
                 ..
             } => Transferability::NotTransferable,
             TypeKind::Intrinsic {

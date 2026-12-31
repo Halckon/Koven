@@ -656,6 +656,13 @@ impl<'a> UnitResolver<'a> {
                                 namespace,
                                 name,
                             )
+                        })
+                        .or_else(|| {
+                            self.environment.file_handle_symbol(
+                                reference.span().source_id(),
+                                namespace,
+                                name,
+                            )
                         });
                         if let Some(primitive) = source_private {
                             self.suppressed_unresolved[source_index]

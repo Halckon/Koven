@@ -80,13 +80,26 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
         let reads_bytes = params.iter().any(|param| matches!(param, Bytes));
         assert_eq!(
             reads_bytes,
-            matches!(operation, FileOperation::Write | FileOperation::WriteAt)
+            matches!(
+                operation,
+                FileOperation::Write | FileOperation::WriteAt | FileOperation::SinkWrite
+            )
         );
+        // SPEC-1593：只有 `fileAdopt` 产出 `FileHandle`，只有 `fileClose` 消费它。
+        assert_eq!(
+            StandardPrimitiveKind::File(operation).consumes_operands(),
+            operation == FileOperation::Close
+        );
+        if operation == FileOperation::Adopt {
+            assert!(matches!(result, PrimitiveOperandType::FileHandle));
+            continue;
+        }
         let expected = match operation {
             FileOperation::LoadedByte => BuiltinType::UByte,
             FileOperation::Load
             | FileOperation::ReadLine
             | FileOperation::DirectoryLoad
+            | FileOperation::SinkOpen
             | FileOperation::TimeMonotonicNanos
             | FileOperation::TimeWallNanos => BuiltinType::Long,
             _ => BuiltinType::Int,

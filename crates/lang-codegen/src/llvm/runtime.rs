@@ -816,6 +816,14 @@ impl<'ctx> RuntimeAbi<'ctx> {
                         "net.drop.close",
                     )?;
                 }
+                // SPEC-1593：同上，文件描述符经 file 运行时的 close helper 尽力关闭。
+                Some(SsaTypeKind::FileHandle) => {
+                    builder.build_call(
+                        self.files()?.close,
+                        &[BasicMetadataValueEnum::from(value)],
+                        "file.drop.close",
+                    )?;
+                }
                 Some(SsaTypeKind::ZeroSized { .. } | SsaTypeKind::FunctionPointer { .. }) => {}
                 _ => {
                     return Err(LlvmAdapterError::Unsupported(
