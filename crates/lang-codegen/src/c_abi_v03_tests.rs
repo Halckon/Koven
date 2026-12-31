@@ -401,7 +401,7 @@ fn classifier_accepts_nested_numeric_pod_structs_and_rejects_invalid_aggregates(
 
     for (name, ty) in [
         ("bad_empty", empty_ty),
-        ("bad_bool_pod", bool_struct_ty),
+        ("ok_bool_pod", bool_struct_ty),
         ("bad_owned_pod", owned_struct_ty),
     ] {
         let id = module
@@ -418,6 +418,19 @@ fn classifier_accepts_nested_numeric_pod_structs_and_rejects_invalid_aggregates(
         )
         .expect("term");
     }
+
+    let flag_plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[CExportSpec::renamed("ok_bool_pod", "c_flag")],
+    )
+    .expect("FlagStruct with Boolean field should be accepted");
+    assert!(flag_plan.uses_bool());
+    assert!(flag_plan.pod_structs[0].has_bool_field(&flag_plan.pod_structs));
+    assert_eq!(
+        flag_plan.pod_structs[0].layout(&flag_plan.pod_structs),
+        (8, 4)
+    );
 
     for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
         let plan = plan_c_library_exports(
@@ -464,7 +477,7 @@ fn classifier_accepts_nested_numeric_pod_structs_and_rejects_invalid_aggregates(
         Err(CAbiError::DuplicateExportSymbol("Point".to_owned()))
     );
 
-    for bad in ["bad_empty", "bad_bool_pod", "bad_owned_pod"] {
+    for bad in ["bad_empty", "bad_owned_pod"] {
         let err = plan_c_library_exports(
             CTarget::X86_64LinuxGnu,
             module,

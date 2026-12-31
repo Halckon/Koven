@@ -100,7 +100,7 @@ fn apply_ext_attr(
 
 enum InOutWritebackKind<'ctx> {
     Scalar(CScalarType),
-    PodStruct(BasicTypeEnum<'ctx>),
+    PodStruct(BasicTypeEnum<'ctx>, usize),
 }
 
 impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
@@ -561,23 +561,44 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             LlvmAdapterError::Build("missing SSA POD struct type".into())
                         })?;
                         let struct_ty = self.type_map.basic_type(ssa_ty)?;
-                        let loaded = builder.build_load(
-                            struct_ty,
-                            raw_ptr,
-                            &format!("{}_in", param.name),
-                        )?;
-                        if export_plan.pod_structs[struct_idx]
-                            .has_char_field(&export_plan.pod_structs)
+                        let loaded = if export_plan.pod_structs[struct_idx]
+                            .has_bool_field(&export_plan.pod_structs)
                         {
-                            self.emit_pod_char_checks(
+                            let c_ty =
+                                self.pod_struct_c_llvm_type(&export_plan.pod_structs, struct_idx);
+                            let raw = builder.build_load(
+                                c_ty,
+                                raw_ptr,
+                                &format!("{}_raw", param.name),
+                            )?;
+                            self.pod_struct_from_c_value(
                                 &builder,
                                 wrapper,
-                                &export_plan.pod_structs,
-                                struct_idx,
-                                loaded,
+                                (&export_plan.pod_structs, struct_idx),
+                                struct_ty.into_struct_type(),
+                                raw,
                                 &param.name,
+                            )?
+                        } else {
+                            let val = builder.build_load(
+                                struct_ty,
+                                raw_ptr,
+                                &format!("{}_in", param.name),
                             )?;
-                        }
+                            if export_plan.pod_structs[struct_idx]
+                                .has_char_field(&export_plan.pod_structs)
+                            {
+                                self.emit_pod_char_checks(
+                                    &builder,
+                                    wrapper,
+                                    &export_plan.pod_structs,
+                                    struct_idx,
+                                    val,
+                                    &param.name,
+                                )?;
+                            }
+                            val
+                        };
                         if let Some(slot) = param_slots[idx] {
                             builder.build_store(slot, loaded)?;
                             call_args.push(slot.into());
@@ -608,29 +629,50 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         let struct_ty = self.type_map.basic_type(ssa_ty)?;
                         let slot = param_slots[idx]
                             .expect("PodStructInOutPtr always has an entry stack slot");
-                        let loaded = builder.build_load(
-                            struct_ty,
-                            raw_ptr,
-                            &format!("{}_in", param.name),
-                        )?;
-                        if export_plan.pod_structs[struct_idx]
-                            .has_char_field(&export_plan.pod_structs)
+                        let loaded = if export_plan.pod_structs[struct_idx]
+                            .has_bool_field(&export_plan.pod_structs)
                         {
-                            self.emit_pod_char_checks(
+                            let c_ty =
+                                self.pod_struct_c_llvm_type(&export_plan.pod_structs, struct_idx);
+                            let raw = builder.build_load(
+                                c_ty,
+                                raw_ptr,
+                                &format!("{}_raw", param.name),
+                            )?;
+                            self.pod_struct_from_c_value(
                                 &builder,
                                 wrapper,
-                                &export_plan.pod_structs,
-                                struct_idx,
-                                loaded,
+                                (&export_plan.pod_structs, struct_idx),
+                                struct_ty.into_struct_type(),
+                                raw,
                                 &param.name,
+                            )?
+                        } else {
+                            let val = builder.build_load(
+                                struct_ty,
+                                raw_ptr,
+                                &format!("{}_in", param.name),
                             )?;
-                        }
+                            if export_plan.pod_structs[struct_idx]
+                                .has_char_field(&export_plan.pod_structs)
+                            {
+                                self.emit_pod_char_checks(
+                                    &builder,
+                                    wrapper,
+                                    &export_plan.pod_structs,
+                                    struct_idx,
+                                    val,
+                                    &param.name,
+                                )?;
+                            }
+                            val
+                        };
                         builder.build_store(slot, loaded)?;
                         call_args.push(slot.into());
                         inout_writebacks.push((
                             raw_ptr,
                             slot,
-                            InOutWritebackKind::PodStruct(struct_ty),
+                            InOutWritebackKind::PodStruct(struct_ty, struct_idx),
                             &param.name,
                         ));
                     }
@@ -737,10 +779,25 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             builder.build_store(c_ptr, updated)?;
                         }
                     }
-                    InOutWritebackKind::PodStruct(struct_ty) => {
+                    InOutWritebackKind::PodStruct(struct_ty, struct_idx) => {
                         let updated =
                             builder.build_load(struct_ty, slot, &format!("{name}_out"))?;
-                        builder.build_store(c_ptr, updated)?;
+                        if export_plan.pod_structs[struct_idx]
+                            .has_bool_field(&export_plan.pod_structs)
+                        {
+                            let c_ty =
+                                self.pod_struct_c_llvm_type(&export_plan.pod_structs, struct_idx);
+                            let c_val = self.pod_struct_to_c_value(
+                                &builder,
+                                (&export_plan.pod_structs, struct_idx),
+                                c_ty,
+                                updated,
+                                name,
+                            )?;
+                            builder.build_store(c_ptr, c_val)?;
+                        } else {
+                            builder.build_store(c_ptr, updated)?;
+                        }
                     }
                 }
             }
@@ -774,18 +831,26 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         wrapper,
                         export,
                         call_site,
-                        ty == CScalarType::Bool,
+                        (ty == CScalarType::Bool, None),
                         out_val,
                     )?;
                 }
-                CResultPlan::NullablePodStructOut { .. } => {
+                CResultPlan::NullablePodStructOut { struct_index } => {
                     let out_val = out_nullable_ptr
                         .expect("NullablePodStructOut return always has out_val pointer");
+                    let pod_bool_out = export_plan.pod_structs[struct_index]
+                        .has_bool_field(&export_plan.pod_structs)
+                        .then_some((export_plan.pod_structs.as_slice(), struct_index));
                     self.lower_nullable_return(
-                        &builder, wrapper, export, call_site, false, out_val,
+                        &builder,
+                        wrapper,
+                        export,
+                        call_site,
+                        (false, pod_bool_out),
+                        out_val,
                     )?;
                 }
-                CResultPlan::PodStructOut { .. } => {
+                CResultPlan::PodStructOut { struct_index } => {
                     let out_val =
                         out_pod_ptr.expect("PodStructOut return always has out_val pointer");
                     let ret_val = match call_site.try_as_basic_value() {
@@ -797,7 +862,22 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             )));
                         }
                     };
-                    builder.build_store(out_val, ret_val)?;
+                    if export_plan.pod_structs[struct_index]
+                        .has_bool_field(&export_plan.pod_structs)
+                    {
+                        let c_ty =
+                            self.pod_struct_c_llvm_type(&export_plan.pod_structs, struct_index);
+                        let c_val = self.pod_struct_to_c_value(
+                            &builder,
+                            (&export_plan.pod_structs, struct_index),
+                            c_ty,
+                            ret_val,
+                            "out_pod",
+                        )?;
+                        builder.build_store(out_val, c_val)?;
+                    } else {
+                        builder.build_store(out_val, ret_val)?;
+                    }
                     builder.build_return(None)?;
                 }
             }

@@ -740,23 +740,26 @@ impl CLibraryExportPlan {
             || self.has_pod_slice_view()
     }
 
-    /// Returns true if any exported signature uses `bool`.
+    /// Returns true if any exported signature uses `bool` (including `bool` fields in POD structs).
     #[must_use]
     pub fn uses_bool(&self) -> bool {
-        self.exports.iter().any(|export| {
-            export
-                .parameters
-                .iter()
-                .any(|param| param.ty == Some(CScalarType::Bool))
-                || matches!(
-                    export.result,
-                    CResultPlan::Direct {
-                        ty: CScalarType::Bool,
-                        ..
-                    } | CResultPlan::NullableScalarOut { .. }
-                        | CResultPlan::NullablePodStructOut { .. }
-                )
-        })
+        self.pod_structs
+            .iter()
+            .any(|pod| pod.has_bool_field(&self.pod_structs))
+            || self.exports.iter().any(|export| {
+                export
+                    .parameters
+                    .iter()
+                    .any(|param| param.ty == Some(CScalarType::Bool))
+                    || matches!(
+                        export.result,
+                        CResultPlan::Direct {
+                            ty: CScalarType::Bool,
+                            ..
+                        } | CResultPlan::NullableScalarOut { .. }
+                            | CResultPlan::NullablePodStructOut { .. }
+                    )
+            })
     }
 }
 

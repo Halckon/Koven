@@ -80,6 +80,18 @@ impl CPodStructDef {
             }
         })
     }
+
+    /// Returns true if this struct or any nested POD struct contains a `Boolean` field.
+    #[must_use]
+    pub fn has_bool_field(&self, pod_structs: &[CPodStructDef]) -> bool {
+        self.fields.iter().any(|field| match field.ty {
+            CPodFieldType::Scalar(CScalarType::Bool) => true,
+            CPodFieldType::Scalar(_) => false,
+            CPodFieldType::Struct(nested_idx) => {
+                pod_structs[nested_idx].has_bool_field(pod_structs)
+            }
+        })
+    }
 }
 
 /// Optional source-level metadata for an SSA `Aggregate` lowered from a Koven `value class`.
@@ -180,6 +192,10 @@ impl<'a> CPodStructRegistry<'a> {
         }
     }
 
+    pub(crate) fn has_bool_field(&self, index: usize) -> bool {
+        self.structs[index].has_bool_field(&self.structs)
+    }
+
     pub(crate) fn finish(self) -> Vec<CPodStructDef> {
         self.structs
     }
@@ -274,18 +290,13 @@ impl<'a> CPodStructRegistry<'a> {
                 return Err(Err("unknown SSA type id in POD struct field"));
             };
             let field_ty = if let Some(scalar) = CScalarType::from_ssa_kind(field_kind) {
-                if !scalar.is_slice_view_element() {
-                    return Err(Err(
-                        "POD struct fields must be fixed-width numeric scalars, Char (excluding Boolean), or nested POD structs",
-                    ));
-                }
                 CPodFieldType::Scalar(scalar)
             } else if matches!(field_kind, SsaTypeKind::Aggregate { .. }) {
                 let nested_idx = self.register_inner(module, field_ssa_ty, visiting)?;
                 CPodFieldType::Struct(nested_idx)
             } else {
                 return Err(Err(
-                    "POD struct fields must be fixed-width numeric scalars, Char (excluding Boolean), or nested POD structs",
+                    "POD struct fields must be fixed-width numeric scalars, Boolean, Char, or nested POD structs",
                 ));
             };
             pod_fields.push(CPodField {

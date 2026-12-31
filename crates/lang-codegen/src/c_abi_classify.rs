@@ -204,6 +204,13 @@ fn classify_c_fn_abi_with_pods(
                             });
                         }
                     };
+                    if pods.has_bool_field(struct_index) {
+                        return Err(CAbiError::UnsupportedParameter {
+                            export_name: export_name.to_owned(),
+                            index,
+                            reason: "read-only List/Array views of POD value classes containing Boolean fields are excluded from C ABI",
+                        });
+                    }
                     let ptr_slot = CPhysicalSlot {
                         logical_index: index,
                         physical_index: next_physical_index,

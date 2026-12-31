@@ -54,6 +54,143 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         )
     }
 
+    pub(super) fn pod_struct_c_llvm_type(
+        &self,
+        pod_structs: &[CPodStructDef],
+        struct_idx: usize,
+    ) -> inkwell::types::StructType<'ctx> {
+        let field_types: Vec<inkwell::types::BasicTypeEnum<'ctx>> = pod_structs[struct_idx]
+            .fields
+            .iter()
+            .map(|field| match field.ty {
+                CPodFieldType::Scalar(CScalarType::Bool) => self.context.i8_type().into(),
+                CPodFieldType::Scalar(scalar) => c_scalar_basic_type(self.context, scalar),
+                CPodFieldType::Struct(nested_idx) => {
+                    self.pod_struct_c_llvm_type(pod_structs, nested_idx).into()
+                }
+            })
+            .collect();
+        self.context.struct_type(&field_types, false)
+    }
+
+    pub(super) fn pod_struct_from_c_value(
+        &self,
+        builder: &Builder<'ctx>,
+        wrapper: FunctionValue<'ctx>,
+        (pod_structs, struct_idx): (&[CPodStructDef], usize),
+        internal_ty: inkwell::types::StructType<'ctx>,
+        c_val: inkwell::values::BasicValueEnum<'ctx>,
+        name: &str,
+    ) -> Result<inkwell::values::BasicValueEnum<'ctx>, LlvmAdapterError> {
+        let c_agg = c_val.into_struct_value();
+        let mut out = internal_ty.get_undef();
+        for (field_idx, field) in pod_structs[struct_idx].fields.iter().enumerate() {
+            let raw = builder.build_extract_value(
+                c_agg,
+                field_idx as u32,
+                &format!("{name}_f{field_idx}"),
+            )?;
+            let converted: inkwell::values::BasicValueEnum<'ctx> = match field.ty {
+                CPodFieldType::Scalar(CScalarType::Bool) => builder
+                    .build_int_compare(
+                        IntPredicate::NE,
+                        raw.into_int_value(),
+                        self.context.i8_type().const_zero(),
+                        &format!("{name}_{}_bool", field.name),
+                    )?
+                    .into(),
+                CPodFieldType::Scalar(CScalarType::Char) => {
+                    self.emit_char_scalar_check(
+                        builder,
+                        wrapper,
+                        raw.into_int_value(),
+                        &format!("{name}_{}", field.name),
+                    )?;
+                    raw
+                }
+                CPodFieldType::Scalar(_) => raw,
+                CPodFieldType::Struct(nested_idx) => {
+                    let nested_ty = internal_ty
+                        .get_field_type_at_index(field_idx as u32)
+                        .ok_or_else(|| {
+                            LlvmAdapterError::Build("missing nested POD field type".into())
+                        })?
+                        .into_struct_type();
+                    self.pod_struct_from_c_value(
+                        builder,
+                        wrapper,
+                        (pod_structs, nested_idx),
+                        nested_ty,
+                        raw,
+                        &format!("{name}_{}", field.name),
+                    )?
+                }
+            };
+            out = builder
+                .build_insert_value(
+                    out,
+                    converted,
+                    field_idx as u32,
+                    &format!("{name}_ins{field_idx}"),
+                )?
+                .into_struct_value();
+        }
+        Ok(out.into())
+    }
+
+    pub(super) fn pod_struct_to_c_value(
+        &self,
+        builder: &Builder<'ctx>,
+        (pod_structs, struct_idx): (&[CPodStructDef], usize),
+        c_ty: inkwell::types::StructType<'ctx>,
+        internal_val: inkwell::values::BasicValueEnum<'ctx>,
+        name: &str,
+    ) -> Result<inkwell::values::BasicValueEnum<'ctx>, LlvmAdapterError> {
+        let agg = internal_val.into_struct_value();
+        let mut out = c_ty.get_undef();
+        for (field_idx, field) in pod_structs[struct_idx].fields.iter().enumerate() {
+            let val = builder.build_extract_value(
+                agg,
+                field_idx as u32,
+                &format!("{name}_f{field_idx}"),
+            )?;
+            let converted: inkwell::values::BasicValueEnum<'ctx> = match field.ty {
+                CPodFieldType::Scalar(CScalarType::Bool) => builder
+                    .build_int_z_extend(
+                        val.into_int_value(),
+                        self.context.i8_type(),
+                        &format!("{name}_{}_byte", field.name),
+                    )?
+                    .into(),
+                CPodFieldType::Scalar(_) => val,
+                CPodFieldType::Struct(nested_idx) => {
+                    let nested_c_ty = c_ty
+                        .get_field_type_at_index(field_idx as u32)
+                        .ok_or_else(|| {
+                            LlvmAdapterError::Build("missing nested C POD field type".into())
+                        })?
+                        .into_struct_type();
+                    self.pod_struct_to_c_value(
+                        builder,
+                        (pod_structs, nested_idx),
+                        nested_c_ty,
+                        val,
+                        &format!("{name}_{}", field.name),
+                    )?
+                }
+            };
+            out = builder
+                .build_insert_value(
+                    out,
+                    converted,
+                    field_idx as u32,
+                    &format!("{name}_ins{field_idx}"),
+                )?
+                .into_struct_value();
+        }
+        Ok(out.into())
+    }
+
     pub(super) fn emit_pod_char_checks(
         &self,
         builder: &Builder<'ctx>,
@@ -222,17 +359,31 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         builder.build_unconditional_branch(merge_bb)?;
 
         builder.position_at_end(some_bb);
-        let loaded = builder.build_load(payload_ty, raw_ptr, &format!("{}_val", param.name))?;
-        if pod_structs[struct_idx].has_char_field(pod_structs) {
-            self.emit_pod_char_checks(
+        let loaded = if pod_structs[struct_idx].has_bool_field(pod_structs) {
+            let c_ty = self.pod_struct_c_llvm_type(pod_structs, struct_idx);
+            let raw = builder.build_load(c_ty, raw_ptr, &format!("{}_raw", param.name))?;
+            self.pod_struct_from_c_value(
                 builder,
                 wrapper,
-                pod_structs,
-                struct_idx,
-                loaded,
+                (pod_structs, struct_idx),
+                payload_ty.into_struct_type(),
+                raw,
                 &param.name,
-            )?;
-        }
+            )?
+        } else {
+            let val = builder.build_load(payload_ty, raw_ptr, &format!("{}_val", param.name))?;
+            if pod_structs[struct_idx].has_char_field(pod_structs) {
+                self.emit_pod_char_checks(
+                    builder,
+                    wrapper,
+                    pod_structs,
+                    struct_idx,
+                    val,
+                    &param.name,
+                )?;
+            }
+            val
+        };
         let with_tag = builder.build_insert_value(
             nullable_ty.get_undef(),
             self.context.bool_type().const_all_ones(),
@@ -649,7 +800,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         wrapper: FunctionValue<'ctx>,
         export: &CFnAbiPlan,
         call_site: CallSiteValue<'ctx>,
-        bool_scalar_out: bool,
+        (bool_scalar_out, pod_bool_out): (bool, Option<(&[CPodStructDef], usize)>),
         out_val: PointerValue<'ctx>,
     ) -> Result<(), LlvmAdapterError> {
         let ret_val = match call_site.try_as_basic_value() {
@@ -677,6 +828,16 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 "out_bool_byte",
             )?;
             builder.build_store(out_val, out_byte)?;
+        } else if let Some((pod_structs, struct_idx)) = pod_bool_out {
+            let c_ty = self.pod_struct_c_llvm_type(pod_structs, struct_idx);
+            let c_val = self.pod_struct_to_c_value(
+                builder,
+                (pod_structs, struct_idx),
+                c_ty,
+                payload,
+                "out_pod",
+            )?;
+            builder.build_store(out_val, c_val)?;
         } else {
             builder.build_store(out_val, payload)?;
         }

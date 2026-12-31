@@ -448,7 +448,7 @@ fn classifier_accepts_nullable_pod_struct_params_and_returns_and_rejects_inout()
         assert_eq!(export.render_c_prototype(&plan.pod_structs), expected_proto);
     }
 
-    for bad in ["bad_inout_opt_pod", "bad_opt_flag"] {
+    for bad in ["bad_inout_opt_pod"] {
         let err = plan_c_library_exports(
             CTarget::X86_64LinuxGnu,
             module,
@@ -460,6 +460,14 @@ fn classifier_accepts_nullable_pod_struct_params_and_returns_and_rejects_inout()
             "unexpected error for {bad}: {err:?}"
         );
     }
+    let opt_flag_plan = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::renamed("bad_opt_flag", "c_opt_flag")],
+    )
+    .expect("nullable POD struct with Boolean field should be accepted");
+    assert!(opt_flag_plan.uses_bool());
+    assert!(opt_flag_plan.pod_structs[0].has_bool_field(&opt_flag_plan.pod_structs));
 }
 
 #[test]
@@ -595,16 +603,15 @@ fn classifier_accepts_char_fields_inside_pod_structs_and_tracks_char_input() {
     assert!(!num_plan.has_char_input());
     assert!(!num_plan.pod_structs[0].has_char_field(&num_plan.pod_structs));
 
-    let err = plan_c_library_exports(
+    let flag_plan = plan_c_library_exports(
         CTarget::Aarch64AppleDarwin,
         module,
-        &[CExportSpec::same_name("bad_flag")],
+        &[CExportSpec::renamed("bad_flag", "c_flag_ok")],
     )
-    .expect_err("Bool field in POD struct must still be rejected");
-    assert!(matches!(
-        err,
-        CAbiError::UnsupportedParameter { index: 0, .. }
-    ));
+    .expect("standalone Bool field in POD struct should now be accepted");
+    assert!(flag_plan.uses_bool());
+    assert!(flag_plan.pod_structs[0].has_bool_field(&flag_plan.pod_structs));
+    assert!(!flag_plan.pod_structs[0].has_char_field(&flag_plan.pod_structs));
 
     let header = plan.render_c_header("KOVEN_V04_POD_CHAR_H");
     assert!(
