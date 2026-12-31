@@ -177,7 +177,10 @@ fn when_with_observable_continuation_cannot_use_tail_drop() {
         fs::write(&source, text).unwrap();
         let result = run([OsStr::new("check"), source.as_os_str()]);
         // SPEC-1576: conditional owner drop slots handle observable continuations and trailing owners cleanly.
-        assert!(result.status.success() && result.stderr.is_empty(), "{result:?}");
+        assert!(
+            result.status.success() && result.stderr.is_empty(),
+            "{result:?}"
+        );
     }
 }
 
@@ -369,7 +372,10 @@ fn joined_result_if_does_not_authenticate_the_wrong_case_or_owner() {
         fs::write(&path, source).unwrap();
         let result = run([OsStr::new("check"), path.as_os_str()]);
         // SPEC-1576: conditional owner drop slots admit these valid Result branches cleanly.
-        assert!(result.status.success() && result.stderr.is_empty(), "{result:?}");
+        assert!(
+            result.status.success() && result.stderr.is_empty(),
+            "{result:?}"
+        );
     }
 }
 
@@ -471,7 +477,10 @@ fn terminal_result_if_cannot_certify_the_other_variant_or_a_later_effect() {
         fs::write(&path, source).unwrap();
         let checked = run([OsStr::new("check"), path.as_os_str()]);
         // SPEC-1576: conditional owner drop slots admit these valid Result branches cleanly.
-        assert!(checked.status.success() && checked.stderr.is_empty(), "{checked:?}");
+        assert!(
+            checked.status.success() && checked.stderr.is_empty(),
+            "{checked:?}"
+        );
     }
 }
 

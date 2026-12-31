@@ -276,6 +276,9 @@ fun main(): Unit {{ val outer = make(3)
         output.as_os_str(),
     ]);
     // SPEC-1576: conditional owner drop slots lower this valid Elvis fallback cleanly.
-    assert!(built.status.success() && built.stderr.is_empty(), "{built:?}");
+    assert!(
+        built.status.success() && built.stderr.is_empty(),
+        "{built:?}"
+    );
     assert!(output.exists(), "{built:?}");
 }

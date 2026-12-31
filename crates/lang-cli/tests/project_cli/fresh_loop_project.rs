@@ -61,7 +61,10 @@ fn check(manifest: &Path) -> Output {
 
 fn rejects_deferred(output: Output) {
     // SPEC-1576: conditional owner drop slots admit these programs cleanly.
-    assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
 }
 
 #[test]

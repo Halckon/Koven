@@ -193,7 +193,10 @@ fun sinkSecond(own item: Guard): Unit { println("take second") }
         let executable = project.join("must-not-build");
         let output = project_build(&manifest, "main", &executable, None);
         // SPEC-1576: conditional owner drop slots handle unrelated sources cleanly.
-        assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
         assert!(executable.exists());
         assert_no_build_temporaries(project.path());
     }

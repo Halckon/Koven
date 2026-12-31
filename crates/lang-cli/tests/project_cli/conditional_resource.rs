@@ -144,7 +144,10 @@ fun testReturn(): Result<Unit, Trace> = Err(Trace("detail".clone()))
 
     project.write("src/app/Third.ko", "package app\nfun extra(): Unit {}\n");
     let listed = tests(true);
-    assert!(listed.status.success() && listed.stderr.is_empty(), "{listed:?}");
+    assert!(
+        listed.status.success() && listed.stderr.is_empty(),
+        "{listed:?}"
+    );
     fs::remove_file(project.join("src/app/Third.ko")).unwrap();
 
     // A test file cannot supply the resource owner in place of production.
@@ -154,7 +157,10 @@ fun testReturn(): Result<Unit, Trace> = Err(Trace("detail".clone()))
         "package app\nfun unrelated(): Unit {}\n",
     );
     let listed = tests(true);
-    assert!(listed.status.success() && listed.stderr.is_empty(), "{listed:?}");
+    assert!(
+        listed.status.success() && listed.stderr.is_empty(),
+        "{listed:?}"
+    );
     fs::remove_file(project.join("cases/app/Resource.ko")).unwrap();
     project.write("src/app/Resource.ko", resource);
     project.write(
@@ -181,10 +187,16 @@ fun harmless(): Unit {}
         &format!("{resource}{}", caller.replace("package app", "")),
     );
     let rejected = check();
-    assert!(rejected.status.success() && rejected.stderr.is_empty(), "{rejected:?}");
+    assert!(
+        rejected.status.success() && rejected.stderr.is_empty(),
+        "{rejected:?}"
+    );
     let forbidden = project.join("forbidden");
     let built = project_build(&manifest, "app.main", &forbidden, None);
-    assert!(built.status.success() && built.stderr.is_empty() && forbidden.exists(), "{built:?}");
+    assert!(
+        built.status.success() && built.stderr.is_empty() && forbidden.exists(),
+        "{built:?}"
+    );
 }
 
 #[test]
