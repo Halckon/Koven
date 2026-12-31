@@ -22,7 +22,7 @@ use super::super::{
 };
 use super::{super::copyability::UnitTransferability, CallCandidate};
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum UnitInstantiationFailure {
     Poisoned,
     Arity {
@@ -51,10 +51,10 @@ pub(super) struct InstantiatedCandidate {
     pub(super) constraints: Option<PendingConstraints>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum UnitBoundFailureKind {
     RangeCarrier,
-    Interface,
+    Interface(String),
     Copyable,
     Transferable,
     Hashable,
@@ -451,7 +451,14 @@ impl BodyChecker<'_> {
                         pending = true;
                         None
                     } else {
-                        Some(UnitBoundFailureKind::Interface)
+                        Some(UnitBoundFailureKind::Interface(
+                            self.interface_bound_message(
+                                "type argument",
+                                actual,
+                                expected,
+                                primary,
+                            ),
+                        ))
                     }
                 }
                 UnitTypeParameterBound::Capability(Capability::Copyable) => {
@@ -620,36 +627,47 @@ impl BodyChecker<'_> {
                 let (code, message) = match kind {
                     UnitBoundFailureKind::RangeCarrier => (
                         codes::BORROW_RESULT_ESCAPE,
-                        "range carrier cannot be a generic type argument",
+                        std::borrow::Cow::Borrowed(
+                            "range carrier cannot be a generic type argument",
+                        ),
                     ),
-                    UnitBoundFailureKind::Interface => (
-                        codes::TYPE_ARGUMENT_BOUND,
-                        "type argument does not satisfy its interface bound",
-                    ),
+                    UnitBoundFailureKind::Interface(message) => {
+                        (codes::TYPE_ARGUMENT_BOUND, std::borrow::Cow::Owned(message))
+                    }
                     UnitBoundFailureKind::Copyable => (
                         codes::COPYABLE_TYPE_ARGUMENT_BOUND,
-                        "type argument does not satisfy its Copyable bound",
+                        std::borrow::Cow::Borrowed(
+                            "type argument does not satisfy its Copyable bound",
+                        ),
                     ),
                     UnitBoundFailureKind::Transferable => (
                         codes::TRANSFERABLE_TYPE_ARGUMENT_BOUND,
-                        "type argument does not satisfy its Transferable bound",
+                        std::borrow::Cow::Borrowed(
+                            "type argument does not satisfy its Transferable bound",
+                        ),
                     ),
                     UnitBoundFailureKind::Hashable => (
                         codes::HASHABLE_TYPE_ARGUMENT_BOUND,
-                        "type argument does not satisfy its Hashable bound",
+                        std::borrow::Cow::Borrowed(
+                            "type argument does not satisfy its Hashable bound",
+                        ),
                     ),
                     UnitBoundFailureKind::Equatable => (
                         codes::HASHABLE_TYPE_ARGUMENT_BOUND,
-                        "type argument does not satisfy its Equatable bound",
+                        std::borrow::Cow::Borrowed(
+                            "type argument does not satisfy its Equatable bound",
+                        ),
                     ),
                     UnitBoundFailureKind::Comparable => (
                         codes::HASHABLE_TYPE_ARGUMENT_BOUND,
-                        "type argument does not satisfy its Comparable bound",
+                        std::borrow::Cow::Borrowed(
+                            "type argument does not satisfy its Comparable bound",
+                        ),
                     ),
                 };
                 self.emit_maybe_label(
                     code,
-                    message,
+                    &message,
                     primary,
                     Some(self.unit_symbol_span(parameter)?),
                     "type parameter bound declared here",

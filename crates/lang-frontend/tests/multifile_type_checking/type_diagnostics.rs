@@ -265,3 +265,79 @@ fn deeply_shared_generic_types_have_bounded_labels() {
     assert!(label.starts_with("expected Int, found P<P<"), "{label}");
     assert!(label.contains("...") && label.len() < 1024, "{label}");
 }
+
+/// SPEC-1335 G8c：同包不同文件的同名 `private interface` 在 L0093 诊断中须附逻辑路径区分。
+#[test]
+fn same_package_private_interface_bound_l0093_distinguishes_files() {
+    let a = (
+        "app/a.ko",
+        "package app\n\
+         private interface Tag\n\
+         class Box<T : Tag>(val x: T)\n\
+         fun <T : Tag> useTag(x: T): Unit {}",
+    );
+    let b = (
+        "app/b.ko",
+        "package app\n\
+         private interface Tag\n\
+         class B : Tag\n\
+         fun f(b: B): Unit {\n\
+             useTag(b)\n\
+             val c: Box<B> = Box(b)\n\
+         }\n\
+         fun g(x: Box<B>): Unit {}",
+    );
+    let forward = report(&[a, b]);
+    let reversed = report(&[b, a]);
+    assert_eq!(forward, reversed);
+    let l0093_messages: Vec<_> = forward
+        .iter()
+        .filter(|(code, ..)| code == "L0093")
+        .map(|(_, message, ..)| message.as_str())
+        .collect();
+    assert!(
+        l0093_messages.len() >= 3,
+        "expected call/type-ref/signature L0093 diagnostics: {forward:?}"
+    );
+    for msg in &l0093_messages {
+        assert!(
+            msg.contains("app.Tag (app/a.ko)"),
+            "expected L0093 to disambiguate private interface file, got: {msg}"
+        );
+    }
+
+    // 默认包没有包名可加，路径仍须区分。
+    let default_pkg = report(&[
+        (
+            "a.ko",
+            "private interface Tag\nfun <T : Tag> useTag(x: T): Unit {}",
+        ),
+        (
+            "b.ko",
+            "private interface Tag\nclass B : Tag\nfun f(b: B): Unit { useTag(b) }",
+        ),
+    ]);
+    let [(code, msg, ..)] = default_pkg.as_slice() else {
+        panic!("expected one L0093: {default_pkg:?}");
+    };
+    assert_eq!(code, "L0093");
+    assert_eq!(
+        msg,
+        "type argument B does not satisfy interface bound Tag (a.ko)"
+    );
+
+    // 无同名冲突时（即便无关文件存在同名 private interface），诊断保持简洁不附路径。
+    let unambiguous = report(&[
+        a,
+        (
+            "app/b.ko",
+            "package app\nclass B\nfun f(b: B): Unit { useTag(b) }",
+        ),
+        ("app/c.ko", "package app\nprivate interface Tag"),
+    ]);
+    let [(code, msg, ..)] = unambiguous.as_slice() else {
+        panic!("expected one L0093: {unambiguous:?}");
+    };
+    assert_eq!(code, "L0093");
+    assert_eq!(msg, "type argument B does not satisfy interface bound Tag");
+}

@@ -50,6 +50,46 @@ pub(super) fn declaration_names(
         .collect()
 }
 
+/// 拼写接口上界不满足（L0093）的 `(实际类型, 期望接口上界)`；
+/// 除 `actual` 与 `expected` 本身外，还把 `actual` 已实现的接口以及出错文件内的同名声明登记为对照，
+/// 避免同包不同文件的同名 `private interface` 在诊断中看不出区别。
+pub(super) fn interface_bound_names(
+    types: &UnitTypeTable,
+    names: &CompilationUnitNames,
+    actual: UnitTypeId,
+    expected: UnitTypeId,
+    actual_interfaces: &[UnitTypeId],
+    primary: crate::source::Span,
+) -> [String; 2] {
+    let mut speller = TypeSpeller::new(types, names);
+    speller.spell_root(actual);
+    speller.spell_root(expected);
+    for &interface in actual_interfaces {
+        speller.spell_root(interface);
+    }
+    if let Some(primary_source) = names
+        .index()
+        .source_units()
+        .iter()
+        .find(|unit| unit.source_id() == primary.source_id())
+        .map(|unit| unit.id())
+    {
+        let local_namesakes = names
+            .index()
+            .declarations()
+            .iter()
+            .filter(|decl| {
+                decl.source_unit() == primary_source && speller.owners.contains_key(decl.name())
+            })
+            .map(|decl| (decl.name().to_owned(), decl.id()))
+            .collect::<Vec<_>>();
+        for (name, id) in local_namesakes {
+            speller.note(&name, NameOwner::Declaration(id));
+        }
+    }
+    [speller.spell_root(actual), speller.spell_root(expected)]
+}
+
 /// 一个源码名称实际指向的类型来源。
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum NameOwner {
