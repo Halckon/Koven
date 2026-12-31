@@ -153,3 +153,21 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
 - **POD `value class` 结构体中的 `Boolean` 字段**：允许 `Copyable` POD 结构体递归包含 `Boolean` 字段（C 侧映射为 `bool` 并按需引入 `<stdbool.h>`），在 `PodStructConstPtr`、`PodStructInOutPtr`、`NullablePodStructPtr` 入口将非零 `i8` 字节规范化为内部 `i1`，在 `inout` 回写、`PodStructOut` 与 `NullablePodStructOut` 返回时零扩展为 `0`/`1`。
 - **只读 `Boolean` 序列视图（`List<Boolean>` / `Array<Boolean>`）**：映射为 `(const bool *argN_ptr, size_t argN_len)`，按需引入 `<stdbool.h>` 与 `<stddef.h>`；在零拷贝纯 SSA 循环中逐字节校验取值仅为 `0` 或 `1`（`byte > 1` 触发运行时 `abort()`），避免脏字节造成 LLVM `i1` UB，同时无需堆分配或拷贝。
 - **含 `Boolean`（及混合 `Char`）字段的只读 POD 结构体序列视图（`List<S>` / `Array<S>`）**：复用 `pod_struct_c_llvm_type` 按 C 布局加载 `i8` 布尔字节，并在零拷贝纯 SSA 循环中递归校验每个 `Boolean` 字段仅为 `0`/`1`、每个 `Char` 字段为合法 Unicode 标量值。
+
+---
+
+## C ABI v0.5 演进草案（待评审，不改变 v0.4 行为）
+
+以下能力涉及跨边界所有权转移、可变缓冲或重入生命周期协议，需在实现前独立评审确认：
+
+1. **调用方缓冲的 `inout String`**：
+   - C 侧签名：`int32_t fn(..., uint8_t *argN_ptr, size_t argN_cap, size_t *argN_len)`（`0=ok`、`1=buffer_too_small`）。
+   - 入口校验 `argN_len != NULL`、`*argN_len <= argN_cap`、`(argN_ptr != NULL || *argN_len == 0)` 及初始 UTF-8 合法性；将输入拷贝至入口临时 `StringOwner` 槽位调用内部函数，返回时写回 `*argN_len`，若长度不超过 `argN_cap` 则 `memcpy` 回 `argN_ptr` 并 `drop` 临时所有权。
+2. **不透明资源句柄（Opaque Handle）**：
+   - 仅限显式导出的非 `Copyable` 堆类型 `T`，头文件发射 `typedef struct Koven_T Koven_T;`；构造/销毁配对输出 `Koven_T *<type>_new(...)` 与 `void <type>_free(Koven_T *handle)`（`NULL` 安全空操作）。
+   - 句柄销毁与借用参数（`const Koven_T *` / `Koven_T *`）不得在内部缓存逃逸指针；跨动态库边界统一走分配器配对的 `free` 符号。
+3. **只读回调（`fn` + `user_data`）**：
+   - 首期仅限同步借用回调（不得在导出函数返回后保留函数指针或 `user_data`），禁止跨越 C 栈帧展开异常。
+   - 回调签名按 v0.4 标量/POD/只读视图规则映射，附带 `void *user_data`；参数命名复用 `fresh_c_param_name` 避免遮蔽 `typedef`。
+4. **验证门禁**：
+   - Linux x86_64 真实 ELF `.so` 端到端链接与 `--version-script` 符号可见性校验（补充 CI 矩阵覆盖）。
