@@ -243,10 +243,14 @@ fn certify(module: &Module, p: &Planned) -> Option<()> {
     let [block] = host.blocks.as_slice() else {
         return None;
     };
-    if !matches!(
-        block.terminator.as_ref()?.kind,
-        TerminatorKind::Return { .. }
-    ) {
+    if host.receiver.is_some()
+        || host.borrow_return.is_some()
+        || host.carrier_return.is_some()
+        || host.never_returns
+        || !host.return_types.is_empty()
+        || !block.parameters.is_empty()
+        || !matches!(block.terminator.as_ref()?.kind, TerminatorKind::Return {ref values} if values.is_empty())
+    {
         return None;
     }
     let writer = definition(host, EntityId::Value(p.writer))?;
@@ -759,6 +763,16 @@ fn narrow_wrapper_physical_candidate_rejects_identity_and_overlap_mutations() {
     *thunk = plan.writer_thunk;
     assert_eq!(certify(m, &plan), None);
 
+    let (mut program, plan) = sample(2);
+    let m = &mut program.modules[0];
+    m.function_mut(plan.writer.function())
+        .unwrap()
+        .never_returns = true;
+    assert_eq!(certify(m, &plan), None);
+    let (mut program, plan) = sample(2);
+    let m = &mut program.modules[0];
+    m.function_mut(plan.wrapper_thunk).unwrap().never_returns = true;
+    assert_eq!(certify(m, &plan), None);
     let (program, plan) = sample(3);
     assert_eq!(certify(&program.modules[0], &plan), None);
 }

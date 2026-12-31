@@ -41,3 +41,13 @@ fun main() {
 `unit_plan::narrow_writer_wrapper::source_nomination_uses_real_ordinary_names_types_captures_and_call_sites` 使用真实普通 check 产物，按一份 compilation unit 预索引 capture / 名称引用。仅接受明确的四条词法语句、唯一 Int 根、writer 的单根赋值（可选 intrinsic println 插值）、wrapper 的一/两次调用、同一 wrapper 的一次直调；冻结 SourceUnitId、DeclarationId、root/writer/wrapper symbol 和 expression IDs、每个实际 Span，并核对真正 UnitCallableOrigin 与 dispatch 事实。相同偏移另一文件、三次 wrapper 内调用、额外 wrapper 入口均不被提名。这个计划尚未映射为 Refine slot / SSA ids，旧生产拒绝不变。
 
 物理第一门目前加强为 fixture-issued distinct spans、完整单 block tape、确切 initial ValueId、单 thunk projection→整数写→end→return，模块入口一次建索引以及指定旧验证器拒绝 reason。它暂不接受真实 `+=` 的 overflow CFG 或 println 的完整借用/析构 tape；必须在后续真实发射证据形成后补齐，不能由源码形态替代。
+
+### 同分析身份与首轮串行门禁
+
+此阶段的 Index 只持有封闭的 `OwnedCompilationUnitView`，且须携带同次分析的 final-type receipt。names、typed、ownership、parsed 不能再分别传给 nomination；输入文件、capture、name-reference 均一次索引。混入相同 SourceId、同样字节但重新执行的独立名称/类型/所有权分析，以及同 offset 的另一源码，必须在交接前拒绝；无 final receipt 也拒绝。
+
+首轮定向 selector（Mac 唯一串行 runner；不能并行 cargo）：
+- `cargo test -p lang-codegen --lib ssa::closure_operation_tests::narrow_writer_wrapper::narrow_wrapper_physical_candidate_rejects_identity_and_overlap_mutations -- --exact`
+- `cargo test -p lang-codegen --lib ssa::unit_plan::narrow_writer_wrapper::source_nomination_uses_real_ordinary_names_types_captures_and_call_sites -- --exact`
+
+两者均为 private proof-stage：来自真实 source 的 `+=` 和 intrinsic println receipt 与 literal assignment 的 synthetic physical tape 不是同一证据。任何失败均先保留现有生产拒绝并修复对应私有证据，不改 Guide 或标准库 ABI、不降低验收断言、不修改 known-limitations。真实 native/Project、普通路径 Refine/SSA/LLVM、实际算术 overflow 和打印借用/drop 未验。

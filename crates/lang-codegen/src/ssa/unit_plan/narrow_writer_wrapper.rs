@@ -6,14 +6,15 @@ use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::UnitReferenceTarget,
     ownership_checking::{
-        ClosureCaptureEffect, ClosureCaptureMode, LoanKind, UnitCallableOrigin,
-        UnitClosureCaptureDescriptor, UnitClosureCaptureSource,
+        ClosureCaptureEffect, ClosureCaptureMode, LoanKind, OwnedCompilationUnitView,
+        UnitCallableOrigin, UnitClosureCaptureDescriptor, UnitClosureCaptureSource,
     },
     parser::{
         AssignmentOperator, Expression, FunctionBody, FunctionForm, LiteralKind, Statement,
         StringPart, VariableKind,
     },
-    type_checking::BuiltinType,
+    source::SourceId,
+    type_checking::{BuiltinType, CallableResultSource, ParameterMode},
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -23,12 +24,16 @@ struct SourcePlan {
     root: UnitSymbolId,
     root_initializer: UnitExpressionId,
     root_span: Span,
+    root_initializer_span: Span,
     writer_symbol: UnitSymbolId,
     writer: UnitExpressionId,
     writer_span: Span,
     writer_assignment: UnitExpressionId,
     writer_assignment_span: Span,
-    writer_print: Option<UnitExpressionId>,
+    writer_assignment_target: UnitExpressionId,
+    writer_assignment_value: UnitExpressionId,
+    writer_assignment_operator: AssignmentOperator,
+    writer_print: Option<SourcePrint>,
     wrapper_symbol: UnitSymbolId,
     wrapper: UnitExpressionId,
     wrapper_span: Span,
@@ -37,14 +42,38 @@ struct SourcePlan {
     calls: Vec<(UnitExpressionId, Span)>,
 }
 
-struct Index<'a> {
-    captures: BTreeMap<UnitExpressionId, Vec<&'a UnitClosureCaptureDescriptor>>,
+#[derive(Debug, PartialEq, Eq)]
+struct SourcePrint {
+    call: UnitExpressionId,
+    target: UnitCallTarget,
+    argument: UnitExpressionId,
+    interpolation: UnitExpressionId,
+    span: Span,
+}
+
+struct Index<'v, 'p: 'v> {
+    view: OwnedCompilationUnitView<'v, 'p>,
+    parsed: std::collections::HashMap<SourceId, &'p ParsedFile>,
+    captures: BTreeMap<UnitExpressionId, Vec<&'v UnitClosureCaptureDescriptor>>,
     refs: BTreeMap<UnitSymbolId, Vec<Span>>,
 }
 
-impl<'a> Index<'a> {
-    fn new(names: &ValidatedCompilationUnitNames, owned: &'a dyn UnitLoweringFacts) -> Self {
+impl<'v, 'p: 'v> Index<'v, 'p> {
+    fn new(view: OwnedCompilationUnitView<'v, 'p>) -> Option<Self> {
+        if !view.has_final_type_receipt() {
+            return None;
+        }
+        let names = view.names();
+        let owned = view.ownership();
+        let mut parsed = std::collections::HashMap::new();
+        for input in view.inputs() {
+            if parsed.insert(input.source_id(), input.parsed()).is_some() {
+                return None;
+            }
+        }
         let mut this = Self {
+            view,
+            parsed,
             captures: BTreeMap::new(),
             refs: BTreeMap::new(),
         };
@@ -59,14 +88,14 @@ impl<'a> Index<'a> {
                 this.refs.entry(*symbol).or_default().push(row.span());
             }
         }
-        this
+        Some(this)
     }
 
     fn unique_capture(
         &self,
         lambda: UnitExpressionId,
         permission: LoanKind,
-    ) -> Option<UnitSymbolId> {
+    ) -> Option<(UnitSymbolId, UnitTypeId, Span)> {
         let [capture] = self.captures.get(&lambda)?.as_slice() else {
             return None;
         };
@@ -79,7 +108,7 @@ impl<'a> Index<'a> {
         let UnitClosureCaptureSource::Symbol(symbol) = capture.source() else {
             return None;
         };
-        Some(symbol)
+        Some((symbol, capture.ty(), capture.reference_span()))
     }
 
     fn exact_refs(&self, symbol: UnitSymbolId, expected: &[Span]) -> bool {
@@ -88,14 +117,11 @@ impl<'a> Index<'a> {
     }
 }
 
-fn nominate(
-    index: &Index<'_>,
-    names: &ValidatedCompilationUnitNames,
-    typed: &CompilationUnitTypes,
-    owned: &dyn UnitLoweringFacts,
-    parsed: &ParsedFile,
-    lexical: DeclarationId,
-) -> Option<SourcePlan> {
+fn nominate(index: &Index<'_, '_>, lexical: DeclarationId) -> Option<SourcePlan> {
+    let names = index.view.names();
+    let typed = index.view.types();
+    let owned: &dyn UnitLoweringFacts = index.view.ownership();
+
     let declaration = names.names().index().declarations().get(lexical.index())?;
     let source_unit = declaration.source_unit();
     let roster = names
@@ -103,6 +129,7 @@ fn nominate(
         .index()
         .source_units()
         .get(source_unit.index())?;
+    let parsed = *index.parsed.get(&roster.source_id())?;
     let resolution = names
         .names()
         .source_units()
@@ -130,8 +157,12 @@ fn nominate(
     let signature = typed.signatures().declaration(lexical)?.callable()?;
     let unit = typed.types().builtin(BuiltinType::Unit)?;
     let int = typed.types().builtin(BuiltinType::Int)?;
-    if signature.receiver().is_some()
-        || signature.borrow_return().is_some()
+    if signature.target() != UnitCallableTarget::Declaration(lexical)
+        || !signature.has_body()
+        || !signature.type_parameters().is_empty()
+        || signature.extension_receiver_symbol().is_some()
+        || signature.receiver().is_some()
+        || signature.result_source() != CallableResultSource::Owned
         || !signature.parameters().is_empty()
         || signature.return_type() != unit
     {
@@ -217,11 +248,13 @@ fn nominate(
     };
     let writer_id = id(writer);
     let wrapper_id = id(wrapper);
-    let root = index.unique_capture(writer_id, LoanKind::Exclusive)?;
-    let writer_symbol = index.unique_capture(wrapper_id, LoanKind::Shared)?;
+    let (root, root_capture, root_first) = index.unique_capture(writer_id, LoanKind::Exclusive)?;
+    let (writer_symbol, writer_capture, writer_first) =
+        index.unique_capture(wrapper_id, LoanKind::Shared)?;
     if !binding(root, root_name)
         || !binding(writer_symbol, writer_name)
         || typed.symbol_type(root) != Some(int)
+        || root_capture != int
         || owned.closure(writer_id)?.move_owned()
         || owned.closure(wrapper_id)?.move_owned()
     {
@@ -229,6 +262,11 @@ fn nominate(
     }
     function_unit(writer)?;
     function_unit(wrapper)?;
+    if typed.symbol_type(writer_symbol) != Some(writer_capture)
+        || typed.symbol_type(writer_symbol) != typed.expression_type(writer_id)
+    {
+        return None;
+    }
     // Exact non-move, zero-argument literal formation with an actual entered body.
     let lambda = |expression| {
         let Expression::Lambda {
@@ -271,10 +309,38 @@ fn nominate(
     {
         return None;
     }
+    let assigned = typed.assignment(id(assignment))?;
+    if assigned.expression() != id(assignment)
+        || assigned.target() != id(*target)
+        || assigned.value() != id(*value)
+        || assigned.operator() != *operator
+        || assigned.target_type() != int
+        || !assigned.falls_through()
+    {
+        return None;
+    }
     let mut root_refs = vec![span(*target)?];
-    if let Some(print) = print {
+    if root_first != root_refs[0] {
+        return None;
+    }
+    let print_receipt = if let Some(print) = print {
         let descriptor = typed.call(id(print))?;
+        let string = typed.types().builtin(BuiltinType::String)?;
+        let [delivery] = descriptor.arguments() else {
+            return None;
+        };
         if !descriptor.prints_line()
+            || !matches!(descriptor.target(), UnitCallTarget::External(_))
+            || descriptor.expression() != id(print)
+            || descriptor.receiver().is_some()
+            || descriptor.result_source() != CallableResultSource::Owned
+            || descriptor.return_type() != unit
+            || !descriptor.instance().type_arguments().is_empty()
+            || delivery.argument_index() != 0
+            || delivery.parameter_index() != 0
+            || delivery.mode() != ParameterMode::Borrow
+            || delivery.parameter_type() != string
+            || delivery.crosses_thread()
             || descriptor.aborts()
             || owned.call_may_dispatch(id(print)) != Some(true)
         {
@@ -294,6 +360,7 @@ fn nominate(
         if !type_arguments.is_empty()
             || argument.named_prefix.is_some()
             || argument.mode_marker.is_some()
+            || typed.expression_type(id(argument.value)) != Some(string)
         {
             return None;
         }
@@ -307,7 +374,16 @@ fn nominate(
             return None;
         }
         root_refs.push(span(*expression)?);
-    }
+        Some(SourcePrint {
+            call: id(print),
+            target: descriptor.target(),
+            argument: id(argument.value),
+            interpolation: id(*expression),
+            span: span(print)?,
+        })
+    } else {
+        None
+    };
     if !index.exact_refs(root, &root_refs) {
         return None;
     }
@@ -325,6 +401,11 @@ fn nominate(
         if !arguments.is_empty()
             || !type_arguments.is_empty()
             || desc.target() != UnitCallTarget::FunctionValue
+            || desc.expression() != id(expression)
+            || !desc.arguments().is_empty()
+            || !desc.instance().type_arguments().is_empty()
+            || desc.receiver().is_some()
+            || desc.result_source() != CallableResultSource::Owned
             || desc.return_type() != unit
             || desc.aborts()
             || owned.call_may_dispatch(id(expression)) != Some(true)
@@ -352,6 +433,8 @@ fn nominate(
     let ingress = expression(*invoke_stmt)?;
     let (wrapper_symbol, wrapper_ref) = callable(ingress, wrapper_id)?;
     if !binding(wrapper_symbol, wrapper_name)
+        || typed.symbol_type(wrapper_symbol) != typed.expression_type(wrapper_id)
+        || writer_refs.first() != Some(&writer_first)
         || wrapper_symbol == writer_symbol
         || !index.exact_refs(writer_symbol, &writer_refs)
         || !index.exact_refs(wrapper_symbol, &[wrapper_ref])
@@ -364,12 +447,16 @@ fn nominate(
         root,
         root_initializer: id(initial),
         root_span: root_name,
+        root_initializer_span: span(initial)?,
         writer_symbol,
         writer: writer_id,
         writer_span: span(writer)?,
         writer_assignment: id(assignment),
         writer_assignment_span: span(assignment)?,
-        writer_print: print.map(id),
+        writer_assignment_target: id(*target),
+        writer_assignment_value: id(*value),
+        writer_assignment_operator: *operator,
+        writer_print: print_receipt,
         wrapper_symbol,
         wrapper: wrapper_id,
         wrapper_span: span(wrapper)?,
@@ -383,7 +470,10 @@ fn nominate(
 fn source_nomination_uses_real_ordinary_names_types_captures_and_call_sites() {
     use crate::ssa::unit_lower_test_support::{analyze, parsed};
     use lang_frontend::{
-        name_resolution::SourceUnitInput, source::SourceMap, type_checking::standard_environments,
+        name_resolution::SourceUnitInput,
+        ownership_checking::{OwnedCompilationUnitViewError, owned_compilation_unit_view},
+        source::SourceMap,
+        type_checking::{complete_compilation_unit_types, standard_environments},
     };
     for rooted in [false, true] {
         for (text, accepted) in [
@@ -406,7 +496,7 @@ fn source_nomination_uses_real_ordinary_names_types_captures_and_call_sites() {
         ] {
             let mut sources = SourceMap::new();
             let (source, file) = parsed(&mut sources, "wrapper.ko", text);
-            let (_, foreign_file) = parsed(&mut sources, "foreign.ko", text);
+            let (foreign_source, foreign_file) = parsed(&mut sources, "foreign.ko", text);
             let inputs = [if rooted {
                 SourceUnitInput::new("root", "wrapper.ko", source, &file)
             } else {
@@ -414,8 +504,86 @@ fn source_nomination_uses_real_ordinary_names_types_captures_and_call_sites() {
             }];
             let (env, types) = standard_environments();
             let (names, typed, checked) = analyze(&sources, &inputs, &env, &types);
-            let facts = checked.ownership();
-            let index = Index::new(&names, facts);
+            let (other_names, other_typed, other_checked) =
+                analyze(&sources, &inputs, &env, &types);
+            assert!(
+                matches!(
+                    owned_compilation_unit_view(
+                        &sources,
+                        &inputs,
+                        &names,
+                        &types,
+                        &typed,
+                        &other_checked
+                    ),
+                    Err(OwnedCompilationUnitViewError::MismatchedAnalysis)
+                ),
+                "same SourceId/bytes but independently authored ownership"
+            );
+            assert!(
+                matches!(
+                    owned_compilation_unit_view(
+                        &sources,
+                        &inputs,
+                        &names,
+                        &types,
+                        &other_typed,
+                        &checked
+                    ),
+                    Err(OwnedCompilationUnitViewError::MismatchedAnalysis)
+                ),
+                "same SourceId/bytes but independently authored typing"
+            );
+            assert!(
+                matches!(
+                    owned_compilation_unit_view(
+                        &sources,
+                        &inputs,
+                        &other_names,
+                        &types,
+                        &typed,
+                        &checked
+                    ),
+                    Err(OwnedCompilationUnitViewError::MismatchedAnalysis)
+                ),
+                "same SourceId/bytes but independently authored names"
+            );
+            let no_final =
+                owned_compilation_unit_view(&sources, &inputs, &names, &types, &typed, &checked)
+                    .expect("ordinary source/name/type/ownership chain without final receipt");
+            assert!(
+                Index::new(no_final).is_none(),
+                "requires final type receipt"
+            );
+            let foreign_inputs = [if rooted {
+                SourceUnitInput::new("root", "wrapper.ko", foreign_source, &foreign_file)
+            } else {
+                SourceUnitInput::memory_document(foreign_source, &foreign_file)
+            }];
+            assert!(
+                owned_compilation_unit_view(
+                    &sources,
+                    &foreign_inputs,
+                    &names,
+                    &types,
+                    &typed,
+                    &checked
+                )
+                .is_err(),
+                "same-offset foreign source"
+            );
+            let final_types =
+                complete_compilation_unit_types(&sources, &inputs, &names, &types, typed.types())
+                    .expect("final same-analysis type receipt")
+                    .to_owned_receipt();
+            let view =
+                owned_compilation_unit_view(&sources, &inputs, &names, &types, &typed, &checked)
+                    .expect("one ordinary source/name/type/ownership chain");
+            let index = Index::new(
+                view.with_final_types(&final_types)
+                    .expect("same final typed identity"),
+            )
+            .expect("complete ordinary view");
             let main = names
                 .names()
                 .index()
@@ -424,11 +592,7 @@ fn source_nomination_uses_real_ordinary_names_types_captures_and_call_sites() {
                 .find(|d| d.name() == "main")
                 .unwrap()
                 .id();
-            assert!(
-                nominate(&index, &names, typed.types(), facts, &foreign_file, main).is_none(),
-                "same-offset foreign source"
-            );
-            let selected = nominate(&index, &names, typed.types(), facts, &file, main);
+            let selected = nominate(&index, main);
             assert_eq!(selected.is_some(), accepted, "{text}: {selected:?}");
             if let Some(plan) = selected {
                 assert_eq!(plan.lexical, main);
@@ -441,7 +605,24 @@ fn source_nomination_uses_real_ordinary_names_types_captures_and_call_sites() {
                 assert_eq!(plan.ingress.source_unit(), plan.source_unit);
                 assert_eq!(plan.root_span.source_id(), source);
                 assert_eq!(plan.writer_assignment_span.source_id(), source);
+                assert_eq!(plan.root_initializer_span.source_id(), source);
+                assert_eq!(
+                    plan.writer_assignment_target.source_unit(),
+                    plan.source_unit
+                );
+                assert_eq!(plan.writer_assignment_value.source_unit(), plan.source_unit);
+                assert_eq!(
+                    plan.writer_assignment_operator == AssignmentOperator::AddAssign,
+                    text.contains("+=")
+                );
                 assert_eq!(plan.writer_print.is_some(), text.contains("println"));
+                if let Some(print) = &plan.writer_print {
+                    assert_eq!(print.call.source_unit(), plan.source_unit);
+                    assert!(matches!(print.target, UnitCallTarget::External(_)));
+                    assert_eq!(print.argument.source_unit(), plan.source_unit);
+                    assert_eq!(print.interpolation.source_unit(), plan.source_unit);
+                    assert_eq!(print.span.source_id(), source);
+                }
                 assert_eq!(plan.writer.source_unit(), plan.source_unit);
                 assert_ne!(plan.writer_span, plan.wrapper_span);
                 assert_ne!(plan.ingress_span, plan.wrapper_span);
