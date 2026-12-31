@@ -182,11 +182,18 @@ pub enum FileOperation {
     StreamIsTerminal,
     /// SPEC-1594：`environmentRead(name)` 读取环境变量值到同布局句柄；不存在返回 -7。只授权给 environment 源。
     EnvironmentRead,
+    /// SPEC-1595：`fileMetadata(path, follow)` 对路径做一次 stat（follow 为 0 时不跟随末段链接），
+    /// 打包到同布局句柄；失败返回负分类码。
+    Metadata,
+    /// SPEC-1595：`fileHandleMetadata(handle)` 共享借用凭据，对同一描述符 fstat，打包到同布局句柄。
+    HandleMetadata,
+    /// SPEC-1595：`directoryCreate(path, all)` 单级或逐级创建目录，返回 0 或负分类码。
+    DirectoryCreate,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 27] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -211,6 +218,9 @@ impl FileOperation {
         Self::StreamInfo,
         Self::StreamIsTerminal,
         Self::EnvironmentRead,
+        Self::Metadata,
+        Self::HandleMetadata,
+        Self::DirectoryCreate,
     ];
 
     /// 宿主原语名；只在授权的对应标准源内可调用。
@@ -240,6 +250,9 @@ impl FileOperation {
             Self::StreamInfo => "streamInfo",
             Self::StreamIsTerminal => "streamIsTerminal",
             Self::EnvironmentRead => "environmentRead",
+            Self::Metadata => "fileMetadata",
+            Self::HandleMetadata => "fileHandleMetadata",
+            Self::DirectoryCreate => "directoryCreate",
         }
     }
 }
@@ -360,6 +373,9 @@ impl StandardPrimitiveKind {
                 (&[B(Int)], B(Long))
             }
             Self::File(FileOperation::StreamIsTerminal) => (&[B(Int)], B(Int)),
+            Self::File(FileOperation::Metadata) => (&[B(String), B(Int)], B(Long)),
+            Self::File(FileOperation::HandleMetadata) => (&[FileHandle], B(Long)),
+            Self::File(FileOperation::DirectoryCreate) => (&[B(String), B(Int)], B(Int)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset | Self::StdoutWriteBytes | Self::StderrWriteBytes => {

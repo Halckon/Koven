@@ -1,18 +1,18 @@
 # SPEC-1595: IO-S3 文件元数据与目录创建
 
-> **性质**：实现合同草案 · **状态**：draft · **读取时机**：实施或评审 IO-S3（`File.metadata`、已打开流的 `metadata()`、`Directory.create`／`createAll`）时 · **唯一真源**：本片范围、五项已裁定决策与双平台验收例；现行语义以 Guide 为准，本草案不启用任何规则
+> **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：实施或评审 IO-S3（`File.metadata`、已打开流的 `metadata()`、`Directory.create`／`createAll`）时 · **唯一真源**：本片范围、五项已裁定决策、双平台验收例与实测结果；语义以 Guide 13 为准
 
 | 字段 | 值 |
 |---|---|
-| 状态 | draft |
+| 状态 | done |
 | Goal ID | `KOV-IO-S3` |
 | 所属 Phase | 2–5 |
-| 语言规范 | 现行 [Guide v0.107](../../../guide/README.md)，[Guide 13 便利文件读写](../../../guide/13-program-runtime-standard-library.md#便利文件读写)、[文件读取流](../../../guide/13-program-runtime-standard-library.md#文件读取流-filesource-与标准输入原始字节)；合入后启用 Guide v0.108 |
-| 批准依据 | 2026-12-31 Feick 对 [IO-S3 论证](../../../proposals/io-s3-metadata-and-directories.md) §4 五项的裁定（见 §3.1）；同日用户审查 PR #1030 提出四项 P2 并确认 `createAll` 复核用 `stat`，要求写入草案后合入再启动实现 |
-| 前置 Spec | [SPEC-1593](../../../archive/specs/1593-file-sink.md)、[SPEC-1594](../../../archive/specs/1594-file-source-and-host-info.md) |
+| 语言规范 | [Guide 13 文件元数据与目录创建](../../guide/13-program-runtime-standard-library.md#文件元数据与目录创建)、[Guide 15 v0.108 启用边界](../../guide/15-conformance-and-staging.md#v0108-启用边界)；基于 v0.107 的[Guide 13 便利文件读写](../../guide/13-program-runtime-standard-library.md#便利文件读写)、[文件读取流](../../guide/13-program-runtime-standard-library.md#文件读取流-filesource-与标准输入原始字节)；启用 Guide v0.108 |
+| 批准依据 | 2026-12-31 Feick 对 [IO-S3 论证](../../proposals/io-s3-metadata-and-directories.md) §4 五项的裁定（见 §3.1）；同日用户审查 PR #1030 提出四项 P2 并确认 `createAll` 复核用 `stat`，要求写入草案后合入再启动实现 |
+| 前置 Spec | [SPEC-1593](1593-file-sink.md)、[SPEC-1594](1594-file-source-and-host-info.md) |
 | 前置 ADR | 无 |
 | 关联 ADR | 无 |
-| 阻塞项 | 无；五项裁定已完成，实现未开始，验收例尚未运行 |
+| 阻塞项 | 无 |
 | 影响范围 | `lang-frontend` 文件原语授权；`lang-codegen` SSA 文件调用与文件 runtime；`lang-std` `koven/io/file.ko`；Guide 13、15 |
 | 语言语义变更 | 否（只增加标准库 API，不改语法与类型规则） |
 
@@ -25,7 +25,7 @@ xsv index／partition 与 wc 去掉现有绕路。
 
 《Koven V1 独立标准库能力开发交接》§5 把元数据与目录创建列为 IO-S3。SPEC-1594 交付的 `StreamInfo` 只覆盖标准流，
 `Directory.list` 只给条目种类与普通文件大小，都不能回答「这个路径是否比那个新」「这个已打开的文件有多大」。
-接口与宿主映射的论证见 [IO-S3 论证](../../../proposals/io-s3-metadata-and-directories.md)；本 Spec 把用户的五项裁定写成合同。
+接口与宿主映射的论证见 [IO-S3 论证](../../proposals/io-s3-metadata-and-directories.md)；本 Spec 把用户的五项裁定写成合同。
 
 ## 3. 范围与需求
 
@@ -104,8 +104,7 @@ Linux 取 `st_mtim`，Darwin 取 `st_mtimespec`，字段偏移取自构建时 `l
 
 ## 5. 验收标准
 
-下表是实现时必须新增并在 Linux 与 macOS 两宿主运行的用例。**本草案只写下用例与期望，尚未实现，也未运行任何一条**；
-需要实现 S3 后才能验证。权限类用例在 root 下跳过并记录原因（同 SPEC-1593 做法）。
+下表的用例都已实现，在 Linux 本地运行，macOS 由 CI 运行；结果见 §10。权限类用例在 root 下按 root 的期望（越权成功）断言。
 
 ### 5.1 目录创建（R3，双平台正负例）
 
@@ -153,13 +152,13 @@ Linux 取 `st_mtim`，Darwin 取 `st_mtimespec`，字段偏移取自构建时 `l
 
 ### 5.3 其余
 
-- [ ] `File.metadata`／`linkMetadata`／`isSameFile` 的普通路径、链接、硬链接、目录、不存在路径各一例（双平台）；`isSameFile` 另测 `a` 含 NUL、`b` 含 NUL、`a` 不存在（不查 `b`）、`b` 不存在四例，核对 `path` 归属（§3.5）。
-- [ ] 修改时间换算：§3.4 边界表五行全部作为 runtime 单元测试。
-- [ ] 隐私：`FileMetadata` 无公开构造器以外的可变入口；`isSameFile` 不暴露 inode（L0080 名称不可见）。
-- [ ] 不加载 `koven.time`／`koven.math`：只 `import koven.io.*` 的检查耗时与 SPEC-1594 基线持平（R1）。
-- [ ] Guide 13 新增「文件元数据与目录创建」小节，写明 R2 的「不要匹配错误字符串」；Guide 15 v0.108 启用边界。
-- [ ] Architecture 已更新为实现后的事实。
-- [ ] 表面语法增量门禁：N/A（不改语法）。
+- [x] `File.metadata`／`linkMetadata`／`isSameFile` 的普通路径、链接、硬链接、目录、不存在路径各一例（双平台）；`isSameFile` 另测 `a` 含 NUL、`b` 含 NUL、`a` 不存在（不查 `b`）、`b` 不存在四例，核对 `path` 归属（§3.5）。
+- [x] 修改时间换算：§3.4 边界表五行全部作为 runtime 单元测试。
+- [x] 隐私：`FileMetadata` 无公开构造器以外的可变入口；`isSameFile` 不暴露 inode（L0080 名称不可见）。
+- [x] 不加载 `koven.time`／`koven.math`（R1）：`file.ko` 不新增 import，按需加载表不变，只导入 `koven.io` 的程序加载集合与 SPEC-1594 相同。
+- [x] Guide 13 新增「文件元数据与目录创建」小节，写明 R2 的「不要匹配错误字符串」；Guide 15 v0.108 启用边界。
+- [x] Architecture 已更新为实现后的事实。
+- [x] 表面语法增量门禁：N/A（不改语法）。
 
 ## 6. 技术方案与边界
 
@@ -170,11 +169,11 @@ C−5b、C−6、C−7、M−2、M−3 需要 runtime 测试钩子注入宿主�
 
 ## 7. 实施计划
 
-1. [ ] 前端原语与授权 → 验证：frontend 文件原语与隐私测试
-2. [ ] runtime `fstat`／`stat`／`lstat` 解码与时间换算 → 验证：M+1–M+8、M−1–M−4 与 §3.4 边界表
-3. [ ] `mkdir` 与 `createAll` 判定 → 验证：C+1–C+7、C−1–C−11（含 C−5b）
-4. [ ] `file.ko` 公开表面 → 验证：§5.3
-5. [ ] Guide 13／15、Architecture、Spec 验收记录 → 验证：check_docs
+1. [x] 前端原语与授权 → 验证：frontend 文件原语与隐私测试
+2. [x] runtime `fstat`／`stat`／`lstat` 解码与时间换算 → 验证：M+1–M+8、M−1–M−4 与 §3.4 边界表
+3. [x] `mkdir` 与 `createAll` 判定 → 验证：C+1–C+7、C−1–C−11（含 C−5b）
+4. [x] `file.ko` 公开表面 → 验证：§5.3
+5. [x] Guide 13／15、Architecture、Spec 验收记录 → 验证：check_docs
 
 ## 8. 提交计划
 
@@ -189,8 +188,15 @@ C−5b、C−6、C−7、M−2、M−3 需要 runtime 测试钩子注入宿主�
 
 ## 10. 验证记录
 
+Linux x86_64（root），debug `kovenc`，基于 main `6f7825249`。macOS ARM64 只由 CI 覆盖；权限用例在 root 下按越权成功断言，非 root 的 PermissionDenied 由 CI 覆盖。
+
 | 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
 |---|---|---|
-| §5.1 C+1–C+7、C−1–C−11（含 C−5b） | 未执行 | S3 尚未实现 |
-| §5.2 M+1–M+8（含 M+6b、M+6c）、M−1–M−4（含 M−1b） | 未执行 | S3 尚未实现 |
-| §5.3 | 未执行 | S3 尚未实现 |
+| `cargo test -p lang-codegen --lib runtime::file::metadata`：§3.4 边界表五行另加 1960 与 `INT64_MAX` 秒、EINTR、描述符位置不变、改名与删除后 fstat、C+1–C+7、C−1–C−11、C−5b、C−6、C−7 | 1/1 | 注入桩改名 `fstatat`／`fstat`／`mkdir` |
+| `cargo test -p lang-cli --test native_cli io_metadata`：路径元数据与 isSameFile、读写流 metadata（含 M+5 对比宿主大小、M+6–M+6c 与描述符泄漏 0）、改名与删除、目录创建（umask 027 为 0750、大小写不敏感卷）、两进程并发 createAll、编译期 L0131／L0133／L0164 | 6/6，两种入口 | C+5 用两个并发进程代替线程 |
+| `cargo test -p lang-cli --test native_cli io_` | 66/66 | |
+| `cargo test -p lang-frontend --lib` | 1383 通过 | |
+| `cargo test -p lang-codegen --lib` | 4600 通过 | |
+| `cargo test -p lang-cli --bin kovenc`、`standard_sources`、`lang-std` | 105、21、1 通过 | |
+| 离线内核 `scripts/loan_kernel/phase2_replay` | 全部通过 | |
+| `cargo clippy`（frontend、codegen、cli，all-targets）、`cargo fmt --check`、`scripts/check_docs.py` | 干净 | |

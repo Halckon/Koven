@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1595：IO-S3 文件元数据与目录创建](1595-io-s3-file-metadata-and-directories.md)。
 - [SPEC-1594：文件读取流 `FileSource` 与宿主信息](1594-file-source-and-host-info.md)。
 - [SPEC-1593：文件输出流 `FileSink`](1593-file-sink.md)。
 - [SPEC-1592：收窄 case 载荷作 Elvis 左侧与 `borrow val` 来源](1592-enum-payload-elvis-and-borrow-binding.md)。

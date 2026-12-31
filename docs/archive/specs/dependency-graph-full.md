@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1316 份）"]
+subgraph Garchive["已完成（archive，1317 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1325,6 +1325,7 @@ subgraph Garchive["已完成（archive，1316 份）"]
   S1592["S1592<br/>收窄 case 载荷作 Elvis 左侧与 borrow val 来源"]
   S1593["S1593<br/>文件输出流 FileSink"]
   S1594["S1594<br/>文件读取流 FileSource 与宿主信息"]
+  S1595["S1595<br/>IO-S3 文件元数据与目录创建"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -1379,9 +1380,6 @@ subgraph Gactive["现行 active"]
   S1491["S1491<br/>只读游标的有界直接借用调用换绑"]
   S1492["S1492<br/>CB-01/CB-02 预绑定 Map 回调的有界 Refine 消费"]
   S1493["S1493<br/>BR-X02 同根普通词法派生借用后接只读游标"]
-end
-subgraph Gdrafts_v0107["v0.107（draft）"]
-  S1595["S1595<br/>IO-S3 文件元数据与目录创建"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -4473,6 +4471,7 @@ S1594 --> S1595
 | SPEC-1592 | archive | [1592-enum-payload-elvis-and-borrow-binding.md](1592-enum-payload-elvis-and-borrow-binding.md) |
 | SPEC-1593 | archive | [1593-file-sink.md](1593-file-sink.md) |
 | SPEC-1594 | archive | [1594-file-source-and-host-info.md](1594-file-source-and-host-info.md) |
+| SPEC-1595 | archive | [1595-io-s3-file-metadata-and-directories.md](1595-io-s3-file-metadata-and-directories.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1335 | active | [1335-e5-third-layered-review.md](../../specs/active/1335-e5-third-layered-review.md) |
@@ -4533,4 +4532,3 @@ S1594 --> S1595
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](../../specs/drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](../../specs/drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](../../specs/drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| SPEC-1595 | drafts/v0.107 | [1595-io-s3-file-metadata-and-directories.md](../../specs/drafts/v0.107/1595-io-s3-file-metadata-and-directories.md) |

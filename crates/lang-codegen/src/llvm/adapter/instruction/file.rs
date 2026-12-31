@@ -169,6 +169,33 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     vec![view.bytes().into(), view.length().into()],
                 )
             }
+            // SPEC-1595：路径元数据与目录创建传 String 视图；读写流元数据只读出凭据里的描述符。
+            FileCall::Metadata { path, follow } => {
+                let view = self.string_view(EntityId::Loan(path))?;
+                (
+                    files.metadata,
+                    vec![
+                        view.bytes().into(),
+                        view.length().into(),
+                        self.int_value(follow)?.into(),
+                    ],
+                )
+            }
+            FileCall::HandleMetadata { handle } => {
+                let descriptor = self.loaned_descriptor(handle, &name)?;
+                (files.handle_metadata, vec![descriptor.into()])
+            }
+            FileCall::DirectoryCreate { path, all } => {
+                let view = self.string_view(EntityId::Loan(path))?;
+                (
+                    files.directory_create,
+                    vec![
+                        view.bytes().into(),
+                        view.length().into(),
+                        self.int_value(all)?.into(),
+                    ],
+                )
+            }
             FileCall::Adopt { .. } => {
                 return Err(LlvmAdapterError::Build("file.adopt lowered twice".into()));
             }
@@ -189,6 +216,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 | FileCall::StdinReadBytes { .. }
                 | FileCall::StreamInfo { .. }
                 | FileCall::EnvironmentRead { .. }
+                | FileCall::Metadata { .. }
+                | FileCall::HandleMetadata { .. }
+                | FileCall::DirectoryCreate { .. }
         ) {
             self.abort_on_file_allocation_failure(value, &name)?;
         }

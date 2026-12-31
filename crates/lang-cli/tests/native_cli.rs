@@ -324,6 +324,9 @@ mod io_file_sink;
 #[cfg(unix)]
 #[path = "native_cli/io_file_source.rs"]
 mod io_file_source;
+#[cfg(unix)]
+#[path = "native_cli/io_metadata.rs"]
+mod io_metadata;
 #[path = "native_cli/io_path.rs"]
 mod io_path;
 #[path = "native_cli/io_stderr.rs"]

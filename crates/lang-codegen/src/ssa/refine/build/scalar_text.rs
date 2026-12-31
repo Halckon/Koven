@@ -710,6 +710,18 @@ impl Builder<'_, '_> {
                 stream: self.text_index_slot(*stream, span)?,
             },
             (FileOperation::EnvironmentRead, [name]) => FileCall::EnvironmentRead { name: *name },
+            // SPEC-1595：路径与凭据以 shared loan 借用，follow／all 标志读出为值。
+            (FileOperation::Metadata, [path, follow]) => FileCall::Metadata {
+                path: *path,
+                follow: self.text_index_slot(*follow, span)?,
+            },
+            (FileOperation::HandleMetadata, [handle]) => {
+                FileCall::HandleMetadata { handle: *handle }
+            }
+            (FileOperation::DirectoryCreate, [path, all]) => FileCall::DirectoryCreate {
+                path: *path,
+                all: self.text_index_slot(*all, span)?,
+            },
             _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
         })
     }
