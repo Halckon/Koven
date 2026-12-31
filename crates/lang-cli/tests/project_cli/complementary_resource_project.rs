@@ -517,3 +517,192 @@ fn cf_x02_three_distinct_sibling_sinks_and_sentinel_require_native_project() {
     assert!(observe_cf_residual(&third, true, b"take third\nthird\njoin\nsecond\nsentinel\nfirst\ntake third\nthird\njoin\nsecond\nsentinel\nfirst\ntake second\nsecond\njoin\nthird\nsentinel\nfirst\ntake first\nfirst\njoin\nthird\nsecond\nsentinel\n"));
     cf_residual_moved_negatives(&third, true);
 }
+
+// The same exact raw bytes as the already verified opt-in same-object observer.
+// Ordinary CLI regression does not enable the route-observation feature or
+// reconstruct a second object to infer the route.
+const CF_X03_MAIN: &str = include_str!("../../src/frozen_project_routes/cf_x03/Main.ko.in");
+const CF_X03_SINK: &str = include_str!("../../src/frozen_project_routes/cf_x03/Sink.ko.in");
+const CF_X03_MANIFEST: &str =
+    include_str!("../../src/frozen_project_routes/cf_x03/project.toml.in");
+const CF_X03_SINGLE: &str = include_str!("../../src/frozen_project_routes/cf_x03/single.ko.in");
+const CF_X03_OUTPUT: &[u8] =
+    include_bytes!("../../src/frozen_project_routes/cf_x03/expected.stdout.in");
+
+fn write_cf_x03(project: &TestProject, main: &str, sink: &str) -> PathBuf {
+    project.write("project.toml", CF_X03_MANIFEST);
+    project.write("src/Main.ko", main);
+    project.write("src/Sink.ko", sink);
+    assert_eq!(
+        fs::read(project.join("project.toml")).unwrap(),
+        CF_X03_MANIFEST.as_bytes()
+    );
+    assert_eq!(
+        fs::read(project.join("src/Main.ko")).unwrap(),
+        main.as_bytes()
+    );
+    assert_eq!(
+        fs::read(project.join("src/Sink.ko")).unwrap(),
+        sink.as_bytes()
+    );
+    project.join("project.toml")
+}
+
+#[test]
+fn cf_x03_factory_pair_builds_and_runs_exact_ordinary_project() {
+    assert_eq!(
+        (
+            CF_X03_MAIN.len(),
+            CF_X03_SINK.len(),
+            CF_X03_MANIFEST.len(),
+            CF_X03_OUTPUT.len()
+        ),
+        (356, 168, 115, 77)
+    );
+    let project = TestProject::create("cf-x03-ordinary");
+    let manifest = write_cf_x03(&project, CF_X03_MAIN, CF_X03_SINK);
+    let checked = run([
+        OsStr::new("check"),
+        OsStr::new("--project"),
+        manifest.as_os_str(),
+    ]);
+    assert_eq!(checked.status.code(), Some(0), "{checked:?}");
+    assert!(
+        checked.stdout.is_empty() && checked.stderr.is_empty(),
+        "{checked:?}"
+    );
+    let executable = project.join("program");
+    let built = project_build(&manifest, "main", &executable, None);
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    assert!(
+        built.stdout.is_empty() && built.stderr.is_empty(),
+        "{built:?}"
+    );
+    assert!(executable.is_file());
+    let before = fs::read(&executable).unwrap();
+    assert!(
+        !before.is_empty(),
+        "the actual build publishes an executable"
+    );
+    let output = Command::new(&executable)
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(output.stdout, CF_X03_OUTPUT);
+    assert_eq!(fs::read(&executable).unwrap(), before);
+    assert_no_build_temporaries(project.path());
+}
+
+fn cf_x03_rejected(output: Output, expected: &str, project: &TestProject, executable: &Path) {
+    assert!(!output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(expected),
+        "{output:?}"
+    );
+    assert!(!executable.exists());
+    assert!(!project.join("program.dSYM").exists());
+    assert_no_build_temporaries(project.path());
+}
+
+#[test]
+fn cf_x03_factory_pair_preserves_exact_narrow_refusal_boundaries() {
+    let deferred = "ownership analysis contains deferred codegen facts";
+    let single = TestProject::create("cf-x03-ordinary-single");
+    assert_eq!(CF_X03_SINGLE.len(), 524);
+    single.write("main.ko", CF_X03_SINGLE);
+    let source = single.join("main.ko");
+    let exe = single.join("program");
+    assert_eq!(fs::read(&source).unwrap(), CF_X03_SINGLE.as_bytes());
+    cf_x03_rejected(
+        run([OsStr::new("check"), source.as_os_str()]),
+        deferred,
+        &single,
+        &exe,
+    );
+    cf_x03_rejected(
+        run([
+            OsStr::new("build"),
+            source.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("main"),
+            OsStr::new("-o"),
+            exe.as_os_str(),
+        ]),
+        deferred,
+        &single,
+        &exe,
+    );
+
+    let second = CF_X03_MAIN.replacen(
+        "val second = Guard(\"second\")",
+        "val second = makeSecond()",
+        1,
+    );
+    assert_ne!(second, CF_X03_MAIN);
+    let second_sink = format!("{CF_X03_SINK}fun makeSecond(): Guard = Guard(\"second\")\n");
+    let block = CF_X03_SINK.replacen("= Guard(\"first\")", "{ return Guard(\"first\") }", 1);
+    assert_ne!(block, CF_X03_SINK);
+    for (label, main, sink, third, expected) in [
+        (
+            "cf-x03-third",
+            CF_X03_MAIN.to_owned(),
+            CF_X03_SINK.to_owned(),
+            true,
+            deferred,
+        ),
+        (
+            "cf-x03-second-factory",
+            second,
+            second_sink,
+            false,
+            deferred,
+        ),
+        (
+            "cf-x03-block",
+            CF_X03_MAIN.to_owned(),
+            block,
+            false,
+            deferred,
+        ),
+        (
+            "cf-x03-moved-first",
+            CF_X03_MAIN.replacen("println(\"join\")", "sinkFirst(first)", 1),
+            CF_X03_SINK.to_owned(),
+            false,
+            "L0131",
+        ),
+        (
+            "cf-x03-moved-second",
+            CF_X03_MAIN.replacen("println(\"join\")", "sinkSecond(second)", 1),
+            CF_X03_SINK.to_owned(),
+            false,
+            "L0131",
+        ),
+    ] {
+        let project = TestProject::create(label);
+        let manifest = write_cf_x03(&project, &main, &sink);
+        if third {
+            project.write("src/Unrelated.ko", "fun unrelated(): Unit {}\n");
+        }
+        let exe = project.join("program");
+        cf_x03_rejected(
+            run([
+                OsStr::new("check"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+            ]),
+            expected,
+            &project,
+            &exe,
+        );
+        cf_x03_rejected(
+            project_build(&manifest, "main", &exe, None),
+            expected,
+            &project,
+            &exe,
+        );
+    }
+}

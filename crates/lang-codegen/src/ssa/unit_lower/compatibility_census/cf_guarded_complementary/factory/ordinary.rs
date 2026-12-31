@@ -17,7 +17,6 @@ use lang_frontend::{
 };
 
 #[test]
-#[ignore = "CF-X03 exact ordinary source pair physical proof pending first actual verification"]
 fn factory_pair_ordinary_canonical_sources_preserve_exact_physical_contract() {
     let (caller, sibling) = original_sources();
     for reverse in [false, true] {
