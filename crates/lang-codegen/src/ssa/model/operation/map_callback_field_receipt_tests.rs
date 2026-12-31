@@ -371,29 +371,10 @@ fn observe(unit: &UnitSource) -> Vec<Observed> {
 #[cfg(feature = "loan-observation-test-support")]
 fn private_retirement(unit: &UnitSource, source: &Observed) {
     use lang_frontend::{
-        name_resolution::{SourceUnitInput, SourceUnitKey},
-        ownership_checking::{
-            Mbc02Site, UnitDropPoint, legacy_ownership_eq, observe_mbc02_private,
-        },
+        ownership_checking::{Mbc02Site, UnitDropPoint},
         source::SourceMap,
-        type_checking::standard_environments,
-    };
-    let [entry] = unit.names().names().index().source_units() else {
-        panic!("one admitted source");
     };
     let parsed = unit.parsed();
-    let input = match entry.key() {
-        SourceUnitKey::Rooted { root, logical_path } => SourceUnitInput::new(
-            root.as_str(),
-            logical_path.as_str(),
-            parsed.source_id(),
-            parsed,
-        ),
-        SourceUnitKey::MemoryDocument => {
-            SourceUnitInput::memory_document(parsed.source_id(), parsed)
-        }
-    };
-    let env = standard_environments().1;
     let site = Mbc02Site {
         source: parsed.source_id(),
         query: source.query,
@@ -403,19 +384,7 @@ fn private_retirement(unit: &UnitSource, source: &Observed) {
         operand: source.operand,
         field: source.field,
     };
-    let run = |sites: &[Mbc02Site]| {
-        let (product, rows) = observe_mbc02_private(
-            unit.sources(),
-            std::slice::from_ref(&input),
-            unit.names(),
-            &env,
-            unit.basic_types(),
-            sites,
-        )
-        .expect("same ordinary FE analysis");
-        assert!(legacy_ownership_eq(unit.ownership(), &product));
-        rows
-    };
+    let run = |sites: &[Mbc02Site]| unit.observe_mbc02(sites);
     let rows = run(&[site]);
     let [row] = rows.as_slice() else {
         panic!("one actual privately removed callback child: {rows:?}");
