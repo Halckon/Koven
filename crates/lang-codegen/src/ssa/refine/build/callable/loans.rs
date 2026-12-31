@@ -343,11 +343,7 @@ impl Builder<'_, '_> {
         #[cfg(all(test, feature = "loan-observation-test-support"))]
         let indexed_field =
             indexed_field || crate::ssa::refine::brx04_private::field_origin(self.inputs, id);
-        let span = if indexed_field {
-            self.span(root)
-        } else {
-            span
-        };
+        let span = if indexed_field { self.span(root) } else { span };
 
         let projection = self
             .inputs
