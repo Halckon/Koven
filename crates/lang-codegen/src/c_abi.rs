@@ -828,14 +828,14 @@ impl fmt::Display for CAbiError {
                 reason,
             } => write!(
                 f,
-                "C export `{export_name}` parameter #{index} is outside v0.1 C ABI contract: {reason}"
+                "C export `{export_name}` parameter #{index} is outside C ABI contract: {reason}"
             ),
             Self::UnsupportedReturn {
                 export_name,
                 reason,
             } => write!(
                 f,
-                "C export `{export_name}` return type is outside v0.1 C ABI contract: {reason}"
+                "C export `{export_name}` return type is outside C ABI contract: {reason}"
             ),
         }
     }
