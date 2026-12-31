@@ -77,3 +77,32 @@ fun main(): Unit {
         b"015\n33\n21\n6113\n",
     );
 }
+
+#[test]
+fn generic_recursive_box_enum_and_swapped_params() {
+    assert_both_native_entries(
+        r#"enum class ListG<A> {
+    More(a: A, rest: Box<ListG<A>>),
+    End
+}
+enum class Swap<A, B> {
+    More(a: A, rest: Box<Swap<B, A>>),
+    End
+}
+fun <A> countList(s: ListG<A>): Int = when (s) {
+    is ListG.End -> 0
+    is ListG.More -> 1 + countList(s.rest.value)
+}
+fun <A, B> countSwap(s: Swap<A, B>): Int = when (s) {
+    is Swap.End -> 0
+    is Swap.More -> 1 + countSwap(s.rest.value)
+}
+fun main(): Unit {
+    val xs: ListG<Int> = ListG.More(1, Box(ListG.More(2, Box(ListG.End))))
+    val sw: Swap<Int, String> = Swap.More(1, Box(Swap.More("hi", Box(Swap.End))))
+    println("${countList(xs)}:${countSwap(sw)}")
+}
+"#,
+        b"2:2\n",
+    );
+}
