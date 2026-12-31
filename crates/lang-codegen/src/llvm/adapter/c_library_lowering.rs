@@ -1,5 +1,8 @@
 //! Library-mode LLVM lowering entrypoints (no synthetic `main`, C ABI wrappers).
 
+#[path = "c_library_lowering_helpers.rs"]
+mod helpers;
+
 use std::path::Path;
 
 use inkwell::{
@@ -11,7 +14,7 @@ use inkwell::{
     types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum},
     values::{BasicMetadataValueEnum, FunctionValue, PointerValue, ValueKind},
 };
-use lang_frontend::{source::SourceMap, type_checking::MAX_STRING_BYTE_LENGTH};
+use lang_frontend::source::SourceMap;
 
 use crate::{
     c_abi::{CArgExtension, CLibraryExportPlan, CParamPassing, CResultPlan, CScalarType},
@@ -74,7 +77,7 @@ fn c_scalar_basic_type<'ctx>(context: &'ctx Context, scalar: CScalarType) -> Bas
         CScalarType::Bool => context.bool_type().into(),
         CScalarType::Int8 | CScalarType::Uint8 => context.i8_type().into(),
         CScalarType::Int16 | CScalarType::Uint16 => context.i16_type().into(),
-        CScalarType::Int32 | CScalarType::Uint32 => context.i32_type().into(),
+        CScalarType::Char | CScalarType::Int32 | CScalarType::Uint32 => context.i32_type().into(),
         CScalarType::Int64 | CScalarType::Uint64 => context.i64_type().into(),
         CScalarType::Float32 => context.f32_type().into(),
         CScalarType::Float64 => context.f64_type().into(),
@@ -93,6 +96,11 @@ fn apply_ext_attr(
             function.add_attribute(loc, context.create_enum_attribute(kind, 0));
         }
     }
+}
+
+enum InOutWritebackKind<'ctx> {
+    Scalar(CScalarType),
+    PodStruct(BasicTypeEnum<'ctx>),
 }
 
 impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
@@ -130,28 +138,42 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         })?;
                         param_types.push(c_scalar_basic_type(self.context, scalar).into());
                     }
-                    CParamPassing::InOutPointer => {
+                    CParamPassing::InOutPointer
+                    | CParamPassing::NullableScalarPtr
+                    | CParamPassing::PodStructConstPtr(_)
+                    | CParamPassing::PodStructInOutPtr(_) => {
                         param_types.push(ptr_type.into());
                     }
-                    CParamPassing::StringView => {
+                    CParamPassing::StringView | CParamPassing::ScalarSliceView => {
                         param_types.push(ptr_type.into());
                         param_types.push(size_type.into());
                     }
                 }
             }
 
-            if export.result == CResultPlan::StringBuffer {
-                param_types.push(ptr_type.into());
-                param_types.push(size_type.into());
-                param_types.push(ptr_type.into());
+            match export.result {
+                CResultPlan::StringBuffer => {
+                    param_types.push(ptr_type.into());
+                    param_types.push(size_type.into());
+                    param_types.push(ptr_type.into());
+                }
+                CResultPlan::NullableScalarOut { .. } | CResultPlan::PodStructOut { .. } => {
+                    param_types.push(ptr_type.into());
+                }
+                CResultPlan::Void | CResultPlan::Direct { .. } => {}
             }
 
             let fn_type = match export.result {
-                CResultPlan::Void => self.context.void_type().fn_type(&param_types, false),
+                CResultPlan::Void | CResultPlan::PodStructOut { .. } => {
+                    self.context.void_type().fn_type(&param_types, false)
+                }
                 CResultPlan::Direct { ty, .. } => {
                     c_scalar_basic_type(self.context, ty).fn_type(&param_types, false)
                 }
                 CResultPlan::StringBuffer => self.context.i32_type().fn_type(&param_types, false),
+                CResultPlan::NullableScalarOut { .. } => {
+                    self.context.bool_type().fn_type(&param_types, false)
+                }
             };
 
             let wrapper =
@@ -163,7 +185,11 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             let mut phys_idx = 0u32;
             for param in &export.parameters {
                 match param.passing {
-                    CParamPassing::ByValue | CParamPassing::InOutPointer => {
+                    CParamPassing::ByValue
+                    | CParamPassing::InOutPointer
+                    | CParamPassing::NullableScalarPtr
+                    | CParamPassing::PodStructConstPtr(_)
+                    | CParamPassing::PodStructInOutPtr(_) => {
                         if let Some(llvm_param) = wrapper.get_nth_param(phys_idx) {
                             llvm_param.set_name(&param.name);
                         }
@@ -175,7 +201,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         );
                         phys_idx += 1;
                     }
-                    CParamPassing::StringView => {
+                    CParamPassing::StringView | CParamPassing::ScalarSliceView => {
                         if let Some(ptr_param) = wrapper.get_nth_param(phys_idx) {
                             ptr_param.set_name(&format!("{}_ptr", param.name));
                         }
@@ -201,8 +227,40 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             } else {
                 None
             };
-            if let CResultPlan::Direct { extension, .. } = export.result {
-                apply_ext_attr(self.context, wrapper, AttributeLoc::Return, extension);
+            let out_nullable_idx = if matches!(export.result, CResultPlan::NullableScalarOut { .. })
+            {
+                let idx = phys_idx;
+                if let Some(p) = wrapper.get_nth_param(idx) {
+                    p.set_name("out_val");
+                }
+                Some(idx)
+            } else {
+                None
+            };
+            let out_pod_idx = if matches!(export.result, CResultPlan::PodStructOut { .. }) {
+                let idx = phys_idx;
+                if let Some(p) = wrapper.get_nth_param(idx) {
+                    p.set_name("out_val");
+                }
+                Some(idx)
+            } else {
+                None
+            };
+            match export.result {
+                CResultPlan::Direct { extension, .. } => {
+                    apply_ext_attr(self.context, wrapper, AttributeLoc::Return, extension);
+                }
+                CResultPlan::NullableScalarOut { .. } => {
+                    apply_ext_attr(
+                        self.context,
+                        wrapper,
+                        AttributeLoc::Return,
+                        CArgExtension::for_scalar(export.target, CScalarType::Bool),
+                    );
+                }
+                CResultPlan::Void
+                | CResultPlan::StringBuffer
+                | CResultPlan::PodStructOut { .. } => {}
             }
 
             let entry_bb = self.context.append_basic_block(wrapper, "entry");
@@ -238,9 +296,37 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         )?;
                         param_slots.push(Some(slot));
                     }
-                    CParamPassing::StringView => {
+                    CParamPassing::NullableScalarPtr => {
+                        if !param.internal_shared_slot {
+                            param_slots.push(None);
+                            continue;
+                        }
                         let ssa_ty = param.ssa_type.ok_or_else(|| {
-                            LlvmAdapterError::Build("missing SSA StringOwner type".into())
+                            LlvmAdapterError::Build("missing SSA InlineNullable type".into())
+                        })?;
+                        let slot_ty = self.type_map.basic_type(ssa_ty)?;
+                        let slot =
+                            builder.build_alloca(slot_ty, &format!("{}_slot", param.name))?;
+                        param_slots.push(Some(slot));
+                    }
+                    CParamPassing::StringView
+                    | CParamPassing::ScalarSliceView
+                    | CParamPassing::PodStructInOutPtr(_) => {
+                        let ssa_ty = param.ssa_type.ok_or_else(|| {
+                            LlvmAdapterError::Build("missing SSA slot type".into())
+                        })?;
+                        let slot_ty = self.type_map.basic_type(ssa_ty)?;
+                        let slot =
+                            builder.build_alloca(slot_ty, &format!("{}_slot", param.name))?;
+                        param_slots.push(Some(slot));
+                    }
+                    CParamPassing::PodStructConstPtr(_) => {
+                        if !param.internal_shared_slot {
+                            param_slots.push(None);
+                            continue;
+                        }
+                        let ssa_ty = param.ssa_type.ok_or_else(|| {
+                            LlvmAdapterError::Build("missing SSA POD struct type".into())
                         })?;
                         let slot_ty = self.type_map.basic_type(ssa_ty)?;
                         let slot =
@@ -255,7 +341,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             let mut inout_writebacks: Vec<(
                 PointerValue<'ctx>,
                 PointerValue<'ctx>,
-                CScalarType,
+                InOutWritebackKind<'ctx>,
                 &str,
             )> = Vec::new();
             let mut phys_arg_idx = 0u32;
@@ -266,6 +352,14 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             .get_nth_param(phys_arg_idx)
                             .expect("wrapper parameter count matches export plan");
                         phys_arg_idx += 1;
+                        if param.ty == Some(CScalarType::Char) {
+                            self.emit_char_scalar_check(
+                                &builder,
+                                wrapper,
+                                llvm_param.into_int_value(),
+                                &param.name,
+                            )?;
+                        }
                         if let Some(slot) = param_slots[idx] {
                             builder.build_store(slot, llvm_param)?;
                             call_args.push(slot.into());
@@ -314,10 +408,38 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                                 ptr_val,
                                 &format!("{}_in", param.name),
                             )?;
+                            if scalar == CScalarType::Char {
+                                self.emit_char_scalar_check(
+                                    &builder,
+                                    wrapper,
+                                    loaded.into_int_value(),
+                                    &param.name,
+                                )?;
+                            }
                             builder.build_store(slot, loaded)?;
                         }
                         call_args.push(slot.into());
-                        inout_writebacks.push((ptr_val, slot, scalar, &param.name));
+                        inout_writebacks.push((
+                            ptr_val,
+                            slot,
+                            InOutWritebackKind::Scalar(scalar),
+                            &param.name,
+                        ));
+                    }
+                    CParamPassing::NullableScalarPtr => {
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper NullableScalarPtr parameter")
+                            .into_pointer_value();
+                        phys_arg_idx += 1;
+                        let arg = self.lower_nullable_scalar_param(
+                            &builder,
+                            wrapper,
+                            param,
+                            raw_ptr,
+                            param_slots[idx],
+                        )?;
+                        call_args.push(arg);
                     }
                     CParamPassing::StringView => {
                         let raw_ptr = wrapper
@@ -329,113 +451,101 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             .expect("wrapper StringView len parameter")
                             .into_int_value();
                         phys_arg_idx += 2;
-
-                        let zero_size = size_type.const_zero();
-                        let is_empty = builder.build_int_compare(
-                            IntPredicate::EQ,
-                            len,
-                            zero_size,
-                            &format!("{}_is_empty", param.name),
-                        )?;
-                        let is_non_empty =
-                            builder.build_not(is_empty, &format!("{}_is_non_empty", param.name))?;
-                        let is_null =
-                            builder.build_is_null(raw_ptr, &format!("{}_is_null", param.name))?;
-                        let null_non_empty = builder.build_and(
-                            is_non_empty,
-                            is_null,
-                            &format!("{}_null_non_empty", param.name),
-                        )?;
-                        self.runtime.abort_if(
-                            &builder,
-                            wrapper,
-                            null_non_empty,
-                            &format!("{}_null", param.name),
-                            AbortMessage::Text(
-                                "null pointer passed with non-zero length to C ABI String parameter",
-                            ),
-                        )?;
-
-                        let max_len = size_type.const_int(MAX_STRING_BYTE_LENGTH, false);
-                        let too_long = builder.build_int_compare(
-                            IntPredicate::UGT,
-                            len,
-                            max_len,
-                            &format!("{}_too_long", param.name),
-                        )?;
-                        self.runtime.abort_if(
-                            &builder,
-                            wrapper,
-                            too_long,
-                            &format!("{}_len", param.name),
-                            AbortMessage::Text(
-                                "byte length exceeds maximum Koven String length in C ABI parameter",
-                            ),
-                        )?;
-
-                        let empty_sentinel = self.runtime.empty_string_bytes()?;
-                        let safe_ptr = builder
-                            .build_select(
-                                is_empty,
-                                empty_sentinel,
-                                raw_ptr,
-                                &format!("{}_safe_ptr", param.name),
-                            )?
-                            .into_pointer_value();
-
-                        let utf8_scanner = crate::llvm::utf8::define_error_offset(
-                            self.context,
-                            self.llvm,
-                            size_type,
-                        )?;
-                        let err_offset = match builder
-                            .build_call(
-                                utf8_scanner,
-                                &[safe_ptr.into(), len.into()],
-                                &format!("{}_utf8_offset", param.name),
-                            )?
-                            .try_as_basic_value()
-                        {
-                            ValueKind::Basic(value) => value.into_int_value(),
-                            ValueKind::Instruction(_) => {
-                                return Err(LlvmAdapterError::Build(
-                                    "UTF-8 scanner returned void".to_owned(),
-                                ));
-                            }
-                        };
-                        let invalid_utf8 = builder.build_int_compare(
-                            IntPredicate::NE,
-                            err_offset,
-                            size_type.const_all_ones(),
-                            &format!("{}_invalid_utf8", param.name),
-                        )?;
-                        self.runtime.abort_if(
-                            &builder,
-                            wrapper,
-                            invalid_utf8,
-                            &format!("{}_utf8", param.name),
-                            AbortMessage::Text("invalid UTF-8 passed to C ABI String parameter"),
-                        )?;
-
-                        let ssa_ty = param.ssa_type.ok_or_else(|| {
-                            LlvmAdapterError::Build("missing SSA StringOwner type".into())
-                        })?;
-                        let string_struct_ty = self.type_map.basic_type(ssa_ty)?.into_struct_type();
-                        let string_val = crate::llvm::string::build_owner(
-                            &builder,
-                            string_struct_ty,
-                            safe_ptr,
-                            len,
-                            zero_size,
-                            &format!("{}_view", param.name),
-                        )?;
                         let slot = param_slots[idx]
                             .expect("StringView parameter always has an entry stack slot");
-                        builder.build_store(slot, string_val)?;
+                        let arg = self.lower_string_view_param(
+                            &builder, wrapper, param, raw_ptr, len, slot,
+                        )?;
+                        call_args.push(arg);
+                    }
+                    CParamPassing::ScalarSliceView => {
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper ScalarSliceView ptr parameter")
+                            .into_pointer_value();
+                        let len = wrapper
+                            .get_nth_param(phys_arg_idx + 1)
+                            .expect("wrapper ScalarSliceView len parameter")
+                            .into_int_value();
+                        phys_arg_idx += 2;
+                        let slot = param_slots[idx]
+                            .expect("ScalarSliceView parameter always has an entry stack slot");
+                        let arg = self.lower_scalar_slice_view_param(
+                            &builder, wrapper, param, raw_ptr, len, slot,
+                        )?;
+                        call_args.push(arg);
+                    }
+                    CParamPassing::PodStructConstPtr(_) => {
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper PodStructConstPtr parameter")
+                            .into_pointer_value();
+                        phys_arg_idx += 1;
+                        let is_null =
+                            builder.build_is_null(raw_ptr, &format!("{}_is_null", param.name))?;
+                        self.runtime.abort_if(
+                            &builder,
+                            wrapper,
+                            is_null,
+                            &param.name,
+                            AbortMessage::Text("null pointer passed to C ABI struct parameter"),
+                        )?;
+                        let ssa_ty = param.ssa_type.ok_or_else(|| {
+                            LlvmAdapterError::Build("missing SSA POD struct type".into())
+                        })?;
+                        let struct_ty = self.type_map.basic_type(ssa_ty)?;
+                        let loaded = builder.build_load(
+                            struct_ty,
+                            raw_ptr,
+                            &format!("{}_in", param.name),
+                        )?;
+                        if let Some(slot) = param_slots[idx] {
+                            builder.build_store(slot, loaded)?;
+                            call_args.push(slot.into());
+                        } else {
+                            call_args.push(loaded.into());
+                        }
+                    }
+                    CParamPassing::PodStructInOutPtr(_) => {
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper PodStructInOutPtr parameter")
+                            .into_pointer_value();
+                        phys_arg_idx += 1;
+                        let is_null =
+                            builder.build_is_null(raw_ptr, &format!("{}_is_null", param.name))?;
+                        self.runtime.abort_if(
+                            &builder,
+                            wrapper,
+                            is_null,
+                            &param.name,
+                            AbortMessage::Text(
+                                "null pointer passed to C ABI inout struct parameter",
+                            ),
+                        )?;
+                        let ssa_ty = param.ssa_type.ok_or_else(|| {
+                            LlvmAdapterError::Build("missing SSA POD struct type".into())
+                        })?;
+                        let struct_ty = self.type_map.basic_type(ssa_ty)?;
+                        let slot = param_slots[idx]
+                            .expect("PodStructInOutPtr always has an entry stack slot");
+                        let loaded = builder.build_load(
+                            struct_ty,
+                            raw_ptr,
+                            &format!("{}_in", param.name),
+                        )?;
+                        builder.build_store(slot, loaded)?;
                         call_args.push(slot.into());
+                        inout_writebacks.push((
+                            raw_ptr,
+                            slot,
+                            InOutWritebackKind::PodStruct(struct_ty),
+                            &param.name,
+                        ));
                     }
                 }
             }
+
             let out_buf_params = if let Some(base) = out_buf_base {
                 let out_ptr = wrapper
                     .get_nth_param(base)
@@ -479,22 +589,68 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             } else {
                 None
             };
+            let out_nullable_ptr = if let Some(idx) = out_nullable_idx {
+                let ptr = wrapper
+                    .get_nth_param(idx)
+                    .expect("wrapper NullableScalarOut out_val parameter")
+                    .into_pointer_value();
+                let is_null = builder.build_is_null(ptr, "out_val_is_null")?;
+                self.runtime.abort_if(
+                    &builder,
+                    wrapper,
+                    is_null,
+                    "out_val",
+                    AbortMessage::Text(
+                        "null out_val pointer passed to C ABI nullable scalar return",
+                    ),
+                )?;
+                Some(ptr)
+            } else {
+                None
+            };
+            let out_pod_ptr = if let Some(idx) = out_pod_idx {
+                let ptr = wrapper
+                    .get_nth_param(idx)
+                    .expect("wrapper PodStructOut out_val parameter")
+                    .into_pointer_value();
+                let is_null = builder.build_is_null(ptr, "out_val_is_null")?;
+                self.runtime.abort_if(
+                    &builder,
+                    wrapper,
+                    is_null,
+                    "out_val",
+                    AbortMessage::Text("null out_val pointer passed to C ABI struct return"),
+                )?;
+                Some(ptr)
+            } else {
+                None
+            };
 
             let call_site = builder.build_call(internal, &call_args, "")?;
 
             // Write back isolated inout slots strictly in left-to-right parameter order.
-            for (c_ptr, slot, scalar, name) in inout_writebacks {
-                let scalar_ty = c_scalar_basic_type(self.context, scalar);
-                let updated = builder.build_load(scalar_ty, slot, &format!("{name}_out"))?;
-                if scalar == CScalarType::Bool {
-                    let out_byte = builder.build_int_z_extend(
-                        updated.into_int_value(),
-                        self.context.i8_type(),
-                        &format!("{name}_out_byte"),
-                    )?;
-                    builder.build_store(c_ptr, out_byte)?;
-                } else {
-                    builder.build_store(c_ptr, updated)?;
+            for (c_ptr, slot, kind, name) in inout_writebacks {
+                match kind {
+                    InOutWritebackKind::Scalar(scalar) => {
+                        let scalar_ty = c_scalar_basic_type(self.context, scalar);
+                        let updated =
+                            builder.build_load(scalar_ty, slot, &format!("{name}_out"))?;
+                        if scalar == CScalarType::Bool {
+                            let out_byte = builder.build_int_z_extend(
+                                updated.into_int_value(),
+                                self.context.i8_type(),
+                                &format!("{name}_out_byte"),
+                            )?;
+                            builder.build_store(c_ptr, out_byte)?;
+                        } else {
+                            builder.build_store(c_ptr, updated)?;
+                        }
+                    }
+                    InOutWritebackKind::PodStruct(struct_ty) => {
+                        let updated =
+                            builder.build_load(struct_ty, slot, &format!("{name}_out"))?;
+                        builder.build_store(c_ptr, updated)?;
+                    }
                 }
             }
 
@@ -515,69 +671,31 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     builder.build_return(Some(&ret_val))?;
                 }
                 CResultPlan::StringBuffer => {
-                    let ssa_ty = export.result_ssa_type.ok_or_else(|| {
-                        LlvmAdapterError::Build("missing SSA StringOwner return type".into())
-                    })?;
-                    let (out_ptr, out_cap, out_len) =
+                    let out_buf =
                         out_buf_params.expect("StringBuffer return always has out_buf_params");
+                    self.lower_string_buffer_return(&builder, wrapper, export, call_site, out_buf)?;
+                }
+                CResultPlan::NullableScalarOut { ty } => {
+                    let out_val = out_nullable_ptr
+                        .expect("NullableScalarOut return always has out_val pointer");
+                    self.lower_nullable_scalar_return(
+                        &builder, wrapper, export, call_site, ty, out_val,
+                    )?;
+                }
+                CResultPlan::PodStructOut { .. } => {
+                    let out_val =
+                        out_pod_ptr.expect("PodStructOut return always has out_val pointer");
                     let ret_val = match call_site.try_as_basic_value() {
                         ValueKind::Basic(value) => value,
                         ValueKind::Instruction(_) => {
                             return Err(LlvmAdapterError::Build(format!(
-                                "C export `{}` expected StringOwner return value from internal function",
+                                "C export `{}` expected POD struct return value from internal function",
                                 export.export_name
                             )));
                         }
                     };
-                    let ret_struct = ret_val.into_struct_value();
-                    let src_bytes = builder
-                        .build_extract_value(ret_struct, 0, "ret_bytes")?
-                        .into_pointer_value();
-                    let ret_len = builder
-                        .build_extract_value(ret_struct, 1, "ret_len")?
-                        .into_int_value();
-                    builder.build_store(out_len, ret_len)?;
-
-                    let fits = builder.build_int_compare(
-                        IntPredicate::ULE,
-                        ret_len,
-                        out_cap,
-                        "out_fits",
-                    )?;
-                    let fits_bb = self.context.append_basic_block(wrapper, "out_fits");
-                    let copy_bb = self.context.append_basic_block(wrapper, "out_copy");
-                    let too_small_bb = self.context.append_basic_block(wrapper, "out_too_small");
-                    let done_bb = self.context.append_basic_block(wrapper, "out_done");
-                    builder.build_conditional_branch(fits, fits_bb, too_small_bb)?;
-
-                    builder.position_at_end(fits_bb);
-                    let has_bytes = builder.build_int_compare(
-                        IntPredicate::NE,
-                        ret_len,
-                        size_type.const_zero(),
-                        "out_has_bytes",
-                    )?;
-                    builder.build_conditional_branch(has_bytes, copy_bb, done_bb)?;
-
-                    builder.position_at_end(copy_bb);
-                    builder.build_memcpy(out_ptr, 1, src_bytes, 1, ret_len)?;
-                    builder.build_unconditional_branch(done_bb)?;
-
-                    builder.position_at_end(too_small_bb);
-                    builder.build_unconditional_branch(done_bb)?;
-
-                    builder.position_at_end(done_bb);
-                    let status_phi = builder.build_phi(self.context.i32_type(), "out_status")?;
-                    let ok_code = self.context.i32_type().const_int(0, false);
-                    let small_code = self.context.i32_type().const_int(1, false);
-                    status_phi.add_incoming(&[
-                        (&ok_code, fits_bb),
-                        (&ok_code, copy_bb),
-                        (&small_code, too_small_bb),
-                    ]);
-                    self.runtime.emit_drop(&builder, ssa_ty, ret_val)?;
-                    let status = status_phi.as_basic_value();
-                    builder.build_return(Some(&status))?;
+                    builder.build_store(out_val, ret_val)?;
+                    builder.build_return(None)?;
                 }
             }
         }

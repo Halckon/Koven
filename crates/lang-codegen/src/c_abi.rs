@@ -8,9 +8,9 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use crate::ssa::model::{
-    EntityId, EntityType, Function, FunctionId, LoanKind, Module, SsaTypeId, SsaTypeKind,
-};
+#[cfg(test)]
+use crate::ssa::model::{EntityType, LoanKind, Module};
+use crate::ssa::model::{FunctionId, SsaTypeId, SsaTypeKind};
 
 /// Calling-convention family selected at a function boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +109,8 @@ pub enum CScalarType {
     Float32,
     /// IEEE 754 binary64 floating-point (`double`).
     Float64,
+    /// Unicode scalar value (`uint32_t`, validated at C ABI entry).
+    Char,
 }
 
 impl CScalarType {
@@ -116,6 +118,7 @@ impl CScalarType {
     pub(crate) fn from_ssa_kind(kind: &SsaTypeKind) -> Option<Self> {
         match kind {
             SsaTypeKind::Boolean => Some(Self::Bool),
+            SsaTypeKind::Char => Some(Self::Char),
             SsaTypeKind::Integer {
                 bits: 8,
                 signed: true,
@@ -160,7 +163,7 @@ impl CScalarType {
         match self {
             Self::Bool | Self::Int8 | Self::Uint8 => 8,
             Self::Int16 | Self::Uint16 => 16,
-            Self::Int32 | Self::Uint32 | Self::Float32 => 32,
+            Self::Int32 | Self::Uint32 | Self::Float32 | Self::Char => 32,
             Self::Int64 | Self::Uint64 | Self::Float64 => 64,
         }
     }
@@ -189,6 +192,12 @@ impl CScalarType {
         matches!(self, Self::Float32 | Self::Float64)
     }
 
+    /// Whether this scalar has bit-identical C and Koven memory layout for zero-copy slice views.
+    #[must_use]
+    pub const fn is_numeric_slice_element(self) -> bool {
+        !matches!(self, Self::Bool | Self::Char)
+    }
+
     /// Standard C11/C++ type spelling.
     #[must_use]
     pub const fn c_type_name(self) -> &'static str {
@@ -204,6 +213,7 @@ impl CScalarType {
             Self::Uint64 => "uint64_t",
             Self::Float32 => "float",
             Self::Float64 => "double",
+            Self::Char => "uint32_t",
         }
     }
 }
@@ -233,7 +243,8 @@ impl CArgExtension {
             | CScalarType::Int64
             | CScalarType::Uint64
             | CScalarType::Float32
-            | CScalarType::Float64 => Self::None,
+            | CScalarType::Float64
+            | CScalarType::Char => Self::None,
         }
     }
 
@@ -255,8 +266,16 @@ pub enum CParamPassing {
     ByValue,
     /// Passed by non-null mutable pointer (`T *argN`) for Koven `inout x: T`.
     InOutPointer,
+    /// Passed by nullable read-only pointer (`const T *argN`, `NULL` = `null`) for `x: T?`.
+    NullableScalarPtr,
     /// Read-only UTF-8 byte slice (`const uint8_t *argN_ptr, size_t argN_len`) for `s: String`.
     StringView,
+    /// Read-only numeric scalar sequence view (`const T *argN_ptr, size_t argN_len`) for `List<T>` / `Array<T>`.
+    ScalarSliceView,
+    /// Read-only non-null pointer to POD struct (`const S *argN`) indexed into `pod_structs`.
+    PodStructConstPtr(usize),
+    /// Exclusive non-null pointer to POD struct (`S *argN`) for `inout x: S`.
+    PodStructInOutPtr(usize),
 }
 
 /// Physical C ABI representation of one argument slot.
@@ -266,6 +285,12 @@ pub enum CSlotKind {
     Scalar(CScalarType),
     /// Non-null mutable pointer to scalar (`T *`).
     MutableScalarPtr(CScalarType),
+    /// Nullable read-only pointer to scalar (`const T *`).
+    ConstScalarPtr(CScalarType),
+    /// Non-null read-only pointer to POD struct (`const S *`).
+    ConstStructPtr(usize),
+    /// Non-null mutable pointer to POD struct (`S *`).
+    MutableStructPtr(usize),
     /// Read-only byte pointer (`const uint8_t *`).
     ConstBytePtr,
     /// Writable output byte pointer (`uint8_t *`).
@@ -325,6 +350,16 @@ pub enum CResultPlan {
     /// Caller-supplied fixed-buffer output (`uint8_t *out_ptr, size_t out_cap, size_t *out_len`)
     /// returning `int32_t` status (`0` = ok, `1` = buffer too small).
     StringBuffer,
+    /// Nullable scalar return via out-pointer (`T *out_val`) returning `bool` (`true` = present).
+    NullableScalarOut {
+        /// Inner scalar type written to `*out_val` when present.
+        ty: CScalarType,
+    },
+    /// POD struct return via non-null out-pointer (`S *out_val`) returning `void`.
+    PodStructOut {
+        /// Index into `CLibraryExportPlan::pod_structs`.
+        struct_index: usize,
+    },
 }
 
 impl CResultPlan {
@@ -332,9 +367,10 @@ impl CResultPlan {
     #[must_use]
     pub const fn c_type_name(self) -> &'static str {
         match self {
-            Self::Void => "void",
+            Self::Void | Self::PodStructOut { .. } => "void",
             Self::Direct { ty, .. } => ty.c_type_name(),
             Self::StringBuffer => "int32_t",
+            Self::NullableScalarOut { .. } => "bool",
         }
     }
 }
@@ -376,24 +412,43 @@ impl CFnAbiPlan {
             .iter()
             .flat_map(|param| param.physical_slots.iter().copied())
             .collect();
-        if self.result == CResultPlan::StringBuffer {
-            let logical_index = self.parameters.len();
-            let base = physical_arguments.len();
-            for (offset, kind) in [
-                CSlotKind::MutableBytePtr,
-                CSlotKind::SizeT,
-                CSlotKind::MutableSizeTPtr,
-            ]
-            .into_iter()
-            .enumerate()
-            {
+        match self.result {
+            CResultPlan::StringBuffer => {
+                let logical_index = self.parameters.len();
+                let base = physical_arguments.len();
+                for (offset, kind) in [
+                    CSlotKind::MutableBytePtr,
+                    CSlotKind::SizeT,
+                    CSlotKind::MutableSizeTPtr,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    physical_arguments.push(CPhysicalSlot {
+                        logical_index,
+                        physical_index: base + offset,
+                        kind,
+                        extension: CArgExtension::None,
+                    });
+                }
+            }
+            CResultPlan::NullableScalarOut { ty } => {
                 physical_arguments.push(CPhysicalSlot {
-                    logical_index,
-                    physical_index: base + offset,
-                    kind,
+                    logical_index: self.parameters.len(),
+                    physical_index: physical_arguments.len(),
+                    kind: CSlotKind::MutableScalarPtr(ty),
                     extension: CArgExtension::None,
                 });
             }
+            CResultPlan::PodStructOut { struct_index } => {
+                physical_arguments.push(CPhysicalSlot {
+                    logical_index: self.parameters.len(),
+                    physical_index: physical_arguments.len(),
+                    kind: CSlotKind::MutableStructPtr(struct_index),
+                    extension: CArgExtension::None,
+                });
+            }
+            CResultPlan::Void | CResultPlan::Direct { .. } => {}
         }
         CCallSitePlan {
             family: self.family,
@@ -458,6 +513,8 @@ impl CExportSpec {
 pub struct CLibraryExportPlan {
     /// Target platform for ABI classification and symbol lists.
     pub target: CTarget,
+    /// Topologically ordered C11/C++17 POD struct definitions referenced by `exports`.
+    pub pod_structs: Vec<CPodStructDef>,
     /// Ordered, validated C export plans.
     pub exports: Vec<CFnAbiPlan>,
 }
@@ -510,7 +567,11 @@ impl CLibraryExportPlan {
                 result_ssa_type: None,
             });
         }
-        Ok(Self { target, exports })
+        Ok(Self {
+            target,
+            pod_structs: Vec::new(),
+            exports,
+        })
     }
 
     /// Returns the first exported internal function id (used as CU root for library debug info).
@@ -559,22 +620,77 @@ impl CLibraryExportPlan {
             .collect()
     }
 
+    /// Returns true if any exported signature accepts a `Char` input (value, `inout`, or nullable).
+    #[must_use]
+    pub fn has_char_input(&self) -> bool {
+        self.exports.iter().any(|export| {
+            export
+                .parameters
+                .iter()
+                .any(|param| param.ty == Some(CScalarType::Char))
+        })
+    }
+
+    /// Returns true if any exported signature returns a nullable scalar via `T *out_val`.
+    #[must_use]
+    pub fn has_nullable_scalar_return(&self) -> bool {
+        self.exports
+            .iter()
+            .any(|export| matches!(export.result, CResultPlan::NullableScalarOut { .. }))
+    }
+
+    /// Returns true if any exported signature contains a read-only `ScalarSliceView` parameter.
+    #[must_use]
+    pub fn has_scalar_slice_view(&self) -> bool {
+        self.exports.iter().any(|export| {
+            export
+                .parameters
+                .iter()
+                .any(|param| param.passing == CParamPassing::ScalarSliceView)
+        })
+    }
+
+    /// Returns the minimum alignment (in bytes) required for the empty view sentinel.
+    #[must_use]
+    pub fn min_sentinel_alignment(&self) -> u32 {
+        self.exports
+            .iter()
+            .flat_map(|export| export.parameters.iter())
+            .filter(|param| param.passing == CParamPassing::ScalarSliceView)
+            .filter_map(|param| param.ty.map(|ty| ty.alignment() as u32))
+            .max()
+            .unwrap_or(1)
+            .max(1)
+    }
+
+    /// Returns true if any exported signature uses a POD struct parameter or return.
+    #[must_use]
+    pub fn has_pod_struct(&self) -> bool {
+        !self.pod_structs.is_empty()
+    }
+
     /// Returns true if any C export wrapper emits a runtime safety abort check.
     #[must_use]
     pub fn needs_runtime_abort(&self) -> bool {
-        self.has_inout_pointer() || self.has_string_view() || self.has_string_buffer_return()
+        self.has_inout_pointer()
+            || self.has_string_view()
+            || self.has_string_buffer_return()
+            || self.has_char_input()
+            || self.has_nullable_scalar_return()
+            || self.has_scalar_slice_view()
+            || self.has_pod_struct()
     }
 
-    /// Returns true if any C export wrapper needs the non-null empty-String sentinel.
+    /// Returns true if any C export wrapper needs the non-null empty-view sentinel.
     #[must_use]
     pub fn needs_empty_string_sentinel(&self) -> bool {
-        self.has_string_view()
+        self.has_string_view() || self.has_scalar_slice_view()
     }
 
     /// Returns true if any exported signature uses `size_t` (requiring `<stddef.h>`).
     #[must_use]
     pub fn uses_stddef(&self) -> bool {
-        self.has_string_view() || self.has_string_buffer_return()
+        self.has_string_view() || self.has_string_buffer_return() || self.has_scalar_slice_view()
     }
 
     /// Returns true if any exported signature uses `bool`.
@@ -590,7 +706,7 @@ impl CLibraryExportPlan {
                     CResultPlan::Direct {
                         ty: CScalarType::Bool,
                         ..
-                    }
+                    } | CResultPlan::NullableScalarOut { .. }
                 )
         })
     }
@@ -674,245 +790,21 @@ impl fmt::Display for CAbiError {
 
 impl std::error::Error for CAbiError {}
 
+#[path = "c_abi_classify.rs"]
+mod classify;
+#[path = "c_abi_pod.rs"]
+mod pod;
 #[path = "c_abi_render.rs"]
 mod render;
 #[path = "c_abi_symbols.rs"]
 mod symbols;
 
-pub use symbols::{sanitize_library_header_guard, validate_c_export_symbol_name};
-
-/// Classifies a single SSA function under the v0.1 C ABI contract.
-pub(crate) fn classify_c_fn_abi(
-    target: CTarget,
-    module: &Module,
-    function: &Function,
-    export_name: &str,
-) -> Result<CFnAbiPlan, CAbiError> {
-    validate_c_export_symbol_name(export_name)?;
-
-    if function.borrow_return.is_some() || function.carrier_return.is_some() {
-        return Err(CAbiError::UnsupportedReturn {
-            export_name: export_name.to_owned(),
-            reason: "borrow and carrier returns are excluded from v0.1 C ABI",
-        });
-    }
-
-    let entry = function
-        .blocks
-        .first()
-        .ok_or_else(|| CAbiError::MissingEntryBlock(export_name.to_owned()))?;
-
-    let mut parameters = Vec::with_capacity(entry.parameters.len());
-    let mut next_physical_index = 0usize;
-    for (index, &entity_id) in entry.parameters.iter().enumerate() {
-        let entity_ty = function.entity(entity_id).map(|data| data.ty);
-        let (ty_id, is_shared_loan, is_exclusive_loan) = match (entity_id, entity_ty) {
-            (EntityId::Value(_), Some(EntityType::Value(ty_id))) => (ty_id, false, false),
-            (
-                EntityId::Loan(_),
-                Some(EntityType::Loan {
-                    kind: LoanKind::Shared,
-                    target,
-                }),
-            ) => (target, true, false),
-            (
-                EntityId::Loan(_),
-                Some(EntityType::Loan {
-                    kind: LoanKind::Exclusive,
-                    target,
-                }),
-            ) => (target, false, true),
-            (EntityId::Place(_), _) => {
-                return Err(CAbiError::UnsupportedParameter {
-                    export_name: export_name.to_owned(),
-                    index,
-                    reason: "bare place parameters are excluded from C ABI",
-                });
-            }
-            _ => {
-                return Err(CAbiError::UnsupportedParameter {
-                    export_name: export_name.to_owned(),
-                    index,
-                    reason: "missing or unsupported SSA parameter entity type",
-                });
-            }
-        };
-        let Some(kind) = module.type_kind(ty_id) else {
-            return Err(CAbiError::UnsupportedParameter {
-                export_name: export_name.to_owned(),
-                index,
-                reason: "unknown SSA type id",
-            });
-        };
-        if matches!(kind, SsaTypeKind::StringOwner) && is_shared_loan {
-            let ptr_slot = CPhysicalSlot {
-                logical_index: index,
-                physical_index: next_physical_index,
-                kind: CSlotKind::ConstBytePtr,
-                extension: CArgExtension::None,
-            };
-            let len_slot = CPhysicalSlot {
-                logical_index: index,
-                physical_index: next_physical_index + 1,
-                kind: CSlotKind::SizeT,
-                extension: CArgExtension::None,
-            };
-            next_physical_index += 2;
-            parameters.push(CParamPlan {
-                logical_index: index,
-                name: format!("arg{index}"),
-                ty: None,
-                passing: CParamPassing::StringView,
-                extension: CArgExtension::None,
-                physical_slots: vec![ptr_slot, len_slot],
-                internal_shared_slot: true,
-                ssa_type: Some(ty_id),
-            });
-            continue;
-        }
-        let Some(scalar) = CScalarType::from_ssa_kind(kind) else {
-            return Err(CAbiError::UnsupportedParameter {
-                export_name: export_name.to_owned(),
-                index,
-                reason: "only fixed-width 8/16/32/64-bit integers, Boolean, Float, Double, and read-only String parameters are supported",
-            });
-        };
-        let (passing, extension, slot_kind) = if is_exclusive_loan {
-            (
-                CParamPassing::InOutPointer,
-                CArgExtension::None,
-                CSlotKind::MutableScalarPtr(scalar),
-            )
-        } else {
-            (
-                CParamPassing::ByValue,
-                CArgExtension::for_scalar(target, scalar),
-                CSlotKind::Scalar(scalar),
-            )
-        };
-        let physical_index = next_physical_index;
-        next_physical_index += 1;
-        parameters.push(CParamPlan {
-            logical_index: index,
-            name: format!("arg{index}"),
-            ty: Some(scalar),
-            passing,
-            extension,
-            physical_slots: vec![CPhysicalSlot {
-                logical_index: index,
-                physical_index,
-                kind: slot_kind,
-                extension,
-            }],
-            internal_shared_slot: is_shared_loan,
-            ssa_type: Some(ty_id),
-        });
-    }
-
-    let (result, result_ssa_type) = match function.return_types.as_slice() {
-        [] => (CResultPlan::Void, None),
-        [ty_id] => {
-            let Some(kind) = module.type_kind(*ty_id) else {
-                return Err(CAbiError::UnsupportedReturn {
-                    export_name: export_name.to_owned(),
-                    reason: "unknown SSA return type id",
-                });
-            };
-            match kind {
-                SsaTypeKind::Unit => (CResultPlan::Void, Some(*ty_id)),
-                SsaTypeKind::StringOwner => (CResultPlan::StringBuffer, Some(*ty_id)),
-                _ => {
-                    let Some(scalar) = CScalarType::from_ssa_kind(kind) else {
-                        return Err(CAbiError::UnsupportedReturn {
-                            export_name: export_name.to_owned(),
-                            reason: "only Unit (void), fixed-width 8/16/32/64-bit integers, Boolean, Float, Double, and String are supported",
-                        });
-                    };
-                    (
-                        CResultPlan::Direct {
-                            ty: scalar,
-                            extension: CArgExtension::for_scalar(target, scalar),
-                        },
-                        Some(*ty_id),
-                    )
-                }
-            }
-        }
-        _ => {
-            return Err(CAbiError::UnsupportedReturn {
-                export_name: export_name.to_owned(),
-                reason: "multiple return values are excluded from v0.1 C ABI",
-            });
-        }
-    };
-
-    Ok(CFnAbiPlan {
-        family: AbiFamily::C,
-        target,
-        export_name: export_name.to_owned(),
-        internal_function: Some(function.id),
-        parameters,
-        result,
-        result_ssa_type,
-    })
-}
-
-/// Validates an explicit `(FunctionId, export_name)` whitelist against an SSA module.
-pub(crate) fn plan_c_library_exports_by_id(
-    target: CTarget,
-    module: &Module,
-    bindings: &[(FunctionId, &str)],
-) -> Result<CLibraryExportPlan, CAbiError> {
-    if bindings.is_empty() {
-        return Err(CAbiError::EmptyExportWhitelist);
-    }
-
-    let mut seen_exports = BTreeSet::new();
-    let mut exports = Vec::with_capacity(bindings.len());
-
-    for &(function_id, export_name) in bindings {
-        if !seen_exports.insert(export_name) {
-            return Err(CAbiError::DuplicateExportSymbol(export_name.to_owned()));
-        }
-        let function = module
-            .function(function_id)
-            .ok_or_else(|| CAbiError::UnknownExportFunction(export_name.to_owned()))?;
-        let plan = classify_c_fn_abi(target, module, function, export_name)?;
-        exports.push(plan);
-    }
-
-    Ok(CLibraryExportPlan { target, exports })
-}
-
-/// Validates an export whitelist against an SSA module and produces a `CLibraryExportPlan`.
+pub(crate) use classify::plan_c_library_exports_by_id_with_meta;
 #[cfg(test)]
-pub(crate) fn plan_c_library_exports(
-    target: CTarget,
-    module: &Module,
-    specs: &[CExportSpec],
-) -> Result<CLibraryExportPlan, CAbiError> {
-    if specs.is_empty() {
-        return Err(CAbiError::EmptyExportWhitelist);
-    }
-
-    let mut seen_exports = BTreeSet::new();
-    let mut exports = Vec::with_capacity(specs.len());
-
-    for spec in specs {
-        if !seen_exports.insert(spec.export_name.as_str()) {
-            return Err(CAbiError::DuplicateExportSymbol(spec.export_name.clone()));
-        }
-        let function = module
-            .functions
-            .iter()
-            .find(|func| func.name == spec.function_name)
-            .ok_or_else(|| CAbiError::UnknownExportFunction(spec.function_name.clone()))?;
-        let plan = classify_c_fn_abi(target, module, function, &spec.export_name)?;
-        exports.push(plan);
-    }
-
-    Ok(CLibraryExportPlan { target, exports })
-}
+pub(crate) use classify::{classify_c_fn_abi, plan_c_library_exports};
+pub(crate) use pod::extract_pod_struct_metadata;
+pub use pod::{CPodField, CPodFieldType, CPodStructDef};
+pub use symbols::{sanitize_library_header_guard, validate_c_export_symbol_name};
 
 #[cfg(test)]
 #[path = "c_abi_tests.rs"]
@@ -921,3 +813,7 @@ mod tests;
 #[cfg(test)]
 #[path = "c_abi_v02_tests.rs"]
 mod v02_tests;
+
+#[cfg(test)]
+#[path = "c_abi_v03_tests.rs"]
+mod v03_tests;

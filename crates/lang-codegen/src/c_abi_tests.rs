@@ -455,7 +455,7 @@ fn classifier_accepts_shared_and_exclusive_scalar_loans_and_rejects_place_and_no
         assert_eq!(excl_i32.parameters[0].extension, CArgExtension::None);
         assert!(!excl_i32.parameters[0].internal_shared_slot);
         assert_eq!(
-            excl_i32.render_c_prototype(),
+            excl_i32.render_c_prototype(&[]),
             "KOVEN_API int32_t excl_i32_ok(int32_t *arg0);"
         );
 
@@ -469,7 +469,7 @@ fn classifier_accepts_shared_and_exclusive_scalar_loans_and_rejects_place_and_no
         assert_eq!(excl_i8.parameters[0].passing, CParamPassing::InOutPointer);
         assert_eq!(excl_i8.parameters[0].extension, CArgExtension::None);
         assert_eq!(
-            excl_i8.render_c_prototype(),
+            excl_i8.render_c_prototype(&[]),
             "KOVEN_API int32_t excl_i8_ok(int8_t *arg0);"
         );
 
@@ -545,6 +545,7 @@ fn target_triple_parsing_linker_prefixes_and_scalar_metadata_are_exact() {
 
     let expected_scalars = [
         (CScalarType::Bool, 1, false, false, "bool", Some("zeroext")),
+        (CScalarType::Char, 4, false, false, "uint32_t", None),
         (CScalarType::Int8, 1, true, false, "int8_t", Some("signext")),
         (
             CScalarType::Uint8,
@@ -598,8 +599,8 @@ fn classifier_rejects_unsupported_returns_multi_return_and_missing_entry_block()
     let module_id = program.add_module("c_abi_bad_returns");
     let module = program.module_mut(module_id).expect("module");
 
-    let char_ret_id = add_simple_fn(module, "ret_char", &[], Some(SsaTypeKind::Char));
-    let char_arg_id = add_simple_fn(module, "arg_char", &[SsaTypeKind::Char], None);
+    let net_ret_id = add_simple_fn(module, "ret_net", &[], Some(SsaTypeKind::NetHandle));
+    let net_arg_id = add_simple_fn(module, "arg_net", &[SsaTypeKind::NetHandle], None);
 
     let i32_ty = module.intern_type(SsaTypeKind::Integer {
         bits: 32,
@@ -632,8 +633,8 @@ fn classifier_rejects_unsupported_returns_multi_return_and_missing_entry_block()
             classify_c_fn_abi(
                 target,
                 module,
-                module.function(char_ret_id).expect("char_ret"),
-                "c_ret_char",
+                module.function(net_ret_id).expect("net_ret"),
+                "c_ret_net",
             ),
             Err(CAbiError::UnsupportedReturn { .. })
         ));
@@ -641,8 +642,8 @@ fn classifier_rejects_unsupported_returns_multi_return_and_missing_entry_block()
             classify_c_fn_abi(
                 target,
                 module,
-                module.function(char_arg_id).expect("char_arg"),
-                "c_arg_char",
+                module.function(net_arg_id).expect("net_arg"),
+                "c_arg_net",
             ),
             Err(CAbiError::UnsupportedParameter { index: 0, .. })
         ));
@@ -672,13 +673,14 @@ fn classifier_rejects_unsupported_returns_multi_return_and_missing_entry_block()
 }
 
 #[test]
-fn export_wrapper_and_reverse_import_are_symmetric_across_all_11_scalars_and_both_targets() {
+fn export_wrapper_and_reverse_import_are_symmetric_across_all_12_scalars_and_both_targets() {
     let all_ssa_scalars = [
         (
             SsaTypeKind::Boolean,
             CScalarType::Bool,
             CArgExtension::ZeroExt,
         ),
+        (SsaTypeKind::Char, CScalarType::Char, CArgExtension::None),
         (
             SsaTypeKind::Integer {
                 bits: 8,

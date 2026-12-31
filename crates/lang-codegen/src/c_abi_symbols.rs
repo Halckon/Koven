@@ -16,6 +16,20 @@ pub fn validate_c_export_symbol_name(name: &str) -> Result<(), CAbiError> {
     Ok(())
 }
 
+/// Validates a C11/C++17 struct field name (member namespace: rejects keywords and reserved macros).
+pub(crate) fn validate_c_field_name(name: &str) -> Result<(), CAbiError> {
+    if !is_valid_c_identifier(name) {
+        return Err(CAbiError::InvalidCIdentifier(name.to_owned()));
+    }
+    if is_implementation_reserved_identifier(name)
+        || name == "KOVEN_API"
+        || is_stdint_or_stddef_reserved(name)
+    {
+        return Err(CAbiError::RuntimeOrExternalSymbolConflict(name.to_owned()));
+    }
+    Ok(())
+}
+
 fn is_valid_c_identifier(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
