@@ -1,9 +1,220 @@
 //! Actual borrowed Result String payload and distinct nested cleanup.
 use crate::ssa::{
-    model::{EntityId, Function, Operation},
+    borrow_memory_test_support::borrowed_cleanup_carrier::{incoming, result},
+    model::{
+        BlockId, ComparisonOperator, EntityId, Function, Instruction, InstructionId, LoanKind,
+        Operation, ScalarConstant, TerminatorKind,
+    },
     refine_subset_tests::from_same_producer,
 };
-use lang_frontend::source::SourceMap;
+use lang_frontend::source::{SourceMap, Span};
+use std::collections::BTreeSet;
+
+pub(super) fn assert_boolean_argument(
+    caller: &Function,
+    producer: &Instruction,
+    source: Span,
+    expected: bool,
+) {
+    let Operation::DirectCall { arguments, .. } = &producer.operation else {
+        panic!("actual producer call");
+    };
+    let [argument] = arguments.as_slice() else {
+        panic!("one actual Boolean argument")
+    };
+    let same = |actual, expected| from_same_producer(caller, actual, expected);
+    let constants: Vec<_> = caller
+        .instructions
+        .iter()
+        .filter(|row| {
+            row.operation == Operation::Constant(ScalarConstant::Boolean(expected))
+                && row.origin.span() == source
+        })
+        .collect();
+    let [constant] = constants.as_slice() else {
+        panic!("one constant for authored Boolean {expected} at {source:?}");
+    };
+    let [value @ EntityId::Value(_)] = constant.results.as_slice() else {
+        panic!("actual Boolean value");
+    };
+    match *argument {
+        EntityId::Value(_) => assert!(same(*argument, *value), "exact authored Boolean operand"),
+        EntityId::Loan(_) => {
+            let loans: Vec<_> = caller
+                .instructions
+                .iter()
+                .filter_map(|row| {
+                    let Operation::BorrowBegin {
+                        place,
+                        kind: LoanKind::Shared,
+                    } = row.operation
+                    else {
+                        return None;
+                    };
+                    let [loan @ EntityId::Loan(_)] = row.results.as_slice() else {
+                        return None;
+                    };
+                    same(*argument, *loan).then_some(place)
+                })
+                .collect();
+            let [place] = loans.as_slice() else {
+                panic!("one actual Boolean loan")
+            };
+            let roots: Vec<_> = caller
+                .instructions
+                .iter()
+                .filter_map(|row| {
+                    let Operation::RootPlace { owner } = row.operation else {
+                        return None;
+                    };
+                    let [root @ EntityId::Place(_)] = row.results.as_slice() else {
+                        return None;
+                    };
+                    same(EntityId::Place(*place), *root).then_some(owner)
+                })
+                .collect();
+            let [owner] = roots.as_slice() else {
+                panic!("one actual Boolean loan root")
+            };
+            assert!(
+                same(EntityId::Value(*owner), *value),
+                "exact authored borrowed Boolean operand"
+            );
+        }
+        other => panic!("unexpected actual Boolean operand {other:?}"),
+    }
+    println!("tm02-boolean-operand\t{source:?}\t{expected}\t{argument:?}");
+}
+
+fn assert_selected_arm(
+    function: &Function,
+    start: BlockId,
+    stages: &[InstructionId],
+    selected: bool,
+) {
+    // Both selected and opposite arms are acyclic in these exact fixtures.
+    // Track each path independently, including reconvergence, so an early
+    // cleanup, skipped print or alternate exit cannot satisfy a mere count.
+    let mut pending = vec![(start, 0, BTreeSet::new())];
+    let mut terminals = 0;
+    while let Some((current, mut next, mut path)) = pending.pop() {
+        assert!(
+            path.insert(current),
+            "unexpected cycle in authored Result arm"
+        );
+        let block = function.block(current).unwrap();
+        for id in &block.instructions {
+            if stages.contains(id) {
+                assert!(
+                    selected,
+                    "opposite discriminant edge reaches selected payload stage"
+                );
+                assert_eq!(
+                    stages.get(next),
+                    Some(id),
+                    "actual payload stages out of order"
+                );
+                next += 1;
+            }
+        }
+        let term = &block.terminator.as_ref().unwrap().kind;
+        match term {
+            TerminatorKind::Branch(_) | TerminatorKind::Conditional { .. } => {
+                for target in term.targets() {
+                    pending.push((target, next, path.clone()));
+                }
+            }
+            TerminatorKind::Return { .. } => {
+                assert_eq!(
+                    next,
+                    if selected { stages.len() } else { 0 },
+                    "actual normal arm cleanup"
+                );
+                terminals += 1;
+            }
+            TerminatorKind::Abort | TerminatorKind::Unreachable if !selected => {
+                assert_eq!(next, 0, "selected payload stage on opposite abort edge");
+                terminals += 1;
+            }
+            other => panic!("unexpected authored arm exit {other:?}"),
+        }
+    }
+    assert!(terminals > 0, "actual arm reaches a terminal");
+}
+
+fn assert_tagged_guard(
+    consumer: &Function,
+    imported: EntityId,
+    payload_row: &Instruction,
+    variant: usize,
+    stages: &[InstructionId],
+) {
+    let same = |actual, expected| from_same_producer(consumer, actual, expected);
+    let Operation::SharedTaggedPayloadLoan {
+        base,
+        variant: actual,
+    } = payload_row.operation
+    else {
+        panic!("actual tagged loan");
+    };
+    assert_eq!(actual, variant);
+    let preds = incoming(consumer, payload_row.block);
+    let [(guard, _)] = preds.as_slice() else {
+        panic!("one actual discriminant predecessor")
+    };
+    let guard = consumer.block(*guard).unwrap();
+    let TerminatorKind::Conditional {
+        condition,
+        when_true,
+        when_false,
+    } = &guard.terminator.as_ref().unwrap().kind
+    else {
+        panic!("actual positive discriminant branch")
+    };
+    assert_eq!(when_true.target, payload_row.block);
+    assert_ne!(when_false.target, payload_row.block);
+    let parameters = &consumer.block(payload_row.block).unwrap().parameters;
+    let index = parameters
+        .iter()
+        .position(|id| *id == EntityId::Loan(base))
+        .expect("actual selected payload source parameter");
+    let EntityId::Loan(guard_source) = when_true.arguments[index] else {
+        panic!("actual positive-edge source loan");
+    };
+    assert!(same(EntityId::Loan(guard_source), imported));
+    let compare = result(consumer, EntityId::Value(*condition)).expect("actual tag predicate");
+    assert_eq!(compare.block, guard.id);
+    let Operation::Compare {
+        operator: ComparisonOperator::Equal,
+        left,
+        right,
+    } = compare.operation
+    else {
+        panic!("actual positive tag comparison");
+    };
+    let tag_pair = |tag, constant| {
+        let tag = result(consumer, EntityId::Value(tag)).expect("actual guard operand");
+        let constant = result(consumer, EntityId::Value(constant)).expect("actual guard operand");
+        tag.block == guard.id
+            && constant.block == guard.id
+            && tag.operation
+                == Operation::BorrowedTaggedDiscriminant {
+                    source: guard_source,
+                }
+            && constant.operation
+                == Operation::Constant(ScalarConstant::Integer(i128::try_from(variant).unwrap()))
+    };
+    assert!(
+        tag_pair(left, right) || tag_pair(right, left),
+        "actual authored Result variant polarity"
+    );
+    assert_eq!(
+        compare.origin.span().source_id(),
+        consumer.origin.span().source_id()
+    );
+    assert_selected_arm(consumer, when_true.target, stages, true);
+    assert_selected_arm(consumer, when_false.target, stages, false);
+}
 
 pub(super) fn assert_string_payload_cleanup(
     consumer: &Function,
@@ -92,20 +303,19 @@ pub(super) fn assert_string_payload_cleanup(
     };
     let child_end = end(*child);
     let payload_end = end(*payload);
-    // These straight authored arms have no user branch between the output
-    // and cleanup. The verified CFG also proves no active child survives return.
-    let block = consumer.block(output.block).unwrap();
-    let pos = |row| block.instructions.iter().position(|id| *id == row);
-    let child_at = pos(field.id).expect("actual field in printed arm");
-    let output_at = pos(output.id).expect("actual print in arm");
-    let child_end_at = pos(child_end.id).expect("actual child loan end in printed arm");
-    assert!(child_at < output_at && output_at < child_end_at);
-    if let Some(payload_at) = pos(payload_row.id) {
-        assert!(payload_at < child_at);
-    }
-    if let Some(payload_end_at) = pos(payload_end.id) {
-        assert!(child_end_at < payload_end_at);
-    }
+    assert_tagged_guard(
+        consumer,
+        EntityId::Loan(*imported),
+        payload_row,
+        variant,
+        &[
+            payload_row.id,
+            field.id,
+            output.id,
+            child_end.id,
+            payload_end.id,
+        ],
+    );
     assert!(
         !consumer
             .instructions

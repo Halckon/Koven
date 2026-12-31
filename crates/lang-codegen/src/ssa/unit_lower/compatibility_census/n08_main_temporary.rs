@@ -599,7 +599,25 @@ fn check_main_cases(
             ends,
             drops,
         ));
-        receipts.push((producer.id(), show.id(), producer_node.span(), node.span()));
+        let boolean = if strict_original {
+            None
+        } else {
+            let [argument] = producer_arguments.as_slice() else {
+                panic!("one authored Boolean operand")
+            };
+            let literal = ast.expressions().get(argument.value).unwrap();
+            let Expression::Literal(LiteralKind::Boolean(expected)) = literal.payload() else {
+                panic!("actual authored Boolean operand")
+            };
+            Some((literal.span(), *expected))
+        };
+        receipts.push((
+            producer.id(),
+            show.id(),
+            producer_node.span(),
+            node.span(),
+            boolean,
+        ));
     }
 
     let view = owned_compilation_unit_view(sources, &inputs, names, &types, &typed, &owned)
@@ -627,6 +645,48 @@ fn check_main_cases(
         main_span.start(),
         main_span.end()
     );
+    let emitted = |declaration: DeclarationId| {
+        let decl = &names.names().index().declarations()[declaration.index()];
+        let parsed = unit
+            .parsed_files()
+            .iter()
+            .find(|parsed| parsed.source_id() == decl.name_span().source_id())
+            .unwrap();
+        let origin = Origin::Source(parsed.ast().items().get(decl.root()).unwrap().span());
+        let rows: Vec<_> = module
+            .functions
+            .iter()
+            .filter(|function| function.origin == origin)
+            .collect();
+        contextual_one(
+            &rows,
+            format_args!("{root} emitted declaration {declaration:?} source {origin:?}"),
+        )
+        .id()
+    };
+    if !strict_original {
+        let callees: BTreeSet<_> = receipts
+            .iter()
+            .flat_map(|&(producer, consumer, _, _, _)| [emitted(producer), emitted(consumer)])
+            .collect();
+        for callee in callees {
+            let function = module.function(callee).unwrap();
+            let span = function.origin.span();
+            let key = (function.name.clone(), span.start(), span.end());
+            let completed: Vec<_> = routes
+                .iter()
+                .filter_map(|(&route, entries)| entries.contains(&key).then_some(route))
+                .collect();
+            let actual = contextual_one(
+                &completed,
+                format_args!("{root} actual source-qualified {callee:?} route"),
+            );
+            println!(
+                "tm02-callee-route\t{root}\t{actual}\t{}\t{span:?}",
+                function.name
+            );
+        }
+    }
     // Census rows require valid actual emission, but do not pre-assign Refine.
     if strict_original {
         assert_eq!(route, "refine", "actual ordinary entry {key:?}");
@@ -671,50 +731,8 @@ fn check_main_cases(
             );
         }
     }
-    let emitted = |declaration: DeclarationId| {
-        let decl = &names.names().index().declarations()[declaration.index()];
-        let parsed = unit
-            .parsed_files()
-            .iter()
-            .find(|parsed| parsed.source_id() == decl.name_span().source_id())
-            .unwrap();
-        let origin = Origin::Source(parsed.ast().items().get(decl.root()).unwrap().span());
-        let rows: Vec<_> = module
-            .functions
-            .iter()
-            .filter(|function| function.origin == origin)
-            .collect();
-        contextual_one(
-            &rows,
-            format_args!("{root} emitted declaration {declaration:?} source {origin:?}"),
-        )
-        .id()
-    };
-    if !strict_original {
-        let callees: BTreeSet<_> = receipts
-            .iter()
-            .flat_map(|&(producer, consumer, _, _)| [emitted(producer), emitted(consumer)])
-            .collect();
-        for callee in callees {
-            let function = module.function(callee).unwrap();
-            let span = function.origin.span();
-            let key = (function.name.clone(), span.start(), span.end());
-            let completed: Vec<_> = routes
-                .iter()
-                .filter_map(|(&route, entries)| entries.contains(&key).then_some(route))
-                .collect();
-            let actual = contextual_one(
-                &completed,
-                format_args!("{root} actual source-qualified {callee:?} route"),
-            );
-            println!(
-                "tm02-callee-route\t{root}\t{actual}\t{}\t{span:?}",
-                function.name
-            );
-        }
-    }
     let mut consumers = BTreeMap::new();
-    for &(_, consumer, _, _) in &receipts {
+    for &(_, consumer, _, _, _) in &receipts {
         *consumers.entry(emitted(consumer)).or_insert(0) += 1;
     }
     for (consumer, count) in consumers {
@@ -727,7 +745,7 @@ fn check_main_cases(
             count
         );
     }
-    for (producer, consumer, producer_span, consumer_span) in receipts {
+    for (producer, consumer, producer_span, consumer_span, boolean) in receipts {
         let producer = emitted(producer);
         let show = emitted(consumer);
         let calls: Vec<_> = body.instructions.iter().filter(|row|
@@ -791,6 +809,9 @@ fn check_main_cases(
             matches!(rows[produced].operation, Operation::DirectCall { callee, receiver: None, .. } if callee == producer)
         );
         assert_eq!(rows[produced].origin.span(), producer_span);
+        if let Some((literal_span, expected)) = boolean {
+            payload_census::assert_boolean_argument(body, rows[produced], literal_span, expected);
+        }
         let invoked = pos("consumer", &|row| row.id == call.id);
         let ended = pos("loan end", &|row| {
             row.operation == Operation::BorrowEnd { loan: *loan }
