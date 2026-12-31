@@ -354,7 +354,7 @@ fn observe(unit: &UnitSource) -> Vec<Observed> {
 
 const DIRECT: &str = r#"value class Entry(val label: String)
 fun visit(borrow m: MutableMap<String, Entry>): Boolean { return m.withValue("a", { value -> println(value.label) }) }
-fun entry(): Unit { var m = mutableMapOf("a" to Entry("old")); println("${visit(m)}") }"#;
+fun entry(): Unit { var m = mutableMapOf<String, Entry>(); m.put("a".clone(), Entry("old".clone())); println("${visit(m)}") }"#;
 
 #[test]
 fn mbc02_inline_field_private_source_authority_both_layouts() {

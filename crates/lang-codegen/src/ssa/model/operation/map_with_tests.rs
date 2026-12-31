@@ -188,7 +188,8 @@ fn map_with_inout_reborrows_shared_and_ends_only_query_loans_in_both_units() {
     return m.withValue("a", { value -> println(value) })
 }
 fun entry(): Unit {
-    var m = mutableMapOf("a" to "old")
+    var m = mutableMapOf<String, String>()
+    m.put("a".clone(), "old".clone())
     println("${visit(&m)}")
 }"#;
     for program in [memory_unit(text).unwrap(), unit(text).unwrap()] {
