@@ -224,7 +224,7 @@ fn inspect(case: Case, rooted: bool) {
     };
     let (root, root_span) = local(if case.poll() { "connection" } else { "item" });
     let (child, child_span) = local(if case.poll() { "stream" } else { "x" });
-    let expression = |spelling| {
+    let expression = |spelling: &str| {
         one(
             ast.expressions().iter().filter_map(|(id, node)| {
                 (inside(scope, node.span()) && sources.slice(node.span()) == Ok(spelling))
