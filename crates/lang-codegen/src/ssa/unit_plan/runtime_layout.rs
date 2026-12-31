@@ -455,14 +455,14 @@ fn supported_nested_runtime_field_recipe_with(
     template: UnitTypeId,
     visiting: &mut BTreeSet<UnitTypeId>,
 ) -> bool {
-    if !visiting.insert(template) {
-        return false;
-    }
     let Some(kind) = typed.types().get(template) else {
         return false;
     };
     if !contains_type_parameter(typed, kind) {
         return true;
+    }
+    if !visiting.insert(template) {
+        return false;
     }
     let result = match kind {
         UnitTypeKind::TypeParameter(parameter) => owner.type_parameters().contains(parameter),

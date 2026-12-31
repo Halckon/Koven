@@ -114,17 +114,32 @@ impl SessionState {
             .collect()
     }
 
-    /// 任一打开文档处于失步状态时，完整重载必然在分析前被拒绝。
-    pub(super) fn has_out_of_sync_open_doc(&self) -> bool {
+    /// 当前单元会话自身是否存在失步打开文档（不含可能无关的 fallback 文档）。
+    pub(super) fn has_out_of_sync_unit_doc(&self) -> bool {
+        matches!(self, Self::Unit { session, .. } if session.has_out_of_sync_open_doc())
+    }
+
+    /// 检查参与 `config` 重载的打开文档（及当前单元会话中可能需脱离的打开文档）是否存在失步。
+    /// 不属于新源集的 fallback 文档不参与本次分析，不应阻塞重载。
+    pub(super) fn has_out_of_sync_open_doc_in(
+        &self,
+        config: &crate::source_set::SourceSetConfig,
+    ) -> bool {
+        let in_config = |uri: &str| {
+            config
+                .sources()
+                .iter()
+                .any(|source| source.uri().as_str() == uri)
+        };
         match self {
             Self::SingleDocument(documents) => documents
-                .values()
-                .any(|document| document.open_text().sync_error().is_some()),
+                .iter()
+                .any(|(uri, doc)| in_config(uri) && doc.open_text().sync_error().is_some()),
             Self::Unit { session, fallback } => {
                 session.has_out_of_sync_open_doc()
                     || fallback
-                        .values()
-                        .any(|document| document.open_text().sync_error().is_some())
+                        .iter()
+                        .any(|(uri, doc)| in_config(uri) && doc.open_text().sync_error().is_some())
             }
         }
     }

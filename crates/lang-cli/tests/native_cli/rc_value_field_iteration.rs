@@ -58,3 +58,17 @@ fun main() {
 "#;
     assert_both_native_entries(source, b"true:true:22\n");
 }
+
+#[test]
+fn generic_class_repeated_concrete_type_args() {
+    let source = r#"
+value class Trip<A, B, C>(val a: A, val b: B, val c: C)
+class WrapTrip<T>(val t: Trip<T, Int, Int>)
+
+fun main() {
+    val w = WrapTrip(Trip("ok", 10, 20))
+    println((w.t.a.length + w.t.b + w.t.c).toString())
+}
+"#;
+    assert_both_native_entries(source, b"32\n");
+}

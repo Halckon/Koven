@@ -306,25 +306,10 @@ fn equality_right_value(
 /// （如 `f(a) ?: g(b) ?: "c"` 中内层的 `g(b) ?: "c"`）。
 pub(super) fn value_or_elvis_chain(
     inputs: &RefineInputs<'_>,
-    mut root: ExpressionId,
+    root: ExpressionId,
     expression: ExpressionId,
 ) -> bool {
-    let ast = inputs.parsed.ast();
-    for _ in 0..64 {
-        if reads_from(inputs, root, expression) {
-            return true;
-        }
-        match ast.expressions().get(root).ok().map(|node| node.payload()) {
-            Some(Expression::Group { expression: inner }) => root = *inner,
-            Some(Expression::Binary {
-                operator: BinaryOperator::Elvis,
-                right,
-                ..
-            }) => root = *right,
-            _ => return false,
-        }
-    }
-    false
+    reads_from(inputs, root, expression)
 }
 
 /// SPEC-0964: `expression` is an unmarked actual of a direct call (possibly generic,
