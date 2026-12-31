@@ -6,7 +6,28 @@
 
 D10 当前剩余真实消费者、生成路由与旧 oracle 退役独立对账见 [D10 剩余核销清单](../../docs/architecture/unit-retirement-d10-checklist.md)，不改变本页历史分母。
 
-## 2026-12-31 · E3 当前剩余核销清单（按优先级）
+## 2027-01-01 · 当前窄合批实际验收与剩余核销
+
+**最新本地候选（待交付）**：`d95692eea1f8fdc349a9b12e05d57b9718204d78` / tree `1963bae5a29535d06ef48388c9a6b9def66c5097`，基于验收时官方 main `6f78252494924d755a0f8bbba8418d08ebb7c19d`（#1030 SPEC-1595 文档草案）。以下是本地 Mac 串行定向签收，覆盖已批准的精确普通能力，不是 main 合入、完整 Linux/macOS CI 或全量 corpus 结果。后文 12-31 旧基线、失败和 68/68 历史分母原样保留；本节仅更新这些有实际新证据的有限条目。
+
+| ID / 当前状态 | 精确已签收的普通路径（不再重复开发） | 仍保留的边界 |
+|---|---|---|
+| VPL-01 · 本地 ACTUAL，待合批交付 | [原 SPEC-1575](../../docs/archive/specs/1575-v1-nullable-value-places.md) 非空 Resource sibling 窄缺口：具体非泛型 MoveOnly value class，唯一可变 `MutableList<Int>` 字段、本身含一普通非空带 deinit 的 class sibling（可有 Copyable 字段）。一个 ordinary Unit 源形成点，只经实际 Inout value class formal 或具名 MutableList 元素（原局部构造或 Inout formal），直接 add 或精确同源普通 Inout 调用。实际 FE 同分析形成/激活/正常 End 与 root/index/field/consumer，Refine/SSA 真实专用 inline GEP、原存储不换出，再由普通独立 verifier 和 LLVM 验证。当前 d956 default CG 正例 **8 源×2 布局**、物理 root/index/append 及 field/span/receipt 身份变异、邻控、FE 来源与单形成点、feature parity 全通过。原 e6aa native 第4例 computed idx/arg 两者分别触发 UnsupportedNode；独立实际对照确认 literal 带原深层读后缀可运行，首拒系同源 scalar helper 默认 Borrow Int 未被原 Value-only 门接纳，d956 仅修真实 mapped completed Copyable Int Borrow/Value helper、非 Inout。原两个 SPEC-1575 负例转为正例，另三个具名/元素可观察写入与资源 deinit，**5 源×Single/Project** 全原样通过，bounds 单例双入口在后续 arg 前 abort（stdout 仅 i1），剩余原 L0134/L0135/UnsupportedNode 邻控保留并通过。 | 不开放一般 inline projection、nullable/generic/任意 sibling/multi-root 同时借用、swap/replace、逃逸、跨源 helper 或多形成/嵌套/CFG 变异；不改变通用 heap/vacancy/ABI。只核销该窄合同。 |
+| MBC01 · 本地 ACTUAL，待合批交付 | [E2 MBC01 原项](../ownership-contracts/coverage-checklist.md) 的 named Inout Map、`requireValue(...).member(...)?` exact Shared member 返回 owned Result：e6aa canonical strict CG 两布局实际源与物理 reborrow、负控通过；公开原 value-class analogue 的 four calls（含失败与后续 map 写/读）、既有 Inout Map withValue 对照双入口通过。前一旧 f285/3cbd 分树证据不删除，不再次开发。 | 仅原批准具名与 source-qualified 形态；不能据已测 value-class analogue 声称一般 class/nullable/非具名或 arbitrary L0164 放开。 |
+| MBC02-B · 本地 ACTUAL，待合批交付 | e6aa ordinary strict CG 两布局真实直接同步 withValue action，Shared Inline field child/normal End 及 source identity；同树 native 三原始 fixture 双入口 exact stdout（old/true 两例、old/fixed/true 一例）。非泛型 MoveOnly value class 的 immutable String primary field，唯一 Shared formal 至多一独立 Shared String 捕获，只允许这一窄 println 作用域。 | 不打开其他 Lambda、mutable field、重入、逃逸、任意 Map 回调或扩大 ABI。 |
+| Narrow writer lexical wrapper · 本地 ACTUAL，待合批交付 | e6aa 同一词法单一已形成 Int writer，零参 Unit wrapper 直接一次或两次同步调用；native 四原例双入口（显式/省略 Unit、输出 1/2、10 与空输出），重入/额外存储和回调路径负控继续拒绝。 | 不扩大到普通闭包可写 capture、重叠借用、一般转发/返回/逃逸或新的 callable ABI。 |
+| D10-R07 / E3-01 局部实际消费者 | e6aa 两 canonical CG 布局原 parenthesized nested-key read strict；d956 [真实 Project 原 selector](../../crates/lang-cli/src/frozen_project_routes/v1_spec1424.rs) 实际 authored `read/show/main` 发射3个函数，Basic **R3/C0/U0**，同一实际 object 生成 executable，stdout `A\n`、exit0、逐字节一致，真实 SourceUnit/FunctionId/入边随原回执。 | 仅这一真实 Project；剩余合法 Compatibility/生成实例清册仍按 [D10 原项](../../docs/architecture/unit-retirement-d10-checklist.md#实际证据与当前剩余普通消费者) 独立消缺；不能从 R3/C0/U0 推广为所有合法消费者归零或关闭 SPEC-0341。 |
+
+真实回执按 fixed SHA/tree、group/feature 与 selector 分账，编译通过不计 selector。核对本地原 manifest 的 SHA-256：
+
+| 证据目录 | identity.json SHA-256 | results.json SHA-256 | 实际结果 |
+|---|---|---|---|
+| `e23-final-e6aa149-actual-20270101-004151`（`e6aa14998f144adcfddb37fe7ba4826bfe6504b7` / tree `e9d1c209ab90b759818bbc6ff74056890ed3330f`） | `d632ca17ccc1292f813a77bcb1d2ed5156763e0030060bada46f75361ffba27a` | `7606a786c7af0c9006b5b74baebca69e0d18bfabaf2ce6be94c22bdd919bfa97` | CG default6 + feature2 PASS；native5 PASS、首 VPL native selector FAIL（case4；留原失败）；未完成 native 序列下一批补验。 |
+| `e23-final-d95692e-actual-20270101-005427`（`d95692eea1f8fdc349a9b12e05d57b9718204d78` / tree `1963bae5a29535d06ef48388c9a6b9def66c5097`） | `0ffca7af4bd9d2a9d10f1e202d425f099117fdaba405394576765c7f505629b3` | `95169dd09ba7be1c94ef4741ddb2e848cf0b5b1efe705ba57e89842a32736c78` | VPL default5/feature2 **7/7 PASS**，非测试 CG check rc0；剩余 native **13/13 PASS**（VPL 三 selector、enum 四、FileSink 三、FileSource 三）；e6aa 未受改动的 native5 与此批去重合计 **18/18**，不是一棵树单次全跑。另 std-demand1/1、指定忽略但本轮显式执行的 Project R07 1/1、package registry2/2，分别计，不并入18。 |
+
+**当前真正未核销**：P0-03 原 ordinary checked poll direct/alternative 仍 E34 ResourceLifetime deferred；旧私有/诊断通过不能替代普通所有权、Refine/SSA/LLVM，本轮未运行 poll。原 TM-03b/04/05/06a/07 尚无真门闭合的合法组合仍先对账，只有确认实际缺口才开发；引用的有界已签收条目不再重复分派。E3 通用 Refine 的合法/生成消费者与真实 Project **同对象**路由仍按 [D10 实际剩余清单](../../docs/architecture/unit-retirement-d10-checklist.md) 逐项核销；上述签收不授权新增语言语义、扩大 ABI、删除 Compatibility 通用入口或关闭 SPEC-0341。正式合批 PR/main CI 待交付，双平台完整验收未签收。
+
+## 2026-12-31 · 历史 E3 剩余核销清单（按当时优先级；未闭合项继续有效）
 
 **当前基线**：官方 main `5fad120a5ee3efdf84c4a8d9c311365d62d73e1e` / tree `13425ddc9e24f8f3a0c4b23910ba457c41c81e2c`（#1026 已合入）。本页前置清单是当前 E3 分派索引；下方历史证据保留原日期、身份及分母，不再把历史待办当新的未实现。E3 `in-progress` 见 [Roadmap](../../docs/roadmap/by-area.md)，原固定清单的大部分组合已经交付；[known_unimplemented](../known_unimplemented.json) 的 probes/programs 均为空，只代表这一份固定语料登记，不证明通用 Refine、后续合法组合或 D10 全部闭合。
 
