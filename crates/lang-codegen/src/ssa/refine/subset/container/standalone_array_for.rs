@@ -130,7 +130,12 @@ impl Checker<'_, '_> {
         };
         if self.kind(element) == Some(&UnitTypeKind::Builtin(BuiltinType::String)) {
             if has_int_fallback {
-                return false;
+                return observed_array_gate!(
+                    self,
+                    source.expression(),
+                    "scalar-text-factory",
+                    self.standalone_scalar_text_array_factory(statement, plan, element)
+                );
             }
             // The ordinary subset has already checked the source expression and
             // entire body. Only lift the route anchor for sealed lifetime
@@ -232,6 +237,20 @@ impl Checker<'_, '_> {
                 arguments.len(),
             ) && self.standalone_array_scalar_arguments(source, arguments)
                 && self.standalone_temporary_array_edges(statement, plan, edges);
+        }
+        if matches!(
+            self.kind(element),
+            Some(UnitTypeKind::Builtin(
+                BuiltinType::Long | BuiltinType::Float
+            ))
+        ) {
+            return has_int_fallback
+                && observed_array_gate!(
+                    self,
+                    source.expression(),
+                    "scalar-text-factory",
+                    self.standalone_scalar_text_array_factory(statement, plan, element)
+                );
         }
         if self.kind(element) != Some(&UnitTypeKind::Builtin(BuiltinType::Int)) {
             return has_int_fallback

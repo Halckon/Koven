@@ -1,7 +1,9 @@
 //! Exact operand identities for the ordinary TM03 provider edge census.
 
 use crate::ssa::{
-    borrow_memory_test_support::borrowed_cleanup_carrier::{incoming, parameter, result},
+    borrow_memory_test_support::borrowed_cleanup_carrier::{
+        incoming, instructions, parameter, result,
+    },
     model::{
         BinaryOperator, BlockId, ComparisonOperator, Edge, EntityId, Function, Instruction,
         InstructionId, LoanKind, Operation, Origin, PlaceAccess, ScalarConstant,
@@ -180,16 +182,16 @@ fn resource_n(f: &Function, value: EntityId, element: EntityId, span: Span) -> b
     }
 }
 
-fn string_literal(f: &Function, entity: EntityId, span: Span) -> bool {
+fn string_literal_owner(f: &Function, entity: EntityId, span: Span) -> Option<EntityId> {
     let owner = match entity {
         EntityId::Value(_) => Some(entity),
         EntityId::Loan(_) => borrowed_owner(f, entity),
         _ => None,
-    };
-    owner.and_then(|value| producer(f, value)).is_some_and(|inst| {
+    }?;
+    producer(f, owner).is_some_and(|inst| {
         inst.origin == Origin::Source(span)
             && matches!(&inst.operation, Operation::StringLiteral { bytes, .. } if bytes == b"skip")
-    })
+    }).then_some(owner)
 }
 
 pub(super) fn assert_guard(
@@ -204,10 +206,28 @@ pub(super) fn assert_guard(
         let Operation::StringEqual { left, right } = comparison.operation else {
             panic!("authored String equality must not be replaced or inverted");
         };
+        let literal = if shared_from(f, left, element) {
+            string_literal_owner(f, right, guard.right)
+        } else if shared_from(f, right, element) {
+            string_literal_owner(f, left, guard.right)
+        } else {
+            None
+        }
+        .expect("String equality must compare the actual borrowed element with its own literal");
+        let mut drops = f.instructions.iter().filter(|inst| {
+            matches!(inst.operation, Operation::Drop { owner }
+                if from_same_producer(f, EntityId::Value(owner), literal))
+        });
+        let drop = drops
+            .next()
+            .expect("actual equality literal owner is retired");
+        assert!(drops.next().is_none(), "one actual equality literal drop");
+        assert_eq!(drop.block, comparison.block);
+        let rows = instructions(f, comparison.block).expect("actual equality guard block");
+        let position = |id| rows.iter().position(|inst| inst.id == id).unwrap();
         assert!(
-            shared_from(f, left, element) && string_literal(f, right, guard.right)
-                || shared_from(f, right, element) && string_literal(f, left, guard.right),
-            "String equality must compare the actual borrowed element with its own literal"
+            position(comparison.id) < position(drop.id),
+            "the same literal owner retires after equality and before the actual guard edge"
         );
         return;
     }

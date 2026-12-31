@@ -1,13 +1,22 @@
-//! Narrow ordinary no-arg Resource Array provider with a read-only element guard.
+//! Narrow ordinary no-arg Array providers with a read-only element guard.
 //! The checker authenticates existing typed dispatch and all five existing exit
 //! plans. No new owner transfer, provider representation, or builder operation.
 use super::*;
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},
-    parser::{BinaryOperator, NameMarker, VariableKind},
+    ownership_checking::OwnershipBindingKind,
+    parser::{BinaryOperator, FloatLiteralKind, IntegerLiteralKind, NameMarker, VariableKind},
     type_checking::{UnitAggregateProjectionKind, UnitAggregateProjectionReceiver},
 };
+
+#[derive(Clone, Copy)]
+enum GuardLiteral {
+    Int,
+    Long,
+    Float,
+    String,
+}
 
 impl Checker<'_, '_> {
     pub(super) fn standalone_resource_array_factory(
@@ -16,15 +25,48 @@ impl Checker<'_, '_> {
         plan: &UnitIterationOwnershipPlan,
         element: UnitTypeId,
     ) -> bool {
-        self.resource_array_factory_proof(statement, plan, element)
-            .is_some()
+        self.inputs.typed.is_resource_type(element) == Some(true)
+            && self
+                .readonly_array_factory_proof(statement, plan, element, GuardLiteral::Int)
+                .is_some()
     }
 
-    fn resource_array_factory_proof(
+    pub(super) fn standalone_scalar_text_array_factory(
         &self,
         statement: StatementId,
         plan: &UnitIterationOwnershipPlan,
         element: UnitTypeId,
+    ) -> bool {
+        let literal = match self.kind(element) {
+            Some(UnitTypeKind::Builtin(BuiltinType::Long))
+                if self.copyability_of(element) == Copyability::Copyable =>
+            {
+                GuardLiteral::Long
+            }
+            Some(UnitTypeKind::Builtin(BuiltinType::Float))
+                if self.copyability_of(element) == Copyability::Copyable =>
+            {
+                GuardLiteral::Float
+            }
+            Some(UnitTypeKind::Builtin(BuiltinType::String))
+                if self.copyability_of(element) == Copyability::MoveOnly =>
+            {
+                GuardLiteral::String
+            }
+            _ => return false,
+        };
+        self.inputs.typed.is_resource_type(element) == Some(false)
+            && self
+                .readonly_array_factory_proof(statement, plan, element, literal)
+                .is_some()
+    }
+
+    fn readonly_array_factory_proof(
+        &self,
+        statement: StatementId,
+        plan: &UnitIterationOwnershipPlan,
+        element: UnitTypeId,
+        literal: GuardLiteral,
     ) -> Option<()> {
         let inputs = self.inputs;
         let ast = inputs.parsed.ast();
@@ -56,16 +98,26 @@ impl Checker<'_, '_> {
             || inputs.modes != [ParameterMode::Borrow]
             || self.symbol_type(*formal) != Some(int)
             || self.c(inputs.return_type) != int
-            || inputs.typed.is_resource_type(element) != Some(true)
         {
             return None;
         }
-        let field = self.resource_array_guard_field(element, int)?;
+        let (field, guard_type) = if matches!(literal, GuardLiteral::Int) {
+            (Some(self.resource_array_guard_field(element, int)?), int)
+        } else {
+            (None, element)
+        };
         let source = plan.descriptor().source();
         let UnitSequentialIterationBinding::Name(binding) = plan.descriptor().binding() else {
             return None;
         };
-        if *binding == *formal || self.symbol_type(*binding) != Some(element) {
+        let [binding_row] = plan.bindings() else {
+            return None;
+        };
+        if *binding == *formal
+            || self.symbol_type(*binding) != Some(element)
+            || binding_row.symbol() != *binding
+            || binding_row.kind() != OwnershipBindingKind::Shared
+        {
             return None;
         }
         let Expression::Call {
@@ -109,31 +161,47 @@ impl Checker<'_, '_> {
         let [skip, early, output, stop] = elements.as_slice() else {
             return None;
         };
-        let (element_operand, continuing) = self.resource_array_guard(*skip, int)?;
-        let (mode_early, returning) = self.resource_array_guard(*early, int)?;
-        let (mode_stop, breaking) = self.resource_array_guard(*stop, int)?;
-        let Expression::Member {
-            receiver: base,
-            safe: false,
-            ..
-        } = ast.expressions().get(element_operand).ok()?.payload()
-        else {
-            return None;
+        let (element_operand, continuing) =
+            self.readonly_array_guard(*skip, guard_type, literal)?;
+        let (mode_early, returning) = self.readonly_array_guard(*early, int, GuardLiteral::Int)?;
+        let (mode_stop, breaking) = self.readonly_array_guard(*stop, int, GuardLiteral::Int)?;
+        // For the reviewed resource shape, retain the exact immutable field
+        // projection. Scalar and String alternatives observe the direct
+        // element itself, never another root/field/call or a moved element.
+        let base = if let Some(field) = field {
+            let Expression::Member {
+                receiver: base,
+                safe: false,
+                ..
+            } = ast.expressions().get(element_operand).ok()?.payload()
+            else {
+                return None;
+            };
+            let projection = inputs
+                .drop_index?
+                .r06_projection(inputs.typed, self.id(element_operand))?;
+            if projection.kind() != UnitAggregateProjectionKind::Field
+                || projection.expression() != self.id(element_operand)
+                || projection.receiver()
+                    != UnitAggregateProjectionReceiver::Expression(self.id(*base))
+                || projection.field() != field
+                || self.c(projection.ty()) != int
+            {
+                return None;
+            }
+            *base
+        } else {
+            element_operand
         };
-        let projection = inputs
-            .drop_index?
-            .r06_projection(inputs.typed, self.id(element_operand))?;
-        if projection.kind() != UnitAggregateProjectionKind::Field
-            || projection.expression() != self.id(element_operand)
-            || projection.receiver() != UnitAggregateProjectionReceiver::Expression(self.id(*base))
-            || projection.field() != field
-            || self.c(projection.ty()) != int
-            || self.expression_type_of(self.id(*base)) != Some(element)
+        if self.expression_type_of(self.id(base)) != Some(element)
             || !matches!(
-                ast.expressions().get(*base).ok()?.payload(),
+                ast.expressions().get(base).ok()?.payload(),
                 Expression::Name
             )
-            || self.reference(*base) != Some(*binding)
+            || self.reference(base) != Some(*binding)
+            || (!matches!(literal, GuardLiteral::Int)
+                && inputs.typed.expression_category(self.id(base))
+                    != Some(ExpressionCategory::Place))
             || !matches!(
                 ast.expressions().get(continuing).ok()?.payload(),
                 Expression::Continue { .. }
@@ -278,12 +346,14 @@ impl Checker<'_, '_> {
         .then_some(field.symbol())
     }
 
-    /// One exact equality with an Int literal and one terminal action on the
-    /// true edge. The caller additionally authenticates that left operand.
-    fn resource_array_guard(
+    /// Equality with a source-authored literal of the exact capability, and
+    /// one terminal action on its true edge. The caller authenticates the
+    /// left operand and reuses the ordinary typed comparison/body lowering.
+    fn readonly_array_guard(
         &self,
         statement: StatementId,
-        int: UnitTypeId,
+        ty: UnitTypeId,
+        literal: GuardLiteral,
     ) -> Option<(ExpressionId, ExpressionId)> {
         let ast = self.inputs.parsed.ast();
         let Statement::Expression { expression } = ast.statements().get(statement).ok()?.payload()
@@ -308,14 +378,49 @@ impl Checker<'_, '_> {
         else {
             return None;
         };
-        if self.expression_type_of(self.id(*left)) != Some(int)
-            || self.expression_type_of(self.id(*right)) != Some(int)
-            || !matches!(
-                ast.expressions().get(*right).ok()?.payload(),
-                Expression::Literal(LiteralKind::Integer(_))
-            )
+        if self.expression_type_of(self.id(*left)) != Some(ty)
+            || self.expression_type_of(self.id(*right)) != Some(ty)
         {
             return None;
+        }
+        let right_node = ast.expressions().get(*right).ok()?;
+        let matched = match (literal, right_node.payload()) {
+            (GuardLiteral::Int, Expression::Literal(LiteralKind::Integer(_))) => true,
+            (
+                GuardLiteral::Long,
+                Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Long)),
+            ) => true,
+            (
+                GuardLiteral::Float,
+                Expression::Literal(LiteralKind::Float(FloatLiteralKind::Float)),
+            ) => true,
+            (GuardLiteral::String, Expression::String { parts }) => {
+                parts.iter().all(|part| matches!(part, StringPart::Text(_)))
+                    && self.inputs.typed.expression_category(self.id(*right))
+                        == Some(ExpressionCategory::Temporary)
+            }
+            _ => false,
+        };
+        if !matched {
+            return None;
+        }
+        if matches!(literal, GuardLiteral::String) {
+            // The existing String equality borrows the current element and
+            // retires only the new literal after both operands. Do not infer
+            // that obligation from the result type or the provider cleanup.
+            let point = UnitDropPoint::AfterBinaryOperands(self.id(*condition));
+            let drops = self.inputs.owned.drops();
+            let [ordinal] = self.inputs.drop_index?.emission_rows(point, drops) else {
+                return None;
+            };
+            let drop = drops.get(*ordinal)?;
+            if drop.point() != point
+                || drop.target() != UnitDropTarget::Temporary(self.id(*right))
+                || drop.value_origin() != right_node.span()
+                || drop.is_conditional_temporary()
+            {
+                return None;
+            }
         }
         let (Statement::Block { elements } | Statement::ControlBody { elements }) =
             ast.statements().get(*then_branch).ok()?.payload()
