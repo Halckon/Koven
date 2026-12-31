@@ -33,11 +33,11 @@ fn lower(
         SourceUnitInput::memory_document(id, &file)
     }];
     if let Some((id, file)) = &extra {
-        inputs.push(if rooted {
-            SourceUnitInput::new("root", "p/helper.ko", *id, file)
-        } else {
-            SourceUnitInput::memory_document(*id, file)
-        });
+        assert!(
+            rooted,
+            "multiple authored input files require a rooted Project"
+        );
+        inputs.push(SourceUnitInput::new("root", "p/helper.ko", *id, file));
     }
     let (names_env, types_env) = standard_environments();
     let (names, typed, owned) = analyze(&sources, &inputs, &names_env, &types_env);
@@ -199,29 +199,33 @@ fn vpl01_actual_ordinary_builder_and_llvm_are_exact() {
     }
 }
 
+/// The source must already have passed all three ordinary frontend stages in
+/// lower(). Accept only our expected narrow codegen rejection, not an internal
+/// error, malformed fixture, or the fallback artifact guard's missing span.
+fn expect_source_rejection(source: &str, rooted: bool, sibling: Option<&str>) {
+    let Err(error) = lower(source, rooted, sibling) else {
+        panic!("unapproved source admitted rooted={rooted}: {source}");
+    };
+    assert!(
+        matches!(error.kind, LoweringErrorKind::UnsupportedNode) && error.span.is_some(),
+        "unexpected rejection rooted={rooted}: {source}: {error:?}"
+    );
+}
+
 #[test]
 fn vpl01_actual_ordinary_builder_rejects_unapproved_sources() {
     for rooted in [false, true] {
         for body in [
             "fun f(inout x: W) { x.xs.add(2) }",
             "fun f(inout x: V) { x.xs.add(2); x.xs.add(3) }",
-            "fun f(inout x: V) { println(0); x.xs.add(2) }",
+            r#"fun f(inout x: V) { println("prefix"); x.xs.add(2) }"#,
         ] {
             let source = format!("{PREFIX}{body}");
-            assert!(lower(&source, rooted, None).is_err(), "{source}");
+            expect_source_rejection(&source, rooted, None);
         }
-        let source =
-            format!("{PREFIX}fun f(inout vs: MutableList<V>) {{ push(&vs[0].xs, other()) }}");
-        assert!(
-            lower(
-                &source,
-                rooted,
-                Some(
-                    "package p
-fun other(): Int = 4"
-                )
-            )
-            .is_err()
-        );
     }
+    // A second memory document is not a valid single-source layout. Exercise
+    // cross-source dispatch using two genuine rooted authored source files.
+    let source = format!("{PREFIX}fun f(inout vs: MutableList<V>) {{ push(&vs[0].xs, other()) }}");
+    expect_source_rejection(&source, true, Some("package p\nfun other(): Int = 4"));
 }
