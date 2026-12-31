@@ -279,16 +279,18 @@ fn check(fixture: Fixture, project: bool) {
         .unwrap()
         .with_final_types(&final_types)
         .unwrap();
-    let (lowered, routes) = if fixture.name == "resource" {
-        // Observe this same lowering once. Pin the exact worker span and
-        // retain the visited admission stages when its strict route fails.
+    // Observe this same lowering once for every capability representative.
+    // The previous successful census logs did not retain passing stdout.
+    let (((lowered, routes), resource_gate), _) =
         crate::ssa::refine::route_gate_trace::observe_partial(&[worker_span], || {
-            observe(|| lower_owned_unit_with_entry(&view, main))
-        })
-        .0
-    } else {
-        observe(|| lower_owned_unit_with_entry(&view, main))
-    };
+            let lowered = observe(|| lower_owned_unit_with_entry(&view, main));
+            let gate = crate::ssa::refine::route_gate_trace::observed_factory_stage(
+                worker_span,
+                source_span,
+                "resource-factory",
+            );
+            (lowered, gate)
+        });
     let (program, entry) = lowered.expect("ordinary actual Unit emits");
     crate::ssa::verify::verify_program(&program).expect("actual program verifies");
     crate::llvm::render_verified_program_with_entry(&program, entry).expect("actual LLVM verifies");
@@ -456,6 +458,12 @@ fn check(fixture: Fixture, project: bool) {
     physical(f, make, source_span, guards, ret_span, tail_span);
     if fixture.name == "resource" {
         assert_eq!(route, "refine", "resource provider route remains unretired");
+        assert_eq!(resource_gate, [true], "one exact ordinary resource anchor");
+    } else {
+        assert!(
+            !resource_gate.contains(&true),
+            "other capability used resource anchor"
+        );
     }
 }
 
@@ -774,4 +782,82 @@ fn physical(
         )
         .is_none()
     );
+}
+
+/// The new resource gate alone must reject legal adjacent shapes. Neither an
+/// independently supported future route nor a structured rejection substitutes
+/// for evidence that this narrow gate itself stayed closed.
+#[test]
+#[ignore = "TM03 resource anchor negative controls"]
+fn tm03_resource_array_anchor_rejects_adjacent_shapes() {
+    use super::super::UnitSource;
+    use crate::ssa::refine::route_gate_trace;
+
+    let original = include_str!("tm03_fixtures/resource_single.ko.in");
+    for (label, replaced) in [
+        (
+            "mutable field",
+            original.replace("val n: Int", "var n: Int"),
+        ),
+        (
+            "wrong guard source",
+            original.replace("item.n==7", "mode==7"),
+        ),
+        (
+            "second effect",
+            original.replace(
+                "println(\"visit\")",
+                "println(\"visit\")\n        println(\"extra\")",
+            ),
+        ),
+    ] {
+        assert_ne!(replaced, original);
+        for rooted in [false, true] {
+            let text = if rooted {
+                format!("package app\n{replaced}")
+            } else {
+                replaced.clone()
+            };
+            let unit = if rooted {
+                UnitSource::analyze_rooted("app/main.ko", &text)
+            } else {
+                UnitSource::analyze("main.ko", &text)
+            }
+            .expect("legal adjacent resource array source");
+            unit.assert_frontend_clean();
+            let main = unit.declaration("main", SymbolKind::Function);
+            let worker = unit.declaration("f", SymbolKind::Function);
+            let scope = unit.declaration_span(worker);
+            let provider = one(
+                unit.parsed()
+                    .ast()
+                    .expressions()
+                    .iter()
+                    .filter_map(|(_, row)| {
+                        let span = row.span();
+                        (span.source_id() == scope.source_id()
+                            && scope.start() <= span.start()
+                            && span.end() <= scope.end()
+                            && unit.sources().slice(span) == Ok("make()"))
+                        .then_some(span)
+                    }),
+                "one adjacent actual resource provider",
+            );
+            let ((lowered, gate), _) = route_gate_trace::observe_partial(&[scope], || {
+                let lowered = unit.lower_entry(main);
+                let gate =
+                    route_gate_trace::observed_factory_stage(scope, provider, "resource-factory");
+                (lowered, gate)
+            });
+            assert_eq!(
+                gate,
+                [false],
+                "{label} must visit and reject the resource anchor"
+            );
+            let (program, entry) = lowered.expect("the ordinary legal neighbor still emits");
+            crate::ssa::verify::verify_program(&program).expect("ordinary neighbor verifies");
+            crate::llvm::render_verified_program_with_entry(&program, entry)
+                .expect("ordinary neighbor renders");
+        }
+    }
 }

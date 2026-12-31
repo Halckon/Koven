@@ -1,6 +1,7 @@
 //! Admission for a standalone temporary Array provider.
 mod inert_prefix;
 mod literal;
+mod resource_factory;
 mod scalar_producer;
 mod scalar_surrounding;
 use super::Checker;
@@ -233,7 +234,13 @@ impl Checker<'_, '_> {
                 && self.standalone_temporary_array_edges(statement, plan, edges);
         }
         if self.kind(element) != Some(&UnitTypeKind::Builtin(BuiltinType::Int)) {
-            return false;
+            return has_int_fallback
+                && observed_array_gate!(
+                    self,
+                    source.expression(),
+                    "resource-factory",
+                    self.standalone_resource_array_factory(statement, plan, element)
+                );
         }
         let literal_source = self
             .inputs
