@@ -19,8 +19,9 @@ pub(super) struct Rows {
     non_null: BTreeSet<UnitExpressionId>,
     /// Per concrete authored nominal. Repeated callbacks over the same large
     /// field set query this immutable classification instead of rescanning.
-    primary_fields:
-        std::cell::RefCell<BTreeMap<(SourceUnitId, SourceId, DeclarationId), PrimaryFields>>,
+    primary_fields: std::cell::RefCell<
+        std::collections::HashMap<(SourceUnitId, SourceId, DeclarationId), PrimaryFields>,
+    >,
 }
 type PrimaryFields = BTreeMap<UnitSymbolId, Option<UnitTypeId>>;
 
