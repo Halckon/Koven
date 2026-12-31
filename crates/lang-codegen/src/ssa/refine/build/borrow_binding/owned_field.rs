@@ -27,6 +27,19 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Option<(Slot, Vec<Slot>)>, LoweringError> {
         let mut root = self.ungrouped_expr(initializer)?;
+        #[cfg(all(test, feature = "loan-observation-test-support"))]
+        if let Some(owner) =
+            crate::ssa::refine::brx04_private::initializer(self.inputs, self.unit(root))
+        {
+            if !self.bindings.contains_key(&owner) || self.borrowed.contains_key(&owner) {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            }
+            let (loan, mut created, _) = self.field_projection_loan(root, self.span(root))?;
+            if created.pop() != Some(loan) || created.len() != 2 {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            return Ok(Some((loan, created)));
+        }
         if self.field_projection(root).is_none() {
             return Ok(None);
         }
