@@ -30,8 +30,11 @@ const DIRECT: &str = include_str!(concat!(
 
 #[test]
 fn mbc01_actual_named_map_receiver_source_and_physical_reborrow_both_layouts() {
-    for rooted in [false, true] {
-        for (source, expected_diagnostic) in [
+    // The canonical standard graph always has multiple rooted sources. Mirror
+    // the established single-like and Project-like graph layouts, never attach
+    // canonical standard sources to a MemoryDocument (which must be alone).
+    for (root, path, project) in [("single", "main.ko", false), ("src", "app/main.ko", true)] {
+        for (raw, expected_diagnostic) in [
             (DIRECT.to_owned(), None),
             (DIRECT.replace(".emit(row, ok)?", ".emit(row, ok)"), Some("L0164")),
             (
@@ -46,25 +49,31 @@ fn mbc01_actual_named_map_receiver_source_and_physical_reborrow_both_layouts() {
                 Some("L0131"),
             ),
         ] {
-            let mut sources = SourceMap::new();
-            let user = sources.add_source("app/main.ko", &source).unwrap();
-            let descriptor = if rooted {
-                UnitSourceDescriptor::new("src", "app/main.ko", user)
+            let source = if project {
+                format!("package app\n{raw}")
             } else {
-                UnitSourceDescriptor::memory_document(user)
+                raw
             };
-            let mut descriptors = vec![descriptor];
+            let mut sources = SourceMap::new();
+            let user = sources.add_source(path, &source).unwrap();
+            let mut descriptors = vec![UnitSourceDescriptor::new(root, path, user)];
             let (mut names, mut types) = standard_environments();
             register_standard(&mut sources, &mut descriptors, &mut names, &mut types);
             let snapshot = analyze_unit_names(sources, descriptors, names).unwrap();
             let names = snapshot.validated_names().unwrap();
             let sources = snapshot.sources();
             let inputs = snapshot.inputs();
-            let parsed = inputs
+            assert_eq!(sources.source_text(user), Ok(source.as_str()));
+            let [input] = inputs
                 .iter()
-                .find(|input| input.source_id() == user)
-                .unwrap()
-                .parsed();
+                .filter(|input| input.source_id() == user)
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual authored input in {root} graph");
+            };
+            assert_eq!(input.root_identity(), Some(root));
+            assert_eq!(input.logical_path(), Some(path));
+            let parsed = input.parsed();
             let declarations = names.names().index().declarations();
             let find = |name| {
                 let [row] = declarations
