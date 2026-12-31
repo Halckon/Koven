@@ -2,6 +2,8 @@
 //! Candidate identity is derived from real name/type/ownership products, before
 //! any SSA operands exist. Construct one index for the compilation unit.
 use super::*;
+
+mod actual_writer_baseline;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::UnitReferenceTarget,

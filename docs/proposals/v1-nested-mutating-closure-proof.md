@@ -59,3 +59,11 @@ fun main() {
 源码复核定位第一个确定拒绝：parser 的 `FunctionForm::ImplicitUnitBlock` 是省略返回标注的普通 Unit block；旧 nomination 仅匹配 `FunctionForm::Explicit { body: FunctionBody::Block(..) }`，在读取任何 typed/capture/origin fact 之前返回 None。修正仅接受语义等价的 implicit Unit block 和 explicit block with no result-source marker；原有 checked signature 仍要求真实普通零参数、无 receiver、Owned Unit、同分析等全部条件。
 
 两种源码拼写在一/两次调用正例均分别验收；三次内调用和额外 host 调用仍明确要求拒绝。source nomination 返回第一拒绝 gate（具体区分 AST、typed assignment/print/delivery、actual call dispatch、callable origin、reference inventory），不放宽任何证明或掩盖失败。仅入私有 proof-stage；未重跑两条 selector，实际 `+=`/print physical 和生产接入继续待证。
+
+### 独立已支持 writer physical control（未运行）
+
+用同一已封闭的普通 Unit 分析先冻结 direct writer source：唯一 Int 根、writer 形成点、`+= 1` 的真实 assignment/RHS、可信 intrinsic `println("${n}")`、一次或两次真实直接 writer callsite；再让未改动的普通 `lower_owned_unit_with_entry` 编译同一 view。此控制没有 wrapper，不为 wrapper 发证。
+
+私有 selector：`cargo test -p lang-codegen --lib ssa::unit_plan::narrow_writer_wrapper::actual_writer_baseline::already_supported_direct_writer_has_real_checked_add_and_print_tape -- --exact --nocapture`。双布局×1/2调用共四个对照；冻结 source span→唯一 actual host/thunk（不从 ClosureConstruct 反推期待 thunk）、initializer ValueId→root slot→整槽 reborrow→writer owner，精确调用点、drop/close；实际 checked add failure/success CFG polarity、原 root projection 的正常边 transport、更新同一槽、读取同一更新值并格式化、String accumulator、共享 print loan/结束、两 String owner drop 和 projection end，核对完整 block tape，最后渲染实际 LLVM。若任一推导与实际 emitter 不一致，须依据同一日志物理 SSA 观察修正 private proof，而非弱化既有 verifier。源事实与 SSA 尚未通过该 selector 实测，源 wrapper nomination 的前一轮实际 retest 独立进行。
+
+现有 production `form_callable` 对嵌套 writer formation 的拒绝及通用 verifier 保持完全不变；只有 writer baseline 及源 wrapper nomination 实测后，再做独立 actual wrapper 发射观察。不能把受支持 direct writer control 的实际身份或 source span 移植为另一份源码的 wrapper 凭据。
