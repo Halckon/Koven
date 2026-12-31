@@ -3,8 +3,9 @@
 use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::{
-        LoanKind, OwnershipBindingKind, UnitIterationOwnershipPlan, UnitIterationSourceAccess,
-        UnitLoanTarget, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
+        LoanKind, OwnershipBindingKind, UnitDropTarget, UnitIterationOwnershipPlan,
+        UnitIterationSourceAccess, UnitLoanTarget, UnitReceiverOwnershipKind,
+        UnitReceiverOwnershipTarget,
     },
     parser::{BinaryOperator, Expression},
     type_checking::{
@@ -168,6 +169,27 @@ impl RefineInputs<'_> {
         })
     }
 
+    /// frontend 登记析构时所用的父对象名：`(mk()).n` 按值读取记去括号的调用，作借用操作数则记
+    /// 外层分组。两者是同一个临时值，返回实际登记的那个。
+    pub(super) fn retired_parent_name(&self, receiver: ExpressionId) -> ExpressionId {
+        let Ok(root) = crate::ssa::borrow_result_support::ungroup(self.parsed, receiver, self.span)
+        else {
+            return receiver;
+        };
+        let grouped = UnitDropTarget::Temporary(UnitExpressionId::new(self.source_unit, receiver));
+        if root != receiver
+            && self
+                .owned
+                .drops()
+                .iter()
+                .any(|fact| fact.target() == grouped)
+        {
+            receiver
+        } else {
+            root
+        }
+    }
+
     /// 读完字段后由 frontend 登记析构的临时父对象：构造、调用，以及 [`Self::is_joined_value`]。
     pub(super) fn is_retired_parent(&self, expression: ExpressionId) -> bool {
         self.is_joined_value(expression)
@@ -203,19 +225,29 @@ impl RefineInputs<'_> {
     /// `t.q`：`t` 是已收窄到某个 case 的自有局部或 `own` 形参，`q` 是其 MoveOnly 载荷。
     /// 读取 `t.q.id` 时就地借用载荷，不把它移出 `t`。
     pub(super) fn owned_case_payload(&self, projection: UnitAggregateProjectionDescriptor) -> bool {
-        self.owned_case_payload_inner(projection).is_some()
+        self.concrete(projection.ty())
+            .is_some_and(|ty| self.typed.copyability(ty) == Copyability::MoveOnly)
+            && self.named_owned_case(projection).is_some()
     }
 
-    fn owned_case_payload_inner(
-        &self,
-        projection: UnitAggregateProjectionDescriptor,
-    ) -> Option<()> {
+    /// `borrow val` 能就地借出的 case 载荷，不论载荷是否可复制。
+    pub(super) fn lends_case_payload(&self, place: ExpressionId) -> bool {
+        let id = UnitExpressionId::new(self.source_unit, place);
+        self.borrowed_case_field(id).is_some()
+            || self.lent_case_field(id).is_some()
+            || self
+                .typed
+                .aggregate_projection(id)
+                .is_some_and(|field| self.named_owned_case(field).is_some())
+    }
+
+    /// 接收者是已收窄到某个 case 的自有局部或 `own` 形参。
+    fn named_owned_case(&self, projection: UnitAggregateProjectionDescriptor) -> Option<()> {
         let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
             return None;
         };
         if projection.kind() != UnitAggregateProjectionKind::Field
             || receiver.source_unit() != self.source_unit
-            || self.typed.copyability(self.concrete(projection.ty())?) != Copyability::MoveOnly
         {
             return None;
         }

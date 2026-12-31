@@ -75,11 +75,6 @@ impl Checker<'_, '_> {
                         && self.expression_type(value) == Some(parameter)
                         && self.result_call_with_sources(value, *source, rest);
                 }
-                if mode == ParameterMode::Borrow
-                    && self.string_when_arguments.contains(&self.id(value))
-                {
-                    return true;
-                }
                 if descriptor.prints_line()
                     && mode == ParameterMode::Borrow
                     && self.string(parameter)
@@ -188,12 +183,13 @@ impl Checker<'_, '_> {
                     return admitted;
                 }
                 if mode == ParameterMode::Borrow
-                    && let Some((field, _, _)) =
-                        self.inputs
-                            .borrowed_box_operand(self.id(call), self.id(value), parameter)
+                    && self
+                        .inputs
+                        .borrowed_box_operand(self.id(call), self.id(value), parameter)
+                        .is_some()
                 {
                     self.migrated = true;
-                    return self.active_borrowed_case(&field);
+                    return true;
                 }
                 if mode == ParameterMode::Borrow
                     && let Some(access) = self.inputs.box_value_argument(call, value, parameter)
@@ -201,6 +197,11 @@ impl Checker<'_, '_> {
                     let accepted = self.storage_type(parameter) && self.box_owner(&access);
                     self.migrated |= accepted;
                     return accepted;
+                }
+                if mode == ParameterMode::Borrow
+                    && self.element_beside_exclusive(call, value, parameter)
+                {
+                    return true;
                 }
                 if mode == ParameterMode::Borrow
                     && (self.nested_borrow_argument(call, value, parameter)

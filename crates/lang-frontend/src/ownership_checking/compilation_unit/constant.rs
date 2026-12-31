@@ -186,6 +186,30 @@ pub fn check_compilation_unit_constant_ownership(
     Ok(CompilationUnitConstantOwnership(owned))
 }
 
+/// 常量单元的 [`super::check_compilation_unit_conditional_ownership`]；规则相同，仍走常量专用验证。
+pub fn check_compilation_unit_constant_conditional_ownership(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &ConstEnabledTypedUnit,
+    refused: &CompilationUnitConstantOwnership,
+) -> Result<Option<ConstEnabledOwnedUnit>, OwnershipCheckingError> {
+    if !refused.is_compatible_with(typed) || !refused.ownership().awaits_only_resource_lifetimes() {
+        return Ok(None);
+    }
+    let mut owned = analysis::analyze_conditional(
+        sources,
+        inputs,
+        names.names(),
+        environment,
+        typed.types(),
+        true,
+    )?;
+    owned.provenance.requires_constant_capability = true;
+    Ok(CompilationUnitConstantOwnership(owned).validate().ok())
+}
+
 /// 左操作数正常完成后 RHS 的执行条件；该决定不允许跳过左侧求值。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnitShortCircuitRhs {

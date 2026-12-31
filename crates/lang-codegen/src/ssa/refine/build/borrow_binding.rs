@@ -23,6 +23,20 @@ impl Builder<'_, '_> {
     ) -> Result<(), LoweringError> {
         self.sync_dead();
         let block = self.current(span)?;
+        let parents = match &op {
+            ROp::Drop { owner: ended } | ROp::BorrowEnd { loan: ended } => {
+                self.view_parents.get(ended).cloned()
+            }
+            // 局部绑定以别名接管闭包，析构时用的是别名。
+            ROp::Alias { source } => {
+                if let Some(parents) = self.view_parents.get(source).cloned() {
+                    self.view_parents
+                        .extend(results.iter().map(|slot| (*slot, parents.clone())));
+                }
+                None
+            }
+            _ => None,
+        };
         let consumer = self.body.loan_plans.statement(&op, &results, block, span)?;
         let receiver = self
             .body
@@ -175,6 +189,10 @@ impl Builder<'_, '_> {
             span,
             loan_tag,
         });
+        // 析构闭包归还其捕获的视图；闭包或判空视图所依赖的上级借用随后归还。
+        for loan in parents.into_iter().flatten().rev() {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
         Ok(())
     }
 

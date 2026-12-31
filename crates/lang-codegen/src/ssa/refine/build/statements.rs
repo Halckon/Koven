@@ -73,6 +73,7 @@ impl Builder<'_, '_> {
                         .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
                     return self.lower_common_backing(scope, &elements, plan, span);
                 }
+                let outer_borrows = self.lexical_borrows();
                 let mut last = Lowered::Unit;
                 let mut elements = elements.into_iter();
                 while let Some(element) = elements.next() {
@@ -84,6 +85,7 @@ impl Builder<'_, '_> {
                     }
                     last = self.statement(element)?;
                     if last == Lowered::Diverged {
+                        self.forget_lexical_borrows(&outer_borrows);
                         for skipped in elements {
                             let span = self.statement_span(skipped)?;
                             self.unreachable_drop_scopes.push(span);

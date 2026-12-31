@@ -67,12 +67,9 @@ impl Checker<'_, '_> {
         if self.stored_function_read(expression).is_none() {
             return false;
         }
-        let lent = if let Some(field) = self.inputs.borrowed_case_field(id) {
-            self.active_borrowed_case(&field)
-        } else {
-            self.inputs.owned_case_payload(projection)
-                && self.borrowed_enum_payload(projection) == Some(true)
-        };
+        let lent = self.inputs.borrowed_case_field(id).is_some()
+            || self.inputs.owned_case_payload(projection)
+                && self.borrowed_enum_payload(projection) == Some(true);
         self.migrated |= lent;
         lent
     }

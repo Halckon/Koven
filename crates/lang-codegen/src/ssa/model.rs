@@ -146,6 +146,7 @@ pub(crate) struct CallableSignature {
 pub(crate) enum ClosureCaptureMode {
     Shared,
     Owned,
+    Exclusive,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -235,6 +236,10 @@ pub(crate) enum SsaTypeKind {
         value: SsaTypeId,
     },
     SharedReference {
+        target: SsaTypeId,
+    },
+    /// ADR-0036：独占捕获字段，保存根槽指针；只出现在具体闭包环境里。
+    ExclusiveReference {
         target: SsaTypeId,
     },
     FunctionPointer {
@@ -411,15 +416,18 @@ pub(crate) enum PlaceAccess {
 pub(crate) enum ClosureCaptureOperand {
     Shared(LoanId),
     Owned(ValueId),
+    Exclusive(LoanId),
 }
 
 mod error;
 pub(crate) use error::ModelError;
 #[path = "model/operation.rs"]
 mod operation;
-pub(crate) use operation::{
-    FileCall, MutableListMutationKind, NetCall, Operation, ScalarConstant, ScopedOwningBody,
-};
+pub(crate) use super::capture_slot::CaptureSlot;
+pub(crate) use operation::{FileCall, MutableListMutationKind, NetCall, Operation, ScalarConstant};
+#[path = "model/scoped_owning_body.rs"]
+mod scoped_owning_body;
+pub(crate) use scoped_owning_body::ScopedOwningBody;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Instruction {

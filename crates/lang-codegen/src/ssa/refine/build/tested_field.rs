@@ -1,6 +1,7 @@
 //! SPEC-1393：在一次共享借用内读取字段的空标记与 case 标签，再归还借用。
 use lang_frontend::{
     ast::ExpressionId,
+    name_resolution::UnitSymbolId,
     ownership_checking::UnitDropPoint,
     parser::{BinaryOperator, Expression, WhenCondition},
     source::Span,
@@ -48,16 +49,58 @@ impl Builder<'_, '_> {
         for loan in loans.into_iter().rev() {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
         }
+        for read in receivers {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
+        }
+        self.finish_tested_read(operand)?;
+        Ok(Some(value))
+    }
+
+    /// `p == null`，`p` 没有非空证明：共享借用绑定，读出空标记后立即归还。
+    pub(super) fn unproven_null_comparison(
+        &mut self,
+        expression: ExpressionId,
+        (symbol, operand): (UnitSymbolId, ExpressionId),
+        operator: BinaryOperator,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let (source, loan) = if let Some(&source) = self.borrowed.get(&symbol) {
+            self.shared_test_source(source, span)?
+        } else {
+            let owner = *self
+                .bindings
+                .get(&symbol)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let lent = self.lend(owner, LoanKind::Shared, span)?.loan;
+            (lent, Some(lent))
+        };
+        let mut result = self.typed_value(ROp::NullableLoanIsNull { source }, expression)?;
+        if let Some(loan) = loan {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
+        self.finish_tested_read(operand)?;
+        self.drops(UnitDropPoint::AfterBinaryOperands(self.unit(expression)))?;
+        if operator == BinaryOperator::NotEqual {
+            result = self.typed_value(ROp::BooleanNot { operand: result }, expression)?;
+        }
+        Ok(Lowered::Value(result))
+    }
+
+    /// 被判定的操作数读取完成；由内到外处理各层括号处的析构。
+    pub(super) fn finish_tested_read(
+        &mut self,
+        operand: ExpressionId,
+    ) -> Result<(), LoweringError> {
         let mut reads = vec![operand];
         let mut grouped = operand;
         while let (Expression::Group { expression: inner }, _) = self.node(grouped)? {
             grouped = inner;
             reads.push(grouped);
         }
-        for read in receivers.into_iter().chain(reads.into_iter().rev()) {
+        for read in reads.into_iter().rev() {
             self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
         }
-        Ok(Some(value))
+        Ok(())
     }
 
     /// `h.next == null`：只读取字段的空标记。

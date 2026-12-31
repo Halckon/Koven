@@ -258,10 +258,9 @@ fn map_remove_single_for_guarded_owner_is_carried() {
 
 pub(in crate::ssa) mod return_control_tests {
     //! SPEC-0241: original enum condition facts and explicit limits through strict Unit.
-    use super::super::{LoweringErrorKind, Operation};
+    use super::super::Operation;
     use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
     use crate::native_tests::return_control_tests::guide_litmus_04;
-    use crate::test_support::diagnostics::assert_eq_diagnostic;
     use lang_frontend::{
         name_resolution::SymbolKind,
         ownership_checking::{LoanKind, UnitLoanTarget},
@@ -445,7 +444,9 @@ fun main(): Unit {
     }
 
     #[test]
-    fn enum_tag_slice_does_not_claim_general_payload_or_move_only_equality() {
+    fn enum_candidates_compare_whole_values() {
+        // SPEC-1572：可复制枚举按值比较，MoveOnly 枚举对无载荷 case 只比较判别值。
+        // SPEC-1573：MoveOnly 枚举的其他候选借用两侧比较整个值。
         for (source, condition) in [
             (
                 "enum class Flag { On, Off }\nfun score(s: Flag, other: Flag): Int = when (s) { other -> 1; else -> 0 }",
@@ -454,6 +455,14 @@ fun main(): Unit {
             (
                 "enum class Flag { On(item: Int), Off }\nfun score(s: Flag): Int = when (s) { Flag.On(1) -> 1; else -> 0 }",
                 "Flag.On(1)",
+            ),
+            (
+                "enum class Flag { On(text: String), Off }\nfun score(own s: Flag): Int = when (s) { Flag.Off -> 1; else -> 0 }",
+                "Flag.Off",
+            ),
+            (
+                "enum class Flag { On(text: String), Off }\nfun score(s: Flag, other: Flag): Int = when (s) { other -> 1; else -> 0 }",
+                "other",
             ),
         ] {
             let analysis = UnitSource::analyze("lowering.ko", source)
@@ -477,8 +486,7 @@ fun main(): Unit {
                 Ok(source)
             );
             if condition == "Flag.Off" {
-                // The original MoveOnly fixture drops the subject before the selectors, so the
-                // payloadless case must compare a tag snapshot.
+                // 主体在最后一次使用后即析构，判别值须先取快照。
                 assert!(
                 analysis.ownership().drops().iter().any(|fact| {
                     let lang_frontend::ownership_checking::UnitDropPoint::AfterExpression(
@@ -518,34 +526,16 @@ fun main(): Unit {
                     .slice(analysis.declaration_span(declaration)),
                 Ok(&source[source.find("fun score").unwrap()..])
             );
+            let (program, _) = analysis.lower_entry(declaration).expect(source);
+            crate::ssa::verify::verify_program(&program).expect(source);
             if condition == "Flag.Off" {
-                // SPEC-1338: a payloadless case compares only the tag, never the payload.
-                if let Err(error) = analysis.lower_entry(declaration) {
-                    panic!("payloadless MoveOnly case must lower: {error:?}");
-                }
                 let program = format!(
                     "{source}\nfun main(): Unit {{ if (score(Flag.Off) == 1 && score(Flag.On(\"a\" + \"b\")) == 0) {{ println(\"match\") }} }}"
                 );
                 let output =
                     crate::native_tests::emit_link_and_run("move-only-case.ko", &program, "main");
                 crate::native_tests::boxed_enum_tests::assert_success(&output, b"match\n");
-                continue;
             }
-            let error = analysis
-                .lower_entry(declaration)
-                .err()
-                .expect("unsupported enum equality must fail explicitly");
-            assert_eq_diagnostic!(
-                error.kind,
-                LoweringErrorKind::UnsupportedNode,
-                "{source}: {error:?}"
-            );
-            let span = error.span.expect("source range");
-            assert_eq!(span.source_id(), analysis.parsed().source_id());
-            assert_eq!(analysis.sources().slice(span), Ok(condition), "{source}");
-            let start = source.find(&format!("{condition} ->")).unwrap();
-            assert_eq!(span.start(), start, "{source}");
-            assert_eq!(span.end(), start + condition.len(), "{source}");
         }
     }
 }

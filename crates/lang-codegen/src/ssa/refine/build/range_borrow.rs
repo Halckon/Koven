@@ -396,8 +396,8 @@ impl Builder<'_, '_> {
         }
         let receiver = descriptor.receiver().expression();
         let receiver_span = self.span(receiver);
-        let Some((source_loan, created, receiver_read)) =
-            self.borrow_call_operand_loan(receiver, None, receiver_span)?
+        let Some((source_loan, created, receiver_reads)) =
+            self.required_map_loan(receiver, receiver_span)?
         else {
             return Ok(None);
         };
@@ -430,7 +430,7 @@ impl Builder<'_, '_> {
         for loan in key_created.into_iter().rev() {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
         }
-        for arg in [receiver_read, key_read].into_iter().flatten() {
+        for arg in receiver_reads.into_iter().chain(key_read) {
             self.drops(UnitDropPoint::AfterExpression(self.unit(arg)))?;
         }
         self.drops(UnitDropPoint::CallReturn(id))?;

@@ -326,13 +326,31 @@ fn unit_callable_plan_shared_function_formal_capture_uses_the_incoming_view() {
     assert!(source.key().callable_arguments().is_empty());
 }
 
+/// 函数类型不含环境布局：`val` 的初始化式给出唯一布局（SPEC-1568），可变绑定仍无法选定。
 #[test]
-fn unit_callable_plan_function_valued_capture_has_no_selected_environment_layout() {
+fn unit_callable_plan_function_valued_capture_needs_an_immutable_initializer() {
+    function_valued_capture("val")
+        .0
+        .expect("the immutable initializer selects the captured layout");
+    let (planned, captured) = function_valued_capture("var");
+    let error = planned.expect_err("a rebindable callable has no single layout");
+    assert_eq!(error.kind, super::super::LoweringErrorKind::UnsupportedNode);
+    assert_eq!(error.span, Some(captured));
+}
+
+fn function_valued_capture(
+    binding: &str,
+) -> (
+    Result<UnitInstancePlan, super::super::LoweringError>,
+    lang_frontend::source::Span,
+) {
     let fixture = Fixture::new(
         "package q\nfun accept(f: (Int)->Int): Unit {}",
-        "package p\nimport q.accept\nfun entry(): Unit {\n\
-         val outer: (Int)->Int = { index -> index }\n\
-         accept({ index -> outer(index) }) }",
+        &format!(
+            "package p\nimport q.accept\nfun entry(): Unit {{\n\
+             {binding} outer: (Int)->Int = {{ index -> index }}\n\
+             accept({{ index -> outer(index) }}) }}"
+        ),
     );
     let uses = fixture.callback_uses("accept");
     let [call] = uses.as_slice() else {
@@ -353,11 +371,7 @@ fn unit_callable_plan_function_valued_capture_has_no_selected_environment_layout
         fixture.typed.types().types().get(capture.ty()),
         Some(UnitTypeKind::Function { .. })
     ));
-    let error = fixture
-        .result()
-        .expect_err("callback identity cannot supply a layout for its captured Function");
-    assert_eq!(error.kind, super::super::LoweringErrorKind::UnsupportedNode);
-    assert_eq!(error.span, Some(capture.reference_span()));
+    (fixture.result(), capture.reference_span())
 }
 
 #[test]

@@ -3,7 +3,7 @@ use super::{Builder, LoopFrame, Lowered};
 use crate::ssa::lowering_support::{LoweringError, LoweringErrorKind, error};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
-    ownership_checking::UnitDropPoint,
+    ownership_checking::{UnitConditionalOwnerEdge as Edge, UnitDropPoint},
     source::Span,
     type_checking::UnitStatementId,
 };
@@ -86,6 +86,7 @@ impl Builder<'_, '_> {
             exit,
             span,
         )?;
+        self.conditional_owner_edge(Edge::LoopEntry(statement), span)?;
         self.goto(header, span)?;
         self.block = Some(header);
         // 条件内重新取得的视图属于本次迭代：循环体末尾与条件为假的边各自归还。
@@ -236,6 +237,7 @@ impl Builder<'_, '_> {
             self.no_carry_boundary(no_carry.as_ref(), span)?;
             self.arm_boundary(arm_carry.as_ref(), span)?;
             self.owner_false_edge(statement, exit, span)?;
+            self.conditional_owner_edge(Edge::LoopExit(statement), span)?;
             self.goto(exit, span)?;
         } else {
             self.active_views = self.break_views.remove(&exit).unwrap_or_default();

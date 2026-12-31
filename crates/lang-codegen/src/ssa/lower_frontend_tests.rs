@@ -416,21 +416,31 @@ fn a_nullable_element_subject_of_a_borrowed_list_lowers() {
 }
 
 #[test]
-fn nullable_when_inout_class_subject_rejects_at_unit_parameter() {
+fn nullable_when_inout_class_subject_tests_a_shared_reborrow() {
     use lang_frontend::type_checking::NullableWhenSubjectCategory::InoutRoot;
     let source = "class Node {}\nfun inspect(inout node: Node?): Unit { when (node) { null -> {}; else -> {} } }";
     let unit = class_loan_subject(source, InoutRoot);
-    let entry = unit.declaration("inspect", SymbolKind::Function);
-    let error = unit
-        .lower_entry(entry)
-        .err()
-        .expect("unsupported exclusive class loan root");
-    assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-    let span = error
-        .span
-        .expect("source-qualified Unit lowering rejection");
-    assert_eq!(span.source_id(), unit.parsed().source_id());
-    assert_eq!(unit.sources().slice(span), Ok("inout node: Node?"));
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("inspect", SymbolKind::Function))
+        .expect("SPEC-1575: an inout subject is reborrowed before the test");
+    render_verified_program(&program).unwrap();
+    let f = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let count = |matches: fn(&Operation) -> bool| {
+        f.instructions
+            .iter()
+            .filter(|instruction| matches(&instruction.operation))
+            .count()
+    };
+    // 只读判空：主体没有被取出，也没有写回。
+    assert_eq!(
+        count(|op| matches!(op, Operation::SharedReborrow { .. })),
+        1
+    );
+    assert_eq!(count(|op| matches!(op, Operation::NullableTake { .. })), 0);
 }
 
 #[test]

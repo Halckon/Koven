@@ -365,9 +365,9 @@ fn errors_and_deferred_ownership_never_publish_constant_owned_capability() {
             "class Resource {}\nclass Holder(var payload: Resource)\nfun read(): String = TEXT\nfun invalid(holders: List<Holder>): Unit { val projected = holders[0].payload }",
             Some("L0136"),
         ),
-        // SPEC-1523：元素字段的读取都有登记或诊断；写入元素字段内的元素仍暂缓。
+        // SPEC-1523：元素字段的读取都有登记或诊断；写入临时容器的元素字段内的元素仍暂缓。
         (
-            "class Holder(val items: MutableList<Int>)\nfun read(): String = TEXT\nfun deferred(inout holders: MutableList<Holder>): Unit { holders[0].items[0] = 1 }",
+            "class Holder(val items: MutableList<Int>)\nfun read(): String = TEXT\nfun make(): MutableList<Holder> = make()\nfun deferred(): Unit { make()[0].items[0] = 1 }",
             None,
         ),
     ] {

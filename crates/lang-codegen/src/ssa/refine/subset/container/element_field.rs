@@ -8,8 +8,8 @@ use lang_frontend::{
     type_checking::{Copyability, ParameterMode, UnitCallReceiverOrigin, UnitTypeId},
 };
 
-use super::super::Checker;
-use crate::ssa::refine::element_field_path::{ElementFieldPath, ElementFieldStep};
+use super::super::{Checker, field::inline_reach::Reach};
+use crate::ssa::refine::element_field_path::{ElementFieldPath, ElementFieldStep, ElementPath};
 
 impl Checker<'_, '_> {
     /// `f(xs[i].name)`：前端登记整个元素的共享借用，构造端再从元素投影到字段。
@@ -83,11 +83,27 @@ impl Checker<'_, '_> {
         value_ok
     }
 
-    /// 逐步核对可独占访问的容器、下标与字段，直到叶字段所在的对象。
+    /// 叶字段属于可独占访问的元素对象。
     fn element_field_owner(&mut self, path: &ElementFieldPath) -> bool {
-        let Some(container_ty) = self.expression_type_of(self.id(path.container)) else {
-            return false;
-        };
+        self.exclusive_element(&path.object)
+            .is_some_and(|owner| self.nominal_field(owner, path.leaf.field()))
+    }
+
+    /// `g[1].add(x)`、`ms[0].put(k, v)`、`hs[0].xs.clear()`：可独占访问的元素之内的容器。
+    pub(in crate::ssa::refine::subset) fn mutable_element_container(
+        &mut self,
+        receiver: ExpressionId,
+        container_ty: UnitTypeId,
+    ) -> bool {
+        self.inputs.element_path(receiver).is_some_and(|path| {
+            self.exclusive_element(&path)
+                .is_some_and(|owner| owner == container_ty)
+        })
+    }
+
+    /// 逐步核对可独占访问的容器、下标与字段，返回末端对象的类型。
+    fn exclusive_element(&mut self, path: &ElementPath) -> Option<UnitTypeId> {
+        let container_ty = self.expression_type_of(self.id(path.container))?;
         let inout = self
             .named_container_binding(path.container, container_ty)
             .is_some_and(|symbol| self.parameter_mode(symbol) == Some(ParameterMode::Inout));
@@ -98,10 +114,10 @@ impl Checker<'_, '_> {
             && !self.narrowed_owned_container(path.container, container_ty)
             && !self.mutable_field_projection(path.container, container_ty)
         {
-            return false;
+            return None;
         }
         let mut owner = container_ty;
-        let mut inline = false;
+        let mut reach = Reach::Lent { swappable: false };
         for step in &path.steps {
             match step {
                 ElementFieldStep::Element(element) => {
@@ -113,32 +129,16 @@ impl Checker<'_, '_> {
                         || !self.is_int_index(index)
                         || !self.expression(index)
                     {
-                        return false;
+                        return None;
                     }
                     owner = element_ty;
-                    inline = true;
+                    reach = Reach::Lent { swappable: true };
                 }
                 ElementFieldStep::Field(field) => {
-                    // 与 SPEC-0952 相同：中间层只接受普通 class 的直接字段。
-                    if !self.class_field(owner, field.field()) {
-                        return false;
-                    }
-                    owner = self.c(field.ty());
-                    inline = false;
+                    (owner, reach) = self.reach_field(owner, reach, *field)?;
                 }
             }
         }
-        self.class_field(owner, path.leaf.field())
-            || (inline
-                && (self.value_class(owner) || self.move_value_class(owner))
-                && self
-                    .value_signature(owner)
-                    .is_some_and(|(nominal, arguments)| {
-                        arguments.is_empty()
-                            && nominal
-                                .fields()
-                                .iter()
-                                .any(|field| field.symbol() == path.leaf.field())
-                    }))
+        Some(owner)
     }
 }

@@ -270,7 +270,9 @@ impl RefineInputs<'_> {
             return None;
         };
         let actual = self.concrete(self.typed.expression_type(argument)?)?;
-        let copied = actual != parameter;
+        // MoveOnly 字段以同布局的可空视图借出，父对象仍保留到调用返回（SPEC-1569）。
+        let widened = self.niche_borrow_adaptation(argument, parameter);
+        let copied = actual != parameter && !widened;
         if copied
             && (*target != argument
                 || self.typed.copyability(actual) != Copyability::Copyable
@@ -281,8 +283,10 @@ impl RefineInputs<'_> {
         if !copied && *target != parent {
             return None;
         }
-        // A completed prefix still evaluates the parent. An Abort path has no drop fact.
-        if self.owned.call_may_dispatch(call) == Some(false)
+        // A completed prefix still evaluates the parent. An Abort path has no drop fact,
+        // and neither does a callee that never returns: it takes the parent with it.
+        if (self.owned.call_may_dispatch(call) == Some(false)
+            || self.typed.expression_falls_through(call) == Some(false))
             && self.owned.call_argument_completed(argument)
         {
             return Some((parent.expression(), copied));

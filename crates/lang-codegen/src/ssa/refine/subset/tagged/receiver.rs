@@ -77,7 +77,10 @@ impl Checker<'_, '_> {
                             let exclusive_ok = self.class(narrowed)
                                 && mode == ParameterMode::Inout
                                 && self.view_symbols.contains(&symbol)
-                                && self.parameter_mode(symbol).is_none();
+                                && matches!(
+                                    self.parameter_mode(symbol),
+                                    None | Some(ParameterMode::Inout)
+                                );
                             let copy_ok = self.value_class(narrowed)
                                 && matches!(mode, ParameterMode::Borrow | ParameterMode::Value);
                             return (fact.symbol() == symbol
@@ -200,6 +203,15 @@ impl Checker<'_, '_> {
         if !kind_ok {
             return false;
         }
+        // SPEC-1574：`ps[1].rs[0].show()` 沿元素之内的路径借用内层元素。
+        if receiver.mode() == ParameterMode::Borrow
+            && self.copyability_of(receiver_ty) == Copyability::MoveOnly
+            && let UnitCallReceiverOrigin::Expression(operand) = receiver.origin()
+            && operand.source_unit() == self.inputs.source_unit
+            && self.inputs.is_element_within_field(operand.expression())
+        {
+            return self.borrowed_container_element(call, operand.expression(), receiver_ty);
+        }
         if receiver.mode() == ParameterMode::Borrow
             && self.copyability_of(receiver_ty) == Copyability::MoveOnly
             && let UnitCallReceiverOrigin::Expression(operand) = receiver.origin()
@@ -232,16 +244,17 @@ impl Checker<'_, '_> {
             let Some((checked, owner, _)) = typed
                 .call(id)
                 .and_then(|descriptor| self.inputs.indexed_member_receiver(descriptor, fact))
+                .filter(|(_, owner, _)| self.indexed_member_list_owners.contains(owner))
             else {
-                return false;
+                // SPEC-1575：其余来源与元素作共享实参相同。
+                return operand.source_unit() == self.inputs.source_unit
+                    && self.borrowed_container_element(call, operand.expression(), receiver_ty);
             };
             let element = typed
                 .element_place(self.id(self.ungrouped(checked.expression())))
                 .expect("authenticated typed element epoch");
             let index = element.index().expression();
-            let ok = self.indexed_member_list_owners.contains(&owner)
-                && self.known.contains(&owner)
-                && self.expression(index);
+            let ok = self.known.contains(&owner) && self.expression(index);
             #[cfg(test)]
             crate::ssa::refine::indexed_member_trace::record(
                 self.inputs,
@@ -254,6 +267,25 @@ impl Checker<'_, '_> {
             );
             self.migrated |= ok;
             return ok;
+        }
+        // SPEC-1572：`g[1].hit(3)`、`k.g[1].hit(3)` 只独占这个元素。
+        if receiver.mode() == ParameterMode::Inout
+            && let UnitCallReceiverOrigin::Expression(element) = receiver.origin()
+            && element.source_unit() == self.inputs.source_unit
+            && self.inputs.element_path(element.expression()).is_some()
+        {
+            let ok = self.element_argument(call, element.expression(), receiver_ty);
+            self.migrated |= ok;
+            return ok;
+        }
+        // SPEC-1575：值类型的字段作 `inout` 接收者，与 `&o.v` 作实参相同。
+        if receiver.mode() == ParameterMode::Inout
+            && !self.class(receiver_ty)
+            && let UnitCallReceiverOrigin::Expression(field) = receiver.origin()
+            && field.source_unit() == self.inputs.source_unit
+            && self.inputs.is_field_projection(field.expression())
+        {
+            return self.inout_argument(call, field.expression(), receiver_ty);
         }
         if receiver.mode() == ParameterMode::Inout && !self.class(receiver_ty) {
             if self.span_has_control_transfer(call_node.span())

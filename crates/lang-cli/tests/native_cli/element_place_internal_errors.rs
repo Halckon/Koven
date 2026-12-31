@@ -934,8 +934,8 @@ fun main(): Unit {
 }
 
 /// 复审边界对照：字段识别只看形状与类型，这里分别锁定三种根的应有结果。
-/// 元素根的 Inout receiver 与调用临时值根在所有权准入以 L0164 拒绝，不报内部错误；元素根的
-/// Borrow receiver 就地借用（SPEC-1380）；
+/// 调用临时值根在所有权准入以 L0164 拒绝，不报内部错误；元素根的 Borrow 与 Inout receiver
+/// 就地借用（SPEC-1380、SPEC-1574）；
 /// 具名 owner 字段作 Inout receiver 不走本片的 Borrow 路由，前端通过、原生构建报结构化
 /// UnsupportedNode（既有边界，见 receiver 借用快照）。
 const RECEIVER_PRELUDE: &str = r#"class Tag(var id: Int) {
@@ -947,20 +947,18 @@ fun mk(): Holder = Holder(Tag(7))
 "#;
 
 #[test]
-fn element_root_field_receiver_borrows_but_rejects_inout() {
-    let element = "a field of a container element cannot yet be used as a method receiver";
+fn element_root_field_receiver_is_lent_in_place() {
     assert_both_native_entries(
         &format!(
             "{RECEIVER_PRELUDE}fun main(): Unit {{\n    val hs = listOf(Holder(Tag(1)))\n    val v = hs[0].tag.show()\n    println(\"${{v}}\")\n}}\n"
         ),
         b"1\n",
     );
-    assert_check_rejects(
+    assert_both_native_entries(
         &format!(
-            "{RECEIVER_PRELUDE}fun main(): Unit {{\n    val hs = mutableListOf(Holder(Tag(1)))\n    hs[0].tag.bump()\n}}\n"
+            "{RECEIVER_PRELUDE}fun main(): Unit {{\n    val hs = mutableListOf(Holder(Tag(1)))\n    hs[0].tag.bump()\n    println(\"${{hs[0].tag.id}}\")\n}}\n"
         ),
-        "L0164",
-        element,
+        b"2\n",
     );
 }
 

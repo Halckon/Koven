@@ -162,6 +162,8 @@ pub(in crate::ownership_checking::compilation_unit) struct Analysis {
     pub(in crate::ownership_checking::compilation_unit) ownership_primitives:
         Vec<crate::ownership_checking::UnitOwnershipPrimitiveOwnershipPlan>,
     pub(in crate::ownership_checking::compilation_unit) drops: Vec<UnitDropFact>,
+    pub(in crate::ownership_checking::compilation_unit) conditional_owners:
+        super::super::UnitConditionalOwners,
     pub(in crate::ownership_checking::compilation_unit) conditional_receiver_drops:
         Vec<UnitConditionalReceiverDropFact>,
     pub(in crate::ownership_checking::compilation_unit) deferred: Vec<UnitOwnershipDeferredFact>,
@@ -250,6 +252,7 @@ impl Analysis {
             nullable_lexical_resource: None,
             prepared_partial_resources: Default::default(),
             prepared_loop_resources: Default::default(),
+            conditional_owners: Default::default(),
             conditional_receiver_drops: Default::default(),
             deferred: Default::default(),
         }

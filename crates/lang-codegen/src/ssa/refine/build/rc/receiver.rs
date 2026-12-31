@@ -7,6 +7,13 @@ pub(in crate::ssa::refine::build) enum Receiver {
         loans: Vec<Slot>,
     },
     Reserved(OwnerRef),
+    /// 与同一容器的元素实参一起借出的接收者。
+    Lent(Vec<OwnerLoan>),
+    /// 容器元素 `g[i]`：下标先于实参求值，实参就绪后才独占元素。
+    ReservedElement {
+        element: ExpressionId,
+        address: (ElementPath, Vec<Slot>),
+    },
     ReservedInline {
         place: Slot,
         target: SsaTypeId,
@@ -18,8 +25,27 @@ pub(in crate::ssa::refine::build) enum Receiver {
 pub(in crate::ssa::refine::build) struct ActiveReceiver {
     pub(in crate::ssa::refine::build) operand: Slot,
     pub(in crate::ssa::refine::build) loans: Vec<Slot>,
+    /// 沿字段或下标逐层取得的借用，须在 `loans` 之后逆序归还。
+    pub(in crate::ssa::refine::build) chain: Vec<OwnerLoan>,
     pub(in crate::ssa::refine::build) writeback: Option<super::super::inout::Writeback>,
     pub(in crate::ssa::refine::build) narrowed: Option<MutationOwner>,
+}
+
+impl ActiveReceiver {
+    /// 从根逐层独占借用到接收者；末个借用即接收者。
+    fn chain(chain: Vec<OwnerLoan>, span: Span) -> Result<Self, LoweringError> {
+        let operand = chain
+            .last()
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+            .loan;
+        Ok(Self {
+            operand,
+            loans: Vec::new(),
+            chain,
+            writeback: None,
+            narrowed: None,
+        })
+    }
 }
 
 impl Builder<'_, '_> {
@@ -127,16 +153,16 @@ impl Builder<'_, '_> {
                     loans = created;
                     receiver_reads.extend(reads);
                     loan
-                } else if let Some((indexed, root, container)) =
-                    fact.and_then(|fact| self.inputs.indexed_member_receiver(descriptor, fact))
+                } else if let Some((indexed, root, container)) = fact
+                    .and_then(|fact| self.inputs.indexed_member_receiver(descriptor, fact))
+                    .filter(|(_, root, _)| !self.borrowed.contains_key(root))
                 {
                     // This receiver must use the SSA owner of the exact checked local List.
                     let target = self.ssa_type(container, begin_span)?;
-                    if self.borrowed.contains_key(&root)
-                        || self
-                            .bindings
-                            .get(&root)
-                            .is_none_or(|slot| self.body.slots[slot.0] != EntityType::Value(target))
+                    if self
+                        .bindings
+                        .get(&root)
+                        .is_none_or(|slot| self.body.slots[slot.0] != EntityType::Value(target))
                     {
                         return Err(error(LoweringErrorKind::MissingFact, begin_span));
                     }
@@ -154,6 +180,24 @@ impl Builder<'_, '_> {
                             .into_iter()
                             .filter(|read| *read != indexed.expression()),
                     );
+                    loan
+                } else if let OwnerRef::Expression(expression) = owner
+                    && self.move_only(self.c(receiver.ty()))
+                    && self
+                        .inputs
+                        .borrowed_element(self.unit(self.ungrouped_expr(expression)?))
+                        .is_some()
+                {
+                    let (loan, created, reads) = self
+                        .borrowed_container_element_loan(
+                            expression,
+                            self.c(receiver.ty()),
+                            begin_span,
+                        )?
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, begin_span))?;
+                    loans = created;
+                    // 接收者表达式自身的清理由普通成员调用路径执行一次。
+                    receiver_reads.extend(reads.into_iter().filter(|read| *read != expression));
                     loan
                 } else if let OwnerRef::Expression(expression) = owner
                     && let Some((loan, created, reads)) = self.borrowed_rc_payload_loan(
@@ -227,6 +271,17 @@ impl Builder<'_, '_> {
             }
             ParameterMode::Inout => {
                 let receiver_ty = self.c(receiver.ty());
+                if let OwnerRef::Expression(element) = owner
+                    && self.inputs.element_path(element).is_some()
+                {
+                    // 准入已要求下标正常完成。
+                    let Some(ReceiverAddress(Some(address))) =
+                        self.receiver_address(element, span)?
+                    else {
+                        return Err(error(LoweringErrorKind::InvalidModel, span));
+                    };
+                    return Ok(Some(Receiver::ReservedElement { element, address }));
+                }
                 if (self.is_value_class(receiver_ty) || self.is_enum(receiver_ty))
                     && let OwnerRef::Expression(mut expression) = owner
                 {
@@ -305,28 +360,21 @@ impl Builder<'_, '_> {
             Receiver::Ready { operand, loans } => Ok(ActiveReceiver {
                 operand,
                 loans,
+                chain: Vec::new(),
                 writeback: None,
                 narrowed: None,
             }),
+            Receiver::ReservedElement { address, .. } => {
+                let chain = self.receiver_loans(&address, LoanKind::Exclusive, span)?;
+                ActiveReceiver::chain(chain, span)
+            }
+            Receiver::Lent(chain) => ActiveReceiver::chain(chain, span),
             Receiver::Reserved(owner) => {
                 if let OwnerRef::Expression(expression) = owner
                     && self.field_projection(expression).is_some()
                 {
-                    let chain = self.nested_owner_loans(expression, span)?;
-                    let operand = chain
-                        .last()
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
-                        .loan;
-                    return Ok(ActiveReceiver {
-                        operand,
-                        loans: chain
-                            .iter()
-                            .filter(|loan| loan.scoped)
-                            .map(|loan| loan.loan)
-                            .collect(),
-                        writeback: None,
-                        narrowed: chain.iter().find_map(|loan| loan.narrowed),
-                    });
+                    let chain = self.field_owner_loans(expression, span)?;
+                    return ActiveReceiver::chain(chain, span);
                 }
                 let loan = self.owner_loan(owner, LoanKind::Exclusive, span)?;
                 let mut loans = Vec::new();
@@ -336,6 +384,7 @@ impl Builder<'_, '_> {
                 Ok(ActiveReceiver {
                     operand: loan.loan,
                     loans,
+                    chain: Vec::new(),
                     writeback: None,
                     narrowed: loan.narrowed,
                 })
@@ -359,6 +408,7 @@ impl Builder<'_, '_> {
                 Ok(ActiveReceiver {
                     operand: loan,
                     loans: vec![loan],
+                    chain: Vec::new(),
                     writeback: Some(writeback),
                     narrowed: None,
                 })

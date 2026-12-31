@@ -187,20 +187,6 @@ impl CompilationUnitTypes {
         checker::copyability::unit_copyability(&self.signatures, ty)
     }
 
-    /// 类型（含可空层与类型实参）是否由类型参数构成：代入后它可能变成 `Copyable`。
-    pub(crate) fn mentions_type_parameter(&self, ty: UnitTypeId) -> bool {
-        match self.types().get(ty) {
-            Some(UnitTypeKind::TypeParameter(_)) => true,
-            Some(UnitTypeKind::Nullable(inner) | UnitTypeKind::StaticSelf(inner)) => {
-                self.mentions_type_parameter(*inner)
-            }
-            Some(
-                UnitTypeKind::Nominal { arguments, .. } | UnitTypeKind::Intrinsic { arguments, .. },
-            ) => arguments.iter().any(|ty| self.mentions_type_parameter(*ty)),
-            _ => false,
-        }
-    }
-
     pub(crate) fn transferability(&self, ty: UnitTypeId) -> UnitTransferability {
         checker::copyability::unit_transferability(&self.signatures, ty)
     }

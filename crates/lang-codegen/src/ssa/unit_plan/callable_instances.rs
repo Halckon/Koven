@@ -12,7 +12,7 @@ mod route_plan;
 use pending_owned::PendingOwnedArm;
 use retained_map_choice::RetainedMapChoicePlan;
 mod runtime_callback_scope;
-mod scoped_borrowed;
+pub(in crate::ssa) mod scoped_borrowed;
 mod scoped_calls;
 mod thin_owned;
 pub(in crate::ssa) use scoped_borrowed::{
@@ -358,52 +358,6 @@ impl<'a> CallablePlanner<'a> {
             }
         }
         Ok(())
-    }
-
-    /// Resource bodies are enabled only for lambdas selected by the frozen callable routes.
-    pub(super) fn selected_resource_lambdas(
-        &self,
-        source: SourceToken,
-    ) -> BTreeSet<UnitExpressionId> {
-        let tokens = self
-            .plan
-            .routes_for(source)
-            .flat_map(|route| {
-                route
-                    .key
-                    .callable_arguments()
-                    .iter()
-                    .map(|(_, token)| *token)
-            })
-            .chain(
-                self.plan
-                    .pending_owned
-                    .get(&source)
-                    .into_iter()
-                    .flat_map(|by_call| by_call.values())
-                    .flat_map(|arms| arms.iter())
-                    .flat_map(|arm| {
-                        arm.key()
-                            .callable_arguments()
-                            .iter()
-                            .map(|(_, token)| *token)
-                    }),
-            )
-            .chain(self.plan.runtime_callbacks_for(source))
-            .chain(self.plan.borrowed_arguments(source))
-            .chain(
-                self.plan
-                    .callable_return(source)
-                    .map(|value| value.callable()),
-            );
-        tokens
-            .filter_map(|token| match self.plan.callable(token) {
-                Some(CallableKey::Lambda { owner, expression }) if *owner == source => {
-                    Some(*expression)
-                }
-                _ => None,
-            })
-            .collect()
     }
 
     fn substitutions(
@@ -774,6 +728,8 @@ impl<'a> CallablePlanner<'a> {
                         && !super::borrow_view_capture::is_borrow_view_capture(
                             self.typed, source, *capture, ty,
                         )
+                        // 环境布局取自初始化式；被调方只得到视图（ADR-0034）。
+                        && !super::captured_callables::known(self.names, self.parsed, capture)
                     {
                         return Err(lowering_error(
                             LoweringErrorKind::UnsupportedNode,

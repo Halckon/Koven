@@ -140,6 +140,7 @@ impl UnitCallablePlan {
             .copied()
     }
 
+    #[cfg(test)]
     pub(in crate::ssa) fn routes_for(
         &self,
         source: SourceToken,
@@ -148,17 +149,6 @@ impl UnitCallablePlan {
             .get(&source)
             .map(BTreeMap::values)
             .unwrap_or_default()
-    }
-
-    pub(super) fn runtime_callbacks_for(
-        &self,
-        source: SourceToken,
-    ) -> impl ExactSizeIterator<Item = CallableToken> + '_ {
-        self.runtime_callbacks
-            .get(&source)
-            .map(BTreeMap::values)
-            .unwrap_or_default()
-            .copied()
     }
 
     pub(in crate::ssa) fn borrowed_argument(

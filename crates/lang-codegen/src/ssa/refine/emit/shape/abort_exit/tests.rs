@@ -1,6 +1,6 @@
 use super::*;
 use crate::ssa::{
-    model::{Program, ScalarConstant, SsaTypeKind},
+    model::{LoanKind, Program, ScalarConstant, SsaTypeKind},
     refine::body::RStmt,
 };
 use lang_frontend::source::SourceMap;
@@ -93,7 +93,7 @@ fn abort_extra_transport_replays_alias_retirement_and_redefinition() {
 }
 
 #[test]
-fn abort_extra_transport_carries_only_the_actual_literal_root_backing_live_loan() {
+fn abort_extra_transport_carries_only_the_actual_owner_backing_a_live_loan() {
     let (_program, string, _) = types();
     let span = span();
     let mut body = RefinedBody::default();
@@ -537,4 +537,82 @@ fn actual_preserved_intermediate_abort_edge_retains_common_original_name() {
             .all(|block| block.parameters.len() == 1)
     );
     crate::ssa::verify::verify_program(&program).unwrap();
+}
+
+/// 借用存活时，它借自的所有者必定还没被消费，不论所有者由哪个块、哪种操作形成；
+/// 借用已归还或所有者已移走，就不得再搬运。
+#[test]
+fn held_loan_carries_its_owner_whatever_formed_it() {
+    let (_program, string, _) = types();
+    let span = span();
+    let shared = EntityType::Loan {
+        kind: LoanKind::Shared,
+        target: string,
+    };
+    let empty = BTreeSet::new();
+    for formed_here in [true, false] {
+        let mut body = RefinedBody::default();
+        let block = body.block();
+        let [left, owner, moved] = [(); 3].map(|()| body.slot(EntityType::Value(string)));
+        let [heap, field] = [(); 2].map(|()| body.slot(EntityType::Place(string)));
+        let loan = body.slot(shared);
+        if formed_here {
+            push(
+                &mut body,
+                block,
+                ROp::StringConcat { left, right: left },
+                vec![owner],
+                span,
+            );
+        }
+        push(
+            &mut body,
+            block,
+            ROp::HeapPayloadPlace { owner },
+            vec![heap],
+            span,
+        );
+        push(
+            &mut body,
+            block,
+            ROp::FieldPlace {
+                base: heap,
+                field: 0,
+            },
+            vec![field],
+            span,
+        );
+        push(
+            &mut body,
+            block,
+            ROp::BorrowBegin {
+                place: field,
+                kind: LoanKind::Shared,
+            },
+            vec![loan],
+            span,
+        );
+        let held = AbortExit::new(&body, block);
+        assert_eq!(
+            held.transport([loan].into_iter(), &empty, &empty),
+            BTreeSet::from([owner, loan])
+        );
+        push(&mut body, block, ROp::BorrowEnd { loan }, vec![], span);
+        push(
+            &mut body,
+            block,
+            ROp::StringAppend {
+                owner,
+                fragment: left,
+            },
+            vec![moved],
+            span,
+        );
+        let ended = AbortExit::new(&body, block);
+        assert!(
+            ended
+                .transport([loan, owner].into_iter(), &empty, &empty)
+                .is_empty()
+        );
+    }
 }

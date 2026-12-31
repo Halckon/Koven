@@ -33,3 +33,11 @@ pub(super) fn walk_matching(rows: &[Binding], marker: Span) -> Option<&Binding> 
         })
         .find(|row| row.marker_span() == marker)
 }
+
+pub(super) fn scope_has_binding(file: &ParsedFile, scope: StatementId, marker: Span) -> bool {
+    file.ast().statements().get(scope).is_ok_and(|node| {
+        matches!(node.payload(), Statement::Block { elements } | Statement::ControlBody { elements } if elements.iter().any(|statement| {
+            local_if::binding_marker(file, *statement) == Some(marker)
+        }))
+    })
+}

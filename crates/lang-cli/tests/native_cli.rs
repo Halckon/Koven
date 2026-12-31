@@ -1,7 +1,13 @@
 //! SPEC-0190 真实 `kovenc build/run` 单文件进程验收。
 
+#[path = "native_cli/adjacent_gaps.rs"]
+mod adjacent_gaps;
+#[path = "native_cli/borrow_aliases.rs"]
+mod borrow_aliases;
 #[path = "native_cli/borrowed_class_field_argument.rs"]
 mod borrowed_class_field_argument;
+#[path = "native_cli/bound_mutating_closures.rs"]
+mod bound_mutating_closures;
 #[path = "support/numeric_iteration_run.rs"]
 mod bounded_iteration_run;
 #[path = "support/build_outputs.rs"]
@@ -16,16 +22,24 @@ mod callable_join_argument;
 mod callable_when_subject;
 #[path = "native_cli/callback_compound_assignment.rs"]
 mod callback_compound_assignment;
+#[path = "native_cli/case_payload_borrows.rs"]
+mod case_payload_borrows;
 #[path = "native_cli/collection_iteration.rs"]
 mod collection_iteration;
 #[path = "native_cli/companion_generic_factory.rs"]
 mod companion_generic_factory;
+#[path = "native_cli/conditional_owner_drop.rs"]
+mod conditional_owner_drop;
+#[path = "native_cli/element_receivers.rs"]
+mod element_receivers;
 #[path = "native_cli/elvis_fallback_operands.rs"]
 mod elvis_fallback_operands;
 #[path = "native_cli/elvis_value_delivery.rs"]
 mod elvis_value_delivery;
 #[path = "native_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
+#[path = "native_cli/exit_joins.rs"]
+mod exit_joins;
 #[path = "native_cli/first_last_or_null.rs"]
 mod first_last_or_null;
 #[path = "native_cli/generic_own_callable.rs"]
@@ -34,6 +48,8 @@ mod generic_own_callable;
 mod generic_scalar_inout;
 #[path = "native_cli/loop_binding_narrowing.rs"]
 mod loop_binding_narrowing;
+#[path = "native_cli/loop_closures.rs"]
+mod loop_closures;
 #[path = "native_cli/mixed_nullable_nominal_equality.rs"]
 mod mixed_nullable_nominal_equality;
 #[path = "native_cli/narrowing_after_exit.rs"]
@@ -72,6 +88,10 @@ mod parameterized_main;
 mod place_and_temporary_operands;
 #[path = "native_cli/receiver_capture_closure.rs"]
 mod receiver_capture_closure;
+#[path = "native_cli/remaining_expressions.rs"]
+mod remaining_expressions;
+#[path = "native_cli/remaining_sources.rs"]
+mod remaining_sources;
 #[path = "native_cli/resource_member_observation.rs"]
 mod resource_member_observation;
 #[path = "native_cli/result_closed_payload.rs"]
@@ -278,6 +298,8 @@ mod container_equality;
 mod deferred_member_diagnostic;
 #[path = "native_cli/element_fields.rs"]
 mod element_fields;
+#[path = "native_cli/element_inner_containers.rs"]
+mod element_inner_containers;
 #[path = "native_cli/element_place_internal_errors.rs"]
 mod element_place_internal_errors;
 #[path = "native_cli/equality_capability.rs"]
@@ -949,6 +971,12 @@ fn assert_build_entry_count(
 
 #[path = "native_cli/v1_indexed_shared_member_1498.rs"]
 mod v1_indexed_shared_member_1498;
+
+#[path = "native_cli/value_class_places.rs"]
+mod value_class_places;
+
+#[path = "native_cli/value_place_primitives.rs"]
+mod value_place_primitives;
 
 #[path = "native_cli/v1_lines_provider_1499.rs"]
 mod v1_lines_provider_1499;

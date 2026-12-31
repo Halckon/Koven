@@ -166,9 +166,14 @@ fn original_rcb02_lexical_callable_take_requires_exact_project_host() {
         };
         assert!(!ResourceIntake::Project(&wrong).allows(&view));
     }
+    // SPEC-1576 enables conditional ownership checking even without the sealed Project receipt.
+    let without_project =
+        super::super::check_project_unit_frontend(snapshot, &prepared.types, None)
+            .expect("conditional ownership admission without sealed project receipt");
     assert!(matches!(
-        super::super::check_project_unit_frontend(snapshot, &prepared.types, None),
-        Err(UnitBuildError::IncompleteOwnership)
+        without_project.products,
+        super::super::CheckedProducts::PreparedResource { .. }
+            | super::super::CheckedProducts::Basic { .. }
     ));
     let checked =
         super::super::check_project_unit_frontend(snapshot, &prepared.types, Some(project))

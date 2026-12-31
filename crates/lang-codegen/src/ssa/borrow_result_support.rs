@@ -772,6 +772,10 @@ pub(in crate::ssa) mod verify_range {
                         function.entity(EntityId::Loan(*loan)).map(|entity| entity.ty),
                         Some(EntityType::Loan { kind: LoanKind::Shared, target }) if target == capture.ty
                     ),
+                    (ClosureCaptureOperand::Exclusive(loan), ClosureCaptureMode::Exclusive) => matches!(
+                        function.entity(EntityId::Loan(*loan)).map(|entity| entity.ty),
+                        Some(EntityType::Loan { kind: LoanKind::Exclusive, target }) if target == capture.ty
+                    ),
                     _ => false,
                 }
             });

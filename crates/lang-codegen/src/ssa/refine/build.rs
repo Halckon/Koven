@@ -9,12 +9,14 @@ mod box_value;
 mod builder_input;
 mod callable;
 mod callback_prefix;
+mod capture_slot;
 mod checked_edge_receipt;
 mod child_receipt;
 mod comma_when;
 mod computed_callee;
 pub(in crate::ssa::refine) mod condition;
 mod conditional_alias;
+mod conditional_owner;
 mod container;
 mod container_for;
 use builder_input::build_inner;
@@ -34,19 +36,21 @@ mod expression;
 mod field_assignment;
 mod guarded_capture;
 mod indexed_copy_field;
+mod inline_place;
 mod interpolation;
 mod named_callable;
 pub(super) mod named_rotation;
 pub(in crate::ssa) use named_rotation::direct_shared::emit_direct_shared;
 pub(in crate::ssa) use named_rotation::nested_scope;
 pub(in crate::ssa) use named_rotation::nullable_recurrence;
+mod lexical_borrows;
+mod placed_primitive;
 mod previous_pick;
 mod receiver_field_replace;
 mod receiver_join;
 mod result_propagation;
 mod safe_call;
 mod safe_member;
-mod shared_wrapper;
 #[cfg(test)]
 pub(in crate::ssa) mod v1_1501_observation;
 
@@ -145,6 +149,8 @@ pub(super) struct Builder<'i, 'a> {
     /// `None` after a terminator: the rest of the sequence is unreachable.
     block: Option<BlockRef>,
     bindings: BTreeMap<UnitSymbolId, Slot>,
+    /// 条件拥有的绑定所用的隐藏 `T?` 槽（ADR-0053）。
+    conditional_owners: BTreeMap<UnitSymbolId, Slot>,
     /// Immutable nullable integer declarations; `bindings` determines active slots.
     initialized_int_vals: BTreeSet<UnitSymbolId>,
     scoped_snapshots: scoped_snapshot_origin::Plans,
@@ -158,7 +164,8 @@ pub(super) struct Builder<'i, 'a> {
     /// Thunk-entry capture loans (parent field loans and shared reference follow loans).
     capture_loans: Vec<Slot>,
     direct_capture_worker: Option<direct_capture_worker::Worker>,
-    shared_wrapper_parent: Option<(Slot, usize)>,
+    /// 共享捕获另一个闭包的闭包，及其视图所依赖的上级借用：该闭包析构后随即归还。
+    view_parents: BTreeMap<Slot, Vec<Slot>>,
     /// The current receiver's value, or the shared loan of a Borrow receiver.
     receiver: Option<Slot>,
     /// Copyable inner values available in each block while constructing the CFG.
@@ -190,8 +197,14 @@ pub(super) struct Builder<'i, 'a> {
     break_views: BTreeMap<BlockRef, Vec<View>>,
     /// 字段或元素来源的父借用，按建立次序排列，与该循环的来源借用一同归还。
     iteration_parents: BTreeMap<UnitStatementId, Vec<Slot>>,
-    /// 迭代某字段容器的元素且循环体内会原地替换该容器兄弟元素时，由外围循环持有的独占字段借用。
-    iteration_exclusive_fields: BTreeMap<UnitStatementId, (Vec<UnitSymbolId>, Slot)>,
+    /// 外围循环独占的字段容器，循环体从同一借用访问其他元素。
+    held_containers: Vec<container_for::HeldContainer>,
+    /// 为改写字段而拆开的值类，见 `inline_place`。
+    opened_values: Vec<inline_place::OpenedValue>,
+    /// 外围循环从 `inout` 形参取出、尚未放回的载荷。
+    opened_lent: Vec<container::narrowed_owner::MutationOwner>,
+    /// 本函数曾把 `inout` 借用再借给闭包；此后标量字段经只读重借读取，两份共享借用可以并存。
+    lends_exclusive: bool,
     entry_this_dead: BTreeSet<BlockRef>,
     /// Blocks that hand control on after the receiver has been consumed or dropped.
     exit_this_dead: BTreeSet<BlockRef>,
@@ -520,7 +533,7 @@ impl Builder<'_, '_> {
                 (crate::ssa::model::EntityId::Value(_), None) => {
                     let slot = self.body.slot(EntityType::Value(ty));
                     self.body.parameters.push(slot);
-                    self.bindings.insert(*symbol, slot);
+                    self.bind_owned(*symbol, slot, self.inputs.span)?;
                     if let Some((name, param_span)) =
                         crate::ssa::debug_locals::symbol_debug_info(self.inputs.names, *symbol)
                     {
@@ -564,6 +577,9 @@ impl Builder<'_, '_> {
             Some(result.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?)
         };
         self.end_all_views(span)?;
+        for owner in self.opened_lent.clone().into_iter().rev() {
+            self.store_lent_payload(owner, span)?;
+        }
         for loan in self.capture_loans.clone().into_iter().rev() {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
         }
@@ -638,7 +654,11 @@ impl Builder<'_, '_> {
             }
             return Ok(());
         }
-        self.drops_after_result_bindings(point)
+        self.drops_after_result_bindings(point)?;
+        match lang_frontend::ownership_checking::UnitConditionalOwnerEdge::at(point) {
+            Some(edge) => self.conditional_owner_edge(edge, self.inputs.span),
+            None => Ok(()),
+        }
     }
 
     fn drops_after_result_bindings(&mut self, point: UnitDropPoint) -> Result<(), LoweringError> {

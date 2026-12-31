@@ -57,7 +57,6 @@ pub(super) fn admitted(
         || descriptor.key().source_unit() != unit
         || initializer.source_unit() != unit
         || place.root().source_unit() != unit
-        || fact.parent().is_some()
         || crate::ssa::borrow_result_support::ungroup(
             file,
             initializer.expression(),
@@ -65,6 +64,16 @@ pub(super) fn admitted(
         ) != Ok(call.expression())
     {
         return false;
+    }
+    // `borrow val j = h.m; borrow val v = j.requireValue(k)`：接收者就是别名 `j`，
+    // 来源仍是 `j` 所借的 Map；`j` 由它自己的准入判断。
+    if let Some(parent) = fact.parent() {
+        return crate::ssa::borrow_result_support::ungroup(
+            file,
+            source.argument().expression(),
+            fact.marker_span(),
+        )
+        .is_ok_and(|receiver| branch_declaration::is_symbol(file, names, receiver, parent));
     }
     if place.is_root() {
         return true;

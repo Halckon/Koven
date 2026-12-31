@@ -560,16 +560,13 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
                 if index != 0 {
                     output.write_str(", ")?;
                 }
-                match capture {
-                    ClosureCaptureOperand::Shared(loan) => {
-                        output.write_str("shared ")?;
-                        write_entity_id(output, EntityId::Loan(*loan))?;
-                    }
-                    ClosureCaptureOperand::Owned(value) => {
-                        output.write_str("owned ")?;
-                        write_entity_id(output, EntityId::Value(*value))?;
-                    }
-                }
+                let (mode, entity) = match capture {
+                    ClosureCaptureOperand::Shared(loan) => ("shared ", EntityId::Loan(*loan)),
+                    ClosureCaptureOperand::Exclusive(loan) => ("exclusive ", EntityId::Loan(*loan)),
+                    ClosureCaptureOperand::Owned(value) => ("owned ", EntityId::Value(*value)),
+                };
+                output.write_str(mode)?;
+                write_entity_id(output, entity)?;
             }
             output.push(')');
             Ok(())
@@ -604,6 +601,7 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
                 }
             }
         }
+        Operation::CaptureSlot(slot) => slot.write(output),
         Operation::CallableViewOf { source } => {
             output.write_str("callable.view ")?;
             write_entity_id(output, EntityId::Loan(*source))

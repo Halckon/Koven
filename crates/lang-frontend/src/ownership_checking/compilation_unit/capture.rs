@@ -415,8 +415,19 @@ fn symbol_candidates(
         .iter()
         .filter(|reference| is_descendant(reference.scope(), lambda.scope, names))
     {
-        let ReferenceTarget::Symbol(symbol) = reference.target() else {
-            continue;
+        let symbol = match reference.target() {
+            ReferenceTarget::Symbol(symbol) => symbol,
+            // 枚举成员内省略 `this` 的 case 载荷；流事实已由类型检查证明（SPEC-1571）。
+            ReferenceTarget::EnumCasePayloadCandidates(_) => {
+                candidates.push(Candidate {
+                    source: UnitClosureCaptureSource::This,
+                    ty: classifier_type(lambda.scope, source_unit, names, typed)
+                        .ok_or_else(|| invalid_capture(source_unit, lambda.expression))?,
+                    span: reference.span(),
+                });
+                continue;
+            }
+            _ => continue,
         };
         let Some(declaration) = names.symbols().get(symbol.index()) else {
             return Err(invalid_capture(source_unit, lambda.expression));
@@ -489,7 +500,7 @@ fn this_candidates(
             }
             candidates.push(Candidate {
                 source: UnitClosureCaptureSource::This,
-                ty,
+                ty: receiver_storage(typed, ty),
                 span: node.span(),
             });
         }
@@ -513,12 +524,20 @@ fn this_candidates(
         if contains(lambda.span, span) {
             candidates.push(Candidate {
                 source: UnitClosureCaptureSource::This,
-                ty: receiver.ty(),
+                ty: receiver_storage(typed, receiver.ty()),
                 span,
             });
         }
     }
     Ok(candidates)
+}
+
+/// 收窄到某个 case 的 `this` 捕获的仍是整个枚举。
+fn receiver_storage(typed: &CompilationUnitTypes, ty: UnitTypeId) -> UnitTypeId {
+    match typed.types().get(ty) {
+        Some(crate::type_checking::UnitTypeKind::EnumCase { root, .. }) => *root,
+        _ => ty,
+    }
 }
 
 fn classifier_type(

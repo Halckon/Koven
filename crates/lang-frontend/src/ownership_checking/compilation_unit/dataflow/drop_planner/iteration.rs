@@ -137,6 +137,7 @@ impl DropPlanner<'_, '_> {
             )),
             _ => None,
         };
+        self.begin_conditional_loop(statement, body, state);
         self.planned_iterations.insert(statement_id);
         self.iteration_scope_depths
             .insert(statement_id, self.scope_depth);
@@ -186,6 +187,7 @@ impl DropPlanner<'_, '_> {
             return Ok(self.conditional_break_provider_completed(statement_id));
         }
         if self.statement(body, &mut body_state)? {
+            self.conditional_loop_backedge(None, &body_state);
             let nullable_cut = self.nullable_recurrence_checkpoint(statement_id);
             let marker_cut = self.marker_predecessor_start(statement_id);
             let finite = self

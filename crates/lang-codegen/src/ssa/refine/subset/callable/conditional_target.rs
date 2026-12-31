@@ -45,25 +45,38 @@ impl Checker<'_, '_> {
         }
     }
 
-    pub(in crate::ssa::refine::subset) fn shared_if_entry_drop(
+    pub(in crate::ssa::refine::subset) fn callable_entry_drop(
         &self,
         control: UnitExpressionId,
         branch: usize,
         target: lang_frontend::ownership_checking::UnitDropTarget,
     ) -> bool {
         use lang_frontend::ownership_checking::UnitDropTarget;
-        control.source_unit() == self.inputs.source_unit
-            && branch < 2
-            && self
-                .inputs
-                .parsed
-                .ast()
-                .expressions()
-                .get(control.expression())
-                .is_ok_and(|node| matches!(node.payload(), Expression::If { .. }))
-            && matches!(target, UnitDropTarget::Named(symbol)
-                if self.shared_capture_bindings.contains_key(&symbol)
-                    || self.named_callable_backings.get(&control)
-                        .is_some_and(|backings| backings[1 - branch] == symbol))
+        if control.source_unit() != self.inputs.source_unit {
+            return false;
+        }
+        let UnitDropTarget::Named(symbol) = target else {
+            return false;
+        };
+        let captured = self.shared_capture_bindings.contains_key(&symbol);
+        match self
+            .inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(control.expression())
+            .map(|node| node.payload())
+        {
+            Ok(Expression::If { .. }) if branch < 2 => {
+                captured
+                    || self
+                        .named_callable_backings
+                        .get(&control)
+                        .is_some_and(|backings| backings[1 - branch] == symbol)
+            }
+            // `when` 的分支入口与 `if` 相同：闭包在这条路径上不再使用，先释放它的捕获借用。
+            Ok(Expression::When { .. }) => captured,
+            _ => false,
+        }
     }
 }

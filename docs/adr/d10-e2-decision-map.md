@@ -29,7 +29,7 @@ Guide 留白，应暂停相应部分并另行决策，不能由草案补写语�
 | Borrow/Inout ABI、唯一来源普通结果延续 | [0016](accepted/0016-interprocedural-borrow-abi.md)、[0029](accepted/0029-ordinary-borrow-result-continuation.md) | 支持已定义模式、身份/结束边补齐；不重新决定 last-use/NLL |
 | closure thunk、Borrow callable view、三层逃逸检查 | [0034](accepted/0034-refine-closures-and-callable-views.md) | 复用已有边界；Value 存储/跨 layout/线程仍是另行范围 |
 | 递归 closure native 环境句柄 | [0025](proposed/0025-recursive-closure-environment-handles.md)，仍 proposed | 复用既有提案，不能默认接受或重编一个 ABI ADR |
-| Exclusive capture 持久根槽 | [0036](proposed/0036-exclusive-closure-capture-storage.md)，仍 proposed | 复用；与 SPEC-0392/E3 协同，不把实现范围并吞到 E2 |
+| Exclusive capture 持久根槽 | [0036](accepted/0036-exclusive-closure-capture-storage.md)，2026-12-30 已接受，由 SPEC-1570 实施 | 复用；与 SPEC-0392/E3 协同，不把实现范围并吞到 E2 |
 | 一次 root Replace 后立即 Break 的独立出口 | 本地 accepted 0037，接受 `03851b2a6fe8695059e2cfa88880759ed019c6ff`；末头见下表 | 未进 main；只复用其限定范围，不扩成共同出口/phi/suffix |
 
 0037 编号保留，不复制其文件到本分支，不改 accepted 库存冒充已合入。新草案从 0038 起。

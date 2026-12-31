@@ -1401,7 +1401,7 @@ UnsupportedNode 并退出 2，无可执行文件。两入口的普通 String 根
 
 现有 LLVM RootPlace 把当前 SSA 值初始化到临时地址。前端已允许独占捕获的可观察写回，
 且在 if/when 分支进入前可以释放死闭包，当前 drop planner 的 if 事实主要在分支退出发布。
-R4 的写回需要统一的根槽和可消费的分支入口清理事实。[ADR-0036](../../adr/proposed/0036-exclusive-closure-capture-storage.md)
+R4 的写回需要统一的根槽和可消费的分支入口清理事实。[ADR-0036](../../adr/accepted/0036-exclusive-closure-capture-storage.md)
 提出持久槽、专用独占投影及对实际替换事实的消费。提案仍为 proposed，现有独占环境 native
 拒绝路径仍是实施边界。
 
@@ -1445,7 +1445,7 @@ pending 保活检查，避免额外要求匹配边析构。
 
 现行 codegen 按 source-qualified 控制点识别 BranchEntry，refine 在未接通入口消费前
 明确拒绝。独占环境仍由既有 SSA 布局门禁拒绝，持久槽、独占投影、入口 cleanup 消费和
-原生写回仍属于 [ADR-0036](../../adr/proposed/0036-exclusive-closure-capture-storage.md)
+原生写回仍属于 [ADR-0036](../../adr/accepted/0036-exclusive-closure-capture-storage.md)
 的后续工作。
 
 Apple Silicon macOS 以 `78a36f25` 工作树验证。前端库和 13 个定向集成目标共通过
@@ -1469,7 +1469,7 @@ CLI `check_cli` 6 项、前端全目标 Clippy（`-D warnings`）、格式、文
 本节覆盖 `ClosureConstruct` 与 CFG。Nullable、root take/replace/swap 等其他局部 owner
 运输和入口 Borrow loan 被直接捕获后重绑的合同由独立复审列入后续核对。源码 `move` 包装借用
 闭包通过 `check`，仍在当前 native lowering 报 `UnsupportedNode`。独占捕获的原生 ABI
-仍待 [ADR-0036](../../adr/proposed/0036-exclusive-closure-capture-storage.md) 接受。
+仍待 [ADR-0036](../../adr/accepted/0036-exclusive-closure-capture-storage.md) 接受。
 
 Apple Silicon macOS，基于 `78a36f25` 的工作树。`lang-codegen --lib` 的闭包 54 项、SSA
 verifier 103 项、LLVM 闭包 3 项及既有原生 move 闭包 1 项通过，分别过滤 2,618、2,569、
@@ -1816,7 +1816,7 @@ CLI/LSP 无直接调用。`lower_scalar_file_with_entry` 为 4 文件／8 行，
 Guide 07 已启用同步非逃逸 `var` 可变捕获，此源码没有冲突访问。需独立对齐该 oracle 与
 真正 loan 冲突的负例。以先形成捕获 `sum` 的回调、再读取同一 `sum` 作为后续实参的负控，
 两个入口均精确报告一条 L0135，primary 指向后续读取，label 指向冲突 loan 的起点。
-独占捕获 native ABI 仍未交付，保留 [ADR-0036](../../adr/proposed/0036-exclusive-closure-capture-storage.md)
+独占捕获 native ABI 仍未交付，保留 [ADR-0036](../../adr/accepted/0036-exclusive-closure-capture-storage.md)
 的 proposed 状态。未改 oracle，未执行双宿主 CI 或 Linux sanitizer。
 
 ## 66. R5 可变捕获 conformance 与历史基线对齐

@@ -972,17 +972,10 @@ mod lambda_preflight_tests {
                     !formed_in_function(facts.resolution(), outer_map.scope, facts.main_span())
                         .unwrap()
                 );
-                // Nested lambdas remain outside the existing callable-layout capability.
-                // No synthetic nested CallablePlan is created to exercise the new preflight.
-                let error = match lower_owned_unit_with_entry(facts.view, facts.entry) {
-                    Ok(_) => panic!("nested lambdas remain unsupported"),
-                    Err(error) => error,
-                };
-                facts.rejected(
-                    error,
-                    inner.origin,
-                    "{\n          val innerMap: MutableMap<Int, Int?>? = null\n        }",
-                );
+                // SPEC-1569：嵌套 lambda 有自己的 thunk，内层局部在其中形成。
+                let (program, _) = lower_owned_unit_with_entry(facts.view, facts.entry)
+                    .expect("nested lambdas lower through their own thunks");
+                crate::ssa::verify::verify_program(&program).unwrap();
             },
         );
     }

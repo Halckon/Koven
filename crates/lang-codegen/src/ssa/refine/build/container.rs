@@ -27,6 +27,8 @@ pub(super) mod narrowed_owner;
 mod sequential_membership;
 mod swap;
 
+use mutate::MutateTarget;
+
 impl Builder<'_, '_> {
     pub(super) fn container_operation(
         &mut self,
@@ -710,7 +712,9 @@ impl Builder<'_, '_> {
         if self.inputs.is_field_projection(receiver) && !self.move_only(parameter) {
             return Ok(None);
         }
-        let (owner, mut created, mut reads) = if descriptor.range {
+        let (owner, mut created, mut reads) = if let Some(held) = self.held_container(receiver)? {
+            (held, Vec::new(), Vec::new())
+        } else if descriptor.range {
             let symbol = self.named_container_symbol(receiver, span)?;
             let (view, created) = self.view_descriptor_loan(symbol, span)?;
             (view, created, Vec::new())
@@ -809,6 +813,10 @@ impl Builder<'_, '_> {
             .typed
             .container_append(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let receiver = descriptor.receiver().expression();
+        let Some(address) = self.receiver_address(receiver, span)? else {
+            return Ok(Lowered::Diverged);
+        };
         let element_expr = descriptor.element().expression();
         let Some(element) = self.required_element(element_expr)? else {
             return Ok(Lowered::Diverged);
@@ -839,46 +847,27 @@ impl Builder<'_, '_> {
             self.drops(UnitDropPoint::CallReturn(id))?;
             return Ok(Lowered::Unit);
         }
-        let receiver = descriptor.receiver().expression();
-        if self.inputs.is_field_projection(receiver) {
-            let field_loans = self.nested_owner_loans(receiver, span)?;
-            let loan = field_loans
-                .last()
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
-                .loan;
-            self.push(
-                ROp::ContainerAppendInout { loan, element },
-                Vec::new(),
-                span,
-            )?;
-            for owner_loan in field_loans.into_iter().rev() {
-                self.end_owner_loan(owner_loan, span)?;
+        match self.mutate_target(descriptor.receiver(), &address, span)? {
+            MutateTarget::Inout { loan, field_loans } => {
+                self.push(
+                    ROp::ContainerAppendInout { loan, element },
+                    Vec::new(),
+                    span,
+                )?;
+                self.finish_mutate_field_loans(field_loans, descriptor.receiver(), span)?;
             }
-            self.drops(UnitDropPoint::AfterExpression(descriptor.receiver()))?;
-            self.drops(UnitDropPoint::AfterExpression(descriptor.element()))?;
-            self.drops(UnitDropPoint::CallReturn(id))?;
-            return Ok(Lowered::Unit);
-        }
-        let symbol = self.named_container_symbol(receiver, span)?;
-        if let Some(loan) = self.inout_loan(symbol) {
-            self.end_views_of(symbol, span)?;
-            self.push(
-                ROp::ContainerAppendInout { loan, element },
-                Vec::new(),
-                span,
-            )?;
-        } else {
-            let owner = self.mutation_owner(receiver, symbol, span)?;
-            let binding = owner.slot;
-            self.push(
-                ROp::ContainerAppend {
-                    owner: binding,
-                    element,
-                },
-                vec![binding],
-                span,
-            )?;
-            self.finish_mutation(owner, span)?;
+            MutateTarget::Owned(owner) => {
+                let binding = owner.slot;
+                self.push(
+                    ROp::ContainerAppend {
+                        owner: binding,
+                        element,
+                    },
+                    vec![binding],
+                    span,
+                )?;
+                self.finish_owned_target(owner, span)?;
+            }
         }
         self.drops(UnitDropPoint::AfterExpression(descriptor.element()))?;
         self.drops(UnitDropPoint::CallReturn(id))?;

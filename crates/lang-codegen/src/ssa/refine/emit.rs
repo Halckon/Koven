@@ -416,9 +416,10 @@ impl Emitter<'_> {
                     .iter()
                     .map(|slot| {
                         Ok(match self.get(*slot, span)? {
-                            EntityId::Loan(loan) => {
-                                crate::ssa::model::ClosureCaptureOperand::Shared(loan)
-                            }
+                            EntityId::Loan(loan) => super::capture_slot::operand(
+                                loan,
+                                self.function.entity(EntityId::Loan(loan)),
+                            ),
                             EntityId::Value(value) => {
                                 crate::ssa::model::ClosureCaptureOperand::Owned(value)
                             }
@@ -518,6 +519,9 @@ impl Emitter<'_> {
             ROp::HeapFieldExchange { .. }
             | ROp::HeapReceiverFieldExchange { .. }
             | ROp::InoutExchange { .. }
+            | ROp::SlotOpen { .. }
+            | ROp::SlotClose { .. }
+            | ROp::SlotProject { .. }
             | ROp::ExclusiveRootReborrow { .. } => self.heap_field_operation(op, span)?,
             ROp::ContainerConstruct {
                 container,

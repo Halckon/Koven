@@ -248,7 +248,9 @@ impl Module {
             SsaTypeKind::ScopedOwningCallable
             | SsaTypeKind::Thread { .. }
             | SsaTypeKind::ChannelEndpoint { .. }
-            | SsaTypeKind::NetHandle => Some(Ownership::MoveOnly),
+            | SsaTypeKind::NetHandle
+            // 不可复制：独占访问只随闭包环境存在一份。
+            | SsaTypeKind::ExclusiveReference { .. } => Some(Ownership::MoveOnly),
             SsaTypeKind::Unit
             | SsaTypeKind::Uninhabited
             | SsaTypeKind::Boolean

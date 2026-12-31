@@ -2,6 +2,7 @@
 use super::*;
 use crate::ssa::model::{Instruction, Ownership};
 
+/// 借用覆盖一处长期存储：`inout` 形参，或 ADR-0036 的根槽。两者都在原地改写，没有要写回的 SSA 快照。
 pub(super) fn is_parameter_loan(
     function: &Function,
     reborrows: &ReborrowDependencies,
@@ -15,6 +16,7 @@ pub(super) fn is_parameter_loan(
             && origins.iter().all(|origin| {
                 entry.parameters[usize::from(function.receiver.is_some())..]
                     .contains(&EntityId::Loan(*origin))
+                    || capture_slot::is_slot_origin(function, *origin)
             })
     })
 }

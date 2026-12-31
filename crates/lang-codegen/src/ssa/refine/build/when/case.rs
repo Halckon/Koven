@@ -8,19 +8,6 @@ use lang_frontend::{
 use super::*;
 
 impl Builder<'_, '_> {
-    /// A payloadless case value compared with the subject: only its identity is used.
-    /// The test is anchored at the `when` entry, like a type test.
-    pub(super) fn case_value_test(
-        &mut self,
-        owner: Slot,
-        root: UnitTypeId,
-        expression: ExpressionId,
-        span: Span,
-    ) -> Result<Slot, LoweringError> {
-        let variant = self.case_value_variant(root, expression, span)?;
-        self.variant_test(owner, variant, false, span)
-    }
-
     /// 无载荷 case 值条件对应的变体；与它判等就是比较 tag，不构造也不读取载荷。
     pub(super) fn case_value_variant(
         &self,

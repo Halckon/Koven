@@ -461,15 +461,7 @@ impl Checker<'_, '_> {
                 self.note_owner_tails(ty, [Some(then_branch), else_branch].into_iter().flatten());
                 let outer_runtime_if_arm = self.in_runtime_if_arm;
                 self.in_runtime_if_arm |= reaches_then && reaches_else;
-                let case_mark = self.borrowed_cases.len();
-                self.borrowed_cases.extend(
-                    self.inputs
-                        .borrowed_if_cases(condition)
-                        .into_iter()
-                        .map(|(_, case)| case),
-                );
                 let then_ok = !reaches_then || self.statement(then_branch);
-                self.borrowed_cases.truncate(case_mark);
                 let then_views = self.view_symbols.clone();
                 self.view_symbols = saved.clone();
                 self.note_else_view(condition);
@@ -742,10 +734,7 @@ impl Checker<'_, '_> {
         self.reference(root) == Some(symbol)
             && self.known.contains(&symbol)
             && !self.callables.contains(&symbol)
-            && !matches!(
-                self.parameter_mode(symbol),
-                Some(ParameterMode::Borrow | ParameterMode::Inout)
-            )
+            && self.owned_proof(symbol)
             && self.view_symbols.contains(&symbol)
             && self.copyability_of(self.c(fact.narrowed_type())) == Copyability::MoveOnly
     }
@@ -788,12 +777,10 @@ impl Checker<'_, '_> {
                 .is_none();
         }
         // A loan parameter is read by copy, so only a Copyable one is a value here.
-        if matches!(
-            self.parameter_mode(symbol),
-            Some(ParameterMode::Borrow | ParameterMode::Inout)
-        ) && self
-            .symbol_type(symbol)
-            .is_none_or(|ty| self.copyability_of(ty) != Copyability::Copyable)
+        if !self.owned_proof(symbol)
+            && self
+                .symbol_type(symbol)
+                .is_none_or(|ty| self.copyability_of(ty) != Copyability::Copyable)
         {
             return false;
         }

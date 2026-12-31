@@ -1541,3 +1541,16 @@
 - [SPEC-1561](1561-v1-nullable-owner-delivery.md)：自有 `V?` 的判空、移交与读取
 - [SPEC-1562](1562-v1-closure-delivery.md)：闭包与函数值的交付
 - [SPEC-1563](1563-v1-place-and-temporary-operands.md)：字段、元素与临时对象作操作数和循环来源
+- [SPEC-1564](1564-v1-exit-joins-and-case-payloads.md)：汇合后的不返回调用与枚举载荷的借用
+- [SPEC-1565](1565-v1-generic-value-results.md)：泛型体内的 `T` 不从借用中取出
+- [SPEC-1566](1566-v1-borrow-aliases-and-payload-loans.md)：借用别名、载荷借用与 `when` 候选名称
+- [SPEC-1567](1567-v1-closure-forwarding-and-capture.md)：闭包的转交、捕获与结果字段
+- [SPEC-1568](1568-v1-remaining-sources.md)：剩余来源与写入位置
+- [SPEC-1569](1569-v1-adjacent-gaps.md)：遍历写入、嵌套闭包与候选借用的相邻缺口
+- [SPEC-1570](1570-v1-bound-mutating-closures.md)：绑定到局部的可写闭包
+- [SPEC-1571](1571-v1-remaining-expressions.md)：元素来源、回调形参、可空候选与元素实参的剩余写法
+- [SPEC-1572](1572-v1-element-receivers.md)：元素作接收者、收窄后的读取与可空候选
+- [SPEC-1573](1573-v1-loop-closures.md)：循环内的可写闭包、判空后的 inout 改写与 MoveOnly 枚举候选
+- [SPEC-1574](1574-v1-element-inner-containers.md)：元素之内的容器与对象
+- [SPEC-1575](1575-v1-nullable-value-places.md)：值类字段、元素交换与可空主体
+- [SPEC-1576](1576-v1-conditional-owner-drop.md)：只在部分路径移走的资源条件析构

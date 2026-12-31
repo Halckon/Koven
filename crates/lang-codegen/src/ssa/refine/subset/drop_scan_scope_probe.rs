@@ -197,21 +197,14 @@ fn same_offset_cleanup_facts_obey_the_real_scoped_refine_predicate() {
             "only the original two rows of this source"
         );
 
-        // This is *not* a public Refine success: ordinary lowering refuses the mutable
-        // capture before the cleanup query. Its separately observed result must stay so.
+        // With the real plan the mutable capture uses its persistent root slot (SPEC-1570).
         let (lowered, routes) = crate::ssa::refine::observe_routing(|| {
             crate::ssa::unit_lower::lower_scalar_unit_with_entry(
                 &sources, &inputs, &names, &types, &typed, &owned, entry,
             )
         });
-        let Err(error) = lowered else {
-            panic!("public lowering must reject this capture");
-        };
-        eprintln!("public lowering error={error:?}, routes={routes:?}");
-        assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
-        assert_eq!(
-            error.span.map(|s| (s.source_id(), s.start(), s.end())),
-            Some((source, 79, 80))
-        );
+        if let Err(error) = lowered {
+            panic!("public lowering must accept this capture: {error:?}, routes={routes:?}");
+        }
     }
 }
