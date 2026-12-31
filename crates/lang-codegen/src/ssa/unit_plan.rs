@@ -16,10 +16,10 @@ pub(in crate::ssa) mod generic_owned_identity;
 pub(super) mod indexed_borrow_route;
 mod interpolation;
 use concrete_types::deinit;
-mod recipe_validation;
-mod runtime_layout;
 #[cfg(test)]
 mod narrow_writer_wrapper;
+mod recipe_validation;
+mod runtime_layout;
 pub(crate) mod scoped_owned;
 mod static_calls;
 
