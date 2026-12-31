@@ -77,8 +77,8 @@ impl Checker<'_> {
         let ast = self.parsed.ast();
         let bodies = self
             .imported_grouped_field_bodies
-            .get_or_init(|| direct_bodies(self.parsed));
-        let Some(item) = bodies.get(&call.expression()).copied().flatten() else {
+            .get_or_init(|| direct_bodies(self.parsed, self.source_unit));
+        let Some(item) = bodies.get(&call).copied().flatten() else {
             return false;
         };
         matches!(
@@ -98,13 +98,17 @@ impl Checker<'_> {
     }
 }
 
-fn direct_bodies(parsed: &ParsedFile) -> BTreeMap<ExpressionId, Option<ItemId>> {
+fn direct_bodies(
+    parsed: &ParsedFile,
+    source: SourceUnitId,
+) -> BTreeMap<UnitExpressionId, Option<ItemId>> {
     let ast = parsed.ast();
     let mut bodies = BTreeMap::new();
     let mut pending = parsed.roots().to_vec();
     let mut visited = BTreeSet::new();
     while let Some(item) = pending.pop() {
-        if !visited.insert(item) {
+        // These raw item indices are local to this one sealed parsed file.
+        if !visited.insert(item.index()) {
             continue;
         }
         let Ok(node) = ast.items().get(item) else {
@@ -132,7 +136,7 @@ fn direct_bodies(parsed: &ParsedFile) -> BTreeMap<ExpressionId, Option<ItemId>> 
                 .is_ok_and(|body| matches!(body.payload(), Expression::Call { .. })) =>
             {
                 bodies
-                    .entry(*expression)
+                    .entry(UnitExpressionId::new(source, *expression))
                     .and_modify(|prior| *prior = None)
                     .or_insert(Some(item));
             }
@@ -160,11 +164,12 @@ fun nestedRead(flag: Boolean, p: Part): Unit =
             true,
         );
         let parsed = &fixture.parsed[0];
-        let bodies = direct_bodies(parsed);
+        let source = fixture.names.names().index().source_units()[0].id();
+        let bodies = direct_bodies(parsed, source);
         let [direct] = bodies.keys().copied().collect::<Vec<_>>()[..] else {
             panic!("only the entire direct function body is eligible: {bodies:?}");
         };
-        let call = parsed.ast().expressions().get(direct).unwrap();
+        let call = parsed.ast().expressions().get(direct.expression()).unwrap();
         assert_eq!(fixture.sources.slice(call.span()), Ok("println((p.value))"));
         let typed = fixture.typed.types();
         let row = typed
@@ -193,8 +198,7 @@ fun nestedRead(flag: Boolean, p: Part): Unit =
             .loans()
             .iter()
             .filter(|loan| {
-                loan.call().expression() == direct
-                    && fixture.sources.slice(loan.begin_span()) == Ok("(p.value)")
+                loan.call() == direct && fixture.sources.slice(loan.begin_span()) == Ok("(p.value)")
             })
             .collect::<Vec<_>>();
         let [eligible] = eligible.as_slice() else {
@@ -209,8 +213,7 @@ fun nestedRead(flag: Boolean, p: Part): Unit =
             1
         );
         for negative in owned.loans().iter().filter(|loan| {
-            loan.call().expression() != direct
-                && fixture.sources.slice(loan.begin_span()) == Ok("(p.value)")
+            loan.call() != direct && fixture.sources.slice(loan.begin_span()) == Ok("(p.value)")
         }) {
             assert!(
                 !owned
@@ -223,8 +226,7 @@ fun nestedRead(flag: Boolean, p: Part): Unit =
             .loans()
             .iter()
             .filter(|loan| {
-                loan.call().expression() != direct
-                    && fixture.sources.slice(loan.begin_span()) == Ok("(p.value)")
+                loan.call() != direct && fixture.sources.slice(loan.begin_span()) == Ok("(p.value)")
             })
             .count();
         assert_eq!(

@@ -153,7 +153,7 @@ pub(super) struct Checker<'a> {
         Option<&'a std::cell::OnceCell<imported_grouped_field_index::Rows>>,
     pub(super) imported_grouped_field_rows: std::cell::OnceCell<imported_grouped_field_index::Rows>,
     pub(super) imported_grouped_field_bodies:
-        std::cell::OnceCell<BTreeMap<ExpressionId, Option<ItemId>>>,
+        std::cell::OnceCell<BTreeMap<UnitExpressionId, Option<ItemId>>>,
     pub(super) unit_relay_roots: Option<&'a std::cell::OnceCell<thin_relay_index::RelayRoots>>,
     pub(super) relay_roots: std::cell::OnceCell<thin_relay_index::RelayRoots>,
     pub(super) relay_deliveries: std::cell::OnceCell<thin_relay_index::RelayDeliveries>,
