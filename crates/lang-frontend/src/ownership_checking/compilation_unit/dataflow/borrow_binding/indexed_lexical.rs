@@ -798,10 +798,10 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) fn seal_source(
                 actions,
             })
         }();
-        if let Some(seal) = seal {
-            if out.insert(seal.function(), seal).is_none() {
-                continue;
-            }
+        if let Some(seal) = seal
+            && out.insert(seal.function(), seal).is_none()
+        {
+            continue;
         }
         deferred.push(UnitOwnershipDeferredFact::new(
             expression,

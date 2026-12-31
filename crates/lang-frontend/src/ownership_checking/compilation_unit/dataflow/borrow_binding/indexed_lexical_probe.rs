@@ -9,15 +9,20 @@ use crate::ownership_checking::{
     BorrowBindingFact, BorrowBindingStorage, CompilationUnitOwnership, OwnershipCheckingError,
     UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction, UnitLoanAction, UnitLoanTarget,
 };
-use crate::type_checking::UnitStatementId;
+#[cfg(all(test, feature = "loan-observation-test-support"))]
+use crate::parser::VariableKind;
+#[cfg(feature = "loan-observation-test-support")]
+use crate::type_checking::{
+    UnitAggregateProjectionDescriptor, UnitElementPlaceDescriptor, UnitItemId, UnitStatementId,
+};
 use crate::{
     ast::ExpressionId,
     name_resolution::{SourceUnitInput, UnitSymbolId, ValidatedCompilationUnitNames},
-    parser::{Item, NameMarker, VariableKind},
+    parser::{Item, NameMarker},
     source::{SourceMap, Span},
     type_checking::{
-        TypeEnvironment, UnitAggregateProjectionDescriptor, UnitAggregateProjectionReceiver,
-        UnitElementPlaceDescriptor, UnitExpressionId, UnitItemId, ValidatedCompilationUnitTypes,
+        TypeEnvironment, UnitAggregateProjectionReceiver, UnitExpressionId,
+        ValidatedCompilationUnitTypes,
     },
 };
 #[cfg(feature = "loan-observation-test-support")]
