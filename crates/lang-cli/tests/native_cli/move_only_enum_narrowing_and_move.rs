@@ -977,3 +977,18 @@ fun main() {
 "#;
     assert_both_native_entries(source, b"59\n");
 }
+
+#[test]
+fn rc_value_field_string_interpolation() {
+    let source = r#"
+class Label(val text: String)
+
+fun main() {
+    val p = Rc(Pair("hi", 10))
+    val nested = Rc(Pair(Pair("a", "b"), 3))
+    val lbl = Rc(Label("ok"))
+    println("${p.value.first}:${p.value.second} ${nested.value.first.first}-${nested.value.first.second}-${nested.value.second} ${lbl.value.text}")
+}
+"#;
+    assert_both_native_entries(source, b"hi:10 a-b-3 ok\n");
+}
