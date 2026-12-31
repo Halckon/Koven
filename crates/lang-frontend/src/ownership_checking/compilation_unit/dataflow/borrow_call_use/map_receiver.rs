@@ -24,6 +24,21 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) struct MapMemberRe
     contract: UnitCallReceiverOwnershipContract,
 }
 
+pub(in crate::ownership_checking::compilation_unit::dataflow) struct StagedMapMemberReceiver {
+    usage: StagedBorrowCallUse,
+    receiver: UnitReceiverOwnershipFact,
+}
+
+impl StagedMapMemberReceiver {
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn publish(
+        self,
+        checker: &mut Checker<'_>,
+    ) {
+        self.usage.publish(checker);
+        checker.receiver_facts.push(self.receiver);
+    }
+}
+
 impl Checker<'_> {
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn map_member_receiver_candidate(
         &self,
@@ -46,22 +61,9 @@ impl Checker<'_> {
         {
             return None;
         }
-        let requires = self.map_receiver_requires.get_or_init(|| {
-            let mut rows = std::collections::BTreeMap::new();
-            for row in self
-                .typed
-                .map_require_values()
-                .iter()
-                .filter(|row| row.expression().source_unit() == self.source_unit)
-            {
-                rows.entry(row.expression())
-                    .and_modify(|old| *old = None)
-                    .or_insert(Some(*row));
-            }
-            rows
-        });
-        let map = (*requires.get(&inner)?)?;
-        if outer_desc.result_source() != CallableResultSource::Owned
+        let map = (*self.map_receiver_requires.get(&inner)?)?;
+        if outer_desc.aborts()
+            || outer_desc.result_source() != CallableResultSource::Owned
             || !matches!(outer_desc.target(), UnitCallTarget::Symbol(_))
             || receiver_desc.mode() != ParameterMode::Borrow
             || receiver_desc.origin() != UnitCallReceiverOrigin::Expression(inner)
@@ -79,6 +81,46 @@ impl Checker<'_> {
             return None;
         }
         let expressions = self.parsed.ast().expressions();
+        let inner_node = expressions.get(receiver).ok()?;
+        let outer_node = expressions.get(call).ok()?;
+        let Expression::Call {
+            callee,
+            arguments: inner_args,
+            ..
+        } = inner_node.payload()
+        else {
+            return None;
+        };
+        let Expression::Member {
+            receiver: map_source,
+            safe: false,
+            ..
+        } = expressions.get(*callee).ok()?.payload()
+        else {
+            return None;
+        };
+        let Expression::Call { callee, .. } = outer_node.payload() else {
+            return None;
+        };
+        let Expression::Member {
+            receiver: member_receiver,
+            safe: false,
+            ..
+        } = expressions.get(*callee).ok()?.payload()
+        else {
+            return None;
+        };
+        if *map_source != map.receiver().expression()
+            || *member_receiver != receiver
+            || inner_args.len() != 1
+            || inner_args[0].value != map.key().expression()
+            || inner_args[0].named_prefix.is_some()
+            || inner_args[0].mode_marker.is_some()
+            || self.typed.expression_type(inner) != Some(map.value_type())
+            || self.typed.expression_type(map.key()) != Some(map.key_type())
+        {
+            return None;
+        }
         let receiver_node = expressions.get(map.receiver().expression()).ok()?;
         if !matches!(receiver_node.payload(), Expression::Name) {
             return None;
@@ -162,7 +204,7 @@ impl Checker<'_> {
         candidate: MapMemberReceiver,
         first: usize,
         state: &mut State,
-    ) -> Option<StagedBorrowCallUse> {
+    ) -> Option<StagedMapMemberReceiver> {
         let MapMemberReceiver {
             map,
             place,
@@ -201,7 +243,7 @@ impl Checker<'_> {
         }
         loan.owner = ActiveLoanOwner::Call(outer);
         // The receiver borrows that exact retained Map root, not a temporary owner.
-        self.receiver_facts.push(UnitReceiverOwnershipFact::new(
+        let receiver = UnitReceiverOwnershipFact::new(
             outer,
             contract.source(),
             UnitReceiverOwnershipTarget::Place(place),
@@ -210,8 +252,8 @@ impl Checker<'_> {
             contract.receiver_span(),
             contract.call_span(),
             contract.declaration_span(),
-        ));
-        Some(StagedBorrowCallUse {
+        );
+        let usage = StagedBorrowCallUse {
             use_fact: BorrowCallUseFact {
                 expression: inner,
                 call: outer,
@@ -225,6 +267,7 @@ impl Checker<'_> {
                 end_point: DropPoint::CallReturn(outer),
             },
             early: None,
-        })
+        };
+        Some(StagedMapMemberReceiver { usage, receiver })
     }
 }

@@ -40,7 +40,7 @@ impl RefineInputs<'_> {
             return None;
         }
         let typed = self.typed;
-        if outer.expression() != call {
+        if outer.expression() != call || outer.aborts() {
             return None;
         }
         let receiver = outer.receiver()?;
@@ -73,7 +73,10 @@ impl RefineInputs<'_> {
             || receiver.ty() != map.value_type()
             || map.receiver().source_unit() != self.source_unit
             || map.key().source_unit() != self.source_unit
+            || fact.call() != call
             || fact.source() != receiver.origin()
+            || fact.is_receiver_reservation()
+            || fact.activation_point().is_some()
             || fact.kind() != UnitReceiverOwnershipKind::SharedLoan
             || fact.receiver_type() != receiver.ty()
         {
@@ -136,11 +139,54 @@ impl RefineInputs<'_> {
         {
             return None;
         }
+        let expressions = self.parsed.ast().expressions();
+        let inner_node = expressions.get(inner.expression()).ok()?;
+        let outer_node = expressions.get(call.expression()).ok()?;
+        let key_node = expressions.get(map.key().expression()).ok()?;
+        let Expression::Call {
+            callee, arguments, ..
+        } = inner_node.payload()
+        else {
+            return None;
+        };
+        let Expression::Member {
+            receiver: map_receiver,
+            safe: false,
+            ..
+        } = expressions.get(*callee).ok()?.payload()
+        else {
+            return None;
+        };
+        if *map_receiver != map.receiver().expression()
+            || arguments.len() != 1
+            || arguments[0].value != map.key().expression()
+            || arguments[0].mode_marker.is_some()
+            || arguments[0].named_prefix.is_some()
+            || typed.expression_type(inner) != Some(map.value_type())
+            || typed.expression_type(map.key()) != Some(map.key_type())
+            || typed.expression_falls_through(inner) != Some(true)
+            || typed.expression_falls_through(call) != Some(true)
+            || key_node.span().source_id() != self.parsed.source_id()
+            || [node.span(), inner_node.span(), outer_node.span()]
+                .iter()
+                .any(|span| span.source_id() != self.parsed.source_id())
+            || !self.owned.call_site_was_entered(inner)
+            || !self.owned.call_site_was_entered(call)
+            || self.owned.call_may_dispatch(inner) != Some(true)
+            || self.owned.call_may_dispatch(call) != Some(true)
+            || !self.owned.call_argument_completed(map.key())
+        {
+            return None;
+        }
         let loan = index.exact_call_loan(inner, map.receiver(), self.owned.loans())?;
-        if loan.kind() != LoanKind::Shared
+        if loan.call() != inner
+            || loan.argument() != map.receiver()
+            || loan.kind() != LoanKind::Shared
             || loan.target() != usage.origin()
-            || loan.begin_span().source_id() != self.parsed.source_id()
-            || loan.end_span().source_id() != self.parsed.source_id()
+            || loan.begin_span() != node.span()
+            || loan.end_span() != inner_node.span()
+            || fact.begin_span() != inner_node.span()
+            || fact.end_span() != outer_node.span()
         {
             return None;
         }
@@ -180,15 +226,28 @@ impl RefineInputs<'_> {
             .expressions()
             .get(call.expression())
             .ok()?;
-        let Expression::Call { arguments, .. } = node.payload() else {
+        let Expression::Call {
+            callee, arguments, ..
+        } = node.payload()
+        else {
             return None;
         };
-        if arguments.len() != outer.arguments().len()
+        let Expression::Member {
+            receiver: member_receiver,
+            safe: false,
+            ..
+        } = expressions.get(*callee).ok()?.payload()
+        else {
+            return None;
+        };
+        if *member_receiver != inner.expression()
+            || arguments.len() != outer.arguments().len()
             || !arguments.iter().enumerate().all(|(ordinal, argument)| {
                 let id = UnitExpressionId::new(self.source_unit, argument.value);
                 argument.named_prefix.is_none()
                     && argument.mode_marker.is_none()
                     && independent_name(id)
+                    && self.owned.call_argument_completed(id)
                     && outer.arguments().iter().any(|parameter| {
                         parameter.argument_index() == ordinal
                             && !parameter.crosses_thread()

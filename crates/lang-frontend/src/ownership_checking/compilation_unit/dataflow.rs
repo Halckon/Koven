@@ -271,6 +271,17 @@ pub(super) fn analyze(
             .and_modify(|prior| *prior = None)
             .or_insert(Some(index));
     }
+    // Unit-wide descriptor index, built once even for a many-source Unit.
+    let mut map_receiver_requires = BTreeMap::new();
+    for row in typed.map_require_values() {
+        let call = row.expression();
+        map_receiver_requires
+            .entry(call.source_unit())
+            .or_insert_with(BTreeMap::new)
+            .entry(call)
+            .and_modify(|prior| *prior = None)
+            .or_insert(Some(*row));
+    }
     let relay_roots = std::cell::OnceCell::new();
     let imported_grouped_field_rows = std::cell::OnceCell::new();
     for source in names.index().source_units() {
@@ -318,6 +329,9 @@ pub(super) fn analyze(
         )?;
         checker.indexed_lexical_index = Some(&indexed_lexical_index);
         checker.callback_prefix.map_sites = map_sites.remove(&source.id()).unwrap_or_default();
+        checker.map_receiver_requires = map_receiver_requires
+            .remove(&source.id())
+            .unwrap_or_default();
         checker.list_forms = Some(&list_forms);
         checker.parsed_sources = Some(&parsed_sources);
         if !constant_control {

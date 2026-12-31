@@ -15,7 +15,7 @@ use lang_frontend::{
     analysis::{UnitSourceDescriptor, analyze_final_basic_unit_ownership, analyze_unit_names},
     name_resolution::SymbolKind,
     ownership_checking::{LoanKind, UnitDropPoint, UnitLoanTarget, owned_compilation_unit_view},
-    parser::{Item, NameMarker},
+    parser::{Expression, Item, NameMarker},
     source::SourceMap,
     type_checking::{
         UnitExpressionId, check_compilation_unit_types, complete_compilation_unit_types,
@@ -31,12 +31,19 @@ const DIRECT: &str = include_str!(concat!(
 #[test]
 fn mbc01_actual_named_map_receiver_source_and_physical_reborrow_both_layouts() {
     for rooted in [false, true] {
-        for (source, valid) in [
-            (DIRECT.to_owned(), true),
-            (DIRECT.replace(".emit(row, ok)?", ".emit(row, ok)"), false),
+        for (source, expected_diagnostic) in [
+            (DIRECT.to_owned(), None),
+            (DIRECT.replace(".emit(row, ok)?", ".emit(row, ok)"), Some("L0164")),
             (
                 DIRECT.replace(".emit(row, ok)?", ".emit(\"computed\", ok)?"),
-                false,
+                Some("L0164"),
+            ),
+            (
+                DIRECT.replace(
+                    "sinks.requireValue(key).emit(row, ok)?",
+                    "val moved = row.clone()\n    val consumed = moved\n    sinks.requireValue(key).emit(moved, ok)?",
+                ),
+                Some("L0131"),
             ),
         ] {
             let mut sources = SourceMap::new();
@@ -114,12 +121,12 @@ fn mbc01_actual_named_map_receiver_source_and_physical_reborrow_both_layouts() {
             let (typed, owned) = outcome
                 .into_result()
                 .expect("actual ordinary ownership product");
-            if !valid {
+            if let Some(expected_diagnostic) = expected_diagnostic {
                 assert!(
                     owned
                         .diagnostics()
                         .iter()
-                        .any(|diagnostic| diagnostic.code().to_string() == "L0164"),
+                        .any(|diagnostic| diagnostic.code().to_string() == expected_diagnostic),
                     "{source}: {:?}",
                     owned.diagnostics()
                 );
@@ -130,6 +137,22 @@ fn mbc01_actual_named_map_receiver_source_and_physical_reborrow_both_layouts() {
                         .iter()
                         .any(|row| row.expression().source_unit() == member_caller.source_unit())
                 );
+                // An otherwise nominated Map receiver whose named argument is
+                // rejected must not leave an outer receiver continuation fact.
+                let map_calls: Vec<_> = parsed
+                    .ast()
+                    .expressions()
+                    .iter()
+                    .filter_map(|(id, node)| {
+                        matches!(node.payload(), Expression::Call { .. })
+                            .then_some(UnitExpressionId::new(member_caller.source_unit(), id))
+                    })
+                    .filter(|id| typed.types().map_require_value(*id).is_some())
+                    .collect();
+                assert_eq!(map_calls.len(), 1);
+                assert!(!owned.receiver_facts().iter().any(|row| {
+                    row.source() == lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(map_calls[0])
+                }), "no outer receipt may escape a rejected argument");
                 continue;
             }
             assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());

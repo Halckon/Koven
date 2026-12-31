@@ -14,6 +14,7 @@ impl Checker<'_> {
             self.consider_mixed_range_return(id, &state);
         }
         let diagnostic_count = self.diagnostics.len();
+        let call_loan_start = self.loans.len();
         let call = self.unit_expression(id);
         let contracts = self
             .contracts_by_call
@@ -480,22 +481,32 @@ impl Checker<'_> {
         {
             self.record_ownership_primitive(id, arguments, next)?;
         }
-        if let Some(staged) = staged_map_receiver
-            && self.diagnostics.len() == diagnostic_count
-            && flows.next.is_some()
+        // A freshly checked Map source has only this call's contiguous receipt
+        // window; never scan earlier Unit loans for its current identity.
+        let source_origin = if self.allowed_borrow_call == Some(id)
+            && let Some(map) = self.map_receiver_requires.get(&call)
         {
-            staged.publish(self);
-        }
-        let source_origin = (self.allowed_borrow_call == Some(id))
-            .then(|| self.borrowed_call_source(id))
-            .flatten()
-            .and_then(|argument| {
-                let argument = self.unit_expression(argument);
-                self.loans
+            map.and_then(|map| {
+                let mut rows = self
+                    .loans
+                    .get(call_loan_start..)?
                     .iter()
-                    .find(|fact| fact.call() == call && fact.argument() == argument)
-                    .map(|fact| fact.begin_span())
-            });
+                    .filter(|fact| fact.call() == call && fact.argument() == map.receiver());
+                let row = rows.next()?;
+                rows.next().is_none().then_some(row.begin_span())
+            })
+        } else {
+            (self.allowed_borrow_call == Some(id))
+                .then(|| self.borrowed_call_source(id))
+                .flatten()
+                .and_then(|argument| {
+                    let argument = self.unit_expression(argument);
+                    self.loans
+                        .iter()
+                        .find(|fact| fact.call() == call && fact.argument() == argument)
+                        .map(|fact| fact.begin_span())
+                })
+        };
         let inline_upstream = self.inline_range_loan(id).map(|loan| loan.begin);
         #[cfg(any(test, feature = "loan-observation-test-support"))]
         let consumer_return = self.research_prepare_consumer(id, &flows);
@@ -692,6 +703,32 @@ impl Checker<'_> {
                 self.emit_borrow_binding_diagnostic(
                     crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
                     "Box payload borrow needs one completed shared loan on this call edge",
+                    self.parsed.ast().expressions().get(id)?.span(),
+                )?;
+            }
+        }
+        // Publish both receipts only after the actual call and its operands
+        // have completed normally, after all diagnostic/guard checks and release.
+        if let Some(staged) = staged_map_receiver {
+            if !guard_rejected
+                && self.diagnostics.len() == diagnostic_count
+                && self.entered_calls.contains(&call)
+                && self.call_dispatch.get(&call) == Some(&true)
+                && arguments.iter().all(|argument| {
+                    self.completed_arguments
+                        .contains(&self.unit_expression(argument.value))
+                })
+                && flows.next.as_ref().is_some_and(|next| {
+                    next.loans
+                        .iter()
+                        .all(|loan| loan.owner != super::super::ActiveLoanOwner::Call(call))
+                })
+            {
+                staged.publish(self);
+            } else if self.diagnostics.len() == diagnostic_count {
+                self.emit_borrow_binding_diagnostic(
+                    crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                    "Map receiver continuation did not complete its exact call",
                     self.parsed.ast().expressions().get(id)?.span(),
                 )?;
             }
