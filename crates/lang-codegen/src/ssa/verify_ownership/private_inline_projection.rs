@@ -347,7 +347,7 @@ pub(super) fn verify(function: &Function, module: &Module, errors: &mut Vec<Veri
 }
 
 pub(super) fn apply(
-    function: &Function,
+    _function: &Function,
     instruction: &Instruction,
     aliases: &AliasRoots,
     reborrows: &ReborrowDependencies,
