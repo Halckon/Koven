@@ -79,7 +79,7 @@ impl Builder<'_, '_> {
             }
             self.body
                 .receiver_plans
-                .enter(call, Some(proof.receiver), &self.bindings, span)?;
+                .enter(call, Some(&proof.receiver), &self.bindings, span)?;
             loans.push(operand);
             return Ok(Some(Receiver::Ready { operand, loans }));
         }
