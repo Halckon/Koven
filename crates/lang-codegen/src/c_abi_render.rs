@@ -57,7 +57,119 @@ fn fresh_c_slice_names(
     }
 }
 
+fn pod_contract_tag(pod_structs: &[CPodStructDef], idx: usize) -> &'static str {
+    let s = &pod_structs[idx];
+    match (s.has_char_field(pod_structs), s.has_bool_field(pod_structs)) {
+        (true, true) => " (Unicode, bool-normalized)",
+        (true, false) => " (Unicode)",
+        (false, true) => " (bool-normalized)",
+        (false, false) => "",
+    }
+}
+
 impl CFnAbiPlan {
+    /// Returns a concise single-line C comment documenting runtime boundary contracts
+    /// (nullability, alignment, UTF-8/Unicode validation, and out-parameter status codes),
+    /// or `None` when the function has only plain non-`Char` value parameters and return.
+    #[must_use]
+    pub fn render_c_contract_comment(&self, pod_structs: &[CPodStructDef]) -> Option<String> {
+        let mut notes: Vec<String> = Vec::new();
+        for param in &self.parameters {
+            match param.passing {
+                CParamPassing::ByValue => {
+                    if param.ty == Some(super::CScalarType::Char) {
+                        notes.push(format!("{} Unicode scalar", param.name));
+                    }
+                }
+                CParamPassing::InOutPointer => {
+                    if param.ty == Some(super::CScalarType::Char) {
+                        notes.push(format!("{} non-null inout Unicode scalar", param.name));
+                    } else {
+                        notes.push(format!("{} non-null inout", param.name));
+                    }
+                }
+                CParamPassing::NullableScalarPtr => {
+                    if param.ty == Some(super::CScalarType::Char) {
+                        notes.push(format!("{} nullable Unicode scalar", param.name));
+                    } else {
+                        notes.push(format!("{} nullable", param.name));
+                    }
+                }
+                CParamPassing::StringView => {
+                    notes.push(format!("{} UTF-8 view (NULL+0 allowed)", param.name));
+                }
+                CParamPassing::ScalarSliceView => {
+                    if param.ty == Some(super::CScalarType::Char) {
+                        notes.push(format!(
+                            "{} aligned Unicode scalar slice (NULL+0 allowed)",
+                            param.name
+                        ));
+                    } else if param.ty == Some(super::CScalarType::Bool) {
+                        notes.push(format!(
+                            "{} aligned bool slice (NULL+0 allowed; bytes must be 0/1)",
+                            param.name
+                        ));
+                    } else {
+                        notes.push(format!("{} aligned slice (NULL+0 allowed)", param.name));
+                    }
+                }
+                CParamPassing::PodStructConstPtr(idx) => {
+                    let s = &pod_structs[idx];
+                    let tag = pod_contract_tag(pod_structs, idx);
+                    notes.push(format!("{} non-null const {}*{tag}", param.name, s.name));
+                }
+                CParamPassing::PodStructInOutPtr(idx) => {
+                    let s = &pod_structs[idx];
+                    let tag = pod_contract_tag(pod_structs, idx);
+                    notes.push(format!("{} non-null inout {}*{tag}", param.name, s.name));
+                }
+                CParamPassing::NullablePodStructPtr(idx) => {
+                    let s = &pod_structs[idx];
+                    let tag = pod_contract_tag(pod_structs, idx);
+                    notes.push(format!("{} nullable {}*{tag}", param.name, s.name));
+                }
+                CParamPassing::PodStructSliceView(idx) => {
+                    let s = &pod_structs[idx];
+                    match (s.has_char_field(pod_structs), s.has_bool_field(pod_structs)) {
+                        (true, true) => notes.push(format!(
+                            "{} aligned {} slice (NULL+0 allowed, Unicode, bool bytes must be 0/1)",
+                            param.name, s.name
+                        )),
+                        (true, false) => notes.push(format!(
+                            "{} aligned {} slice (NULL+0 allowed, Unicode)",
+                            param.name, s.name
+                        )),
+                        (false, true) => notes.push(format!(
+                            "{} aligned {} slice (NULL+0 allowed, bool bytes must be 0/1)",
+                            param.name, s.name
+                        )),
+                        (false, false) => notes.push(format!(
+                            "{} aligned {} slice (NULL+0 allowed)",
+                            param.name, s.name
+                        )),
+                    }
+                }
+            }
+        }
+        match self.result {
+            CResultPlan::StringBuffer => {
+                notes.push("returns 0=ok/1=buffer_too_small (out_len non-null)".to_owned());
+            }
+            CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. } => {
+                notes.push("returns true if written to non-null out_val".to_owned());
+            }
+            CResultPlan::PodStructOut { .. } => {
+                notes.push("writes non-null out_val".to_owned());
+            }
+            CResultPlan::Void | CResultPlan::Direct { .. } => {}
+        }
+        if notes.is_empty() {
+            None
+        } else {
+            Some(format!("/* Contract: {} */", notes.join("; ")))
+        }
+    }
+
     /// Renders a single C11 prototype declaration, resolving POD struct names from `pod_structs`
     /// and disambiguating parameter names so they never shadow any emitted POD `typedef`.
     #[must_use]
@@ -99,13 +211,22 @@ impl CFnAbiPlan {
                         param.ty.expect("slice scalar param").c_type_name()
                     )
                 }
-                CParamPassing::PodStructConstPtr(idx) => {
+                CParamPassing::PodStructConstPtr(idx)
+                | CParamPassing::NullablePodStructPtr(idx) => {
                     let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
                     format!("const {} *{name}", pod_structs[idx].name)
                 }
                 CParamPassing::PodStructInOutPtr(idx) => {
                     let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
                     format!("{} *{name}", pod_structs[idx].name)
+                }
+                CParamPassing::PodStructSliceView(idx) => {
+                    let (ptr_name, len_name) =
+                        fresh_c_slice_names(&param.name, &typedef_names, &mut used_names);
+                    format!(
+                        "const {} *{ptr_name}, size_t {len_name}",
+                        pod_structs[idx].name
+                    )
                 }
             })
             .collect();
@@ -122,7 +243,8 @@ impl CFnAbiPlan {
                 let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
                 parts.push(format!("{} *{out_val}", ty.c_type_name()));
             }
-            CResultPlan::PodStructOut { struct_index } => {
+            CResultPlan::PodStructOut { struct_index }
+            | CResultPlan::NullablePodStructOut { struct_index } => {
                 let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
                 parts.push(format!("{} *{out_val}", pod_structs[struct_index].name));
             }
@@ -174,9 +296,25 @@ impl CLibraryExportPlan {
                 };
                 out.push_str(&format!("    {c_ty} {};\n", field.name));
             }
-            out.push_str(&format!("}} {};\n\n", pod.name));
+            let (size, align) = pod.layout(&self.pod_structs);
+            out.push_str(&format!("}} {};\n", pod.name));
+            out.push_str("#ifdef __cplusplus\n");
+            out.push_str(&format!(
+                "static_assert(sizeof({}) == {size} && alignof({}) == {align}, \"{} ABI layout mismatch\");\n",
+                pod.name, pod.name, pod.name
+            ));
+            out.push_str("#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n");
+            out.push_str(&format!(
+                "_Static_assert(sizeof({}) == {size} && _Alignof({}) == {align}, \"{} ABI layout mismatch\");\n",
+                pod.name, pod.name, pod.name
+            ));
+            out.push_str("#endif\n\n");
         }
         for export in &self.exports {
+            if let Some(comment) = export.render_c_contract_comment(&self.pod_structs) {
+                out.push_str(&comment);
+                out.push('\n');
+            }
             out.push_str(&export.render_c_prototype(&self.pod_structs));
             out.push('\n');
         }
