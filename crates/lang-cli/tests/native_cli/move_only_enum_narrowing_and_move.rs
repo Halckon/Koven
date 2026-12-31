@@ -835,3 +835,18 @@ fun main() {
 "#;
     assert_both_native_entries(source, b"true:false:62\n");
 }
+
+#[test]
+fn rc_list_string_interpolation_and_nested_rc_element() {
+    let source = r#"
+fun total(r: Rc<List<Rc<Int>>>): Int = r.value[0].value + r.value[1].value
+
+fun main() {
+    val words: Rc<List<String>> = Rc(listOf("hello", "world"))
+    val nums: Rc<List<Rc<Int>>> = Rc(listOf(Rc(10), Rc(20)))
+    val nums2 = nums.share()
+    println("${words.value[0]} ${words.value[1]} ${(total(nums) + total(nums2)).toString()}")
+}
+"#;
+    assert_both_native_entries(source, b"hello world 60\n");
+}

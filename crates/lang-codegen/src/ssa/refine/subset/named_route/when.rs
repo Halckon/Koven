@@ -174,6 +174,19 @@ impl Checker<'_, '_> {
             self.migrated = true;
             return Some(descriptor);
         }
+        if category == Some(ExpressionCategory::Place)
+            && self
+                .inputs
+                .move_only_element(root)
+                .is_some_and(|element| self.element_operand_place(&element, None))
+            && self
+                .expression_type(root)
+                .and_then(|ty| self.rc_payload(ty))
+                == Some(payload_ty)
+        {
+            self.migrated = true;
+            return Some(descriptor);
+        }
         let owner = category == Some(ExpressionCategory::Place)
             && matches!(node.payload(), Expression::Name)
             && self.reference(root).is_some_and(|symbol| {
