@@ -733,7 +733,7 @@ impl Builder<'_, '_> {
                     expression, left, right, source, payload, span,
                 );
             }
-            return self.returning_owned_elvis(expression, left, right, span);
+            return self.owned_or_case_payload_elvis(expression, left, right, span);
         }
         if matches!(
             operator,

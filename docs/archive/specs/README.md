@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1592：收窄 case 载荷作 Elvis 左侧与 `borrow val` 来源](1592-enum-payload-elvis-and-borrow-binding.md)。
 - [SPEC-1591：标准源按需加载](1591-standard-sources-on-demand.md)。
 - [SPEC-1590：`koven.math` 的任意精度数值](1590-koven-math-big-numbers.md)。
 - [SPEC-1550：V1 Ledger 交易级批次配对](1550-v1-ledger-matching.md)。
