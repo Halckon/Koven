@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Copy)]
 pub(super) struct Guard {
     pub(super) span: Span,
+    pub(super) left: Span,
     pub(super) right: Span,
     pub(super) kind: GuardKind,
 }
@@ -154,23 +155,29 @@ fn read_from(f: &Function, value: EntityId, root: EntityId) -> bool {
     })
 }
 
-fn resource_n(f: &Function, value: EntityId, element: EntityId) -> bool {
+fn resource_n(f: &Function, value: EntityId, element: EntityId, span: Span) -> bool {
     let Some(read) = producer(f, value) else {
         return false;
     };
-    let Operation::Read {
-        source: PlaceAccess::Loan(child),
-    } = read.operation
-    else {
+    if read.origin != Origin::Source(span) {
         return false;
-    };
-    let Some(field) = producer(f, EntityId::Loan(child)) else {
-        return false;
-    };
-    // The precise authored R has exactly one field, val n: Int, and the
-    // actual emitted field read must be based on this round's element loan.
-    matches!(field.operation, Operation::SharedHeapFieldLoan { base, field: 0 }
-        if shared_from(f, EntityId::Loan(base), element))
+    }
+    // A Copyable field read from an intact Borrow parent uses HeapFieldRead
+    // directly. A split-field read may instead consume a shared child loan.
+    // Both must resolve the authored R.n (field 0) on this round's element.
+    match read.operation {
+        Operation::HeapFieldRead { receiver, field: 0 } => {
+            shared_from(f, EntityId::Loan(receiver), element)
+        }
+        Operation::Read {
+            source: PlaceAccess::Loan(child),
+        } => producer(f, EntityId::Loan(child)).is_some_and(|field| {
+            field.origin == Origin::Source(span)
+                && matches!(field.operation, Operation::SharedHeapFieldLoan { base, field: 0 }
+                    if shared_from(f, EntityId::Loan(base), element))
+        }),
+        _ => false,
+    }
 }
 
 fn string_literal(f: &Function, entity: EntityId, span: Span) -> bool {
@@ -223,7 +230,7 @@ pub(super) fn assert_guard(
     let operand = |value| match guard.kind {
         GuardKind::Mode(_) => read_from(f, value, mode),
         GuardKind::Long | GuardKind::Float => read_from(f, value, element),
-        GuardKind::Resource => resource_n(f, value, element),
+        GuardKind::Resource => resource_n(f, value, element, guard.left),
         GuardKind::String => unreachable!("handled above"),
     };
     assert!(

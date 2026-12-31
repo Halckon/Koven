@@ -231,6 +231,7 @@ fn check(fixture: Fixture, project: bool) {
     .map(|(text, kind)| {
         let (id, span) = expression(text);
         let Expression::Binary {
+            left,
             right,
             operator: lang_frontend::parser::BinaryOperator::Equal,
             ..
@@ -240,6 +241,7 @@ fn check(fixture: Fixture, project: bool) {
         };
         Guard {
             span,
+            left: ast.expressions().get(*left).unwrap().span(),
             right: ast.expressions().get(*right).unwrap().span(),
             kind,
         }
@@ -277,7 +279,16 @@ fn check(fixture: Fixture, project: bool) {
         .unwrap()
         .with_final_types(&final_types)
         .unwrap();
-    let (lowered, routes) = observe(|| lower_owned_unit_with_entry(&view, main));
+    let (lowered, routes) = if fixture.name == "resource" {
+        // Observe this same lowering once. Pin the exact worker span and
+        // retain the visited admission stages when its strict route fails.
+        crate::ssa::refine::route_gate_trace::observe_partial(&[worker_span], || {
+            observe(|| lower_owned_unit_with_entry(&view, main))
+        })
+        .0
+    } else {
+        observe(|| lower_owned_unit_with_entry(&view, main))
+    };
     let (program, entry) = lowered.expect("ordinary actual Unit emits");
     crate::ssa::verify::verify_program(&program).expect("actual program verifies");
     crate::llvm::render_verified_program_with_entry(&program, entry).expect("actual LLVM verifies");
@@ -443,6 +454,9 @@ fn check(fixture: Fixture, project: bool) {
         );
     }
     physical(f, make, source_span, guards, ret_span, tail_span);
+    if fixture.name == "resource" {
+        assert_eq!(route, "refine", "resource provider route remains unretired");
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
