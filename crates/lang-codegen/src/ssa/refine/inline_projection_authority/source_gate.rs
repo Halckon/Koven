@@ -142,9 +142,7 @@ pub(in crate::ssa::refine) fn select<'a>(
         {
             return None;
         }
-        let declarations = inputs.names.names().index().declarations();
-        let target_row = declarations.get(target.index())?;
-        if target_row.id() != target || target_row.source_unit() != inputs.source_unit {
+        if !same_source_declaration(inputs, target) {
             return None;
         }
         let mut selected = false;
@@ -207,6 +205,18 @@ fn linear_constructor(inputs: &RefineInputs<'_>, root: ExpressionId) -> bool {
     true
 }
 
+/// The approved slice uses an ordinary authored declaration in this source,
+/// including scalar helpers evaluated around the exclusive operand.
+fn same_source_declaration(inputs: &RefineInputs<'_>, target: DeclarationId) -> bool {
+    inputs
+        .names
+        .names()
+        .index()
+        .declarations()
+        .get(target.index())
+        .is_some_and(|row| row.id() == target && row.source_unit() == inputs.source_unit)
+}
+
 /// Permit integer atoms, and ordinary direct scalar calls on atoms, without
 /// allocating caller control-flow blocks. In particular a later scalar call
 /// may have user-visible effects: the reserved indexed operand's bounds
@@ -254,6 +264,7 @@ fn linear_int(inputs: &RefineInputs<'_>, root: ExpressionId, int: UnitTypeId) ->
                     || call.return_type() != int
                     || key.is_specialized()
                     || key.target() != UnitCallableTarget::Declaration(target)
+                    || !same_source_declaration(inputs, target)
                     || !inputs.function_ids.contains_key(key)
                     || call.arguments().len() != arguments.len()
                     || !call.arguments().iter().all(|arg| {
