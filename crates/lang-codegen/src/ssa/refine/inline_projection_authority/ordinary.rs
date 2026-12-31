@@ -202,7 +202,7 @@ impl OrdinaryPlan {
         }
         let item = inputs.function_item?;
         let function = UnitItemId::new(inputs.source_unit, item);
-        let receipt = inputs.owned.vpl01_in_function(inputs.typed, function)?;
+        let receipt = super::source_gate::select(inputs)?;
         let site = receipt.site();
         if receipt.function() != function
             || site.source != inputs.parsed.source_id()
