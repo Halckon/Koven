@@ -6,7 +6,7 @@ use crate::ssa::{
         BinaryOperator, BlockId, ComparisonOperator, Edge, EntityId, Function, Instruction,
         InstructionId, LoanKind, Operation, Origin, PlaceAccess, ScalarConstant,
     },
-    refine_subset_tests::routing::from_same_producer,
+    refine_subset_tests::from_same_producer,
 };
 use lang_frontend::source::Span;
 use std::collections::{BTreeMap, BTreeSet};

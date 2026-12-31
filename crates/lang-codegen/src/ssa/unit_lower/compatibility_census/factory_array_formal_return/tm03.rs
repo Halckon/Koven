@@ -11,7 +11,7 @@ use crate::ssa::{
         BlockId, ComparisonOperator, Edge, EntityId, Function, LoanKind, Operation, Origin,
         PlaceAccess, ScalarConstant, TerminatorKind,
     },
-    refine_subset_tests::routing::from_same_producer,
+    refine_subset_tests::from_same_producer,
     unit_lower::lower_owned_unit_with_entry,
     unit_lower_test_support::parsed,
 };
