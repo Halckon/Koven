@@ -455,18 +455,17 @@ fn classifier_accepts_nullable_pod_struct_params_and_returns_and_rejects_inout()
         assert_eq!(export.render_c_prototype(&plan.pod_structs), expected_proto);
     }
 
-    for bad in ["bad_inout_opt_pod"] {
-        let err = plan_c_library_exports(
-            CTarget::X86_64LinuxGnu,
-            module,
-            &[CExportSpec::same_name(bad)],
-        )
-        .expect_err("invalid nullable POD param should be rejected");
-        assert!(
-            matches!(err, CAbiError::UnsupportedParameter { index: 0, .. }),
-            "unexpected error for {bad}: {err:?}"
-        );
-    }
+    let bad = "bad_inout_opt_pod";
+    let err = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::same_name(bad)],
+    )
+    .expect_err("invalid nullable POD param should be rejected");
+    assert!(
+        matches!(err, CAbiError::UnsupportedParameter { index: 0, .. }),
+        "unexpected error for {bad}: {err:?}"
+    );
     let opt_flag_plan = plan_c_library_exports(
         CTarget::X86_64LinuxGnu,
         module,
