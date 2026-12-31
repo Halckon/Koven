@@ -299,6 +299,26 @@ fn inspect(strict: bool, native: bool) {
                     if native {
                         #[cfg(unix)]
                         {
+                            // Authenticate the actual selected entry, not merely a child
+                            // with equivalent output if exercise itself were launched.
+                            let [main_input] = inputs.iter().filter(|input| input.source_id() == main.name_span().source_id()).collect::<Vec<_>>()[..] else { panic!("one authored main source") };
+                            let main_ast = main_input.parsed().ast();
+                            let main_span = main_ast.items().get(main.root()).unwrap().span();
+                            let actual_main = program.module(entry.module()).unwrap().function(entry).unwrap();
+                            assert_eq!(actual_main.origin, Origin::Source(main_span));
+                            assert_ne!(actual_main.id, f.id);
+                            let main_key = (actual_main.name.clone(), main_span.start(), main_span.end());
+                            let main_route = routes.iter().filter_map(|(&route, rows)| rows.contains(&main_key).then_some(route)).collect::<Vec<_>>();
+                            assert_eq!(main_route, ["refine"], "actual authored entry route");
+                            let [(call_id, call_span)] = main_ast.expressions().iter().filter_map(|(id, node)| {
+                                let span = node.span();
+                                (span.source_id() == main_span.source_id() && main_span.start() <= span.start() && span.end() <= main_span.end() && sources.slice(span) == Ok("exercise()") && matches!(node.payload(), lang_frontend::parser::Expression::Call { .. })).then_some((id, span))
+                            }).collect::<Vec<_>>()[..] else { panic!("one authored exercise call in main") };
+                            let typed_call = typed.types().call(UnitExpressionId::new(main.source_unit(), call_id)).unwrap();
+                            assert_eq!(typed_call.target(), lang_frontend::type_checking::UnitCallTarget::Declaration(work.id()));
+                            let call = unique(actual_main, |row| matches!(row.operation, Operation::DirectCall { .. }));
+                            assert_eq!(call.origin, Origin::Source(call_span));
+                            assert!(matches!(&call.operation, Operation::DirectCall { callee, receiver: None, arguments } if *callee == f.id && arguments.is_empty()));
                             let address_span = span(address_id);
                             assert_eq!(sources.slice(address_span), Ok(element_text.as_str()));
                             let actual_place = unique(f, |row| matches!(row.operation, Operation::ContainerElementPlace { .. }));
