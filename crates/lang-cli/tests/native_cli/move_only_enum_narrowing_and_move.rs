@@ -354,3 +354,54 @@ fun main(): Unit {
         b"r1:a\nr1:is_a\nr1:not_b\nr2:null\nr3:non_null\nr4:non_null\ndrop:p1\ndrop:e1\n",
     );
 }
+
+#[test]
+fn tested_field_and_wrapper_enum_value_case_when() {
+    assert_both_native_entries(
+        r#"
+class Payload(val s: String) {
+    deinit() { println("drop:" + this.s) }
+}
+
+enum class E {
+    A(p: Payload),
+    B
+}
+
+class Holder(val e: E)
+
+fun main(): Unit {
+    val h1 = Holder(E.B)
+    when (h1.e) {
+        is E.A -> println("h1:a")
+        E.B -> println("h1:b")
+    }
+    val h2 = Holder(E.A(Payload("hp")))
+    when (h2.e) {
+        is E.A -> println("h2:a")
+        E.B -> println("h2:b")
+    }
+
+    val b1: Box<E> = Box(E.B)
+    when (b1.value) {
+        is E.A -> println("b1:a")
+        E.B -> println("b1:b")
+    }
+
+    val r1: Rc<E> = Rc(E.B)
+    when (r1.value) {
+        is E.A -> println("r1:a")
+        E.B -> println("r1:b")
+    }
+
+    val r2: Rc<E?> = Rc(E.B)
+    when (r2.value) {
+        is E.A -> println("r2:a")
+        E.B -> println("r2:b")
+        null -> println("r2:null")
+    }
+}
+"#,
+        b"h1:b\nh2:a\nb1:b\nr1:b\nr2:b\ndrop:hp\n",
+    );
+}

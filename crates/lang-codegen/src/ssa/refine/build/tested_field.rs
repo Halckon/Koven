@@ -275,6 +275,17 @@ impl Builder<'_, '_> {
                 },
             ) if is_null_literal(self.inputs.parsed, *value) => is_null,
             (
+                WhenCondition::Expression(value),
+                FieldTest {
+                    root: Some(root),
+                    tag: Some(tag),
+                    ..
+                },
+            ) => {
+                let variant = self.case_value_variant(root, *value, span)?;
+                self.variant_tag_test(tag, variant, false, span)?
+            }
+            (
                 WhenCondition::TypeTest {
                     negated, type_ref, ..
                 },

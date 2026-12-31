@@ -60,7 +60,7 @@ impl Checker<'_, '_> {
         ok
     }
 
-    /// 字段主体的条件只有 `null` 与 `is` / `!is`，都不求值新的操作数。
+    /// 字段主体的条件支持 `null`、`is` / `!is` 与无载荷 enum case 值比较，都不求值新的操作数。
     pub(in crate::ssa::refine::subset) fn tested_field_condition(
         &self,
         field: TestedField,
@@ -69,6 +69,9 @@ impl Checker<'_, '_> {
         match condition {
             WhenCondition::Expression(value) => {
                 field.nullable && is_null_literal(self.inputs.parsed, *value)
+                    || field
+                        .root
+                        .is_some_and(|root| self.case_value_condition(*value, root))
             }
             WhenCondition::TypeTest { type_ref, .. } => field
                 .root
