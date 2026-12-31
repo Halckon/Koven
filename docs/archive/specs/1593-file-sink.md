@@ -67,6 +67,7 @@
 | FIFO 单读者 | 截断、追加各一次，唯一读者收到完整 `a\nb\n`，中间 stdout 打印 `mid`，写端按时退出 | `io_file_sink::interactive::a_fifo_sink_*` |
 | 独立偏移 | 两个截断写者得 `XYcd!`（同路径、软链接与硬链接各一次），flush 不再截断；重复路径、`./`、软链接、硬链接的追加写者按调用顺序得 `123456` | `io_file_sink::independent_offsets_*` |
 | 输出分区 | 列 A、X、A、B，X 不可打开：A 只有表头与第一条，B 哨兵不变；`RLIMIT_FSIZE = 16 KiB` 下首次大写入只留 16384 字节前缀并报 LimitExceeded，B 不被清空，C 不被创建 | `io_file_sink::output_partition_*`、`file_size_limit_*` |
+| 线程 | 移入线程闭包报 L0139，作为线程结果报 L0141 | `io_file_sink::file_sinks_cannot_cross_threads` |
 | 生命周期 | 立即返回、`?` 提前返回、移入容器、覆盖、正常结束、关闭后同号复用；结束时 `/proc/self/fd` 数量回到起点，复用描述符写到新文件；关闭后使用与重复关闭 L0131，活动借用期间关闭 L0135；`FileHandle`、私有字段、文件原语不可从用户源访问 | `io_file_sink::lifecycle_*`、`file_sink_lifetime_and_privacy_*` |
 | 真实失败 | `/dev/full` 写入 Other；读者关闭后写入 Other 且进程继续；runtime 故障注入覆盖短写、EINTR、零进度、ENOSPC、EDQUOT、EFBIG、close 被中断不重试 | `io_file_sink::device_targets_*`、`interactive::writing_to_a_closed_fifo_*`、`lang-codegen` `file_write_classifies_write_errno_before_closing` |
 
@@ -79,7 +80,7 @@ Linux x86_64，debug `kovenc`，基于 main `5fad120a`（含 SPEC-1592）：
 
 | 项 | 结果 |
 |---|---|
-| `cargo test -p lang-cli --test native_cli io_file_sink` | 12/12；权限用例另以非 root 用户（uid 65534）运行通过 |
+| `cargo test -p lang-cli --test native_cli io_file_sink` | 13/13；权限用例另以非 root 用户（uid 65534）运行通过 |
 | `cargo test -p lang-cli --test native_cli`（全量） | 1631 通过，12 失败均为本机环境：9 项 IPv6（沙箱无 IPv6），3 项调试器断点（本机 lldb 缺 libpython） |
 | `cargo test -p lang-codegen --lib`（含 `file_write_classifies_write_errno_before_closing` 故障注入） | 4599 通过 |
 | `cargo test -p lang-frontend --lib` | 1383 通过 |

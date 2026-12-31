@@ -559,3 +559,26 @@ fn file_sink_lifetime_and_privacy_are_checked_at_compile_time() {
         assert!(stderr.contains(code), "{statements}: {stderr}");
     }
 }
+
+/// D18：`FileSink` 不满足 Transferable，移入线程闭包报 L0139，作为线程结果报 L0141。
+#[test]
+fn file_sinks_cannot_cross_threads() {
+    let directory = TestDirectory::create();
+    for (body, code) in [
+        ("val t = thread(move { s.write(\"x\") })", "error[L0139]"),
+        ("val t = thread(move { s })", "error[L0141]"),
+    ] {
+        let source = directory.join("thread.ko");
+        fs::write(
+            &source,
+            format!(
+                "import koven.io.File\nimport koven.io.IoError\nimport koven.concurrent.thread\n\nfun f(path: String): Result<Unit, IoError> {{\n    val s = File.sink(path, false)?\n    {body}\n    return Ok(Unit)\n}}\nfun main(): Unit {{}}\n"
+            ),
+        )
+        .unwrap();
+        let checked = run([OsStr::new("check"), source.as_os_str()]);
+        let stderr = String::from_utf8_lossy(&checked.stderr);
+        assert_eq!(checked.status.code(), Some(1), "{body}: {checked:?}");
+        assert!(stderr.contains(code), "{body}: {stderr}");
+    }
+}
