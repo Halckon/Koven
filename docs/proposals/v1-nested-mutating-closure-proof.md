@@ -1,6 +1,6 @@
 # V1 nested mutating closure：同词法作用域只读 wrapper 窄实现合同
 
-状态：用户 2026-12-31 20:43 批准窄开发；当前只完成独立 SSA proof-stage 候选测试源码，**未构建、未启用生产准入、未交付**。
+状态：用户 2026-12-31 20:43 批准窄开发；当前完成独立 SSA proof-stage 和源码 facts nomination 两段私有候选测试源码，**未构建、未启用生产准入、未交付**。
 
 依据：[Guide 07](../guide/07-calls-lambdas-closures.md)、ADR-0036、[SPEC-1570](../archive/specs/1570-v1-bound-mutating-closures.md)。
 
@@ -35,3 +35,9 @@ fun main() {
 4. 保持 SPEC-1570 的 MoveOnly nested 根 L0164；保留 reentrant、动态、递归 writer、共享 live root 冲突、return/field/own/move/thread 以及 wider nested/wrapper 负控。高阶 writer 的 callable formal 另案，未证实不重入前依然拒绝。
 
 本案依附 E2/E3 canonical checklists，不另建第二套核销台账。
+
+### 第二私有门：真实 Unit 来源 nomination
+
+`unit_plan::narrow_writer_wrapper::source_nomination_uses_real_ordinary_names_types_captures_and_call_sites` 使用真实普通 check 产物，按一份 compilation unit 预索引 capture / 名称引用。仅接受明确的四条词法语句、唯一 Int 根、writer 的单根赋值（可选 intrinsic println 插值）、wrapper 的一/两次调用、同一 wrapper 的一次直调；冻结 SourceUnitId、DeclarationId、root/writer/wrapper symbol 和 expression IDs、每个实际 Span，并核对真正 UnitCallableOrigin 与 dispatch 事实。相同偏移另一文件、三次 wrapper 内调用、额外 wrapper 入口均不被提名。这个计划尚未映射为 Refine slot / SSA ids，旧生产拒绝不变。
+
+物理第一门目前加强为 fixture-issued distinct spans、完整单 block tape、确切 initial ValueId、单 thunk projection→整数写→end→return，模块入口一次建索引以及指定旧验证器拒绝 reason。它暂不接受真实 `+=` 的 overflow CFG 或 println 的完整借用/析构 tape；必须在后续真实发射证据形成后补齐，不能由源码形态替代。

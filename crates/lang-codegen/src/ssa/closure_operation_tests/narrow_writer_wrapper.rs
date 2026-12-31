@@ -3,14 +3,16 @@
 //! the capture operand. No existing ownership/closure verifier gate is relaxed here.
 use super::*;
 use crate::ssa::model::{
-    CallableSignature, CaptureSlot, Definition, Instruction, InstructionId, LoanId, PlaceAccess,
-    ScalarConstant,
+    CallableSignature, CaptureSlot, Definition, Instruction, InstructionId, LoanId, ScalarConstant,
 };
 use lang_frontend::source::Span;
 
 #[derive(Clone)]
 struct Planned {
     root: LoanId,
+    initial: ValueId,
+    writer_source: Span,
+    ingress_source: Span,
     writer: ValueId,
     writer_thunk: FunctionId,
     wrapper: ValueId,
@@ -92,72 +94,73 @@ fn all_uses(f: &Function, id: EntityId) -> Vec<&Instruction> {
         .collect()
 }
 
-// Strictly no other way of entering either thunk; the wrapper has only one real formation.
-fn only_formation(module: &Module, thunk: FunctionId, formation: InstructionId) -> bool {
-    let mut found = false;
-    for row in module.functions.iter().flat_map(|f| &f.instructions) {
-        match row.operation {
-            Operation::ClosureConstruct { thunk: target, .. } if target == thunk => {
-                if row.id != formation || found {
-                    return false;
-                }
-                found = true;
-            }
-            Operation::FunctionAddress { target }
-            | Operation::DirectCall { callee: target, .. }
-            | Operation::BorrowCall { callee: target, .. }
-            | Operation::RangeCall { callee: target, .. }
-            | Operation::ContainerGenerate {
-                initializer: target,
-                ..
-            } if target == thunk => return false,
-            _ => {}
+// Freeze each thunk's sole ingress in one pass. A bare entry or second
+// formation poisons the identity; no candidate-driven module traversal.
+#[derive(Default)]
+struct ThunkEntries(std::collections::BTreeMap<FunctionId, Option<InstructionId>>);
+
+impl ThunkEntries {
+    fn new(module: &Module) -> Self {
+        let mut this = Self::default();
+        for row in module.functions.iter().flat_map(|f| &f.instructions) {
+            let (target, formation) = match row.operation {
+                Operation::ClosureConstruct { thunk, .. } => (thunk, Some(row.id)),
+                Operation::FunctionAddress { target }
+                | Operation::DirectCall { callee: target, .. }
+                | Operation::BorrowCall { callee: target, .. }
+                | Operation::RangeCall { callee: target, .. }
+                | Operation::ContainerGenerate {
+                    initializer: target,
+                    ..
+                } => (target, None),
+                _ => continue,
+            };
+            this.0
+                .entry(target)
+                .and_modify(|entry| *entry = None)
+                .or_insert(formation);
         }
+        this
     }
-    found
+    fn only_formation(&self, thunk: FunctionId, formation: InstructionId) -> bool {
+        self.0.get(&thunk) == Some(&Some(formation))
+    }
 }
 
 // Test-stage only: the writer's direct operation graph excludes all callables and opaque calls.
 fn writer_body(f: &Function) -> Option<()> {
-    let EntityId::Loan(environment) = f.blocks.first()?.parameters[0] else {
+    // This fixture-stage proof intentionally accepts only the straight-line
+    // projection / literal mutation / release shape. Checked arithmetic with
+    // a genuine Abort edge and print temporaries require their own exact tape.
+    let [block] = f.blocks.as_slice() else {
         return None;
     };
-    let mut projection = None;
-    let mut writes = 0;
-    for row in &f.instructions {
-        match row.operation {
-            Operation::CaptureSlot(CaptureSlot::Project {
-                environment: source,
-                field: 0,
-            }) if source == environment && projection.is_none() => {
-                projection = Some(result_loan(row)?);
-            }
-            Operation::LoanMutate { loan, .. } if Some(loan) == projection => writes += 1,
-            Operation::Read {
-                source: PlaceAccess::Loan(loan),
-            } if Some(loan) == projection => {}
-            Operation::Constant(_)
-            | Operation::Copy { .. }
-            | Operation::CheckedArithmetic { .. }
-            | Operation::Binary { .. }
-            | Operation::Compare { .. }
-            | Operation::BooleanNot { .. }
-            | Operation::BorrowEnd { .. }
-            | Operation::StringLiteral { .. }
-            | Operation::StringFromScalar { .. }
-            | Operation::StringAppend { .. }
-            | Operation::PrintLiteral { .. }
-            | Operation::PrintString { .. }
-            | Operation::RootPlace { .. }
-            | Operation::BorrowBegin {
-                kind: LoanKind::Shared,
-                ..
-            }
-            | Operation::Drop { .. } => {}
-            _ => return None,
-        }
+    let [EntityId::Loan(environment)] = block.parameters.as_slice() else {
+        return None;
+    };
+    let [project, constant, mutate, end] = block.instructions.as_slice() else {
+        return None;
+    };
+    let project = f.instruction(*project)?;
+    if !matches!(project.operation, Operation::CaptureSlot(CaptureSlot::Project { environment: source, field: 0 }) if source==*environment)
+    {
+        return None;
     }
-    (projection.is_some() && writes > 0).then_some(())
+    let loan = result_loan(project)?;
+    let constant = f.instruction(*constant)?;
+    let [EntityId::Value(value)] = constant.results.as_slice() else {
+        return None;
+    };
+    if !matches!(
+        constant.operation,
+        Operation::Constant(ScalarConstant::Integer(_))
+    ) || !matches!(f.instruction(*mutate)?.operation, Operation::LoanMutate { loan: target, value: rhs } if target==loan && rhs==*value)
+        || !matches!(f.instruction(*end)?.operation, Operation::BorrowEnd { loan: held } if held==loan)
+        || !matches!(block.terminator.as_ref()?.kind, TerminatorKind::Return{ref values} if values.is_empty())
+    {
+        return None;
+    }
+    Some(())
 }
 
 // Single straight-line wrapper thunk, following only its own field 0.
@@ -178,17 +181,21 @@ fn wrapper_body(f: &Function, expected: &[Span]) -> Option<()> {
     let mut call_view = None;
     let mut calls = Vec::new();
     let mut invoked = false;
+    let mut formed_field = false;
+    let mut formed_view = false;
     for id in &block.instructions {
         let row = f.instruction(*id)?;
         match row.operation {
             Operation::SharedFieldLoan { base, field: 0 }
-                if base == *environment && field.is_none() =>
+                if base == *environment && !formed_field =>
             {
+                formed_field = true;
                 field = Some(result_loan(row)?)
             }
             Operation::SharedReferenceFollow { source }
-                if Some(source) == field && view.is_none() =>
+                if Some(source) == field && !formed_view =>
             {
+                formed_view = true;
                 view = Some(result_loan(row)?)
             }
             Operation::SharedReborrow { source } | Operation::CallableViewOf { source }
@@ -219,7 +226,9 @@ fn wrapper_body(f: &Function, expected: &[Span]) -> Option<()> {
             _ => return None,
         }
     }
-    (field.is_none()
+    (formed_field
+        && formed_view
+        && field.is_none()
         && view.is_none()
         && call_view.is_none()
         && (1..=2).contains(&calls.len())
@@ -242,8 +251,13 @@ fn certify(module: &Module, p: &Planned) -> Option<()> {
     }
     let writer = definition(host, EntityId::Value(p.writer))?;
     let wrapper = definition(host, EntityId::Value(p.wrapper))?;
-    if wrapper.id != p.formation
-        || writer.origin.span().source_id() != p.source.source_id()
+    if p.writer_source.source_id() != p.source.source_id()
+        || p.ingress_source.source_id() != p.source.source_id()
+        || p.writer_calls
+            .iter()
+            .any(|call| call.source_id() != p.source.source_id())
+        || wrapper.id != p.formation
+        || writer.origin.span() != p.writer_source
         || wrapper.origin.span() != p.source
         || writer.id == wrapper.id
     {
@@ -271,7 +285,7 @@ fn certify(module: &Module, p: &Planned) -> Option<()> {
             Operation::ExclusiveRootReborrow{source} if source==p.root)
         || !matches!(
             definition(host, EntityId::Loan(p.root))?.operation,
-            Operation::CaptureSlot(CaptureSlot::Open { .. })
+            Operation::CaptureSlot(CaptureSlot::Open { value }) if value==p.initial
         )
     {
         return None;
@@ -315,8 +329,9 @@ fn certify(module: &Module, p: &Planned) -> Option<()> {
     unit_thunk(module, p.writer_thunk, writer_env).and_then(writer_body)?;
     unit_thunk(module, p.wrapper_thunk, wrapper_env)
         .and_then(|f| wrapper_body(f, &p.writer_calls))?;
-    if !only_formation(module, p.writer_thunk, writer.id)
-        || !only_formation(module, p.wrapper_thunk, wrapper.id)
+    let entries = ThunkEntries::new(module);
+    if !entries.only_formation(p.writer_thunk, writer.id)
+        || !entries.only_formation(p.wrapper_thunk, wrapper.id)
     {
         return None;
     }
@@ -343,6 +358,7 @@ fn certify(module: &Module, p: &Planned) -> Option<()> {
     if writer_place.id != place_row.id
         || !matches!(writer_drop.operation,Operation::Drop{owner} if owner==p.writer)
         || invoke.id != p.ingress
+        || invoke.origin.span() != p.ingress_source
         || !matches!(invoke.operation,Operation::CallableInvoke{callable,ref arguments} if callable==p.wrapper && arguments.is_empty())
         || !matches!(wrapper_drop.operation,Operation::Drop{owner} if owner==p.wrapper)
         || root_reborrow.id != definition(host, EntityId::Loan(*held))?.id
@@ -357,6 +373,8 @@ fn certify(module: &Module, p: &Planned) -> Option<()> {
     }
     // Instruction construction order is verified by the actual sole basic block tape.
     let ordered = [
+        definition(host, EntityId::Value(p.initial))?.id,
+        definition(host, EntityId::Loan(p.root))?.id,
         root_reborrow.id,
         writer.id,
         place_row.id,
@@ -369,13 +387,7 @@ fn certify(module: &Module, p: &Planned) -> Option<()> {
         writer_drop.id,
         root_close.id,
     ];
-    let mut cursor = 0;
-    for id in &block.instructions {
-        if ordered.get(cursor) == Some(id) {
-            cursor += 1;
-        }
-    }
-    if cursor != ordered.len()
+    if block.instructions.as_slice() != ordered
         || block
             .terminator
             .as_ref()?
@@ -427,7 +439,19 @@ fn append(f: &mut Function, b: BlockId, op: Operation, o: &Origin) -> Instructio
 }
 
 fn sample(repetitions: usize) -> (Program, Planned) {
-    let o = origin();
+    let mut sources = SourceMap::default();
+    let src = sources
+        .add_source(
+            "wrapper-fixture.ko",
+            "root writer wrapper ingress call1 call2 call3",
+        )
+        .unwrap();
+    let span = |start, end| Origin::Source(sources.span(src, start, end).unwrap());
+    let o = span(0, 4);
+    let writer_source = span(5, 11);
+    let wrapper_source = span(12, 19);
+    let ingress_source = span(20, 27);
+    let callsites = [span(28, 33), span(34, 39), span(40, 45)];
     let mut program = Program::default();
     let id = program.add_module("nested-writer-physical-candidate");
     let m = program.module_mut(id).unwrap();
@@ -527,7 +551,7 @@ fn sample(repetitions: usize) -> (Program, Planned) {
         LoanKind::Shared,
         &o,
     );
-    for _ in 0..repetitions {
+    for callsite in &callsites[..repetitions] {
         append(
             f,
             b,
@@ -535,7 +559,7 @@ fn sample(repetitions: usize) -> (Program, Planned) {
                 view,
                 arguments: vec![],
             },
-            &o,
+            callsite,
         );
     }
     append(f, b, Operation::BorrowEnd { loan: view }, &o);
@@ -577,7 +601,7 @@ fn sample(repetitions: usize) -> (Program, Planned) {
             captures: vec![ClosureCaptureOperand::Exclusive(held)],
         },
         &[writer_ty],
-        &o,
+        &writer_source,
     )[0];
     let EntityId::Place(place) = f
         .append_instruction(
@@ -619,7 +643,7 @@ fn sample(repetitions: usize) -> (Program, Planned) {
                 captures: vec![ClosureCaptureOperand::Shared(view)],
             },
             vec![EntityType::Value(wrapper_ty)],
-            o.clone(),
+            wrapper_source.clone(),
         )
         .unwrap();
     let wrapper = value(entities[0]);
@@ -630,7 +654,7 @@ fn sample(repetitions: usize) -> (Program, Planned) {
             callable: wrapper,
             arguments: vec![],
         },
-        &o,
+        &ingress_source,
     );
     append(f, b, Operation::Drop { owner: wrapper }, &o);
     append(f, b, Operation::BorrowEnd { loan: parent }, &o);
@@ -648,14 +672,17 @@ fn sample(repetitions: usize) -> (Program, Planned) {
         program,
         Planned {
             root,
+            initial,
+            writer_source: writer_source.span(),
+            ingress_source: ingress_source.span(),
             writer,
             writer_thunk,
             wrapper,
             wrapper_thunk,
             formation,
             ingress,
-            source: o.span(),
-            writer_calls: vec![o.span(); repetitions],
+            source: wrapper_source.span(),
+            writer_calls: callsites[..repetitions].iter().map(Origin::span).collect(),
         },
     )
 }
@@ -667,7 +694,16 @@ fn narrow_wrapper_physical_candidate_rejects_identity_and_overlap_mutations() {
         let m = &program.modules[0];
         assert_eq!(certify(m, &plan), Some(()));
         // Production intentionally remains denied at this stage.
-        verify_program(&program).expect_err("source-issued ordinary permission not implemented");
+        assert!(
+            has_error(&program, |kind| matches!(
+                kind,
+                VerifyErrorKind::OperationContract {
+                    reason: "a closure with exclusive captures cannot be captured"
+                }
+            )),
+            "exact old denial: {:?}",
+            verify_program(&program)
+        );
         let mut wrong = plan.clone();
         wrong.writer = plan.wrapper;
         assert_eq!(certify(m, &wrong), None);

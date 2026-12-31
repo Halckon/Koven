@@ -18,6 +18,8 @@ mod interpolation;
 use concrete_types::deinit;
 mod recipe_validation;
 mod runtime_layout;
+#[cfg(test)]
+mod narrow_writer_wrapper;
 pub(crate) mod scoped_owned;
 mod static_calls;
 
