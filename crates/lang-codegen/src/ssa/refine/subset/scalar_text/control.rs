@@ -22,11 +22,22 @@ pub(in crate::ssa::refine::subset) enum LoopRoute {
 }
 
 pub(in crate::ssa::refine) fn accepts(inputs: &RefineInputs<'_>) -> bool {
-    let (accepted, retry) = accepts_with_loop_route(inputs, LoopRoute::Existing);
+    let (accepted, retry) = accepts_with_loop_route(
+        inputs,
+        LoopRoute::Existing,
+        #[cfg(test)]
+        None,
+    );
     accepted
         || retry
             && has_loop_route_candidate(inputs)
-            && accepts_with_loop_route(inputs, LoopRoute::Candidate).0
+            && accepts_with_loop_route(
+                inputs,
+                LoopRoute::Candidate,
+                #[cfg(test)]
+                None,
+            )
+            .0
 }
 
 // Span membership only avoids a retry on unrelated files. The retry itself must

@@ -95,7 +95,17 @@ impl Builder<'_, '_> {
                 }
                 Ok(last)
             }
-            Statement::Expression { expression } => self.expression(expression),
+            Statement::Expression { expression } => {
+                #[cfg(test)]
+                if self.test_vpl_call == Some(self.unit(expression)) {
+                    self.test_vpl_call.take();
+                    let result = self
+                        .lower_vpl01(expression)?
+                        .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
+                    return self.finish_expression(expression, result);
+                }
+                self.expression(expression)
+            }
             Statement::LocalVariable { declaration } => self.local_variable(declaration, span),
             Statement::While {
                 condition, body, ..

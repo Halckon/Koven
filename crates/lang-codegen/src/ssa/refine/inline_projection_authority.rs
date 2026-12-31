@@ -20,7 +20,7 @@ use lang_frontend::{
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod ordinary;
-mod source_gate;
+pub(super) mod source_gate;
 pub(in crate::ssa) use ordinary::attach_test_issued_local;
 pub(in crate::ssa::refine) use ordinary::{IssuedPhysical, OrdinaryConsumer, OrdinaryPlan};
 

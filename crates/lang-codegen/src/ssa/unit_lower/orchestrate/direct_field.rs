@@ -81,6 +81,8 @@ fn lower_plan(
         None,
         #[cfg(test)]
         None,
+        #[cfg(test)]
+        None,
         None,
         Some(plan),
     )?;

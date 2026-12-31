@@ -160,6 +160,8 @@ fn lower_request(
         None,
         #[cfg(test)]
         None,
+        #[cfg(test)]
+        None,
         Some(request),
         None,
     )?;

@@ -697,3 +697,24 @@ pub(in crate::ssa) fn lower_mixed_loop_cleanup<'a>(
     )?;
     emit::emit(&body, function, entry, parameters, inputs.span)
 }
+
+/// Test-only explicit source-selected VPL route. Uses the same Builder and
+/// emitter as ordinary Refine; the caller still runs the normal final verifier.
+#[cfg(test)]
+pub(in crate::ssa) fn lower_vpl_selected(
+    inputs: &RefineInputs<'_>,
+    function: &mut Function,
+    entry: BlockId,
+    parameters: &[EntityId],
+    types: &RefineTypes<'_>,
+    call: UnitExpressionId,
+) -> Result<(), LoweringError> {
+    if !subset::accepts_vpl(inputs, call) {
+        return Err(crate::ssa::lowering_support::error(
+            crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode,
+            inputs.span,
+        ));
+    }
+    let body = build::vpl01::build_selected(inputs, parameters, types, call)?;
+    emit::emit(&body, function, entry, parameters, inputs.span)
+}

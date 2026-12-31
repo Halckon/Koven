@@ -6,6 +6,8 @@ pub(super) mod mixed_loop;
 mod pr120_range_source_contract_tests;
 #[cfg(test)]
 mod pr120_verifier_diagnostics;
+#[cfg(test)]
+mod vpl01_selected;
 use super::*;
 use crate::ssa::{refine::CallableRoute, unit_plan::ResolvedUnitCallInstance};
 #[cfg(all(test, feature = "loan-observation-test-support"))]
@@ -15,7 +17,6 @@ mod conditional_break_intake;
 pub(super) mod direct_field;
 #[cfg(test)]
 mod finite_owned_route;
-
 #[cfg(test)]
 mod local_nullable_intake;
 mod ordinary_identity;
@@ -61,6 +62,8 @@ pub(crate) fn lower_prepared_resource_unit(
         Some(view),
         None,
         None,
+        None,
+        #[cfg(test)]
         None,
         #[cfg(test)]
         None,
@@ -151,10 +154,8 @@ impl EitherCallerSet<'_, '_, '_> {
         }
     }
 }
-
 #[path = "c_library.rs"]
 pub(crate) mod c_library;
-
 // One assembly transaction for all roots; production still calls the singleton adapter.
 fn lower_unit_roots_impl(
     source_inputs: (&SourceMap, &[SourceUnitInput<'_>]),
@@ -180,7 +181,6 @@ fn lower_unit_roots_impl(
         capture,
     )
 }
-
 #[allow(clippy::too_many_arguments)]
 fn lower_unit_roots_with_partial(
     source_inputs: (&SourceMap, &[SourceUnitInput<'_>]),
@@ -215,6 +215,8 @@ fn lower_unit_roots_with_partial(
         indexed,
         #[cfg(test)]
         capture,
+        #[cfg(test)]
+        None,
         None,
         None,
     )?;
@@ -225,7 +227,6 @@ type LoweredRoots = (
     BTreeMap<DeclarationId, FunctionId>,
     Option<FunctionId>,
 );
-
 #[allow(clippy::too_many_arguments)]
 fn lower_unit_roots_with_display(
     source_inputs: (&SourceMap, &[SourceUnitInput<'_>]),
@@ -246,6 +247,7 @@ fn lower_unit_roots_with_display(
         &lang_frontend::ownership_checking::ValidatedCompilationUnitOwnership,
     )>,
     #[cfg(test)] capture: Option<&mut pr120_verifier_diagnostics::Capture>,
+    #[cfg(test)] vpl_selected: Option<UnitItemId>,
     identity: Option<crate::ssa::unit_plan::ordinary_identity_candidate::WorklistRequest>,
     direct_field: Option<crate::ssa::unit_plan::UnitInstancePlan>,
 ) -> Result<LoweredRoots, LoweringError> {
@@ -619,6 +621,8 @@ fn lower_unit_roots_with_display(
         selection.validate_instances(&plans)?;
     }
     let body_context = super::planned_body::PlannedBodyContext {
+        #[cfg(test)]
+        vpl_selected,
         indexed_route: indexed_route.as_ref(),
         mixed_loop,
         nullable_lexical_resource: partial_resource
@@ -844,7 +848,6 @@ fn lower_unit_roots_with_display(
         .transpose()?;
     Ok((program, entry_ids, formatter))
 }
-
 // A selected concrete plan keeps its source token, wrapper expression and thunk ID.
 pub(super) fn emit_thunk(
     context: &super::planned_body::PlannedBodyContext<'_>,
@@ -958,7 +961,6 @@ pub(super) fn emit_thunk(
     }
     result
 }
-
 // The production driver must supply a successful ordinary Unit validation.
 // A raw ownership result (including a staged diagnostic) is not admissible.
 pub(crate) fn lower_prepared_local_indexed_unit(
