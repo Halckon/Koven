@@ -482,7 +482,7 @@ pub(in crate::ssa) mod error_order {
          class GrowA<T>(val next: GrowB<List<T>>)\n\
          class GrowB<U>(val next: GrowA<U>)\n\
          class Reader<T>: Base<GrowA<T>> {}\n\
-         class Host<T>(val bad: Array<T>, val reader: Reader<T>): Base<GrowA<T>> by reader {}\n\
+         class Host<T>(val bad: () -> T, val reader: Reader<T>): Base<GrowA<T>> by reader {}\n\
          fun entry(host: Host<Int>): Int = host.read()",
         );
         let inputs = [SourceUnitInput::new("root", "p/main.ko", source, &parsed)];
