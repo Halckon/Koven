@@ -26,3 +26,35 @@ fun main() {
 "#;
     assert_both_native_entries(source, b"29\n");
 }
+
+#[test]
+fn move_only_value_class_in_list_for_and_map_with_value() {
+    let source = r#"
+value class VItem(val name: String, val n: Int)
+
+fun main() {
+    val xs = Rc(listOf(Pair("a", 1), Pair("bb", 2)))
+    var pairSum = 0
+    for (p in xs.value) {
+        pairSum = pairSum + p.first.length + p.second
+    }
+    val items = listOf(VItem("a", 1), VItem("bb", 2))
+    var itemSum = 0
+    for (p in items) {
+        itemSum = itemSum + p.name.length + p.n
+    }
+    val mp = Rc(mapOf(Pair("k", Pair(3, "ok"))))
+    var pairOut = 0
+    val pairHit = mp.value.withValue("k") { p ->
+        pairOut = p.first + p.second.length
+    }
+    val mv = mapOf(Pair("k", VItem("ok", 3)))
+    var itemOut = 0
+    val itemHit = mv.withValue("k") { p ->
+        itemOut = p.n + p.name.length
+    }
+    println(pairHit.toString() + ":" + itemHit.toString() + ":" + (pairSum + itemSum + pairOut + itemOut).toString())
+}
+"#;
+    assert_both_native_entries(source, b"true:true:22\n");
+}

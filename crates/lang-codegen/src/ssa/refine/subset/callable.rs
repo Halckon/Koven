@@ -767,7 +767,9 @@ impl Checker<'_, '_> {
                             ) || typed.non_null_use(self.id(ungrouped)).is_some()
                                 || (allow_local_root
                                     && self.parameter_mode(symbol).is_none()
-                                    && self.class_signature(owner_ty).is_some())
+                                    && (self.class_signature(owner_ty).is_some()
+                                        || (self.for_borrowed.contains(&symbol)
+                                            && self.move_value_class(owner_ty))))
                         }),
                         _ => false,
                     };
@@ -778,8 +780,12 @@ impl Checker<'_, '_> {
                 }
             }
         };
-        // The local owner may be specialized; only the exact published
-        // field layout at this concrete parent can authorize the projection.
+        if self.move_value_class(parent_ty) {
+            return self
+                .nominal_field(parent_ty, projection.field())
+                .then_some(field_ty);
+        }
+        // Only the exact published field layout at this concrete parent authorizes projection.
         if !self.class(parent_ty) {
             return None;
         }
@@ -792,13 +798,8 @@ impl Checker<'_, '_> {
         (fields.get(index) == Some(&field_ty)).then_some(field_ty)
     }
 
-    /// Returns true if the call expression tree contains a field replacement (`replace(&h.field, ...)`).
-    ///
-    /// Capability contract:
-    /// Direct calls whose arguments involve field replacements require fine-grained loan management and
-    /// automatic `BorrowEnd` insertion on early-exit paths in `ssa::refine`.
-    /// Ordinary direct calls with control transfers but without field replacements remain on `unit_lower`
-    /// to preserve legacy prefix scope rejection contracts.
+    /// True if `call` contains a field replacement (`replace(&h.field, ...)`),
+    /// which requires fine-grained loan cleanup on early-exit paths in `ssa::refine`.
     fn call_has_field_replace(&self, call: ExpressionId) -> bool {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(call) else {
             return false;
