@@ -722,6 +722,11 @@ impl Builder<'_, '_> {
         }
         let (owner, mut created, mut reads) = if let Some(held) = self.held_container(receiver)? {
             (held, Vec::new(), Vec::new())
+        } else if let Some((rc_root, _)) = self.inputs.rc_value_access(receiver) {
+            let (owner, created, mut reads) = self.rc_payload_loan(rc_root, span)?;
+            self.note_index_receiver(receiver, &created)?;
+            reads.push(receiver);
+            (owner, created, reads)
         } else if descriptor.range {
             let symbol = self.named_container_symbol(receiver, span)?;
             let (view, created) = self.view_descriptor_loan(symbol, span)?;

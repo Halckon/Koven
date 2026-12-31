@@ -120,8 +120,17 @@ impl Checker<'_, '_> {
         if nested.is_some() && !self.nested_element_container(receiver) {
             return false;
         }
+        let rc_value = self
+            .inputs
+            .rc_value_access(receiver)
+            .filter(|&(rc_root, payload)| {
+                payload == container_ty
+                    && self.storage_type(payload)
+                    && self.rc_operation_on_owner(rc_root).is_some()
+            })
+            .map(|(rc_root, _)| rc_root);
         let index = descriptor.index.expression();
-        if projected.is_some() || current.is_some() {
+        if projected.is_some() || current.is_some() || rc_value.is_some() {
             // 提前退出先归还为求下标而借用的字段；下标本身须能正常完成。
             if self.inputs.typed.expression_falls_through(self.id(index)) != Some(true) {
                 return false;
@@ -135,6 +144,16 @@ impl Checker<'_, '_> {
             return false;
         }
         let rooted = |place: &lang_frontend::ownership_checking::UnitOwnershipPlace| {
+            if let Some(rc_root) = rc_value {
+                return self
+                    .inputs
+                    .typed
+                    .rc_operation(self.id(rc_root))
+                    .is_some_and(|op| {
+                        self.reference(self.ungrouped(op.receiver().expression()))
+                            == Some(place.root())
+                    });
+            }
             let Some((fields, elements)) = place.as_terminal_element_path() else {
                 // Borrow bindings carry the origin of the whole container. The
                 // element index is supplied by the checked descriptor above.
@@ -155,7 +174,8 @@ impl Checker<'_, '_> {
                 _ => false,
             }
         };
-        let is_temporary = symbol.is_none() && projected.is_none() && nested.is_none();
+        let is_temporary =
+            symbol.is_none() && projected.is_none() && nested.is_none() && rc_value.is_none();
         let receiver_target =
             display_target.or_else(|| self.shared_element_receiver(self.id(call), self.id(value)));
         let loan_ok = self.inputs.owned.loans().iter().any(|loan| {

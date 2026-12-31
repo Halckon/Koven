@@ -708,3 +708,24 @@ fun main(): Unit {
         b"idx:10:20:30\nget:10:20:-1\n",
     );
 }
+
+#[test]
+fn rc_list_value_index_call_arguments() {
+    assert_both_native_entries(
+        r#"
+fun show_int(x: Int): Unit { println("i:${x}") }
+
+fun main(): Unit {
+    val ri: Rc<List<Int>> = Rc(listOf(10, 20, 30))
+    println(ri.value[1].toString())
+    show_int(ri.value[2])
+
+    val rs: Rc<List<String>> = Rc(listOf("alpha", "beta"))
+    val rs2 = rs.share()
+    println(rs.value[0])
+    println(rs2.value[1])
+}
+"#,
+        b"20\ni:30\nalpha\nbeta\n",
+    );
+}
