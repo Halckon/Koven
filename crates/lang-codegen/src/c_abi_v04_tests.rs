@@ -645,3 +645,118 @@ fn classifier_accepts_char_fields_inside_pod_structs_and_tracks_char_input() {
         "{header}"
     );
 }
+
+#[test]
+fn cross_target_v04_header_and_symbol_scripts_are_deterministic_and_exact() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v04_cross_target");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+    let char_ty = module.intern_type(SsaTypeKind::Char);
+    let str_ty = module.add_string_owner_type();
+
+    let mixed_ty = module
+        .add_aggregate_type("MixedEntry", vec![bool_ty, char_ty, i32_ty])
+        .expect("MixedEntry");
+    let opt_mixed_ty = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: mixed_ty,
+        niche: false,
+    });
+    let num_ty = module
+        .add_aggregate_type("NumPair", vec![i32_ty, i32_ty])
+        .expect("NumPair");
+    let list_num_ty = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: num_ty,
+    });
+    let list_char_ty = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: char_ty,
+    });
+
+    let f_id = module
+        .add_function("process_mixed", vec![opt_mixed_ty], dummy_origin())
+        .expect("process_mixed");
+    {
+        let f = module.function_mut(f_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![
+                    EntityType::Loan {
+                        kind: LoanKind::Exclusive,
+                        target: mixed_ty,
+                    },
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: str_ty,
+                    },
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: list_char_ty,
+                    },
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: list_num_ty,
+                    },
+                ],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let linux_plan = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::renamed("process_mixed", "c_process_mixed")],
+    )
+    .expect("linux plan");
+    let macos_plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[CExportSpec::renamed("process_mixed", "c_process_mixed")],
+    )
+    .expect("macos plan");
+
+    let linux_header = linux_plan.render_c_header("KOVEN_V04_CROSS_H");
+    let macos_header = macos_plan.render_c_header("KOVEN_V04_CROSS_H");
+    assert_eq!(linux_header, macos_header);
+    assert_eq!(
+        linux_header,
+        linux_plan.render_c_header("KOVEN_V04_CROSS_H")
+    );
+    assert!(
+        linux_header.contains("#include <stddef.h>"),
+        "{linux_header}"
+    );
+    assert!(
+        linux_header.contains("#include <stdbool.h>"),
+        "{linux_header}"
+    );
+    assert!(
+        linux_header.contains("static_assert(sizeof(MixedEntry) == 12 && alignof(MixedEntry) == 4"),
+        "{linux_header}"
+    );
+    assert!(
+        linux_header.contains("/* Contract: arg0 non-null inout MixedEntry* (Unicode, bool-normalized); arg1 UTF-8 view (NULL+0 allowed); arg2 aligned Unicode scalar slice (NULL+0 allowed); arg3 aligned NumPair slice (NULL+0 allowed); returns true if written to non-null out_val */"),
+        "{linux_header}"
+    );
+
+    assert_eq!(
+        linux_plan.render_elf_version_script("KOVEN_V04"),
+        "KOVEN_V04 {\n    global:\n        c_process_mixed;\n    local:\n        *;\n};\n"
+    );
+    assert_eq!(
+        macos_plan.render_macho_exported_symbols_list(),
+        "_c_process_mixed\n"
+    );
+}
