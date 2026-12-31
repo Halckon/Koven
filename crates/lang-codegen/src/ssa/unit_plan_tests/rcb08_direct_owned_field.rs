@@ -416,6 +416,23 @@ fn rcb08_ordinary_repeated_returned_owners_keep_distinct_physical_cleanup() {
                     "d.n.clone()",
                 )
             };
+            let (outputs, output_strings, result_reads) = if resource {
+                (
+                    [
+                        one_span(r#"println("${first.n}")"#),
+                        one_span(r#"println("${second.n}")"#),
+                    ],
+                    [one_span(r#""${first.n}""#), one_span(r#""${second.n}""#)],
+                    [one_span("first.n"), one_span("second.n")],
+                )
+            } else {
+                let values = [one_span("first"), one_span("second")];
+                (
+                    [one_span("println(first)"), one_span("println(second)")],
+                    values,
+                    values,
+                )
+            };
             let evidence = OwnedReturnSource {
                 capture: one_span(capture),
                 holder: one_span(holder),
@@ -427,6 +444,10 @@ fn rcb08_ordinary_repeated_returned_owners_keep_distinct_physical_cleanup() {
                 projections: &projections,
                 invocations: &invocations,
                 tail: one_span(r#"println("tail")"#),
+                tail_literal: one_span(r#""tail""#),
+                outputs: &outputs,
+                output_strings: &output_strings,
+                result_reads: &result_reads,
             };
             let main = declaration(&names, "main");
             assert!(
@@ -435,7 +456,7 @@ fn rcb08_ordinary_repeated_returned_owners_keep_distinct_physical_cleanup() {
             );
             let (program, entry) = unit_lower::lower_owned_unit_with_entry(&view, main)
                 .expect("ordinary returned-owner route must lower");
-            verify_ordinary_owned_returns(&program, entry, evidence);
+            verify_ordinary_owned_returns(&program, entry, evidence, &view);
         }
     }
 }

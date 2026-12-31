@@ -1,6 +1,6 @@
 //! Independent replay of real ordinary returned-owner identities.
 use super::*;
-use lang_frontend::source::Span;
+use lang_frontend::{source::Span, type_checking::UnitExpressionId};
 
 #[derive(Clone, Copy)]
 pub(in crate::ssa) struct OwnedReturnSource<'a> {
@@ -13,6 +13,10 @@ pub(in crate::ssa) struct OwnedReturnSource<'a> {
     pub projections: &'a [Span],
     pub invocations: &'a [Span],
     pub tail: Span,
+    pub tail_literal: Span,
+    pub outputs: &'a [Span],
+    pub output_strings: &'a [Span],
+    pub result_reads: &'a [Span],
 }
 
 fn result(row: &crate::ssa::model::Instruction) -> Option<ValueId> {
@@ -22,33 +26,11 @@ fn result(row: &crate::ssa::model::Instruction) -> Option<ValueId> {
     }
 }
 
-fn deinit_identity(
-    module: &crate::ssa::model::Module,
-    ty: SsaTypeId,
-    span: Span,
-) -> Option<FunctionId> {
-    let id = module.deinit(ty)?;
-    let function = module.function(id)?;
-    let receiver = EntityType::Loan {
-        kind: LoanKind::Shared,
-        target: ty,
-    };
-    (function.origin == Origin::Source(span)
-        && function.receiver == Some(receiver)
-        && function.return_types.is_empty()
-        && module
-            .functions
-            .iter()
-            .filter(|row| row.origin == Origin::Source(span))
-            .count()
-            == 1)
-        .then_some(id)
-}
-
 fn owned_returns(
     program: &crate::ssa::model::Program,
     entry: FunctionId,
     source: OwnedReturnSource<'_>,
+    view: &OwnedCompilationUnitView<'_, '_>,
 ) -> Option<()> {
     let module = program.module(entry.module())?;
     let caller = module.function(entry)?;
@@ -70,7 +52,70 @@ fn owned_returns(
     let stored = result(holder)?;
     let capture_ty = caller.entity(EntityId::Value(captured))?.ty.semantic_type();
     let holder_ty = caller.entity(EntityId::Value(stored))?.ty.semantic_type();
-    let capture_deinit = deinit_identity(module, capture_ty, source.capture_deinit)?;
+    let parsed = parsed_by_source_unit(view.inputs(), view.names()).ok()?;
+    let locate = |span| {
+        let matches = parsed
+            .iter()
+            .enumerate()
+            .flat_map(|(index, file)| {
+                file.ast()
+                    .expressions()
+                    .iter()
+                    .filter_map(move |(id, node)| (node.span() == span).then_some((index, id)))
+            })
+            .collect::<Vec<_>>();
+        let [id] = matches.as_slice() else {
+            return None;
+        };
+        Some(UnitExpressionId::new(
+            view.names().names().index().source_units().get(id.0)?.id(),
+            id.1,
+        ))
+    };
+    let capture_ctor = locate(source.capture)?;
+    let (capture_deinit, _) =
+        deinit::replay_deinit_for_ctor(module, capture_ty, view, capture_ctor, &parsed, "drop ")?;
+    if module.function(capture_deinit)?.origin != Origin::Source(source.capture_deinit) {
+        return None;
+    }
+    let [seed] = view.types().construction(capture_ctor)?.arguments() else {
+        return None;
+    };
+    let seed_id = seed.argument();
+    let seed_span = parsed
+        .get(seed_id.source_unit().index())?
+        .ast()
+        .expressions()
+        .get(seed_id.expression())
+        .ok()?
+        .span();
+    let seed_text = view.sources().slice(seed_span).ok()?;
+    let literal = one(caller, |row| {
+        row.origin == Origin::Source(seed_span)
+            && match &row.operation {
+                Operation::Constant(ScalarConstant::Integer(value)) => {
+                    seed_text == "7" && *value == 7 && source.result_deinit.is_some()
+                }
+                Operation::StringLiteral { bytes, .. } => {
+                    seed_text == "\"seven\""
+                        && bytes.as_slice() == b"seven"
+                        && source.result_deinit.is_none()
+                }
+                _ => false,
+            }
+    })?;
+    let Operation::HeapAllocate { owner, payload } = capture.operation else {
+        return None;
+    };
+    let payload_row = one(caller, |row| {
+        row.results.as_slice() == [EntityId::Value(payload)]
+    })?;
+    if owner != capture_ty
+        || !matches!(&payload_row.operation, Operation::AggregateConstruct { fields, .. } if fields.as_slice() == [result(literal)?])
+        || !(at(literal)? < at(payload_row)? && at(payload_row)? < at(capture)?)
+    {
+        return None;
+    }
     if module.deinit(holder_ty).is_some() || captured == stored {
         return None;
     }
@@ -116,6 +161,12 @@ fn owned_returns(
     let [worker_block] = worker.blocks.as_slice() else {
         return None;
     };
+    let worker_at = |row: &crate::ssa::model::Instruction| {
+        worker_block
+            .instructions
+            .iter()
+            .position(|id| *id == row.id)
+    };
     let [EntityId::Loan(env)] = worker_block.parameters.as_slice() else {
         return None;
     };
@@ -156,7 +207,17 @@ fn owned_returns(
         return None;
     }
     let resource = if let Some(span) = source.result_deinit {
-        let id = deinit_identity(module, *return_ty, span)?;
+        let (id, _) = deinit::replay_deinit_for_ctor(
+            module,
+            *return_ty,
+            view,
+            locate(source.result_formation)?,
+            &parsed,
+            "fresh drop ",
+        )?;
+        if module.function(id)?.origin != Origin::Source(span) {
+            return None;
+        }
         if id == capture_deinit
             || *return_ty == capture_ty
             || !matches!(
@@ -180,6 +241,10 @@ fn owned_returns(
                 }
         })?;
         if owner != *return_ty
+            || !(worker_at(capture_read)? < worker_at(read)?
+                && worker_at(read)? < worker_at(worker_end)?
+                && worker_at(read)? < worker_at(aggregate)?
+                && worker_at(aggregate)? < worker_at(worker_result)?)
             || !matches!(&aggregate.operation, Operation::AggregateConstruct { fields, .. } if fields.as_slice() == [result(read)?])
         {
             return None;
@@ -202,7 +267,11 @@ fn owned_returns(
             return None;
         }
         let end = one(worker, |row| row.operation == Operation::BorrowEnd { loan })?;
-        if !(worker_result.id.index() < end.id.index() && end.id.index() < worker_end.id.index()) {
+        if !(worker_at(capture_read)? < worker_at(field)?
+            && worker_at(field)? < worker_at(worker_result)?
+            && worker_at(worker_result)? < worker_at(end)?
+            && worker_at(end)? < worker_at(worker_end)?)
+        {
             return None;
         }
         false
@@ -211,6 +280,42 @@ fn owned_returns(
         row.origin == Origin::Source(source.tail)
             && matches!(row.operation, Operation::PrintString { .. })
     })?;
+    let tail_literal = one(caller, |row| {
+        row.origin == Origin::Source(source.tail_literal)
+            && matches!(&row.operation, Operation::StringLiteral { bytes, .. } if bytes.as_slice() == b"tail")
+    })?;
+    let tail_value = result(tail_literal)?;
+    let tail_root = one(caller, |row| {
+        row.operation == Operation::RootPlace { owner: tail_value }
+    })?;
+    let [EntityId::Place(root)] = tail_root.results.as_slice() else {
+        return None;
+    };
+    let tail_begin = one(caller, |row| {
+        row.operation
+            == Operation::BorrowBegin {
+                place: *root,
+                kind: LoanKind::Shared,
+            }
+    })?;
+    let [EntityId::Loan(tail_loan)] = tail_begin.results.as_slice() else {
+        return None;
+    };
+    let tail_end = one(caller, |row| {
+        row.operation == Operation::BorrowEnd { loan: *tail_loan }
+    })?;
+    let tail_drop = one(caller, |row| {
+        row.operation == Operation::Drop { owner: tail_value }
+    })?;
+    if tail.operation != (Operation::PrintString { value: *tail_loan })
+        || !(at(tail_literal)? < at(tail_root)?
+            && at(tail_root)? < at(tail_begin)?
+            && at(tail_begin)? < at(tail)?
+            && at(tail)? < at(tail_end)?
+            && at(tail_end)? < at(tail_drop)?)
+    {
+        return None;
+    }
     let holder_drop = one(caller, |row| {
         row.operation == Operation::Drop { owner: stored }
     })?;
@@ -218,18 +323,28 @@ fn owned_returns(
         .instructions
         .iter()
         .any(|row| row.operation == Operation::Drop { owner: captured })
-        || at(tail)? >= at(holder_drop)?
+        || at(tail_drop)? >= at(holder_drop)?
     {
         return None;
     }
-    if source.projections.len() != 2 || source.invocations.len() != 2 {
+    if source.projections.len() != 2
+        || source.invocations.len() != 2
+        || source.outputs.len() != 2
+        || source.output_strings.len() != 2
+        || source.result_reads.len() != 2
+    {
         return None;
     }
     let mut owners = Vec::new();
     let mut retirements = Vec::new();
     let mut ends = Vec::new();
     let mut loans = std::collections::BTreeSet::new();
-    for (projection_span, call_span) in source.projections.iter().zip(source.invocations) {
+    for (index, (projection_span, call_span)) in source
+        .projections
+        .iter()
+        .zip(source.invocations)
+        .enumerate()
+    {
         let field = one(caller, |row| {
             row.origin == Origin::Source(*projection_span)
                 && matches!(row.operation, Operation::FieldPlace { field: 0, .. })
@@ -312,25 +427,85 @@ fn owned_returns(
                 return None;
             };
             let read = one(caller, |row| {
-                row.operation
-                    == Operation::HeapFieldRead {
-                        receiver: *loan,
-                        field: 0,
-                    }
+                row.origin == Origin::Source(source.result_reads[index])
+                    && row.operation
+                        == Operation::HeapFieldRead {
+                            receiver: *loan,
+                            field: 0,
+                        }
             })?;
             let end = one(caller, |row| {
                 row.operation == Operation::BorrowEnd { loan: *loan }
             })?;
             let read_value = result(read)?;
             let scalar = one(caller, |row| {
-                row.operation == Operation::StringFromScalar { scalar: read_value }
+                row.origin == Origin::Source(source.result_reads[index])
+                    && row.operation == Operation::StringFromScalar { scalar: read_value }
             })?;
+            let fragment = result(scalar)?;
+            let append = one(caller, |row| {
+                row.origin == Origin::Source(source.result_reads[index])
+                    && matches!(row.operation, Operation::StringAppend { fragment: EntityId::Value(value), .. } if value == fragment)
+            })?;
+            let Operation::StringAppend { owner: seed, .. } = append.operation else {
+                return None;
+            };
+            let seed_row = one(caller, |row| {
+                row.origin == Origin::Source(source.output_strings[index])
+                    && row.results.as_slice() == [EntityId::Value(seed)]
+                    && matches!(&row.operation, Operation::StringLiteral { bytes, .. } if bytes.is_empty())
+            })?;
+            let output = result(append)?;
+            let root = one(caller, |row| {
+                row.operation == Operation::RootPlace { owner: output }
+            })?;
+            let [EntityId::Place(place)] = root.results.as_slice() else {
+                return None;
+            };
+            let begin_output = one(caller, |row| {
+                row.operation
+                    == Operation::BorrowBegin {
+                        place: *place,
+                        kind: LoanKind::Shared,
+                    }
+            })?;
+            let [EntityId::Loan(output_loan)] = begin_output.results.as_slice() else {
+                return None;
+            };
+            let print = one(caller, |row| {
+                row.origin == Origin::Source(source.outputs[index])
+                    && row.operation
+                        == Operation::PrintString {
+                            value: *output_loan,
+                        }
+            })?;
+            let output_end = one(caller, |row| {
+                row.operation == Operation::BorrowEnd { loan: *output_loan }
+            })?;
+            let output_drop = one(caller, |row| {
+                row.operation == Operation::Drop { owner: output }
+            })?;
+            let fragment_drop = one(caller, |row| {
+                row.operation == Operation::Drop { owner: fragment }
+            })?;
+            if !(at(seed_row)? < at(append)?
+                && at(scalar)? < at(append)?
+                && at(append)? < at(fragment_drop)?
+                && at(fragment_drop)? < at(root)?
+                && at(root)? < at(begin_output)?
+                && at(begin_output)? < at(print)?
+                && at(print)? < at(output_end)?
+                && at(output_end)? < at(output_drop)?
+                && at(output_drop)? < at(tail_literal)?)
+            {
+                return None;
+            }
             if !(at(end_source)? < at(begin)?
                 && at(begin)? < at(read)?
                 && at(read)? < at(end)?
                 && at(end)? < at(scalar)?
                 && at(scalar)? < at(tail)?)
-                || at(drop)? <= at(tail)?
+                || at(drop)? <= at(tail_drop)?
             {
                 return None;
             }
@@ -352,7 +527,8 @@ fn owned_returns(
                 return None;
             };
             let print = one(caller, |row| {
-                row.operation == Operation::PrintString { value: *loan }
+                row.origin == Origin::Source(source.outputs[index])
+                    && row.operation == Operation::PrintString { value: *loan }
             })?;
             let end = one(caller, |row| {
                 row.operation == Operation::BorrowEnd { loan: *loan }
@@ -382,10 +558,11 @@ pub(in crate::ssa) fn verify_ordinary_owned_returns(
     program: &crate::ssa::model::Program,
     entry: FunctionId,
     source: OwnedReturnSource<'_>,
+    view: &OwnedCompilationUnitView<'_, '_>,
 ) {
     verify_program_for_lowering(program).expect("ordinary returned-owner SSA must verify");
     assert!(
-        owned_returns(program, entry, source).is_some(),
+        owned_returns(program, entry, source, view).is_some(),
         "ordinary returned-owner physical identity and cleanup mismatch"
     );
     crate::llvm::render_verified_program_with_entry(program, entry)
