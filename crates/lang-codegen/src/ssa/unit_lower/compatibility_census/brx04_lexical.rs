@@ -1,5 +1,5 @@
-//! BR-X04 private FE facts -> actual CG first-gate observation only.
-//! Default ownership remains refused. No fabricated product or native proof.
+//! BR-X04 private FE facts -> actual CG and separately gated native observations.
+//! Default ownership remains refused. No fabricated product or public admission.
 use super::{SymbolKind, observe};
 use crate::ssa::{
     model::{
@@ -69,16 +69,23 @@ fn ordered(f: &Function, ids: &[InstructionId]) -> bool {
 #[test]
 #[ignore = "BR-X04 private scoped first CG gate; not default support or native acceptance"]
 fn brx04_private_actual_cg_first_gate() {
-    inspect(false);
+    inspect(false, false);
 }
 
 #[test]
 #[ignore = "BR-X04 exact private indexed lexical consumer; no default or native admission"]
 fn brx04_private_actual_indexed_lexical_refine() {
-    inspect(true);
+    inspect(true, false);
 }
 
-fn inspect(strict: bool) {
+#[test]
+#[cfg(unix)]
+#[ignore = "BR-X04 same-object private native bounds gate; no default admission"]
+fn brx04_private_same_object_native_bounds() {
+    inspect(true, true);
+}
+
+fn inspect(strict: bool, native: bool) {
     // Keep the exact same source as the FE private proof, not a substitute.
     let frontend = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -289,7 +296,21 @@ fn inspect(strict: bool) {
                     assert_physical(f, sources, index, [
                         span(address.index()), span(middle_id), span(leaf_id), span(expr("println(live)")),
                     ], [middle_index, leaf_index]);
-                    println!("BR-X04 verified private physical chain (no native bounds execution)");
+                    if native {
+                        #[cfg(unix)]
+                        {
+                            let address_span = span(address_id);
+                            assert_eq!(sources.slice(address_span), Ok(element_text.as_str()));
+                            let actual_place = unique(f, |row| matches!(row.operation, Operation::ContainerElementPlace { .. }));
+                            assert_eq!(actual_place.origin, Origin::Source(address_span));
+                            assert_native_bounds(&program, entry, sources, address_span, index);
+                            assert_ordinary_refused();
+                        }
+                        #[cfg(not(unix))]
+                        unreachable!("native signal gate requires Unix");
+                    } else {
+                        println!("BR-X04 verified private physical chain (no native bounds execution)");
+                    }
                 },
             ).unwrap();
             assert!(accepted);
@@ -415,5 +436,88 @@ fn assert_physical(
     assert!(
         !ordered(&wrong, &tape),
         "mutating actual execution order cannot satisfy original source tape"
+    );
+}
+
+// This separate ignored gate runs the exact already-verified Program/entry and
+// SourceMap. Neither the source nor the compiler entry is recreated for native.
+#[cfg(unix)]
+fn assert_native_bounds(
+    program: &crate::ssa::model::Program,
+    entry: crate::ssa::model::FunctionId,
+    sources: &SourceMap,
+    address_span: lang_frontend::source::Span,
+    index: u32,
+) {
+    use crate::{
+        native_tests::TestDirectory,
+        test_support::{self, diagnostics},
+    };
+    use std::{os::unix::process::ExitStatusExt, process::Command, time::Duration};
+    let directory = TestDirectory::create();
+    let object = directory.join("brx04.o");
+    let executable = directory.join("brx04");
+    diagnostics::expect(
+        crate::llvm::emit_verified_object(program, sources, entry, &object),
+        "same authenticated private object emits",
+    );
+    test_support::assert_native_object(&std::fs::read(&object).expect("read exact emitted object"));
+    let mut link = Command::new(test_support::clang());
+    link.arg(&object)
+        .arg("-o")
+        .arg(&executable)
+        .current_dir(directory.join("."));
+    if cfg!(target_os = "linux") {
+        link.arg("-lm");
+    }
+    let linked = test_support::output_within(
+        &mut link,
+        Duration::from_secs(30),
+        "BR-X04 private object link",
+    );
+    diagnostics::assert_diagnostic!(
+        linked.status.success(),
+        "actual private object link failed: {linked:?}"
+    );
+    let mut run = Command::new(&executable);
+    run.current_dir(directory.join("."));
+    let output = test_support::output_within(
+        &mut run,
+        Duration::from_secs(30),
+        "BR-X04 private bounds process",
+    );
+    let source = sources.source_name(address_span.source_id()).unwrap();
+    let position = sources
+        .position(address_span.source_id(), address_span.start())
+        .unwrap();
+    match index {
+        0 => diagnostics::assert_diagnostic!(
+            output.status.code() == Some(0)
+                && output.stdout == b"kept\n"
+                && output.stderr.is_empty(),
+            "private valid address native output mismatch: {output:?}"
+        ),
+        1 => {
+            let expected = format!(
+                "abort: index 1 out of bounds for size 1\n  at {source}:{}:{}\n",
+                position.line(),
+                position.column()
+            );
+            diagnostics::assert_diagnostic!(
+                output.status.signal() == Some(6)
+                    && output.stdout.is_empty()
+                    && output.stderr == expected.as_bytes(),
+                "private invalid address must SIGABRT at the exact authored element, expected={expected:?}: {output:?}"
+            );
+        }
+        _ => panic!("exact frozen index control"),
+    }
+    println!(
+        "BR-X04 private native exact index={index} source={source}:{}:{} status={:?} stdout={} stderr={}",
+        position.line(),
+        position.column(),
+        output.status,
+        output.stdout.len(),
+        output.stderr.len()
     );
 }
