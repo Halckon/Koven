@@ -2,6 +2,7 @@ use super::*;
 use crate::ssa::model::{ComparisonOperator, FunctionId, LoanId};
 
 pub(in super::super) struct PollSpans {
+    pub ok_arm: Span,
     pub accept: Span,
     pub accept_target: Span,
     pub append: Span,
@@ -63,10 +64,27 @@ fn same_formal_loan(f: &Function, actual: LoanId, formal: LoanId) -> bool {
 }
 
 // Stop at the first requested boundary, never follow a new loop generation.
-// Only a physically emitted Boolean constant can prune a conditional edge;
-// otherwise examine every successor independently.
-fn successors(f: &Function, block: BlockId) -> Vec<BlockId> {
+// Only a physically emitted Boolean constant or the exact separately proved
+// same-owner Ok payload recheck can prune a conditional edge.
+#[derive(Clone, Copy)]
+struct ProvedOkRecheck {
+    block: BlockId,
+    active: BlockId,
+    impossible: BlockId,
+}
+fn successors(f: &Function, block: BlockId, recheck: Option<ProvedOkRecheck>) -> Vec<BlockId> {
     let term = &f.block(block).unwrap().terminator.as_ref().unwrap().kind;
+    if let Some(proof) = recheck
+        && proof.block == block
+    {
+        // Only a caller already on the authored Ok true edge may use this
+        // same-owner, source-authenticated positive recheck proof.
+        assert!(
+            matches!(term, TerminatorKind::Conditional { when_true, when_false, .. }
+            if when_true.target == proof.active && when_false.target == proof.impossible)
+        );
+        return vec![proof.active];
+    }
     if let TerminatorKind::Conditional {
         condition,
         when_true,
@@ -87,6 +105,15 @@ fn successors(f: &Function, block: BlockId) -> Vec<BlockId> {
         .collect()
 }
 fn paths_to(f: &Function, start: BlockId, target: BlockId, other_stops: &[BlockId]) -> bool {
+    paths_to_with_recheck(f, start, target, other_stops, None)
+}
+fn paths_to_with_recheck(
+    f: &Function,
+    start: BlockId,
+    target: BlockId,
+    other_stops: &[BlockId],
+    recheck: Option<ProvedOkRecheck>,
+) -> bool {
     let mut pending = vec![(start, BTreeSet::new())];
     let mut reached = false;
     while let Some((id, mut seen)) = pending.pop() {
@@ -97,7 +124,7 @@ fn paths_to(f: &Function, start: BlockId, target: BlockId, other_stops: &[BlockI
         if other_stops.contains(&id) || !seen.insert(id) {
             return false;
         }
-        let next = successors(f, id);
+        let next = successors(f, id, recheck);
         if next.is_empty() {
             return false;
         }
@@ -115,6 +142,7 @@ fn histories(
     start: BlockId,
     round: BlockId,
     abort: BlockId,
+    recheck: Option<ProvedOkRecheck>,
 ) -> Vec<(PollExit, Vec<InstructionId>)> {
     let mut paths = vec![(start, BTreeSet::new(), Vec::new())];
     let mut outcomes = Vec::new();
@@ -132,7 +160,7 @@ fn histories(
             outcomes.push((PollExit::Abort, trace));
             continue;
         }
-        let next = successors(f, id);
+        let next = successors(f, id, recheck);
         assert!(
             !next.is_empty(),
             "unexpected exit away from actual birth or exitProcess"
@@ -345,8 +373,12 @@ pub(in super::super) fn poll(
     assert_eq!(type_of(append_loan), type_of(*peers_formal));
     assert!(same_formal_loan(f, append_loan, *peers_formal));
     assert!(precedes(f, success, append, round));
-    let (success_branch, yes, no) = one(
-        f.blocks.iter().filter_map(|b| {
+    // Lowered `when` and TaggedTake's verifier-required exact positive
+    // recheck are distinct physical branches on the same generation.
+    let ok_edges = f
+        .blocks
+        .iter()
+        .filter_map(|b| {
             let TerminatorKind::Conditional {
                 condition,
                 when_true,
@@ -377,13 +409,66 @@ pub(in super::super) fn poll(
                 ) if *v == success_variant as i128 => *owner,
                 _ => return None,
             };
-            anchored(f, tag, &[owner], false).then_some((b.id, when_true, when_false))
-        }),
-        "actual Ok discriminant edge from this round Result",
+            anchored(f, tag, &[owner], false).then_some((b, condition, l, r, when_true, when_false))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ok_edges.len(),
+        2,
+        "one authored Ok edge plus one payload recheck: {ok_edges:?}"
     );
+    let exact_edge = |span: Span| {
+        let &(block, _, left, right, yes, no) = one(
+            ok_edges
+                .iter()
+                .filter(|(_, predicate, _, _, _, _)| predicate.origin == Origin::Source(span)),
+            "one exact source-authenticated Ok edge",
+        );
+        assert_eq!(left.origin, Origin::Source(span));
+        assert_eq!(right.origin, Origin::Source(span));
+        assert_eq!(
+            block.terminator.as_ref().unwrap().origin,
+            Origin::Source(span)
+        );
+        (block.id, yes, no)
+    };
+    assert_ne!(s.ok_arm, s.success);
+    assert!(inside(s.ok_arm, s.success));
+    let (success_branch, yes, no) = exact_edge(s.ok_arm);
+    let (recheck, active, impossible) = exact_edge(s.success);
+    assert_ne!(success_branch, recheck);
+    assert_eq!(
+        active.target, success.block,
+        "exact positive recheck guards TaggedTake"
+    );
+    let missing = f.block(impossible.target).unwrap();
+    let absent = missing.terminator.as_ref().unwrap();
+    assert!(missing.instructions.is_empty());
+    assert_eq!(absent.origin, Origin::Source(s.success));
+    assert!(matches!(absent.kind, TerminatorKind::Abort));
+    assert!(
+        matches!(&absent.abort, Some(crate::ssa::model::AbortReason::Text(reason)) if reason == "internal error: when subject matched no branch")
+    );
+    assert!(paths_to(
+        f,
+        round,
+        success_branch,
+        &[recheck, success.block]
+    ));
+    assert!(paths_to(f, yes.target, recheck, &[round, success.block]));
+    assert!(!reaches(f, no.target, recheck, round, None));
     assert!(
         reaches(f, yes.target, success.block, round, None)
             && !reaches(f, no.target, success.block, round, None)
+    );
+    let proved_ok = ProvedOkRecheck {
+        block: recheck,
+        active: active.target,
+        impossible: impossible.target,
+    };
+    println!(
+        "P003 actual authored Ok edge {success_branch:?} and exact same-round payload recheck {recheck:?}, take {:?}, impossible abort {:?}",
+        active.target, impossible.target
     );
     let timeout = instruction(
         f,
@@ -536,12 +621,18 @@ pub(in super::super) fn poll(
         "authored OR short circuit and !timeout polarity"
     );
     assert!(
-        paths_to(f, yes.target, round, &[abort.block, timeout.block]),
+        paths_to_with_recheck(
+            f,
+            yes.target,
+            round,
+            &[abort.block, timeout.block],
+            Some(proved_ok)
+        ),
         "Ok path only continues"
     );
-    let success_histories = histories(f, yes.target, round, abort.block);
-    let evaluated_histories = histories(f, evaluate.target, round, abort.block);
-    let bypass_histories = histories(f, bypass.target, round, abort.block);
+    let success_histories = histories(f, yes.target, round, abort.block, Some(proved_ok));
+    let evaluated_histories = histories(f, evaluate.target, round, abort.block, None);
+    let bypass_histories = histories(f, bypass.target, round, abort.block, None);
     let stages = std::iter::once(timeout.id)
         .chain(ends.iter().map(|row| row.id))
         .collect::<Vec<_>>();

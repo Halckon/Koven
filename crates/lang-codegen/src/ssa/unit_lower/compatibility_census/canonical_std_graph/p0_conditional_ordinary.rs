@@ -714,10 +714,37 @@ fn inspect(case: Case, rooted: bool) {
             &program,
             ast.items().get(timeout_decl.root()).unwrap().span(),
         );
+        let Expression::When { entries, .. } = ast
+            .expressions()
+            .get(control.expression())
+            .unwrap()
+            .payload()
+        else {
+            panic!("authored Result control")
+        };
+        let [ok, err_arm] = entries.as_slice() else {
+            panic!("two exact Result arms")
+        };
+        for (arm, label) in [(ok, "Ok"), (err_arm, "Err")] {
+            assert!(matches!(
+                arm.conditions.as_slice(),
+                [lang_frontend::parser::WhenCondition::TypeTest { negated: false, .. }]
+            ));
+            assert!(arm.else_span.is_none());
+            assert!(
+                sources
+                    .slice(arm.span)
+                    .unwrap()
+                    .starts_with(&format!("is {label}"))
+            );
+        }
+        assert!(inside(ok.span, success_span) && inside(ok.span, append_span));
+        assert!(inside(err_arm.span, err_span) && inside(err_arm.span, timeout_span));
         let decisions = paths::poll(
             module,
             f,
             paths::PollSpans {
+                ok_arm: ok.span,
                 accept: accept_span,
                 accept_target,
                 append: append_span,
