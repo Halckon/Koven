@@ -6,7 +6,7 @@
 
 use super::{SymbolKind, observe};
 use crate::ssa::{
-    borrow_memory_test_support::borrowed_cleanup_carrier::{instructions, result},
+    borrow_memory_test_support::borrowed_cleanup_carrier::{instructions, parameter, result},
     model::{
         BlockId, ComparisonOperator, Edge, EntityId, Function, LoanKind, Operation, Origin,
         PlaceAccess, ScalarConstant, TerminatorKind,
@@ -33,6 +33,10 @@ use lang_frontend::{
     },
 };
 use std::collections::BTreeSet;
+
+#[path = "tm03_operands.rs"]
+mod operands;
+use operands::{Guard, GuardKind};
 
 const MAIN: &str = include_str!("tm03_fixtures/project_main.ko.in");
 
@@ -212,7 +216,34 @@ fn check(fixture: Fixture, project: bool) {
         ast.expressions().get(ret.expression()).unwrap().payload(),
         Expression::Return { value: Some(_), .. }
     ));
-    let guards = [fixture.skip, "mode == 9", "mode == 1"].map(|text| expression(text).1);
+    let skip_kind = match fixture.name {
+        "long" => GuardKind::Long,
+        "float" => GuardKind::Float,
+        "string" => GuardKind::String,
+        "resource" => GuardKind::Resource,
+        _ => unreachable!("exact frozen TM03 family"),
+    };
+    let guards = [
+        (fixture.skip, skip_kind),
+        ("mode == 9", GuardKind::Mode(9)),
+        ("mode == 1", GuardKind::Mode(1)),
+    ]
+    .map(|(text, kind)| {
+        let (id, span) = expression(text);
+        let Expression::Binary {
+            right,
+            operator: lang_frontend::parser::BinaryOperator::Equal,
+            ..
+        } = ast.expressions().get(id.expression()).unwrap().payload()
+        else {
+            panic!("authored guard equality");
+        };
+        Guard {
+            span,
+            right: ast.expressions().get(*right).unwrap().span(),
+            kind,
+        }
+    });
 
     let typed = check_compilation_unit_types(&sources, &inputs, &names, &types_env).unwrap();
     let final_types =
@@ -281,8 +312,9 @@ fn check(fixture: Fixture, project: bool) {
         "unexpected ordinary worker route: {route}"
     );
     assert_eq!(main_body.instructions.iter().filter(|inst| matches!(inst.operation, Operation::DirectCall { callee, .. } if callee == f.id())).count(), 3);
-    for spelling in ["f(9)", "f(1)", "f(2)"] {
-        one(
+    let main_ast = main_file.as_ref().map_or(ast, |(_, file)| file.ast());
+    for (spelling, value) in [("f(9)", 9), ("f(1)", 1), ("f(2)", 2)] {
+        let call = one(
             main_body.instructions.iter().filter(|inst| {
                 matches!(inst.operation, Operation::DirectCall { callee, .. } if callee == f.id())
                     && inst.origin.span().source_id() == main_source
@@ -290,6 +322,23 @@ fn check(fixture: Fixture, project: bool) {
             }),
             "exact authored mode dispatch",
         );
+        let (_, node) = one(
+            main_ast.expressions().iter().filter(|(_, node)| {
+                node.span() == call.origin.span()
+                    && matches!(node.payload(), Expression::Call { .. })
+            }),
+            "the actual authored main call",
+        );
+        let Expression::Call { arguments, .. } = node.payload() else {
+            unreachable!()
+        };
+        let [argument] = arguments.as_slice() else {
+            panic!("one authored mode literal")
+        };
+        assert!(argument.named_prefix.is_none() && argument.mode_marker.is_none());
+        let argument_span = main_ast.expressions().get(argument.value).unwrap().span();
+        assert_eq!(sources.slice(argument_span).unwrap(), value.to_string());
+        operands::assert_mode_argument(main_body, call, value, argument_span);
     }
 
     let facts = owned.ownership();
@@ -409,6 +458,8 @@ struct Physical<'a> {
     source: EntityId,
     element: EntityId,
     header: BlockId,
+    cursor: EntityId,
+    cursor_slot: usize,
 }
 
 impl Physical<'_> {
@@ -418,10 +469,18 @@ impl Physical<'_> {
 
     // Follow actual control edges, including shared cleanup blocks. Do not
     // count global Drop instructions: two authored exits may share one block.
-    fn path(&self, start: BlockId, expected: &[Cleanup], returning: Option<(Span, bool)>) {
+    fn path(
+        &self,
+        start: BlockId,
+        expected: &[Cleanup],
+        returning: Option<(Span, bool)>,
+    ) -> Option<BlockId> {
         let mut found = Vec::new();
         let mut next = start;
         let mut seen = BTreeSet::new();
+        let mut ordered = Vec::new();
+        let mut element_end = None;
+        let mut backedge = None;
         loop {
             if next == self.header {
                 assert!(returning.is_none(), "terminal exit retained its provider");
@@ -430,10 +489,12 @@ impl Physical<'_> {
             assert!(seen.insert(next), "unexpected cycle on exit cleanup path");
             let block = self.body.block(next).unwrap();
             for inst in instructions(self.body, next).unwrap() {
+                ordered.push(inst.id);
                 match inst.operation {
                     Operation::BorrowEnd { loan }
                         if self.same(EntityId::Loan(loan), self.element) =>
                     {
+                        assert!(element_end.replace(ordered.len() - 1).is_none());
                         found.push(Cleanup::Element)
                     }
                     Operation::BorrowEnd { loan }
@@ -451,6 +512,18 @@ impl Physical<'_> {
             match &terminator.kind {
                 TerminatorKind::Branch(edge) => {
                     if edge.target == self.header {
+                        let step =
+                            operands::cursor_step(self.body, edge, self.cursor, self.cursor_slot);
+                        let step_at = ordered
+                            .iter()
+                            .position(|id| *id == step)
+                            .expect("actual cursor advance in this continuing path");
+                        assert!(
+                            element_end.expect("continuing path ended its current element")
+                                < step_at,
+                            "the next cursor is delivered after this round's element ends"
+                        );
+                        assert!(backedge.replace(next).is_none());
                         // Continue/fallthrough both transport the *same* live
                         // source loan and hidden owner to the next cursor round.
                         for entity in [self.owner, self.source] {
@@ -498,6 +571,8 @@ impl Physical<'_> {
             found, expected,
             "exact physical cleanup on selected actual edge"
         );
+        assert_eq!(backedge.is_some(), returning.is_none());
+        backedge
     }
 }
 
@@ -505,7 +580,7 @@ fn physical(
     f: &Function,
     make: &Function,
     source_span: Span,
-    guards: [Span; 3],
+    guards: [Guard; 3],
     ret: Span,
     tail: Span,
 ) {
@@ -545,14 +620,14 @@ fn physical(
         )
     };
     let source = shared(place);
-    let element_place = one(
+    let (element_place, index, element_block) = one(
         f.instructions
             .iter()
             .filter_map(|inst| match (&inst.operation, inst.results.as_slice()) {
-                (Operation::ContainerElementPlace { owner, .. }, [EntityId::Place(place)])
+                (Operation::ContainerElementPlace { owner, index }, [EntityId::Place(place)])
                     if from_same_producer(f, *owner, source) =>
                 {
-                    Some(*place)
+                    Some((*place, EntityId::Value(*index), inst.block))
                 }
                 _ => None,
             }),
@@ -576,6 +651,16 @@ fn physical(
     let compare = one(f.instructions.iter().filter(|inst| {
         matches!(inst.operation, Operation::Compare { operator: ComparisonOperator::LessThan, right, .. } if from_same_producer(f, EntityId::Value(right), length))
     }), "cursor < source length");
+    let Operation::Compare { left, .. } = compare.operation else {
+        unreachable!()
+    };
+    let cursor = EntityId::Value(left);
+    let (cursor_header, cursor_slot) = parameter(f, cursor).expect("real header cursor column");
+    assert_eq!(cursor_header, compare.block);
+    assert!(
+        operands::transported(f, index, cursor),
+        "element index must be this header's current cursor"
+    );
     let [EntityId::Value(condition)] = compare.results.as_slice() else {
         panic!("cursor compare value")
     };
@@ -592,7 +677,11 @@ fn physical(
     // Only the true cursor edge reaches the authored first comparison;
     // exhaustion must not run a body guard.
     assert_ne!(when_true.target, when_false.target);
-    let condition_edges = |span| {
+    let entry = f.block(f.entry_block().unwrap()).unwrap();
+    let [mode @ EntityId::Loan(_)] = entry.parameters.as_slice() else {
+        panic!("one actual shared mode formal")
+    };
+    let condition_edges = |guard: Guard| {
         one(
             f.blocks.iter().filter_map(|block| {
                 let term = block.terminator.as_ref()?;
@@ -605,19 +694,10 @@ fn physical(
                     return None;
                 };
                 let condition = result(f, EntityId::Value(*condition))?;
-                if condition.origin != Origin::Source(span) {
+                if condition.origin != Origin::Source(guard.span) {
                     return None;
                 }
-                assert!(
-                    matches!(
-                        condition.operation,
-                        Operation::Compare {
-                            operator: ComparisonOperator::Equal,
-                            ..
-                        } | Operation::StringEqual { .. }
-                    ),
-                    "authored equality guard must not be inverted"
-                );
+                operands::assert_guard(f, condition, guard, *mode, element);
                 assert_ne!(when_true.target, when_false.target);
                 Some((block.id, when_true, when_false))
             }),
@@ -637,6 +717,7 @@ fn physical(
             at = branch.target;
         }
     };
+    reaches(when_true, element_block);
     reaches(when_true, skip.0);
     reaches(skip.2, early.0);
     reaches(early.2, stop.0);
@@ -646,15 +727,37 @@ fn physical(
         source,
         element,
         header: compare.block,
+        cursor,
+        cursor_slot,
     };
-    p.path(skip.1.target, &[Cleanup::Element], None);
-    p.path(stop.2.target, &[Cleanup::Element], None);
+    let continuing = p
+        .path(skip.1.target, &[Cleanup::Element], None)
+        .expect("actual Continue backedge");
+    let fallthrough = p
+        .path(stop.2.target, &[Cleanup::Element], None)
+        .expect("actual fallthrough backedge");
+    operands::assert_header_inputs(
+        f,
+        compare.block,
+        cursor_slot,
+        [*owner, source],
+        BTreeSet::from([continuing, fallthrough]),
+    );
     let terminal = [Cleanup::Element, Cleanup::Source, Cleanup::Provider];
-    p.path(early.1.target, &terminal, Some((ret, true)));
-    p.path(stop.1.target, &terminal, Some((tail, false)));
-    p.path(
-        when_false.target,
-        &[Cleanup::Source, Cleanup::Provider],
-        Some((tail, false)),
+    assert!(
+        p.path(early.1.target, &terminal, Some((ret, true)))
+            .is_none()
+    );
+    assert!(
+        p.path(stop.1.target, &terminal, Some((tail, false)))
+            .is_none()
+    );
+    assert!(
+        p.path(
+            when_false.target,
+            &[Cleanup::Source, Cleanup::Provider],
+            Some((tail, false)),
+        )
+        .is_none()
     );
 }
