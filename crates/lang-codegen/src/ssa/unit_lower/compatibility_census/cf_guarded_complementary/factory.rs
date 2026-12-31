@@ -2,6 +2,7 @@
 //! The exact complementary source is still deferred. The separate straight-
 //! line neighbor retains every acquisition and sibling declaration, changing
 //! only the consume branch to two ordinary unconditional owner deliveries.
+mod ordinary;
 use super::physical::factory::{FactorySource, checked_first};
 use crate::ssa::{
     model::{Operation, Origin},

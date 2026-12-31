@@ -117,7 +117,6 @@ pub(in super::super) fn checked_first(
     Ok(first)
 }
 
-#[cfg(feature = "e2-two-source-test-support")]
 pub(in super::super) struct PairSource {
     pub factory: FactorySource,
     pub sentinel_formation: Span,
@@ -134,7 +133,6 @@ pub(in super::super) struct PairSource {
     pub returned: Span,
 }
 
-#[cfg(feature = "e2-two-source-test-support")]
 pub(in super::super) fn checked_pair(module: &Module, source: &PairSource) -> Check<()> {
     let emitted = |at| {
         one(
