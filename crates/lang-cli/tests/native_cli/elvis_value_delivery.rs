@@ -444,3 +444,38 @@ fun main() {
         b"abc x\nabc\ny\nabc\n",
     );
 }
+
+/// SPEC-1335 G3：Elvis 表达式作为调用实参出现在 `if`/`when` 条件、前缀与二元运算中（含 `borrow`/`own` 形参与 `deinit`）。
+#[test]
+fn elvis_call_argument_in_conditions_and_binary_expressions() {
+    assert_both_native_entries(
+        r#"
+class R(val x: Int, val tag: String) {
+    deinit() { println("drop:" + this.tag) }
+}
+
+fun mk(flag: Boolean, own t: String): R? = if (flag) R(1, t) else null
+fun read(r: R): Int = r.x
+fun take(own r: R): Int = r.x
+fun isNine(r: R): Boolean = r.x == 9
+fun findStr(flag: Boolean): String? = if (flag) "hi" else null
+fun strLen(s: String): Int = s.length
+
+fun main(): Unit {
+    if (read(mk(false, "a") ?: R(9, "f1")) == 9) { println("eq_lhs") }
+    if (9 == read(mk(false, "b") ?: R(9, "f2"))) { println("eq_rhs") }
+    if (isNine(mk(false, "c") ?: R(9, "f3"))) { println("cond_call") }
+    if (!isNine(mk(true, "p4") ?: R(9, "f4"))) { println("prefix_not") }
+    if (take(mk(false, "d") ?: R(9, "f5")) == 9) { println("own_arg") }
+    val sum = read(mk(false, "e") ?: R(9, "f6")) + 1
+    println("sum:${sum}")
+    if (strLen(findStr(false) ?: "abc") == 3) { println("str_len") }
+    when (read(mk(false, "g") ?: R(9, "f7"))) {
+        9 -> println("when_nine")
+        else -> println("when_other")
+    }
+}
+"#,
+        b"drop:f1\neq_lhs\ndrop:f2\neq_rhs\ndrop:f3\ncond_call\ndrop:p4\nprefix_not\ndrop:f5\nown_arg\ndrop:f6\nsum:10\nstr_len\ndrop:f7\nwhen_nine\n",
+    );
+}

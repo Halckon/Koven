@@ -49,7 +49,12 @@ fn reads_from(inputs: &RefineInputs<'_>, value: ExpressionId, expression: Expres
             return true;
         }
         let callee = match nodes.get(current).map(|node| node.payload()) {
-            Ok(Expression::Call { callee, .. }) => *callee,
+            Ok(Expression::Call { callee, .. }) => {
+                if call_argument(inputs, current, expression) {
+                    return true;
+                }
+                *callee
+            }
             _ => current,
         };
         current = match nodes.get(callee).map(|node| node.payload()) {
@@ -150,10 +155,7 @@ fn statement_value(
                 Ok(Expression::Return {
                     value: Some(value), ..
                 }) => matches_value(*value),
-                Ok(Expression::Call { .. }) => {
-                    call_argument(inputs, stmt_expr, expression)
-                        || reads_from(inputs, stmt_expr, expression)
-                }
+                Ok(Expression::Call { .. }) => reads_from(inputs, stmt_expr, expression),
                 Ok(Expression::Assignment { target, value, .. })
                     if super::operand::write_target(inputs, *target) =>
                 {
@@ -199,7 +201,7 @@ pub(super) fn expr_body_position(
 ) -> bool {
     if interpolation_operand(inputs, expr, expression)
         || string_concat_operand(inputs, expr, expression)
-        || condition_value(inputs, expr, expression)
+        || equality_right_value(inputs, expr, expression)
     {
         return true;
     }
@@ -243,9 +245,7 @@ fn control_branch_value(
     let ast = inputs.parsed.ast();
     let matches_tail = |value: ExpressionId| {
         let inner = ungroup_expr(inputs, value);
-        reads_from(inputs, inner, expression)
-            || call_argument(inputs, inner, expression)
-            || expr_body_position(inputs, inner, expression)
+        reads_from(inputs, inner, expression) || expr_body_position(inputs, inner, expression)
     };
     match ast.statements().get(branch).map(|node| node.payload()) {
         // 尾值之前的语句已完整结束，与块体里的语句相同。
@@ -273,19 +273,18 @@ fn condition_value(
     expr: ExpressionId,
     expression: ExpressionId,
 ) -> bool {
+    let root = ungroup_expr(inputs, expr);
+    reads_from(inputs, root, expression) || equality_right_value(inputs, root, expression)
+}
+
+/// 左侧是不可复制字面量或名称时的等值比较右侧（如 `"ok" == (maybe(k) ?: "no")`）。
+fn equality_right_value(
+    inputs: &RefineInputs<'_>,
+    expr: ExpressionId,
+    expression: ExpressionId,
+) -> bool {
     let ast = inputs.parsed.ast();
-    let ungroup = |mut id: ExpressionId| loop {
-        match ast.expressions().get(id).ok()?.payload() {
-            Expression::Group { expression } => id = *expression,
-            _ => return Some(id),
-        }
-    };
-    let Some(root) = ungroup(expr) else {
-        return false;
-    };
-    if reads_from(inputs, root, expression) {
-        return true;
-    }
+    let root = ungroup_expr(inputs, expr);
     match ast.expressions().get(root).ok().map(|node| node.payload()) {
         Some(Expression::Binary {
             left,
@@ -293,13 +292,11 @@ fn condition_value(
             right,
             ..
         }) => {
-            reads_from(inputs, *left, expression)
-                || (ungroup(*right) == Some(expression)
-                    && ungroup(*left).is_some_and(|l| {
-                        ast.expressions().get(l).is_ok_and(|n| {
-                            matches!(n.payload(), Expression::Literal(_) | Expression::Name)
-                        })
-                    }))
+            ungroup_expr(inputs, *right) == expression
+                && ast
+                    .expressions()
+                    .get(ungroup_expr(inputs, *left))
+                    .is_ok_and(|n| matches!(n.payload(), Expression::Literal(_) | Expression::Name))
         }
         _ => false,
     }
@@ -314,7 +311,7 @@ pub(super) fn value_or_elvis_chain(
 ) -> bool {
     let ast = inputs.parsed.ast();
     for _ in 0..64 {
-        if reads_from(inputs, root, expression) || call_argument(inputs, root, expression) {
+        if reads_from(inputs, root, expression) {
             return true;
         }
         match ast.expressions().get(root).ok().map(|node| node.payload()) {
@@ -421,7 +418,6 @@ pub(super) fn interpolation_operand(
         {
             let target = ungroup_expr(inputs, operand.expression());
             reads_from(inputs, target, expression)
-                || call_argument(inputs, target, expression)
                 || interpolation_operand(inputs, target, expression)
                 || branch_value(inputs, target, expression)
         }
