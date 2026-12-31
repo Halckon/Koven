@@ -3,8 +3,6 @@
 //! before this private test returns a usable handoff; no public SSA authority.
 mod handoff;
 use super::super::{Checker, State};
-#[cfg(test)]
-use crate::ownership_checking::UnitLoweringFacts;
 use crate::ownership_checking::{
     BorrowBindingFact, BorrowBindingStorage, CompilationUnitOwnership, OwnershipCheckingError,
     UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction, UnitLoanAction, UnitLoanTarget,
@@ -18,13 +16,15 @@ use crate::type_checking::{
 use crate::{
     ast::ExpressionId,
     name_resolution::{SourceUnitInput, UnitSymbolId, ValidatedCompilationUnitNames},
-    parser::{Item, NameMarker},
+    parser::NameMarker,
     source::{SourceMap, Span},
     type_checking::{
         TypeEnvironment, UnitAggregateProjectionReceiver, UnitExpressionId,
         ValidatedCompilationUnitTypes,
     },
 };
+#[cfg(test)]
+use crate::{ownership_checking::UnitLoweringFacts, parser::Item};
 #[cfg(feature = "loan-observation-test-support")]
 pub use handoff::{
     Brx04PrivateProjection, with_brx04_private_lowering_facts, with_brx04_private_projection,

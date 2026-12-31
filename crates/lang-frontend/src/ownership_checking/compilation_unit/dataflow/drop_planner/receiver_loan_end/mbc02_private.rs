@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     name_resolution::{SourceUnitInput, ValidatedCompilationUnitNames},
     ownership_checking::{CompilationUnitOwnership, OwnershipCheckingError},
-    source::{SourceId, SourceMap},
+    source::SourceMap,
     type_checking::{TypeEnvironment, UnitExpressionId, ValidatedCompilationUnitTypes},
 };
 use std::{cell::RefCell, sync::Arc};
@@ -12,10 +12,14 @@ use std::{cell::RefCell, sync::Arc};
 pub use super::mbc02::Mbc02Site;
 use super::mbc02::exact;
 
+/// A privately observed exact pending child-loan registration and its normal removal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mbc02Observation {
+    /// The source-qualified callback print site matched by both observations.
     pub site: Mbc02Site,
+    /// The actual Shared loan token registered and subsequently removed.
     pub token: UnitLoanFact,
+    /// The normal print-call return point where the token was removed.
     pub point: crate::ownership_checking::UnitDropPoint,
 }
 

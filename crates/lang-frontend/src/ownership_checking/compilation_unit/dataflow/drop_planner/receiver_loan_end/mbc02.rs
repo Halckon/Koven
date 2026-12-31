@@ -10,14 +10,22 @@ use crate::{
     },
 };
 
+/// Identifies a candidate direct Map callback field-print site; identity alone grants no loan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mbc02Site {
+    /// Source file identity of the enclosing query and callback.
     pub source: SourceId,
+    /// The direct Map withValue query expression.
     pub query: UnitExpressionId,
+    /// The query's direct synchronous lambda action expression.
     pub action: UnitExpressionId,
+    /// The Shared value-class formal bound by that action.
     pub formal: UnitSymbolId,
+    /// The action's selected print call.
     pub call: UnitExpressionId,
+    /// The exact field-projection operand delivered to the print call.
     pub operand: UnitExpressionId,
+    /// The declaration symbol of the immutable String field read through a Shared loan.
     pub field: UnitSymbolId,
 }
 
