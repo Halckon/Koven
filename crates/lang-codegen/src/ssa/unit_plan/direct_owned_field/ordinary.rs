@@ -546,15 +546,14 @@ impl Context<'_> {
             return None;
         }
         let mut loans = self.owned.loans().iter().filter(|loan| loan.call() == id);
-        if let Some(loan) = loans.next() {
-            if loans.next().is_some()
+        if let Some(loan) = loans.next()
+            && (loans.next().is_some()
                 || loan.kind() != lang_frontend::ownership_checking::LoanKind::Shared
                 || loan.argument() != projection
                 || !matches!(loan.target(), lang_frontend::ownership_checking::UnitLoanTarget::Place(place)
-                    if place.root() == holder && place.as_field_path() == Some(&[field][..]))
-            {
-                return None;
-            }
+                    if place.root() == holder && place.as_field_path() == Some(&[field][..])))
+        {
+            return None;
         }
         Some((projection, id))
     }

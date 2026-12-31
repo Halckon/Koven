@@ -115,11 +115,11 @@ pub(in crate::ssa::refine) fn select<'a>(
     let Expression::Call { arguments, .. } = call.payload() else {
         return None;
     };
-    if let Some(index) = site.index {
-        if index.source_unit() != inputs.source_unit || !linear_int(inputs, index.expression(), int)
-        {
-            return None;
-        }
+    if let Some(index) = site.index
+        && (index.source_unit() != inputs.source_unit
+            || !linear_int(inputs, index.expression(), int))
+    {
+        return None;
     }
     if proof.receiver() {
         let [argument] = arguments.as_slice() else {
