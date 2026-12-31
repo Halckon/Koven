@@ -279,8 +279,21 @@ fn linear_int(inputs: &RefineInputs<'_>, root: ExpressionId, int: UnitTypeId) ->
                     || !same_source_declaration(inputs, target)
                     || !inputs.function_ids.contains_key(key)
                     || call.arguments().len() != arguments.len()
+                    // An unmarked Int formal is Borrow at the language level.
+                    // The ordinary helper lowering owns and retires its synchronous
+                    // scalar argument loan before the helper result is returned.
+                    // This is not an additional loan of the VPL root: restrict
+                    // every mapped formal/actual to the same Copyable Int.
+                    || inputs.typed.copyability(int) != lang_frontend::type_checking::Copyability::Copyable
                     || !call.arguments().iter().all(|arg| {
-                        arg.mode() == ParameterMode::Value && arg.parameter_type() == int
+                        matches!(arg.mode(), ParameterMode::Borrow | ParameterMode::Value)
+                            && arg.parameter_type() == int
+                            && !arg.crosses_thread()
+                            && arguments.get(arg.argument_index()).is_some_and(|written| {
+                                let id = UnitExpressionId::new(inputs.source_unit, written.value);
+                                inputs.typed.expression_type(id) == Some(int)
+                                    && inputs.owned.call_argument_completed(id)
+                            })
                     })
                     || !arguments
                         .iter()

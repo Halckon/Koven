@@ -17,6 +17,8 @@ value class V(var xs: MutableList<Int>, var r: R)
 value class W(var xs: MutableList<Int>, var s: String)
 fun push(inout xs: MutableList<Int>, own n: Int): Unit { xs.add(n) }
 fun mark(): Int { println("mark"); return 4 }
+fun indexArg(i: Int): Int { println("index"); return i }
+fun appendArg(i: Int): Int { println("argument"); return i }
 "#;
 
 fn lower(
@@ -77,6 +79,9 @@ fn vpl01_actual_ordinary_builder_and_llvm_are_exact() {
         r#"fun f(i: Int) { val vs = mutableListOf(V(mutableListOf(1), R(8))); vs[i].xs.add(4); println("${vs.size}") }"#,
         "fun f(inout vs: MutableList<V>) { push(&vs[0].xs, 5) }",
         "fun f(inout vs: MutableList<V>) { push(&vs[0].xs, mark()) }",
+        r#"fun f() { val vs = mutableListOf(V(mutableListOf(1), R(8))); vs[indexArg(0)].xs.add(appendArg(4)); println("${vs.size}") }"#,
+        r#"fun f() { val vs = mutableListOf(V(mutableListOf(1), R(8))); vs[indexArg(0)].xs.add(4); println("${vs.size}") }"#,
+        r#"fun f() { val vs = mutableListOf(V(mutableListOf(1), R(8))); vs[0].xs.add(appendArg(4)); println("${vs.size}") }"#,
     ];
     for rooted in [false, true] {
         for (ordinal, body) in cases.iter().enumerate() {
@@ -170,6 +175,57 @@ fn vpl01_actual_ordinary_builder_and_llvm_are_exact() {
                     .unwrap();
                 let helper = function.instructions.iter().position(|inst| matches!(&inst.operation, Operation::DirectCall { callee, .. } if program.module(callee.module()).unwrap().function(*callee).unwrap().name.contains("mark"))).unwrap();
                 assert!(check < helper && helper < receipt.formation.index());
+            }
+            if ordinal >= 5 {
+                let check = function
+                    .instructions
+                    .iter()
+                    .position(|inst| {
+                        matches!(inst.operation, Operation::ContainerElementPlace { .. })
+                    })
+                    .expect("early checked element reservation");
+                let helper = |name: &str| {
+                    let matching = function
+                        .instructions
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, inst)| {
+                            let Operation::DirectCall { callee, .. } = inst.operation else {
+                                return None;
+                            };
+                            program
+                                .module(callee.module())
+                                .unwrap()
+                                .function(callee)
+                                .unwrap()
+                                .name
+                                .contains(name)
+                                .then_some(index)
+                        })
+                        .collect::<Vec<_>>();
+                    assert!(
+                        matching.len() <= 1,
+                        "computed operand must not be re-evaluated"
+                    );
+                    matching.first().copied()
+                };
+                let index_call = helper("indexArg");
+                let append_call = helper("appendArg");
+                assert_eq!(index_call.is_some(), ordinal != 7);
+                assert_eq!(append_call.is_some(), ordinal != 6);
+                assert!(check < receipt.formation.index());
+                if let Some(index) = index_call {
+                    assert!(
+                        index < check,
+                        "index must be evaluated before its first bounds check"
+                    );
+                }
+                if let Some(append) = append_call {
+                    assert!(
+                        check < append && append < receipt.formation.index(),
+                        "early bounds check precedes the later argument and exclusive formation"
+                    );
+                }
             }
             // A genuine emitted receipt must still reject a changed field, even
             // when its mutable physical receipt is changed consistently.
