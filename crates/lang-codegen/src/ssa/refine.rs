@@ -372,7 +372,8 @@ impl RefineInputs<'_> {
         let item =
             lang_frontend::type_checking::UnitItemId::new(self.source_unit, self.function_item?);
         let proof = self.owned.indexed_lexical_borrow(self.typed, item)?;
-        (proof.function() == item && proof.source() == self.parsed.source_id()).then_some(proof)
+        self.drop_index?.validate_indexed_lexical(self, proof)?;
+        Some(proof)
     }
 
     fn indexed_lexical_index_owner(&self, id: UnitExpressionId) -> Option<UnitSymbolId> {

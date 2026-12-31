@@ -12,6 +12,7 @@ mod factory_callee;
 mod forwarded_sources;
 #[cfg(test)]
 pub(super) mod guarded_capture_work;
+mod indexed_lexical;
 mod map_direct_key;
 #[cfg(test)]
 mod nullable_when_work;
@@ -90,6 +91,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     forwarded_sources: OnceCell<forwarded_sources::Rows>,
     direct_call_ends: OnceCell<direct_call_ends::Rows>,
     temporary_regions: OnceCell<temporary_regions::Rows>,
+    indexed_lexical: OnceCell<indexed_lexical::Rows>,
     binding_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     binding_markers: OnceCell<HashMap<UnitSymbolId, Span>>,
     binding_initializers: OnceCell<BindingInitializers>,

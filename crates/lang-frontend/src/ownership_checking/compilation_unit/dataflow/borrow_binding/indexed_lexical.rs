@@ -87,10 +87,13 @@ impl Index {
                 );
             }
         }
-        let parsed: std::collections::HashMap<_, _> = inputs
-            .iter()
-            .map(|input| (input.source_id(), input.parsed()))
-            .collect();
+        let mut parsed = std::collections::HashMap::new();
+        for input in inputs {
+            parsed
+                .entry(input.source_id())
+                .and_modify(|row| *row = None)
+                .or_insert(Some(input.parsed()));
+        }
         for row in names.index().declarations() {
             if row.kind() != SymbolKind::Function {
                 continue;
@@ -102,7 +105,7 @@ impl Index {
             {
                 continue;
             }
-            let Some(file) = parsed.get(&source.source_id()) else {
+            let Some(Some(file)) = parsed.get(&source.source_id()) else {
                 continue;
             };
             let ast = file.ast();
@@ -346,7 +349,10 @@ pub(super) fn candidate(
     initializer: ExpressionId,
     state: &State,
 ) -> Option<Candidate> {
-    if checker.current_receiver.is_some() || checker.checking_borrow_return {
+    if !Arc::ptr_eq(&indexes.analysis, checker.typed.analysis_owner())
+        || checker.current_receiver.is_some()
+        || checker.checking_borrow_return
+    {
         return None;
     }
     let (leaf, middle_id) = plain_field(checker, indexes, initializer)?;
@@ -403,6 +409,9 @@ pub(super) fn candidate(
         return None;
     }
     let root_type = checker.typed.symbol_type(root)?;
+    if checker.typed.is_resource_type(root_type) != Some(false) {
+        return None;
+    }
     let UnitTypeKind::Intrinsic {
         constructor: IntrinsicTypeConstructor::List,
         arguments,
