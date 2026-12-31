@@ -82,6 +82,152 @@ impl SourcePlan {
     pub(in crate::ssa) fn wrapper_span(&self) -> Span {
         self.wrapper_span
     }
+
+    /// Re-check the frozen semantic identity envelope against the same sealed
+    /// products before planning the physical route. Every stored source ID
+    /// remains authoritative; the SSA receipt will carry only spans/literals.
+    fn coherent(&self, index: &Index<'_, '_, '_>) -> Option<()> {
+        let view = index.view;
+        let names = view.names().names();
+        let typed = view.types();
+        let owned = view.ownership();
+        let int = typed.types().builtin(BuiltinType::Int)?;
+        let unit = typed.types().builtin(BuiltinType::Unit)?;
+        let declaration = names.index().declarations().get(self.lexical.index())?;
+        if !view.has_final_type_receipt()
+            || declaration.id() != self.lexical
+            || declaration.source_unit() != self.source_unit
+        {
+            return None;
+        }
+        let resolution = names
+            .source_units()
+            .get(self.source_unit.index())?
+            .resolution();
+        let bindings = [
+            (self.root, self.root_span),
+            (self.writer_symbol, self.writer_binding_span),
+            (self.wrapper_symbol, self.wrapper_binding_span),
+        ];
+        let mut distinct_symbols = BTreeSet::new();
+        for (symbol, span) in bindings {
+            if symbol.source_unit() != self.source_unit
+                || !distinct_symbols.insert(symbol)
+                || resolution.symbols().get(symbol.symbol().index())?.span() != span
+            {
+                return None;
+            }
+        }
+        if typed.symbol_type(self.root) != Some(int)
+            || typed.expression_type(self.root_initializer) != Some(int)
+            || typed.symbol_type(self.writer_symbol) != typed.expression_type(self.writer)
+            || typed.symbol_type(self.wrapper_symbol) != typed.expression_type(self.wrapper)
+        {
+            return None;
+        }
+        let assignment = typed.assignment(self.writer_assignment)?;
+        if assignment.expression() != self.writer_assignment
+            || assignment.target() != self.writer_assignment_target
+            || assignment.value() != self.writer_assignment_value
+            || assignment.target_type() != int
+            || assignment.operator() != self.writer_assignment_operator
+            || !assignment.falls_through()
+            || typed.expression_type(self.writer_assignment_value) != Some(int)
+        {
+            return None;
+        }
+        let roster = names.index().source_units().get(self.source_unit.index())?;
+        let parsed = *index.parsed.get(&roster.source_id())?;
+        let expression_span = |id: UnitExpressionId, span: Span| {
+            id.source_unit() == self.source_unit
+                && parsed
+                    .ast()
+                    .expressions()
+                    .get(id.expression())
+                    .ok()
+                    .is_some_and(|node| node.span() == span)
+        };
+        let mut expressions = Vec::new();
+        for (id, span) in [
+            (self.root_initializer, self.root_initializer_span),
+            (self.writer, self.writer_span),
+            (self.writer_assignment, self.writer_assignment_span),
+            (
+                self.writer_assignment_target,
+                self.writer_assignment_target_span,
+            ),
+            (
+                self.writer_assignment_value,
+                self.writer_assignment_value_span,
+            ),
+            (self.wrapper, self.wrapper_span),
+            (self.ingress, self.ingress_span),
+        ]
+        .into_iter()
+        .chain(self.calls.iter().copied())
+        {
+            if !expression_span(id, span) {
+                return None;
+            }
+            expressions.push(id);
+        }
+        for call_id in std::iter::once(self.ingress).chain(self.calls.iter().map(|(id, _)| *id)) {
+            let call = typed.call(call_id)?;
+            if call.expression() != call_id
+                || call.target() != UnitCallTarget::FunctionValue
+                || !call.arguments().is_empty()
+                || call.receiver().is_some()
+                || call.return_type() != unit
+                || call.result_source() != CallableResultSource::Owned
+                || call.aborts()
+                || owned.call_may_dispatch(call_id) != Some(true)
+            {
+                return None;
+            }
+        }
+        if let Some(print) = &self.writer_print {
+            let string = typed.types().builtin(BuiltinType::String)?;
+            if !expression_span(print.call, print.span)
+                || !expression_span(print.argument, print.argument_span)
+                || !expression_span(print.interpolation, print.interpolation_span)
+            {
+                return None;
+            }
+            let call = typed.call(print.call)?;
+            let [delivery] = call.arguments() else {
+                return None;
+            };
+            let [reference] = names.references_at(self.source_unit, print.interpolation_span)
+            else {
+                return None;
+            };
+            if call.expression() != print.call
+                || call.target() != print.target
+                || !matches!(print.target, UnitCallTarget::External(_))
+                || !call.prints_line()
+                || call.receiver().is_some()
+                || call.aborts()
+                || call.return_type() != unit
+                || call.result_source() != CallableResultSource::Owned
+                || delivery.argument_index() != 0
+                || delivery.parameter_index() != 0
+                || delivery.mode() != ParameterMode::Borrow
+                || delivery.parameter_type() != string
+                || delivery.crosses_thread()
+                || owned.call_may_dispatch(print.call) != Some(true)
+                || typed.expression_type(print.argument) != Some(string)
+                || *reference.target() != UnitReferenceTarget::Symbol(self.root)
+            {
+                return None;
+            }
+            expressions.extend([print.call, print.argument, print.interpolation]);
+        }
+        let mut distinct_expressions = BTreeSet::new();
+        expressions
+            .into_iter()
+            .all(|id| id.source_unit() == self.source_unit && distinct_expressions.insert(id))
+            .then_some(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -607,6 +753,11 @@ pub(in crate::ssa) fn prepare(
     let Ok(plan) = nominate(&index, entry) else {
         return Ok(None);
     };
+    plan.coherent(&index).ok_or(LoweringError {
+        kind: LoweringErrorKind::InvalidModel,
+        span: Some(plan.host_span),
+    })?;
+
     if !matches!(
         (plan.writer_assignment_operator, &plan.writer_print),
         (AssignmentOperator::Assign, None) | (AssignmentOperator::AddAssign, Some(_))
@@ -771,6 +922,20 @@ fn source_nomination_uses_real_ordinary_names_types_captures_and_call_sites() {
                 "first rejecting nomination gate for {text}: {selected:?}"
             );
             if let Ok(plan) = selected {
+                assert!(plan.coherent(&index).is_some());
+                // Same-analysis IDs are not interchangeable just because they
+                // refer to the same Int type or source file.
+                let mut wrong = plan.clone();
+                wrong.root_initializer = plan.writer_assignment_value;
+                assert!(wrong.coherent(&index).is_none());
+                let mut wrong = plan.clone();
+                wrong.writer_binding_span = plan.wrapper_binding_span;
+                assert!(wrong.coherent(&index).is_none());
+                if let Some(print) = plan.writer_print.as_ref() {
+                    let mut wrong = plan.clone();
+                    wrong.writer_print.as_mut().unwrap().interpolation = print.argument;
+                    assert!(wrong.coherent(&index).is_none());
+                }
                 assert_eq!(plan.lexical, main);
                 assert_eq!(plan.root.source_unit(), plan.source_unit);
                 assert_eq!(plan.writer_symbol.source_unit(), plan.source_unit);
