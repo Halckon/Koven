@@ -301,6 +301,13 @@ impl Checker<'_, '_> {
             return false;
         }
         let receiver = descriptor.receiver().expression();
+        if let Some((rc_root, payload)) = self.inputs.rc_value_access(receiver) {
+            let ok = payload == container_ty
+                && self.storage_type(payload)
+                && self.rc_operation_on_owner(rc_root).is_some();
+            self.migrated |= ok;
+            return ok;
+        }
         if self
             .inputs
             .has_shared_field_operand_loan(expression, receiver)

@@ -643,3 +643,25 @@ fun main(): Unit {
         b"len:some\nlen:2:2:0:0\nempty:true:false:true\nu8:6\neqs:true:true\nwhen:hit\nv=ok\nx:some\nx:5:5:0\nok:y\nget:5:9\nadd:8\nlbl:h:a:none\nlog:5\nnest:9\ndrop:9\ndrop:5\n",
     );
 }
+
+#[test]
+fn rc_list_size_and_box_value_string_interpolation() {
+    assert_both_native_entries(
+        r#"
+value class V(val s: String)
+
+fun main(): Unit {
+    val xs: List<Int> = listOf(1, 2, 3)
+    val r: Rc<List<Int>> = Rc(xs)
+    val r2 = r.share()
+    val empty: Rc<List<Int>> = Rc(listOf())
+    println("sz:${r.value.size}:${r2.value.size}:${empty.value.size}")
+
+    val b: Box<V> = Box(V("hi"))
+    println("v=${b.value.s}")
+    println("${b.value.s}:${b.value.s}")
+}
+"#,
+        b"sz:3:3:0\nv=hi\nhi:hi\n",
+    );
+}
