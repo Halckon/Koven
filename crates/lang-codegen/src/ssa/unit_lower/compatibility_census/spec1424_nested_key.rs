@@ -60,6 +60,36 @@ fn frozen_nested_key_parenthesized_reports_actual_read_route_and_field_loan() {
         "spec1424 grouped adjacent raw SHA=90121ea99d9348cb59d809161ed19085ca9f44b5103bcf226147b51dd33c572e project SHA=ac9c934833329a93d65677f653b46cb90563474081724d67099f984a63bfabfd source={source:?}"
     );
     strict_field_output(&source, true);
+    // Group syntax in a Block is outside the narrow expression-body
+    // publication path. Its real Shared token must not gain this End receipt.
+    let adjacent = source.replace("= println((p.value))", "{ println((p.value)) }");
+    assert_ne!(adjacent, source);
+    for analyze in [UnitSource::analyze_rooted, UnitSource::analyze] {
+        let unit = analyze("app/main.ko", &adjacent).expect("legal grouped block control");
+        unit.assert_frontend_clean();
+        let owned = unit.ownership();
+        let [loan] = owned
+            .loans()
+            .iter()
+            .filter(|row| {
+                unit.sources().slice(row.begin_span()) == Ok("(p.value)")
+                    && unit.sources().slice(row.end_span()) == Ok("println((p.value))")
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one real grouped block token");
+        };
+        assert_eq!(loan.kind(), LoanKind::Shared);
+        assert!(
+            matches!(loan.target(), UnitLoanTarget::Place(place) if place.as_field_path().is_some_and(|fields| fields.len() == 1))
+        );
+        assert!(
+            !owned
+                .direct_call_loan_ends()
+                .iter()
+                .any(|row| row.loan().call() == loan.call())
+        );
+    }
 }
 
 fn strict_field_output(source: &str, grouped: bool) {
