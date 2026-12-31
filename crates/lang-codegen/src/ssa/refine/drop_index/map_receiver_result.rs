@@ -20,10 +20,80 @@ type Propagations = HashMap<UnitExpressionId, Option<UnitExpressionId>>;
 pub(super) struct Index {
     rows: OnceCell<Rows>,
     requires: OnceCell<HashMap<UnitExpressionId, Option<UnitMapRequireValueDescriptor>>>,
+    with_actions: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
+    with_receivers: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
+    with_origins: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
     propagations: RefCell<HashMap<(SourceUnitId, SourceId), Propagations>>,
 }
 
 impl RefineDropIndex {
+    pub(in crate::ssa::refine) fn mbc02_action<'a>(
+        &self,
+        typed: &'a CompilationUnitTypes,
+        action: UnitExpressionId,
+    ) -> Option<
+        &'a lang_frontend::type_checking::MapWithValueDescriptor<
+            UnitExpressionId,
+            lang_frontend::type_checking::UnitTypeId,
+        >,
+    > {
+        let records = typed.map_with_values();
+        let rows = self.map_receiver.with_actions.get_or_init(|| {
+            let mut rows = HashMap::new();
+            let mut queries = HashMap::new();
+            for (index, row) in records.iter().enumerate() {
+                rows.entry(row.action())
+                    .and_modify(|old| *old = None)
+                    .or_insert(Some(index));
+                queries
+                    .entry(row.expression())
+                    .and_modify(|old| *old = None)
+                    .or_insert(Some(index));
+            }
+            for row in records {
+                if queries.get(&row.expression()).is_none_or(Option::is_none) {
+                    rows.insert(row.action(), None);
+                }
+            }
+            rows
+        });
+        let row = records.get((*rows.get(&action)?)?)?;
+        (row.action() == action).then_some(row)
+    }
+    pub(in crate::ssa::refine) fn mbc02_origin<'a>(
+        &self,
+        records: &'a [lang_frontend::ownership_checking::UnitCallableOriginFact],
+        action: UnitExpressionId,
+    ) -> Option<&'a lang_frontend::ownership_checking::UnitCallableOriginFact> {
+        let rows = self.map_receiver.with_origins.get_or_init(|| {
+            let mut rows = HashMap::new();
+            for (index, row) in records.iter().enumerate() {
+                rows.entry(row.expression())
+                    .and_modify(|old| *old = None)
+                    .or_insert(Some(index));
+            }
+            rows
+        });
+        let row = records.get((*rows.get(&action)?)?)?;
+        (row.expression() == action).then_some(row)
+    }
+    pub(in crate::ssa::refine) fn mbc02_receiver<'a>(
+        &self,
+        records: &'a [UnitReceiverOwnershipFact],
+        call: UnitExpressionId,
+    ) -> Option<&'a UnitReceiverOwnershipFact> {
+        let rows = self.map_receiver.with_receivers.get_or_init(|| {
+            let mut rows = HashMap::new();
+            for (index, row) in records.iter().enumerate() {
+                rows.entry(row.call())
+                    .and_modify(|old| *old = None)
+                    .or_insert(Some(index));
+            }
+            rows
+        });
+        let row = records.get((*rows.get(&call)?)?)?;
+        (row.call() == call).then_some(row)
+    }
     fn map_receiver_requires(
         &self,
         typed: &CompilationUnitTypes,

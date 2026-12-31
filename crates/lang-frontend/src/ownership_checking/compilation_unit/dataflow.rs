@@ -263,12 +263,20 @@ pub(super) fn analyze(
     }
     // Index once per Unit, not per source/callback; ambiguous rows never nominate a site.
     let mut map_sites = BTreeMap::new();
+    let mut map_actions = BTreeMap::new();
     for (index, descriptor) in typed.map_with_values().iter().enumerate() {
         let call = descriptor.expression();
         map_sites
             .entry(call.source_unit())
             .or_insert_with(BTreeMap::new)
             .entry(call)
+            .and_modify(|prior| *prior = None)
+            .or_insert(Some(index));
+        let action = descriptor.action();
+        map_actions
+            .entry(action.source_unit())
+            .or_insert_with(BTreeMap::new)
+            .entry(action)
             .and_modify(|prior| *prior = None)
             .or_insert(Some(index));
     }
@@ -330,6 +338,7 @@ pub(super) fn analyze(
         )?;
         checker.indexed_lexical_index = Some(&indexed_lexical_index);
         checker.callback_prefix.map_sites = map_sites.remove(&source.id()).unwrap_or_default();
+        checker.callback_prefix.map_actions = map_actions.remove(&source.id()).unwrap_or_default();
         checker.map_receiver_requires = map_receiver_requires
             .remove(&source.id())
             .unwrap_or_default();

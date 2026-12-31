@@ -218,6 +218,54 @@ impl Builder<'_, '_> {
         parameter: UnitTypeId,
         span: Span,
     ) -> Result<Option<ProjectionLoan>, LoweringError> {
+        if let crate::ssa::refine::RefineBody::Lambda(thunk) = &self.inputs.body
+            && let Some(proof) = thunk
+                .mbc02_field
+                .as_ref()
+                .filter(|proof| proof.operand == self.unit(expression))
+        {
+            let proof = proof.clone();
+            if proof.target != parameter {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            }
+            let parent = self
+                .borrowed
+                .get(&proof.formal)
+                .copied()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let owner = self.ssa_type(proof.owner, span)?;
+            let target = self.ssa_type(proof.target, span)?;
+            if self.body.slots[parent.0]
+                != (EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: owner,
+                })
+            {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            let field = self
+                .types
+                .field_indices
+                .get(&(proof.owner, proof.field))
+                .copied()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let child = self.value(
+                ROp::SharedFieldLoan {
+                    base: parent,
+                    field,
+                },
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                },
+                proof.begin,
+            )?;
+            return Ok(Some((
+                child,
+                vec![child],
+                vec![proof.receiver.expression()],
+            )));
+        }
         let is_deinit = self.inputs.function_item.is_some_and(|item| {
             matches!(
                 self.inputs

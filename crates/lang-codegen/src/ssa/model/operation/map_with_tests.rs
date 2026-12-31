@@ -276,3 +276,173 @@ fun entry(): Unit {
         assert_eq!(count, 1);
     }
 }
+
+#[test]
+fn mbc02_inline_field_ordinary_callback_physical_child_both_units() {
+    for (inout, capture) in [(false, false), (true, false), (true, true)] {
+        let mode = if inout { "inout" } else { "borrow" };
+        let param = if capture { ", row: String" } else { "" };
+        let tail = if capture { "; println(row)" } else { "" };
+        let receiver = if inout { "&m" } else { "m" };
+        let arg = if capture { ", \"fixed\"" } else { "" };
+        let text = format!(
+            r#"value class Entry(val label: String)
+fun visit({mode} m: MutableMap<String, Entry>{param}): Boolean {{
+    return m.withValue("a", {{ value -> println(value.label){tail} }})
+}}
+fun entry(): Unit {{
+    var m = mutableMapOf<String, Entry>()
+    m.put("a".clone(), Entry("old".clone()))
+    println("${{visit({receiver}{arg})}}")
+}}"#
+        );
+        for program in [memory_unit(&text).unwrap(), unit(&text).unwrap()] {
+            verify_program(&program).unwrap();
+            crate::llvm::render_verified_program(&program).unwrap();
+            let module = &program.modules[0];
+            let [(caller, query)] = module
+                .functions
+                .iter()
+                .flat_map(|function| {
+                    function.instructions.iter().filter_map(move |row| {
+                        matches!(row.operation, Operation::MapWithValue { .. })
+                            .then_some((function, row))
+                    })
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual Map query");
+            };
+            let Operation::MapWithValue {
+                source,
+                key,
+                action,
+            } = query.operation
+            else {
+                unreachable!()
+            };
+            let defining = |entity| {
+                let Definition::InstructionResult { instruction, .. } =
+                    caller.entity(entity).unwrap().definition
+                else {
+                    panic!("actual local definition")
+                };
+                caller.instruction(instruction).unwrap()
+            };
+            let action_formation = defining(EntityId::Loan(action));
+            let backing = match action_formation.operation {
+                Operation::CallableViewOf { source } | Operation::SharedReborrow { source } => {
+                    source
+                }
+                _ => action,
+            };
+            let Operation::BorrowBegin {
+                place,
+                kind: LoanKind::Shared,
+            } = defining(EntityId::Loan(backing)).operation
+            else {
+                panic!("actual action loan");
+            };
+            let Operation::RootPlace { owner } = defining(EntityId::Place(place)).operation else {
+                panic!("actual action owner")
+            };
+            let formed = defining(EntityId::Value(owner));
+            let thunk = match formed.operation {
+                Operation::FunctionAddress { target } if !capture => target,
+                Operation::ClosureConstruct { thunk, .. } if capture => thunk,
+                ref other => panic!("exact direct action: {other:?}"),
+            };
+            let thunk = module.function(thunk).unwrap();
+            assert_eq!(thunk.origin.span(), formed.origin.span());
+            let map_type = caller
+                .entity(EntityId::Loan(source))
+                .unwrap()
+                .ty
+                .semantic_type();
+            let value_type = module.map_container(map_type).unwrap().2;
+            let entry = thunk.block(thunk.entry_block().unwrap()).unwrap();
+            let EntityId::Loan(parent) = *entry.parameters.last().unwrap() else {
+                panic!("callback formal loan");
+            };
+            assert_eq!(
+                thunk.entity(EntityId::Loan(parent)).unwrap().ty,
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: value_type,
+                }
+            );
+            let [(formation, child)] = thunk
+                .instructions
+                .iter()
+                .filter_map(|row| match row.operation {
+                    Operation::SharedFieldLoan { base, field: 0 } if base == parent => {
+                        let [EntityId::Loan(child)] = row.results.as_slice() else {
+                            panic!("one inline child")
+                        };
+                        Some((row, *child))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one exact formal's inline child, not a heap field");
+            };
+            assert_eq!(
+                thunk.entity(EntityId::Loan(child)).unwrap().ty,
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: module.aggregate_fields(value_type).unwrap()[0],
+                }
+            );
+            let [print] = thunk
+                .instructions
+                .iter()
+                .filter(|row| row.operation == Operation::PrintString { value: child })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("same physical child print");
+            };
+            let [end] = thunk
+                .instructions
+                .iter()
+                .filter(|row| row.operation == Operation::BorrowEnd { loan: child })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual child End");
+            };
+            assert!(formation.id.index() < print.id.index() && print.id.index() < end.id.index());
+            assert_eq!(formation.block, print.block);
+            assert_eq!(print.block, end.block);
+            assert!(
+                !thunk
+                    .instructions
+                    .iter()
+                    .any(|row| row.operation == Operation::BorrowEnd { loan: parent })
+            );
+            let end_of = |loan| {
+                caller
+                    .instructions
+                    .iter()
+                    .find(|row| row.operation == Operation::BorrowEnd { loan })
+                    .map(|row| row.id.index())
+            };
+            let EntityId::Loan(key) = key else {
+                panic!("actual key loan");
+            };
+            let action_end = end_of(action).unwrap();
+            let key_end = end_of(key).unwrap();
+            assert!(query.id.index() < action_end && action_end < key_end);
+            if inout {
+                let Operation::SharedReborrow { source: incoming } =
+                    defining(EntityId::Loan(source)).operation
+                else {
+                    panic!("query-only map reborrow");
+                };
+                assert!(key_end < end_of(source).unwrap());
+                assert!(end_of(incoming).is_none());
+            } else {
+                assert!(end_of(source).is_none());
+            }
+        }
+    }
+}

@@ -16,6 +16,7 @@ use crate::{
     },
 };
 use std::collections::BTreeMap;
+mod mbc02;
 #[cfg(feature = "loan-observation-test-support")]
 pub(in crate::ownership_checking::compilation_unit) mod mbc02_private;
 pub(in crate::ownership_checking::compilation_unit) mod vpl01_private;
@@ -500,6 +501,16 @@ impl DropPlanner<'_, '_> {
                         .end_receiver(UnitReceiverCallReturnEndFact { receiver });
                 }
                 Action::EndCallLoan(loan) => {
+                    if self.mbc02_inline_field_return(
+                        state.lambda,
+                        state.iterations.is_empty(),
+                        &loan,
+                    ) {
+                        // This exact actual normal removal is the receipt, not a
+                        // reconstruction from the final typed projection.
+                        self.iteration_actions
+                            .push_projected_print_end(loan.clone());
+                    }
                     if let Some(scope) = self.active_same_backing_scope {
                         scope.end(
                             crate::ownership_checking::UnitDropPoint::CallReturn(call),

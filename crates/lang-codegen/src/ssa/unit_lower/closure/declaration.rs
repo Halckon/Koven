@@ -162,6 +162,7 @@ pub(super) fn owned_unit_variant(
 /// A lambda thunk body description for the refinement layer (SPEC-0370, ADR-0034).
 pub(in crate::ssa) fn refine_thunk(plan: &CallablePlan) -> crate::ssa::refine::RefineThunk {
     crate::ssa::refine::RefineThunk {
+        mbc02_field: None,
         direct_capture_call: None,
         expression: plan.expression,
         enclosing: plan.enclosing,
@@ -184,6 +185,27 @@ pub(in crate::ssa) fn refine_thunk(plan: &CallablePlan) -> crate::ssa::refine::R
             })
             .collect(),
     }
+}
+
+pub(in crate::ssa::unit_lower) fn refine_map_thunk(
+    context: &super::super::planned_body::PlannedBodyContext<'_>,
+    plan: &CallablePlan,
+) -> crate::ssa::refine::RefineThunk {
+    let mut thunk = refine_thunk(plan);
+    thunk.mbc02_field = context.drop_index.as_ref().and_then(|index| {
+        crate::ssa::refine::mbc02_field::Receipt::nominate(
+            &thunk,
+            context.parsed_by_source[plan.source_unit.index()],
+            context.names,
+            context.typed,
+            context.owned,
+            index,
+            &plan.parameter_symbols,
+            &plan.parameter_modes,
+            plan.return_type,
+        )
+    });
+    thunk
 }
 
 pub(super) fn lambda_tail_expression(

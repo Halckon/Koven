@@ -67,6 +67,7 @@ pub(crate) mod loop_receipt;
 mod map_exit;
 mod map_field;
 mod map_receiver_result;
+pub(in crate::ssa) mod mbc02_field;
 #[deny(dead_code)]
 pub(crate) mod multi_receipt;
 #[deny(dead_code)]
@@ -142,6 +143,7 @@ pub(in crate::ssa) struct RefineThunkCapture {
 /// A lambda thunk instance lowered by the refinement layer (ADR-0034 §1).
 #[derive(Clone, Debug)]
 pub(in crate::ssa) struct RefineThunk {
+    pub(in crate::ssa) mbc02_field: Option<mbc02_field::Receipt>,
     pub(in crate::ssa) enclosing: Option<UnitExpressionId>,
     pub(in crate::ssa) expression: lang_frontend::type_checking::UnitExpressionId,
     pub(in crate::ssa) body: StatementId,

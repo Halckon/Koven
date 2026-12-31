@@ -261,6 +261,7 @@ pub(super) fn prepare(
         param_symbols,
         param_modes,
         thunk: RefineThunk {
+            mbc02_field: None,
             expression: receipt.formation,
             enclosing: None,
             result: result_expression,

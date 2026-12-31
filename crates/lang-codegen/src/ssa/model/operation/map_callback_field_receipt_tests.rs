@@ -1,5 +1,5 @@
-//! Test-only exact source evidence for a `withValue` direct action's Shared inline field.
-//! No receipt is published to Refine and the ordinary Lambda route stays unchanged.
+//! Exact source evidence for the bounded `withValue` direct action's Shared inline field.
+//! Independently compare the ordinary normal End with the private actual token observer.
 use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
 use lang_frontend::{
     name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},
@@ -352,10 +352,16 @@ fn observe(unit: &UnitSource) -> Vec<Observed> {
         {
             continue;
         }
-        // This narrow Lambda child has no ordinary direct-call End publication.
-        // The feature-only actual pending token observer below is required to
-        // prove a normal retirement, rather than fabricating one from a loan.
-        assert!(!ends.contains_key(&(call, operand)));
+        let Some(Some(end)) = ends.get(&(call, operand)) else {
+            continue;
+        };
+        assert_eq!(end.loan(), *loan);
+        assert_eq!(
+            end.point(),
+            lang_frontend::ownership_checking::UnitDropPoint::CallReturn(call)
+        );
+        assert_eq!(end.preceding_drops(), 0);
+        assert_eq!(end.preceding_call_loan_ends(), 0);
         observed.push(Observed {
             query: map.expression(),
             action,
@@ -441,6 +447,16 @@ const DIRECT: &str = r#"value class Entry(val label: String)
 fun visit(borrow m: MutableMap<String, Entry>): Boolean { return m.withValue("a", { value -> println(value.label) }) }
 fun entry(): Unit { var m = mutableMapOf<String, Entry>(); m.put("a".clone(), Entry("old".clone())); println("${visit(m)}") }"#;
 
+fn no_field_return(source: &UnitSource) {
+    let typed = source.types();
+    for end in source.ownership().direct_call_loan_ends() {
+        assert!(
+            typed.aggregate_projection(end.loan().argument()).is_none(),
+            "excluded shape received an ordinary inline-field End: {end:?}"
+        );
+    }
+}
+
 #[test]
 fn mbc02_inline_field_private_source_authority_both_layouts() {
     for analyze in [UnitSource::analyze, UnitSource::analyze_rooted] {
@@ -464,7 +480,7 @@ fn mbc02_inline_field_private_source_authority_both_layouts() {
         assert_eq!(
             observations.len(),
             1,
-            "one direct lambda formal's exact Shared field; no ordinary End publication: {observations:?}"
+            "one direct lambda formal's exact Shared field and ordinary End: {observations:?}"
         );
         let observation = &observations[0];
         #[cfg(feature = "loan-observation-test-support")]
@@ -504,12 +520,29 @@ fn mbc02_inline_field_private_source_authority_both_layouts() {
         let source = analyze("map-captured-field.ko", &captured).unwrap();
         source.assert_frontend_clean();
         assert!(observe(&source).is_empty());
+        no_field_return(&source);
         // A field of the same formal type in a separate plain lambda cannot inherit Map authority.
         let ordinary = r#"value class Entry(val label: String)
 fun entry(): Unit { val f: (borrow Entry) -> Unit = { value -> println(value.label) }; val x = Entry("old"); f(x) }"#;
         let source = analyze("non-map-field.ko", ordinary).unwrap();
         source.assert_frontend_clean();
         assert!(observe(&source).is_empty());
+        no_field_return(&source);
+
+        let mutable = DIRECT.replace("Entry(val label", "Entry(var label");
+        let source = analyze("map-mutable-field.ko", &mutable).unwrap();
+        source.assert_frontend_clean();
+        assert!(observe(&source).is_empty());
+        no_field_return(&source);
+
+        let double_capture = with_capture
+            .replace(", row: String", ", row: String, other: String")
+            .replace("println(row)", "println(row); println(other)")
+            .replace("visit(m, \"row\")", "visit(m, \"row\", \"other\")");
+        let source = analyze("map-double-capture.ko", &double_capture).unwrap();
+        source.assert_frontend_clean();
+        assert!(observe(&source).is_empty());
+        no_field_return(&source);
     }
 }
 

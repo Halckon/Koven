@@ -152,6 +152,7 @@ impl Declaration {
             token: worker.token,
             function_item: None,
             body: RefineBody::Lambda(RefineThunk {
+                mbc02_field: None,
                 expression: lambda,
                 enclosing: None,
                 result: init.result_expression,
