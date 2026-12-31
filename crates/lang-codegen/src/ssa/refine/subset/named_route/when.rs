@@ -246,8 +246,8 @@ impl Checker<'_, '_> {
     }
 
     fn rc_inline_payload_signature(&self, payload: UnitTypeId) -> Option<&UnitNominalSignature> {
-        let (nominal, arguments) = self.value_signature(payload)?;
-        (arguments.is_empty() && self.move_value_class(payload)).then_some(nominal)
+        let (nominal, _arguments) = self.value_signature(payload)?;
+        self.move_value_class(payload).then_some(nominal)
     }
 
     pub(in crate::ssa::refine::subset) fn rc_inline_payload_field(

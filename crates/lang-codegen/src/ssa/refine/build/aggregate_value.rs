@@ -271,6 +271,15 @@ impl Builder<'_, '_> {
                 .is_some()
                 // `xs[i].id` 同样沿元素借用读取，不把 MoveOnly 元素取出容器。
                 || self.inputs.value_element(self.unit(ungrouped)).is_some()
+                // `rc.value.f` on an inline MoveOnly value class reads through the field loan.
+                || self
+                    .inputs
+                    .typed
+                    .rc_operation(self.unit(ungrouped))
+                    .is_some_and(|rc| {
+                        rc.kind() == RcOperationKind::Value
+                            && !self.is_class(self.c(rc.payload_type()))
+                    })
         } else {
             false
         };

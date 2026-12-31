@@ -954,3 +954,26 @@ fun main() {
 "#;
     assert_both_native_entries(source, b"62\n");
 }
+
+#[test]
+fn rc_generic_move_only_value_class_fields() {
+    let source = r#"
+class RcPairBox<A, B>(val p: Rc<Pair<A, B>>)
+value class VTwo<A, B>(val a: A, val b: B)
+
+fun main() {
+    val p = Rc(Pair(10, "hi"))
+    val b = RcPairBox(Rc(Pair(10, "hi")))
+    val first = b.p.value.first
+    val q = Rc(Pair("hi", 10))
+    val eq = if (q.value.first == "hi") 1 else 0
+    val v = Rc(VTwo("hello", 7))
+    val total = p.value.first + p.value.second.length +
+        b.p.value.first + b.p.value.second.length +
+        first + q.value.first.length + q.value.second +
+        eq + v.value.a.length + v.value.b
+    println(total.toString())
+}
+"#;
+    assert_both_native_entries(source, b"59\n");
+}
