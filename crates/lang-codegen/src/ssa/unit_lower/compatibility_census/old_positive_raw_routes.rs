@@ -190,8 +190,12 @@ fn original_raw_nullable_presence_actual_routes_and_physical_contract() {
                     &["inspect", "readResult", "entry"],
                     routes,
                 );
+                assert!(
+                    refined,
+                    "{case}: all three exact source actors must use ordinary Refine"
+                );
                 assert_ordinary_presence_product(unit, program, entry, case);
-                refined
+                true
             },
             true,
             &mut failures,
