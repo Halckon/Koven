@@ -109,7 +109,7 @@ fn unit_single_entry_uses_original_user_source_after_standard_sorting() {
         let mut descriptors = Vec::new();
         let (mut name_environment, mut type_environment) = standard_environments();
         if standard_first {
-            crate::standard_sources::append_standard_sources(
+            crate::standard_sources::append_all_standard_sources(
                 &mut sources,
                 &mut descriptors,
                 &mut name_environment,
@@ -125,7 +125,7 @@ fn unit_single_entry_uses_original_user_source_after_standard_sorting() {
             .unwrap();
         descriptors.push(UnitSourceDescriptor::new("single", "User.ko", user));
         if !standard_first {
-            crate::standard_sources::append_standard_sources(
+            crate::standard_sources::append_all_standard_sources(
                 &mut sources,
                 &mut descriptors,
                 &mut name_environment,
@@ -169,6 +169,7 @@ fn unit_single_entry_uses_original_user_source_after_standard_sorting() {
                 "koven-std/koven/io/path.ko",
                 "koven-std/koven/io/stderr.ko",
                 "koven-std/koven/io/stdout.ko",
+                "koven-std/koven/math/big.ko",
                 "koven-std/koven/math/math.ko",
                 "koven-std/koven/net/net.ko",
                 "koven-std/koven/system/system.ko",

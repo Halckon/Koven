@@ -6,7 +6,7 @@
   </defs>
   <rect width="155064" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="146272" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="73176" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1299 份）</text>
+  <text x="73176" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1300 份）</text>
   <rect x="146376" y="342" width="6352" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="149552" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="152792" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1766,6 +1766,7 @@
   <path d="M 2820 6066 C 2820 6098, 1764 6116, 1764 6148" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1764 6222 C 1764 6254, 2028 6272, 2028 6304" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 6378 C 2028 6410, 2820 6428, 2820 6460" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 146172 138 C 146172 170, 16284 188, 16284 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -7631,4 +7632,7 @@
   <text x="146172" y="87" text-anchor="middle" font-size="13">SPEC-1590</text>
   <text x="146172" y="105" text-anchor="middle" font-size="13">koven.math 的任意</text>
   <text x="146172" y="123" text-anchor="middle" font-size="13">精度数值</text>
+  <rect x="16164" y="220" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="16284" y="243" text-anchor="middle" font-size="13">SPEC-1591</text>
+  <text x="16284" y="261" text-anchor="middle" font-size="13">标准源按需加载</text>
 </svg>

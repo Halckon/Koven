@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1299 份）"]
+subgraph Garchive["已完成（archive，1300 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1308,6 +1308,7 @@ subgraph Garchive["已完成（archive，1299 份）"]
   S1562["S1562<br/>闭包与函数值的交付"]
   S1563["S1563<br/>字段、元素与临时对象作操作数和循环来源"]
   S1590["S1590<br/>koven.math 的任意精度数值"]
+  S1591["S1591<br/>标准源按需加载"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3128,6 +3129,7 @@ S1546 --> S1547
 S1547 --> S1548
 S1548 --> S1549
 S1549 --> S1550
+S1590 --> S1591
 ```
 
 ## 节点链接
@@ -4433,6 +4435,7 @@ S1549 --> S1550
 | SPEC-1562 | archive | [1562-v1-closure-delivery.md](1562-v1-closure-delivery.md) |
 | SPEC-1563 | archive | [1563-v1-place-and-temporary-operands.md](1563-v1-place-and-temporary-operands.md) |
 | SPEC-1590 | archive | [1590-koven-math-big-numbers.md](1590-koven-math-big-numbers.md) |
+| SPEC-1591 | archive | [1591-standard-sources-on-demand.md](1591-standard-sources-on-demand.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1335 | active | [1335-e5-third-layered-review.md](../../specs/active/1335-e5-third-layered-review.md) |

@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1591：标准源按需加载](1591-standard-sources-on-demand.md)。
 - [SPEC-1590：`koven.math` 的任意精度数值](1590-koven-math-big-numbers.md)。
 - [SPEC-1550：V1 Ledger 交易级批次配对](1550-v1-ledger-matching.md)。
 - [SPEC-1549：V1 Ledger 批次来源与显示顺序](1549-v1-ledger-lots.md)。
