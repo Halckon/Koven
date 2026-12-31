@@ -43,6 +43,8 @@ impl Builder<'_, '_> {
                 loan
             } else if let Some(access) = self.box_value_access(operand) {
                 self.box_value_call_loan(access, span)?
+            } else if let Some((root, _)) = self.inputs.rc_value_access(operand) {
+                self.rc_payload_loan(root, span)?
             } else {
                 let field = self.ungrouped_expr(operand)?;
                 self.field_projection_loan(field, span)?

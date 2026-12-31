@@ -39,6 +39,16 @@ impl Checker<'_, '_> {
             }
             return ok;
         }
+        if let Some((root, payload)) = self.inputs.rc_value_access(operand) {
+            let ok = payload == ty
+                && self.storage_type(ty)
+                && self.rc_operation_on_owner(root).is_some();
+            if ok {
+                self.note_nullable(ty);
+                self.migrated = true;
+            }
+            return ok;
+        }
         let parent = self.inputs.field_chain_temporary(operand);
         let ok = self.shared_field_read_type(operand, parent) == Some(ty);
         if ok {

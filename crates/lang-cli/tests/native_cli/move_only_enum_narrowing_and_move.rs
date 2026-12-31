@@ -249,3 +249,67 @@ fun main(): Unit {
         b"when:a\nis:a\nnot_is:b\nwhen2:b\nparam:a\nparam:b\nparam_is:true\nparam_is:false\nholder:a\nholder_is:a\ndrop:tmp\ntmp:a\nopt:a\nopt:no\ndrop:opt\ndrop:field\ndrop:local1\n",
     );
 }
+
+#[test]
+fn rc_value_move_only_enum_when_and_is() {
+    assert_both_native_entries(
+        r#"
+class Payload(val s: String) {
+    deinit() { println("drop:" + this.s) }
+}
+
+enum class E {
+    A(p: Payload),
+    B
+}
+
+class Holder(val r: Rc<E>)
+
+fun check_param(r: Rc<E>): String = when (r.value) {
+    is E.A -> "param:a"
+    is E.B -> "param:b"
+}
+
+fun check_param_is(r: Rc<E>): Boolean = r.value is E.A
+
+fun check_nullable_rc(r: Rc<E>?): String =
+    if (r != null && r.value is E.A) "opt:a" else "opt:no"
+
+fun main(): Unit {
+    val r1: Rc<E> = Rc(E.A(Payload("local1")))
+    val r1_shared: Rc<E> = r1.share()
+    when (r1.value) {
+        is E.A -> println("when:a")
+        is E.B -> println("when:b")
+    }
+    if (r1.value is E.A) { println("is:a") }
+    if (r1_shared.value !is E.B) { println("not_is:b") }
+
+    val r2: Rc<E> = Rc(E.B)
+    when (r2.value) {
+        is E.A -> println("when2:a")
+        is E.B -> println("when2:b")
+    }
+
+    println(check_param(r1))
+    println(check_param(r2))
+    if (check_param_is(r1)) { println("param_is:true") }
+    if (!check_param_is(r2)) { println("param_is:false") }
+
+    val h = Holder(Rc(E.A(Payload("field"))))
+    when (h.r.value) {
+        is E.A -> println("holder:a")
+        is E.B -> println("holder:b")
+    }
+    if (h.r.value is E.A) { println("holder_is:a") }
+
+    if (Rc<E>(E.A(Payload("tmp"))).value is E.A) { println("tmp:a") }
+
+    val opt: Rc<E>? = Rc(E.A(Payload("opt")))
+    println(check_nullable_rc(opt))
+    println(check_nullable_rc(null))
+}
+"#,
+        b"when:a\nis:a\nnot_is:b\nwhen2:b\nparam:a\nparam:b\nparam_is:true\nparam_is:false\nholder:a\nholder_is:a\ndrop:tmp\ntmp:a\nopt:a\nopt:no\ndrop:opt\ndrop:field\ndrop:local1\n",
+    );
+}
