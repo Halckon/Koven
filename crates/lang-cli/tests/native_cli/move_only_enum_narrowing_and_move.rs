@@ -186,3 +186,66 @@ fun main(): Unit {
         b"took:m1\ndrop:m1\nrebound:kept\ndrop:kept\ntook:if_m\ndrop:if_m\nok:gm\ndrop:gm\n",
     );
 }
+
+#[test]
+fn box_value_move_only_enum_when_and_is() {
+    assert_both_native_entries(
+        r#"
+class Payload(val s: String) {
+    deinit() { println("drop:" + this.s) }
+}
+
+enum class E {
+    A(p: Payload),
+    B
+}
+
+class Holder(val b: Box<E>)
+
+fun check_param(b: Box<E>): String = when (b.value) {
+    is E.A -> "param:a"
+    is E.B -> "param:b"
+}
+
+fun check_param_is(b: Box<E>): Boolean = b.value is E.A
+
+fun check_nullable_box(b: Box<E>?): String =
+    if (b != null && b.value is E.A) "opt:a" else "opt:no"
+
+fun main(): Unit {
+    val b1: Box<E> = Box(E.A(Payload("local1")))
+    when (b1.value) {
+        is E.A -> println("when:a")
+        is E.B -> println("when:b")
+    }
+    if (b1.value is E.A) { println("is:a") }
+    if (b1.value !is E.B) { println("not_is:b") }
+
+    val b2: Box<E> = Box(E.B)
+    when (b2.value) {
+        is E.A -> println("when2:a")
+        is E.B -> println("when2:b")
+    }
+
+    println(check_param(b1))
+    println(check_param(b2))
+    if (check_param_is(b1)) { println("param_is:true") }
+    if (!check_param_is(b2)) { println("param_is:false") }
+
+    val h = Holder(Box(E.A(Payload("field"))))
+    when (h.b.value) {
+        is E.A -> println("holder:a")
+        is E.B -> println("holder:b")
+    }
+    if (h.b.value is E.A) { println("holder_is:a") }
+
+    if (Box<E>(E.A(Payload("tmp"))).value is E.A) { println("tmp:a") }
+
+    val opt: Box<E>? = Box(E.A(Payload("opt")))
+    println(check_nullable_box(opt))
+    println(check_nullable_box(null))
+}
+"#,
+        b"when:a\nis:a\nnot_is:b\nwhen2:b\nparam:a\nparam:b\nparam_is:true\nparam_is:false\nholder:a\nholder_is:a\ndrop:tmp\ntmp:a\nopt:a\nopt:no\ndrop:opt\ndrop:field\ndrop:local1\n",
+    );
+}

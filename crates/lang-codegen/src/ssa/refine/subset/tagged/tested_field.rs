@@ -29,6 +29,16 @@ impl Checker<'_, '_> {
             }
             return ok;
         }
+        if let Some(access) = self.inputs.box_value_access(operand) {
+            let ok = access.payload == ty
+                && self.box_payload(access.box_type) == Some(access.payload)
+                && self.box_owner(&access);
+            if ok {
+                self.note_nullable(ty);
+                self.migrated = true;
+            }
+            return ok;
+        }
         let parent = self.inputs.field_chain_temporary(operand);
         let ok = self.shared_field_read_type(operand, parent) == Some(ty);
         if ok {

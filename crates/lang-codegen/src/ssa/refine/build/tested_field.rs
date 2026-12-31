@@ -41,6 +41,8 @@ impl Builder<'_, '_> {
                     return Ok(None);
                 };
                 loan
+            } else if let Some(access) = self.box_value_access(operand) {
+                self.box_value_call_loan(access, span)?
             } else {
                 let field = self.ungrouped_expr(operand)?;
                 self.field_projection_loan(field, span)?

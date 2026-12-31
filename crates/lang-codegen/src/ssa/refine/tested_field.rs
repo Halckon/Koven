@@ -63,7 +63,8 @@ impl RefineInputs<'_> {
         let ty = self.concrete_expression_type(UnitExpressionId::new(self.source_unit, operand))?;
         let copied_element =
             self.typed.copyability(ty) == Copyability::Copyable && self.is_element(operand);
-        if !self.is_field_projection(operand) && !copied_element {
+        let box_value = self.box_value_access(operand).is_some();
+        if !self.is_field_projection(operand) && !copied_element && !box_value {
             return None;
         }
         self.tested_type(ty)
