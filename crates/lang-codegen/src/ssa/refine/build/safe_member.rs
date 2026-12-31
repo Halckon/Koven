@@ -32,6 +32,14 @@ impl Builder<'_, '_> {
         let non_null = receiver_type == inner_type;
         let mut projection = None;
         let owner = match self.node(receiver)? {
+            _ if self.move_only(receiver_type)
+                && let Some((rc_root, _)) = self.inputs.rc_value_access(receiver) =>
+            {
+                let field = self.rc_payload_loan(rc_root, span)?;
+                let loan = field.0;
+                projection = Some(field);
+                loan
+            }
             // 隐式 this 的字段拼写是 Name，须按已绑定的投影身份处理。
             _ if self.move_only(receiver_type)
                 && self
@@ -364,7 +372,12 @@ impl Builder<'_, '_> {
             receiver = inner;
         }
         let mut projection = None;
-        let owner = if self.inputs.is_field_projection(receiver) {
+        let owner = if let Some((rc_root, _)) = self.inputs.rc_value_access(receiver) {
+            let field = self.rc_payload_loan(rc_root, span)?;
+            let loan = field.0;
+            projection = Some(field);
+            loan
+        } else if self.inputs.is_field_projection(receiver) {
             // SPEC-1525：字段（含裸写的 `this` 字段）就地借用，汇合后归还。
             let field = self.field_projection_loan(receiver, span)?;
             let loan = field.0;

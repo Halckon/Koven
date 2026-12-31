@@ -582,3 +582,64 @@ fun main(): Unit {
         b"eq:hit\neq:miss\neq:null\nneq:hit\nneq:null\nand:ok\nrev:ok\nrc:eq\nrc:nn\nv=hi\nhi!\nhi:hi\n",
     );
 }
+
+#[test]
+fn rc_nullable_safe_member_size_and_call() {
+    assert_both_native_entries(
+        r#"
+class H(val x: Int, val ok: Boolean, val name: String) {
+    fun get(): Int = this.x
+    fun add(d: Int): Int = this.x + d
+    fun label(): String = "h:${this.name}"
+    fun log(): Unit { println("log:${this.x}") }
+    deinit() { println("drop:${this.x}") }
+}
+
+class W(val h: Rc<H?>)
+
+fun fmt(r: Rc<String>): String = "v=${r.value}"
+
+fun main(): Unit {
+    val rs: Rc<String?> = Rc("hi")
+    val rs2 = rs.share()
+    val rs_empty: Rc<String?> = Rc("")
+    val rs_null: Rc<String?> = Rc(null)
+    val len_opt: Int? = rs.value?.length
+    println(if (len_opt != null) "len:some" else "len:none")
+    println("len:${rs.value?.length ?: 0}:${rs2.value?.length ?: 0}:${rs_empty.value?.length ?: -1}:${rs_null.value?.length ?: 0}")
+    println("empty:${rs_empty.value?.isEmpty() ?: false}:${rs.value?.isEmpty() ?: true}:${rs_null.value?.isEmpty() ?: true}")
+
+    val ru: Rc<String?> = Rc("你好")
+    println("u8:${ru.value?.length ?: -1}")
+    println("eqs:${rs.value == "hi"}:${rs2.value == "hi"}")
+    val ws = when {
+        rs.value == "hi" -> "hit"
+        rs.value == null -> "null"
+        else -> "other"
+    }
+    println("when:${ws}")
+    val rf: Rc<String> = Rc("ok")
+    println(fmt(rf))
+
+    val rh: Rc<H?> = Rc(H(5, true, "a"))
+    val rh2 = rh.share()
+    val rh_null: Rc<H?> = Rc(null)
+    val x_opt: Int? = rh.value?.x
+    println(if (x_opt != null) "x:some" else "x:none")
+    println("x:${rh.value?.x ?: 0}:${rh2.value?.x ?: 0}:${rh_null.value?.x ?: 0}")
+    println(if (rh.value?.ok ?: false) "ok:y" else "ok:n")
+    println("get:${rh.value?.get() ?: 0}:${rh_null.value?.get() ?: 9}")
+    println("add:${rh.value?.add(3) ?: 0}")
+    val l1: String? = rh.value?.label()
+    val l2: String? = rh_null.value?.label()
+    println("lbl:${l1 ?: "none"}:${l2 ?: "none"}")
+    rh.value?.log()
+    rh_null.value?.log()
+
+    val w: Rc<W> = Rc(W(Rc(H(9, false, "n"))))
+    println("nest:${w.value.h.value?.x ?: 0}")
+}
+"#,
+        b"len:some\nlen:2:2:0:0\nempty:true:false:true\nu8:6\neqs:true:true\nwhen:hit\nv=ok\nx:some\nx:5:5:0\nok:y\nget:5:9\nadd:8\nlbl:h:a:none\nlog:5\nnest:9\ndrop:9\ndrop:5\n",
+    );
+}
