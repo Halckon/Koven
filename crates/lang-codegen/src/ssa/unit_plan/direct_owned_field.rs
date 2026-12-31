@@ -50,6 +50,7 @@ struct AuthenticatedSource {
     capture_type: UnitTypeId,
     return_type: UnitTypeId,
     deinit_owner: DeclarationId,
+    #[cfg(test)]
     formation_span: Span,
 }
 
@@ -68,12 +69,15 @@ fn authenticate_request(
     };
     let source_unit = request.formation.source_unit();
     let selected = *parsed.get(source_unit.index()).ok_or_else(missing)?;
-    let span = selected
+    // Keep the actual formation lookup in every build; its span is needed
+    // only by the independent test probe below.
+    let formation = selected
         .ast()
         .expressions()
         .get(request.formation.expression())
-        .map_err(|_| missing())?
-        .span();
+        .map_err(|_| missing())?;
+    #[cfg(not(test))]
+    let _ = formation;
     if !owned.deferred().is_empty()
         || [
             request.resource_ctor,
@@ -437,7 +441,8 @@ fn authenticate_request(
         capture_type: capture.ty(),
         return_type,
         deinit_owner,
-        formation_span: span,
+        #[cfg(test)]
+        formation_span: formation.span(),
     })
 }
 
