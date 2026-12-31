@@ -167,6 +167,7 @@ pub(super) struct Analysis {
     pub(super) named_callable_prefixes: Vec<named_callable_cleanup::Receipt>,
     pub(super) computed_callee_retirements: Vec<computed_callee_cleanup::Receipt>,
     pub(super) vpl01: Vec<(
+        crate::type_checking::UnitItemId,
         UnitExpressionId,
         Option<crate::ownership_checking::UnitVpl01Receipt>,
     )>,

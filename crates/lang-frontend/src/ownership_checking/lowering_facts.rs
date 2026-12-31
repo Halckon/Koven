@@ -30,6 +30,16 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// Exact sole VPL-01 formation in this actual authored ordinary function.
+    #[doc(hidden)]
+    fn vpl01_in_function(
+        &self,
+        _typed: &crate::type_checking::CompilationUnitTypes,
+        _function: crate::type_checking::UnitItemId,
+    ) -> Option<&UnitVpl01Receipt> {
+        None
+    }
+
     /// Shared Box argument proved on the ordinary direct call edge.
     fn box_shared_argument(&self, _call: UnitExpressionId) -> Option<&UnitBoxSharedArgumentFact> {
         None

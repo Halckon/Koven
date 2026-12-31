@@ -64,6 +64,7 @@ pub(in crate::ownership_checking::compilation_unit) struct Analysis {
     pub(in crate::ownership_checking::compilation_unit) computed_callee_retirements:
         Vec<super::drop_planner::computed_callee_cleanup::Receipt>,
     pub(in crate::ownership_checking::compilation_unit) vpl01: Vec<(
+        crate::type_checking::UnitItemId,
         UnitExpressionId,
         Option<crate::ownership_checking::UnitVpl01Receipt>,
     )>,

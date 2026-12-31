@@ -627,6 +627,12 @@ fun neighbor(inout x: W) { x.xs.add(6) }
                 field: a.field
             }
         );
+        let function = receipt.function();
+        assert_eq!(function.source_unit(), a.call.source_unit());
+        assert_eq!(
+            owned.ownership().vpl01_in_function(typed.types(), function),
+            Some(receipt)
+        );
         assert_eq!(receipt.begin(), a.begin);
         assert_eq!(receipt.end(), a.call_span);
         assert_eq!(receipt.receiver(), matches!(a.use_, Use::Append));
@@ -839,6 +845,60 @@ fun neighbor(inout x: W) { x.xs.add(6) }
                 ..element
             }])
             .is_empty()
+        );
+    }
+}
+
+// Two valid call-specific receipts in one ordinary item do not authorize the
+// deliberately one-formation-per-function physical contract, under either layout.
+#[test]
+fn vpl01_one_actual_formation_per_function_is_required() {
+    use crate::ssa::unit_lower_test_support::{analyze, parsed};
+    use lang_frontend::{
+        name_resolution::SourceUnitInput, ownership_checking::UnitLoweringFacts, source::SourceMap,
+        type_checking::standard_environments,
+    };
+    let source = r#"package p
+class R(var n: Int) { deinit() { println("dR") } }
+value class V(var xs: MutableList<Int>, var r: R)
+fun once(inout x: V) { x.xs.add(1) }
+fun twice(inout x: V) { x.xs.add(2); x.xs.add(3) }
+"#;
+    for rooted in [false, true] {
+        let mut sources = SourceMap::new();
+        let (id, file) = parsed(&mut sources, "p/main.ko", source);
+        let inputs = [if rooted {
+            SourceUnitInput::new("root", "p/main.ko", id, &file)
+        } else {
+            SourceUnitInput::memory_document(id, &file)
+        }];
+        let (ne, te) = standard_environments();
+        let (_, typed, owned) = analyze(&sources, &inputs, &ne, &te);
+        let facts = owned.ownership();
+        let descriptor = typed.types().container_appends();
+        assert_eq!(descriptor.len(), 3);
+        let mut receipts: Vec<_> = descriptor
+            .iter()
+            .map(|row| {
+                facts
+                    .vpl01(typed.types(), row.expression())
+                    .expect("actual call receipt")
+            })
+            .collect();
+        receipts.sort_by_key(|proof| proof.begin().start());
+        let [single, first, second] = receipts.as_slice() else {
+            panic!("three call receipts")
+        };
+        assert_eq!(
+            facts.vpl01_in_function(typed.types(), single.function()),
+            Some(*single)
+        );
+        assert_eq!(first.function(), second.function());
+        assert_ne!(first.function(), single.function());
+        assert!(
+            facts
+                .vpl01_in_function(typed.types(), first.function())
+                .is_none()
         );
     }
 }

@@ -18,6 +18,16 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
         self.vpl01.get(&call)?.as_ref()
     }
 
+    fn vpl01_in_function(
+        &self,
+        typed: &crate::type_checking::CompilationUnitTypes,
+        function: crate::type_checking::UnitItemId,
+    ) -> Option<&UnitVpl01Receipt> {
+        let call = self.vpl01_by_function.get(&function).copied().flatten()?;
+        self.vpl01(typed, call)
+            .filter(|proof| proof.function() == function)
+    }
+
     fn box_shared_argument(&self, call: UnitExpressionId) -> Option<&UnitBoxSharedArgumentFact> {
         self.published_box_shared_argument(call)
     }

@@ -579,6 +579,7 @@ pub struct CompilationUnitOwnership {
     pub(super) computed_callee_cleanups:
         std::collections::BTreeMap<UnitExpressionId, UnitComputedCalleeCleanup>,
     pub(super) vpl01: std::collections::BTreeMap<UnitExpressionId, Option<UnitVpl01Receipt>>,
+    pub(super) vpl01_by_function: std::collections::BTreeMap<UnitItemId, Option<UnitExpressionId>>,
     pub(super) guarded_capture_layouts:
         std::collections::BTreeMap<UnitExpressionId, UnitGuardedCaptureLayout>,
     no_carry: loop_no_carry::CompletedNoCarry,

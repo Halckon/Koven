@@ -7,7 +7,7 @@ use crate::{
     source::{SourceId, Span},
     type_checking::{
         IntrinsicTypeConstructor, SequentialContainerKind, UnitAggregateProjectionKind,
-        UnitAggregateProjectionReceiver, UnitExpressionId,
+        UnitAggregateProjectionReceiver, UnitExpressionId, UnitItemId,
     },
 };
 use std::cell::RefCell;
@@ -69,6 +69,7 @@ pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) enum
 struct Pending {
     // Duplicate/reordered events poison the selected source call.
     phases: Vec<Phase>,
+    function: Option<UnitItemId>,
     poisoned: bool,
     first: Option<Action>,
     lexical_owner: Option<super::super::model::OwnedValue>,
@@ -302,6 +303,16 @@ fn observe(
     site: Vpl01Site,
     pending: &mut Pending,
 ) {
+    let Some(item) = planner.function_block_item else {
+        pending.poisoned = true;
+        return;
+    };
+    let function = UnitItemId::new(planner.checker.source_unit, item);
+    if pending.function.is_some_and(|old| old != function) {
+        pending.poisoned = true;
+        return;
+    }
+    pending.function = Some(function);
     let Some((begin, end, receiver)) = exact(planner, site, action) else {
         pending.poisoned = true;
         return;
@@ -367,9 +378,14 @@ fn observe(
 /// A proven ordinary VPL-01 release. It cannot be created from typed descriptors
 /// or by constructing an external Site; the only constructor is the planner.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UnitVpl01Receipt(Vpl01Observation);
+pub struct UnitVpl01Receipt(Vpl01Observation, UnitItemId);
 
 impl UnitVpl01Receipt {
+    /// Actual enclosing ordinary function item, frozen on the planner edge.
+    pub fn function(&self) -> UnitItemId {
+        self.1
+    }
+
     /// The exact source-qualified call, operand, parent, root, and index identity.
     pub fn site(&self) -> Vpl01Site {
         self.0.site
@@ -549,18 +565,20 @@ pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) stru
 impl Tracker {
     pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn finish(
         self,
-    ) -> Vec<(UnitExpressionId, Option<UnitVpl01Receipt>)> {
+    ) -> Vec<(UnitItemId, UnitExpressionId, Option<UnitVpl01Receipt>)> {
         self.0
             .into_inner()
             .into_iter()
-            .map(|(call, (_, pending))| {
-                (
+            .filter_map(|(call, (_, pending))| {
+                let function = pending.function?;
+                Some((
+                    function,
                     call,
                     (!pending.poisoned)
                         .then_some(pending.finished)
                         .flatten()
-                        .map(UnitVpl01Receipt),
-                )
+                        .map(|proof| UnitVpl01Receipt(proof, function)),
+                ))
             })
             .collect()
     }
