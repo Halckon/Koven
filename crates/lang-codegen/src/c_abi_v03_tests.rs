@@ -253,7 +253,7 @@ fn classifier_accepts_read_only_numeric_scalar_slice_views_and_rejects_mutable_o
             },
         ),
         (
-            "bad_list_char",
+            "ok_list_char",
             EntityType::Loan {
                 kind: LoanKind::Shared,
                 target: list_char,
@@ -272,6 +272,21 @@ fn classifier_accepts_read_only_numeric_scalar_slice_views_and_rejects_mutable_o
         )
         .expect("term");
     }
+
+    let char_plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[CExportSpec::renamed("ok_list_char", "c_count_chars")],
+    )
+    .expect("List<Char> slice view should be accepted");
+    assert!(char_plan.has_scalar_slice_view());
+    assert!(char_plan.has_char_input());
+    assert!(char_plan.uses_stddef());
+    assert_eq!(char_plan.min_sentinel_alignment(), 4);
+    assert_eq!(
+        char_plan.exports[0].render_c_prototype(&char_plan.pod_structs),
+        "KOVEN_API void c_count_chars(const uint32_t *arg0_ptr, size_t arg0_len);"
+    );
 
     for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
         let plan = plan_c_library_exports(
@@ -316,7 +331,6 @@ fn classifier_accepts_read_only_numeric_scalar_slice_views_and_rejects_mutable_o
         "bad_inout_list",
         "bad_owned_list",
         "bad_list_bool",
-        "bad_list_char",
     ] {
         let err = plan_c_library_exports(
             CTarget::X86_64LinuxGnu,

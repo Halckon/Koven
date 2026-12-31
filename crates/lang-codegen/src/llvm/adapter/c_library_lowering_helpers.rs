@@ -399,6 +399,64 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             )?
             .into_pointer_value();
 
+        if param.ty == Some(CScalarType::Char) {
+            let pre_bb = builder.get_insert_block().ok_or_else(|| {
+                LlvmAdapterError::Build("missing insert block before char slice loop".into())
+            })?;
+            let loop_cond_bb = self
+                .context
+                .append_basic_block(wrapper, &format!("{}_char_cond", param.name));
+            let loop_body_bb = self
+                .context
+                .append_basic_block(wrapper, &format!("{}_char_body", param.name));
+            let loop_done_bb = self
+                .context
+                .append_basic_block(wrapper, &format!("{}_char_done", param.name));
+            builder.build_unconditional_branch(loop_cond_bb)?;
+
+            builder.position_at_end(loop_cond_bb);
+            let idx_phi = builder.build_phi(size_type, &format!("{}_char_idx", param.name))?;
+            idx_phi.add_incoming(&[(&zero_size, pre_bb)]);
+            let cur_idx = idx_phi.as_basic_value().into_int_value();
+            let has_more = builder.build_int_compare(
+                IntPredicate::ULT,
+                cur_idx,
+                len,
+                &format!("{}_char_more", param.name),
+            )?;
+            builder.build_conditional_branch(has_more, loop_body_bb, loop_done_bb)?;
+
+            builder.position_at_end(loop_body_bb);
+            let elem_ptr = unsafe {
+                builder.build_in_bounds_gep(
+                    self.context.i32_type(),
+                    safe_ptr,
+                    &[cur_idx],
+                    &format!("{}_char_ptr", param.name),
+                )?
+            };
+            let codepoint = builder
+                .build_load(
+                    self.context.i32_type(),
+                    elem_ptr,
+                    &format!("{}_char_val", param.name),
+                )?
+                .into_int_value();
+            self.emit_char_scalar_check(builder, wrapper, codepoint, &param.name)?;
+            let next_idx = builder.build_int_add(
+                cur_idx,
+                size_type.const_int(1, false),
+                &format!("{}_char_next", param.name),
+            )?;
+            let body_exit_bb = builder.get_insert_block().ok_or_else(|| {
+                LlvmAdapterError::Build("missing insert block in char slice loop".into())
+            })?;
+            idx_phi.add_incoming(&[(&next_idx, body_exit_bb)]);
+            builder.build_unconditional_branch(loop_cond_bb)?;
+
+            builder.position_at_end(loop_done_bb);
+        }
+
         let container_ty = self.type_map.basic_type(ssa_ty)?.into_struct_type();
         let with_ptr = builder.build_insert_value(
             container_ty.get_undef(),

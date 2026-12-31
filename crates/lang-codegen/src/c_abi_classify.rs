@@ -165,7 +165,7 @@ fn classify_c_fn_abi_with_pods(
                 let elem_kind = module.type_kind(*element);
                 if let Some(scalar) = elem_kind
                     .and_then(CScalarType::from_ssa_kind)
-                    .filter(|s| s.is_numeric_slice_element())
+                    .filter(|s| s.is_slice_view_element())
                 {
                     let ptr_slot = CPhysicalSlot {
                         logical_index: index,
@@ -233,7 +233,7 @@ fn classify_c_fn_abi_with_pods(
             return Err(CAbiError::UnsupportedParameter {
                 export_name: export_name.to_owned(),
                 index,
-                reason: "only read-only List<T> / Array<T> of fixed-width numeric scalars (excluding Boolean, Char, and MutableList) or numeric POD value classes are supported",
+                reason: "only read-only List<T> / Array<T> of fixed-width numeric scalars, Char (excluding Boolean and MutableList), or numeric POD value classes are supported",
             });
         }
         if let Some(scalar) = nullable_scalar_from_ssa_kind(module, kind) {
