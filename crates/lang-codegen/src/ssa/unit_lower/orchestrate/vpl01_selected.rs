@@ -7,7 +7,7 @@ use crate::ssa::{
         definition::{PrivateInlineConsumer, PrivateInlineParent},
     },
     unit_lower_test_support::{analyze, declaration, parsed},
-    verify::{VerifyErrorKind, verify_program},
+    verify::{VerifyErrorKind, VerifyLocation, verify_program},
 };
 use lang_frontend::{name_resolution::SourceUnitInput, type_checking::standard_environments};
 
@@ -193,7 +193,47 @@ fn vpl01_actual_ordinary_builder_and_llvm_are_exact() {
                 .receipt
                 .field_index = 1;
             let error = verify_program(&program).expect_err("actual field substitution rejected");
-            assert!(error.errors.iter().any(|error| matches!(error.kind, VerifyErrorKind::OperationContract { reason: "private inline field projection must match its frozen exact receipt" })), "{error:?}");
+            // Field 1 is R, not MutableList<Int>. The ordinary type verifier
+            // must reject that ill-typed loan before ownership verification.
+            assert!(
+                error.errors.iter().any(|error| error.location
+                    == VerifyLocation::Instruction(receipt.formation)
+                    && matches!(
+                        error.kind,
+                        VerifyErrorKind::OperationContract {
+                            reason: "operand and result types do not match the operation contract"
+                        }
+                    )),
+                "{error:?}"
+            );
+            assert!(crate::llvm::render_verified_program(&program).is_err());
+
+            // Restore the entirely well-typed operation and mutable physical
+            // receipt. Now change only the field's authored source identity,
+            // to a different real span in the same validated source.
+            let function = program
+                .module_mut(function_id.module())
+                .unwrap()
+                .function_mut(function_id)
+                .unwrap();
+            let Operation::PrivateExclusiveInlineFieldLoan(projection) =
+                &mut function.instructions[receipt.formation.index()].operation
+            else {
+                panic!("projection")
+            };
+            projection.field = receipt.field_index;
+            let mutable = &mut function
+                .private_inline_receipts
+                .get_mut(&child)
+                .unwrap()
+                .receipt;
+            *mutable = receipt;
+            assert_ne!(receipt.field_span, receipt.nominal_span);
+            mutable.field_span = receipt.nominal_span;
+            let error =
+                verify_program(&program).expect_err("actual frozen source substitution rejected");
+            assert!(error.errors.iter().any(|error| error.location == VerifyLocation::Instruction(receipt.formation)
+                && matches!(error.kind, VerifyErrorKind::OperationContract { reason: "private inline field projection must match its frozen exact receipt" })), "{error:?}");
             assert!(crate::llvm::render_verified_program(&program).is_err());
         }
     }
