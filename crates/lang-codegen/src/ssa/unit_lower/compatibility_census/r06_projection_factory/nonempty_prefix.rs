@@ -408,14 +408,38 @@ fn two_output_tapes<'a>(
     if tape != prefix_tape(unit, function, r#"println("y")"#)? {
         return None;
     }
-    let cut = if matches!(tape.first()?.operation, Operation::PrintLiteral { .. }) {
-        1
-    } else {
-        6
-    };
-    let (first, second) = tape.split_at_checked(cut)?;
-    exact_literal_tape(unit, first, "x")?;
-    exact_literal_tape(unit, second, "y")?;
+    // This migrated receipt certifies actual distinct owner/loan lifetimes,
+    // not only equivalent output. A pair of fused PrintLiteral operations
+    // would make the disjoint-identity check vacuous.
+    let cut = 6;
+    if tape.len() != 2 * cut {
+        return None;
+    }
+    let (first, second) = tape.split_at(cut);
+    for (rows, text, printed, quoted) in [
+        (first, "x", r#"println("x")"#, r#""x""#),
+        (second, "y", r#"println("y")"#, r#""y""#),
+    ] {
+        exact_literal_tape(unit, rows, text)?;
+        let [literal, _, _, print, end, drop] = rows else {
+            return None;
+        };
+        let output = expression(unit, function.origin.span(), printed);
+        let operand = expression(unit, function.origin.span(), quoted);
+        let ast = unit.parsed().ast();
+        let call_span = ast.expressions().get(output.expression()).ok()?.span();
+        let literal_span = ast.expressions().get(operand.expression()).ok()?.span();
+        // The ordinary call emitter uses the actual call span for short
+        // loan end, then Drop emission uses the checked fact's value_origin.
+        // The independent FE oracle above authenticates that precise fact.
+        if literal.origin != Origin::Source(literal_span)
+            || print.origin != Origin::Source(call_span)
+            || end.origin != Origin::Source(call_span)
+            || drop.origin != Origin::Source(literal_span)
+        {
+            return None;
+        }
+    }
     // No retired owner, place or shared view can be reused by the next output.
     let ids = first
         .iter()
@@ -490,6 +514,25 @@ fn two_outputs_physical(unit: &UnitSource, program: &mut Program, function: &Fun
         "foreign source output identity",
         validate_two_outputs,
     );
+    // Same-typed and verifier-valid owner/loan ends must keep their own
+    // source provenance, even when x and y both prove independent drops.
+    for (first, second, label) in [
+        (tape[cut - 2], tape[2 * cut - 2], "foreign source loan end"),
+        (
+            tape[cut - 1],
+            tape[2 * cut - 1],
+            "foreign source owner drop",
+        ),
+    ] {
+        let mut changed = function.clone();
+        changed
+            .instructions
+            .iter_mut()
+            .find(|row| row.id == second.id)
+            .unwrap()
+            .origin = first.origin.clone();
+        assert_prefix_mutation(unit, program, changed, label, validate_two_outputs);
+    }
     projection(unit, program, function);
 }
 
