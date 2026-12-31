@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 // Reject duplicate rows rather than looking up an arbitrary first match. One
 // per-unit pass over each published table; no per-callback full-table query.
-fn unique<'a, K: Ord, V>(rows: &'a [V], key: impl Fn(&V) -> K) -> BTreeMap<K, Option<&'a V>> {
+fn unique<K: Ord, V>(rows: &[V], key: impl Fn(&V) -> K) -> BTreeMap<K, Option<&V>> {
     let mut indexed = BTreeMap::new();
     for row in rows {
         indexed

@@ -89,10 +89,10 @@ fn lower_plan(
         span: None,
     })?;
     if narrow
-        && !program
+        && program
             .module(entry.module())
             .and_then(|module| module.function(entry))
-            .is_some_and(|function| function.narrow_writer.is_some())
+            .is_none_or(|function| function.narrow_writer.is_none())
     {
         return Err(LoweringError {
             kind: LoweringErrorKind::InvalidModel,
