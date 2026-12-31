@@ -317,6 +317,7 @@ impl EntityId {
 }
 
 pub(in crate::ssa) mod definition;
+pub(in crate::ssa) mod narrow_writer;
 pub(crate) use definition::{Definition, EntityData, ScopedSnapshotOrigin};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

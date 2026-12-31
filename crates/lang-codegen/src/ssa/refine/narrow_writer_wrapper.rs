@@ -4,11 +4,11 @@
 use super::{RefineCallable, RefineCapture, RefineInputs, body::Slot};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{ClosureCaptureMode as SsaCaptureMode, EntityId, Function, FunctionId, SsaTypeKind},
-    unit_plan::narrow_writer_wrapper::{
-        SourcePlan,
-        physical_certificate::{Physical, Receipt},
+    model::{
+        ClosureCaptureMode as SsaCaptureMode, EntityId, Function, FunctionId, SsaTypeKind,
+        narrow_writer::Physical,
     },
+    unit_plan::narrow_writer_wrapper::SourcePlan,
 };
 use lang_frontend::{
     ownership_checking::{ClosureCaptureEffect, ClosureCaptureMode, LoanKind},
@@ -235,7 +235,7 @@ impl Slots {
             view: loan(wrapper.view)?,
             parent: loan(wrapper.parent)?,
         };
-        function.narrow_writer = Some(Receipt::new(plan, physical).ok_or_else(invalid)?);
+        function.narrow_writer = Some(plan.physical_receipt(physical).ok_or_else(invalid)?);
         Ok(())
     }
 }

@@ -7,7 +7,7 @@ use super::*;
 mod actual_wrapper;
 #[cfg(test)]
 mod actual_writer_baseline;
-pub(in crate::ssa) mod physical_certificate;
+mod receipt_source;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::UnitReferenceTarget,

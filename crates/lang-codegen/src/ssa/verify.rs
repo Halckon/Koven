@@ -1,6 +1,7 @@
 mod borrowed_tag;
 mod dominance;
 mod generic_owned_identity;
+pub(in crate::ssa) mod narrow_writer;
 pub(in crate::ssa) use generic_owned_identity::{
     ConcreteCallable, SourceSpans, VerifiedActualIdentity, verify_actual_identity,
 };

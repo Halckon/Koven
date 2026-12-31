@@ -1,11 +1,14 @@
 //! The actual default path, not a test-only alternate lowering. The original
 //! private observation remains archived in its measured candidate; this test
 //! uses a genuine same-analysis sealed source receipt, actual SSA and LLVM.
-use super::{physical_certificate::check_real_candidate_and_mutations, *};
+use super::*;
 use crate::ssa::{
     model::{EntityId, Operation, ScalarConstant},
     unit_lower_test_support::{analyze, parsed},
-    verify::{VerifyErrorKind, VerifyLocation, verify_program},
+    verify::{
+        VerifyErrorKind, VerifyLocation, narrow_writer::check_real_candidate_and_mutations,
+        verify_program,
+    },
 };
 use lang_frontend::{
     name_resolution::SourceUnitInput,
@@ -71,11 +74,8 @@ fn ordinary_nested_writer_uses_certified_refine_and_rejects_actual_mutations() {
                 .as_ref()
                 .expect("source-qualified actual receipt")
                 .clone();
-            let (plan, physical) = receipt.test_parts();
-            assert_eq!(
-                plan,
-                &super::physical_certificate::SourceTape::from_plan(&source_plan).unwrap()
-            );
+            let (plan, physical) = receipt.parts();
+            assert_eq!(plan, &source_plan.source_tape().unwrap());
             assert_eq!(physical.host, host_id);
             for id in [host_id, physical.writer_thunk, physical.wrapper_thunk] {
                 let function = module.function(id).unwrap();
@@ -170,8 +170,7 @@ fn ordinary_nested_writer_uses_certified_refine_and_rejects_actual_mutations() {
                 .unwrap()
                 .function_mut(host_id)
                 .unwrap()
-                .narrow_writer =
-                Some(super::physical_certificate::Receipt::new(&source_plan, wrong).unwrap());
+                .narrow_writer = Some(source_plan.physical_receipt(wrong).unwrap());
             let errors = verify_program(&program).expect_err("wrong source-held receipt rejected");
             assert!(errors.errors.iter().any(|error|error.location==VerifyLocation::Function(host_id)
                 && error.kind==VerifyErrorKind::OperationContract{reason:"nested writer requires an exact source and complete synchronous capture certificate"}),"{errors:?}");

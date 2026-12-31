@@ -795,9 +795,7 @@ pub(in crate::ssa) mod module {
         crate::ssa::capture_slot::verify_module(module, errors);
         let relays = scoped_owning_callable::verify_scopes(module, errors);
         let narrow_writers = if errors.len() == module_before {
-            crate::ssa::unit_plan::narrow_writer_wrapper::physical_certificate::verified_formations(
-                module, errors,
-            )
+            crate::ssa::verify::narrow_writer::verified_formations(module, errors)
         } else {
             Default::default()
         };
