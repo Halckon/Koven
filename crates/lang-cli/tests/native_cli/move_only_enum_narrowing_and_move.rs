@@ -684,3 +684,27 @@ fun main(): Unit {
         b"len:5:5:0:6\nempty:true:true:false\n",
     );
 }
+
+#[test]
+fn rc_list_value_index_and_get_or_null() {
+    assert_both_native_entries(
+        r#"
+fun get_at(r: Rc<List<Int>>, i: Int): Int = r.value[i]
+
+fun main(): Unit {
+    val r: Rc<List<Int>> = Rc(listOf(10, 20, 30))
+    val r2 = r.share()
+    val a: Int = r.value[0]
+    val b: Int = r2.value[1]
+    val c: Int = get_at(r, 2)
+    println("idx:${a}:${b}:${c}")
+
+    val g0: Int = r.value.getOrNull(0) ?: -1
+    val g1: Int = r2.value.getOrNull(1) ?: -1
+    val g5: Int = r.value.getOrNull(5) ?: -1
+    println("get:${g0}:${g1}:${g5}")
+}
+"#,
+        b"idx:10:20:30\nget:10:20:-1\n",
+    );
+}

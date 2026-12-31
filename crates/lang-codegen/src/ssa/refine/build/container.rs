@@ -581,7 +581,12 @@ impl Builder<'_, '_> {
     ) -> Result<Lowered, LoweringError> {
         let receiver = descriptor.receiver().expression();
         let field_receiver = self.inputs.is_field_projection(receiver);
-        let (owner, mut created, field_receivers) = if field_receiver {
+        let rc_receiver = self.inputs.rc_value_access(receiver);
+        let (owner, mut created, field_receivers) = if let Some((rc_root, _)) = rc_receiver {
+            let held = self.rc_payload_loan(rc_root, self.span(receiver))?;
+            self.note_index_receiver(receiver, &held.1)?;
+            held
+        } else if field_receiver {
             let held = self.field_projection_loan(receiver, self.span(receiver))?;
             self.note_index_receiver(receiver, &held.1)?;
             held
@@ -647,7 +652,7 @@ impl Builder<'_, '_> {
         for parent in field_receivers {
             self.drops(UnitDropPoint::AfterExpression(self.unit(parent)))?;
         }
-        if field_receiver {
+        if field_receiver || rc_receiver.is_some() {
             self.drops(UnitDropPoint::AfterExpression(descriptor.receiver()))?;
         }
         Ok(value)

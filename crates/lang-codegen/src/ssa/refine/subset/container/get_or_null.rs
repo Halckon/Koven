@@ -35,6 +35,10 @@ impl Checker<'_, '_> {
         let receiver_expression = receiver.expression();
         let source_ok = if self.range_view_element(container).is_some() {
             self.range_view_receiver(receiver_expression)
+        } else if let Some((rc_root, payload)) = self.inputs.rc_value_access(receiver_expression) {
+            payload == container
+                && self.storage_type(payload)
+                && self.rc_operation_on_owner(rc_root).is_some()
         } else if self
             .inputs
             .get_or_null_field_receiver(expression, receiver_expression)
