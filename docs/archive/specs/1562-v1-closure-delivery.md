@@ -48,10 +48,10 @@ SSA 验证器没有放宽：以上都由已有指令表达，析构次序与唯�
 以下写法前端接受，原生生成报 `UnsupportedNode`：
 
 - 一个函数或方法按条件返回两种不同布局的闭包（ADR-0034 延后项）；
-- 函数直接交付另一次调用返回的闭包：`fun via(): () -> Int = mk(3)`；
-- `move` 闭包再捕获另一个闭包：`val g = move { f() + 1 }`；
-- 返回的闭包自身带函数类型形参：`fun w(own p: P): (() -> Int) -> Int = move { f -> f() + p.n }`；
-- 函数值调用的 MoveOnly 结果直接取字段：`f(k).n`、`f()?.n`（[SPEC-1523](1523-v1-accepted-source-lowering.md) 已记录），先写 `val p = f(k)`。
+- 返回的闭包自身带函数类型形参：`fun w(own p: P): (() -> Int) -> Int = move { f -> f() + p.n }`。
+
+本片当时还留下转交另一次调用返回的闭包、`move` 闭包捕获另一个闭包、函数值结果直接取字段，已由
+[SPEC-1567](1567-v1-closure-forwarding-and-capture.md) 接通。
 
 ## 验收
 

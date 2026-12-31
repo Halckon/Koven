@@ -10,8 +10,8 @@ use crate::{
     name_resolution::{UnitReferenceTarget, UnitSymbolId},
     ownership_checking::{
         OwnershipCheckingError, UnitCallableOrigin, UnitCallableOriginFact,
-        UnitClosureCallableReturnSummary, UnitPointerCallableReturnOrigin,
-        UnitPointerCallableReturnSummary,
+        UnitClosureCallableReturnSummary, UnitClosureCaptureDescriptor, UnitClosureCaptureSource,
+        UnitPointerCallableReturnOrigin, UnitPointerCallableReturnSummary,
         callable_provenance::{
             InterpolationEvaluations, UnitCallableFacts,
             graph::{Collector, NodeId, ReturnFrame},
@@ -147,6 +147,24 @@ impl Checker<'_> {
             }
         }
         Ok(())
+    }
+    /// 捕获的函数值在闭包体内仍是形成闭包时的那一个：借用期间来源不能重新赋值。
+    pub(super) fn seed_captured_callables(
+        &self,
+        captures: &[UnitClosureCaptureDescriptor],
+        entry: &State,
+        state: &mut State,
+    ) {
+        for capture in captures {
+            if let UnitClosureCaptureSource::Symbol(symbol) = capture.source()
+                && matches!(
+                    self.typed.signatures().types().get(capture.ty()),
+                    Some(UnitTypeKind::Function { .. })
+                )
+            {
+                state.origins.bind(symbol, entry.origins.binding(symbol));
+            }
+        }
     }
     pub(super) fn enter_callable(
         &mut self,
@@ -528,6 +546,7 @@ impl Checker<'_> {
                 self.parsed.ast().expressions().get(value)?.payload(),
                 Expression::Name
                     | Expression::Lambda { .. }
+                    | Expression::Call { .. }
                     | Expression::CallableReference { receiver: None, .. }
             );
             let ty = self.callable_type(id);
@@ -606,19 +625,43 @@ pub(super) fn finish(
             *span,
         ));
     }
+    // `fun via() = mk(3)`：交付另一次调用返回的闭包，布局沿用那个工厂。工厂可以再转交，
+    // 因此逐轮扩展到不再增加为止；互相转交而没有 lambda 的函数始终不登记。
+    let solved = loop {
+        let solved = graph.solve(|origin| match origin {
+            UnitCallableOrigin::FactoryResult(call) => {
+                factory_target(typed, call).is_some_and(|target| {
+                    returns.iter().any(|summary| summary.target() == target)
+                        || closure_returns
+                            .iter()
+                            .any(|summary| summary.target() == target)
+                })
+            }
+            _ => true,
+        });
+        let known = closure_returns.len();
+        for frame in &collection.returns {
+            if let [(expression, node, span, true)] = frame.deliveries.as_slice()
+                && let Some(UnitCallableOrigin::FactoryResult(call)) = solved.get(*node)
+                && !closure_returns
+                    .iter()
+                    .any(|summary| summary.target() == frame.target)
+            {
+                closure_returns.push(UnitClosureCallableReturnSummary::new(
+                    frame.target,
+                    *expression,
+                    call,
+                    frame.function_type,
+                    *span,
+                ));
+            }
+        }
+        if closure_returns.len() == known {
+            break solved;
+        }
+    };
     returns.sort_by_key(|summary| summary.target());
     closure_returns.sort_by_key(|summary| summary.target());
-    let solved = graph.solve(|origin| match origin {
-        UnitCallableOrigin::FactoryResult(call) => {
-            factory_target(typed, call).is_some_and(|target| {
-                returns.iter().any(|summary| summary.target() == target)
-                    || closure_returns
-                        .iter()
-                        .any(|summary| summary.target() == target)
-            })
-        }
-        _ => true,
-    });
     let origins = collection
         .uses
         .values()

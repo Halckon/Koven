@@ -58,12 +58,12 @@
 ## 仍不支持
 
 - `h.g[1] = …`（`h.g` 为字段）或 `inout` 容器，在遍历它的另一个元素时：须先独占容器本身。已写入[已知限制](../../tutorials/known-limitations.md)。
-- 遍历 `g[0]` 时 `g[1].add(x)`、`g[1][0] = x`：对元素内容器的写入尚未接入。
-- `ms[0].put(k, v)`、`ms[0][k] = v`：同上。
 - 临时**容器**的下标里提前退出并借用元素：`println(mk()[if (b) return 9 else 0])`。
-- 字段容器或元素字段的下标里含 `?`：`h.names[ix()?]`、`xs[ix()?].s`；`xs[ix()?]` 可用。
-- `mk().s?.clone()`、把 `mk().s` 传给 `String?` 形参；`for (x in mk().xs)`（Guide 12 列为延后）。
+- `for (x in mk().xs)`（Guide 12 列为延后）。
 - `k in ms[0]`、`ms[0][k]` 由前端报 L0136，`mk().s.length`、`mk().m.contains(k)` 报 L0164。
+
+本片当时还留下对元素内容器的写入、下标里的 `?`、`mk().s?.clone()` 与把 `mk().s` 传给 `String?` 形参，已由
+[SPEC-1568](1568-v1-remaining-sources.md) 接通。
 
 ## 验收
 

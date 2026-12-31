@@ -350,7 +350,7 @@ impl Builder<'_, '_> {
             .typed
             .aggregate_projection(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        if let Some(field) = self.inputs.borrowed_case_field(id) {
+        if let Some(field) = self.inputs.lent_case_field(id) {
             let (base, proof) = self.borrowed_case_loan(field, span)?;
             let target = self.payload_ssa_type(self.c(projection.ty()), span)?;
             let loan = self.value(
@@ -375,7 +375,7 @@ impl Builder<'_, '_> {
             return Ok((loan, proof.into_iter().chain([loan]).collect(), reads));
         }
         let field_type = self.c(projection.ty());
-        if self.inputs.owned_case_payload(projection)
+        if self.inputs.lends_case_payload(root)
             || self
                 .inputs
                 .owned_local_result_nullable_string_payload(id, field_type)
@@ -385,12 +385,9 @@ impl Builder<'_, '_> {
                 .named_tagged_payload_loan(projection, field_type, self.span(root), span)?
                 .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span));
         }
-        if let Some(result) = self.shared_current_heap_field(projection, span)? {
-            return Ok(result);
-        }
-        if let Some(source) = self.active_exclusive_iteration_field(root)? {
-            let target = self.ssa_type(self.c(projection.ty()), span)?;
-            let shared = self.value(
+        if let Some(source) = self.held_container(root)? {
+            let target = self.ssa_type(field_type, span)?;
+            let loan = self.value(
                 ROp::SharedReborrow { source },
                 EntityType::Loan {
                     kind: LoanKind::Shared,
@@ -398,7 +395,10 @@ impl Builder<'_, '_> {
                 },
                 span,
             )?;
-            return Ok((shared, vec![shared], Vec::new()));
+            return Ok((loan, vec![loan], Vec::new()));
+        }
+        if let Some(result) = self.shared_current_heap_field(projection, span)? {
+            return Ok(result);
         }
         let (base_loan, mut created, drops, owner_type) = match projection.receiver() {
             lang_frontend::type_checking::UnitAggregateProjectionReceiver::Expression(receiver)

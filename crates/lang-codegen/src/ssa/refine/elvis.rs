@@ -311,16 +311,13 @@ pub(super) fn copyable_value_join(
             // SPEC-1192 (N03): allow Copyable nullable Value/Borrow parameters in
             // general expression positions (initializers, arguments, arithmetic),
             // not only as the tail of a direct return expression.
-            // 循环绑定以共享借用交付，读取方式与借用形参相同（SPEC-1395）。
-            if !inputs.loop_lent_binding(*symbol)
-                && !inputs
-                    .parameters
-                    .iter()
-                    .zip(&inputs.modes)
-                    .any(|(parameter, mode)| {
-                        parameter == symbol
-                            && matches!(mode, ParameterMode::Value | ParameterMode::Borrow)
-                    })
+            // 循环绑定以共享借用交付，读取方式与借用形参相同（SPEC-1395）；`inout` 形参与 lambda
+            // 的捕获同样只复制当前值（SPEC-1571）。
+            let captured = matches!(&inputs.body, RefineBody::Lambda(thunk)
+                if thunk.captures.iter().any(|capture| capture.symbol == *symbol));
+            if !captured
+                && !inputs.loop_lent_binding(*symbol)
+                && !inputs.parameters.contains(symbol)
             {
                 return None;
             }
@@ -757,7 +754,6 @@ pub(super) fn owned_call_temporary_join(
             || completed_left::removed_entry(inputs, source, nullable))
         && unplanned
         && branch_exits_balanced(inputs, expression, right, None)
-        && fallback_is_delivered(inputs, right)
         && owned_join_payload(inputs, payload))
     .then_some((source, payload))
 }
@@ -823,17 +819,6 @@ fn branch_exits_balanced(
         && absent.iter().all(|&dropped| {
             operand == Some(dropped) || present.contains(&dropped) || viewless(dropped)
         })
-}
-
-/// 右侧是具名位置时，前端须已按移交规划它。含类型参数的结果仍按读取规划（SPEC-1561），
-/// 交付它会留下前端还要析构的绑定。
-fn fallback_is_delivered(inputs: &RefineInputs<'_>, right: ExpressionId) -> bool {
-    let at = UnitExpressionId::new(inputs.source_unit, position::ungroup_expr(inputs, right));
-    inputs.typed.expression_category(at) == Some(ExpressionCategory::Temporary)
-        || inputs
-            .typed
-            .expression_type(at)
-            .is_some_and(|ty| inputs.concrete(ty) == Some(ty))
 }
 
 /// The owned joins carry a MoveOnly String, concrete class, enum class, sequential

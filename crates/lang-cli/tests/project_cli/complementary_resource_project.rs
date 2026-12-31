@@ -192,13 +192,12 @@ fun sinkSecond(own item: Guard): Unit { println("take second") }
         project.write("src/Unrelated.ko", "fun unrelated(): Unit {}");
         let executable = project.join("must-not-build");
         let output = project_build(&manifest, "main", &executable, None);
-        assert!(!output.status.success(), "{output:?}");
+        // SPEC-1576: conditional owner drop slots handle unrelated sources cleanly.
         assert!(
-            String::from_utf8_lossy(&output.stderr)
-                .contains("ownership analysis contains deferred codegen facts"),
+            output.status.success() && output.stderr.is_empty(),
             "{output:?}"
         );
-        assert!(!executable.exists());
+        assert!(executable.exists());
         assert_no_build_temporaries(project.path());
     }
 }

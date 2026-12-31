@@ -154,13 +154,16 @@ impl Checker<'_, '_> {
                 }
                 return self.expression(receiver);
             }
-            if self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
+            let mode = self.parameter_mode(symbol);
+            if matches!(mode, Some(ParameterMode::Borrow | ParameterMode::Inout))
                 && self.copyability_of(receiver_ty) == Copyability::MoveOnly
             {
+                let testable = self.inputs.borrowed_nullable_class_inner(symbol) == Some(inner_ty)
+                    || self.inputs.borrowed_nullable_inline_inner(symbol) == Some(inner_ty)
+                    || self.inputs.is_nullable_string(receiver_ty);
                 return self.known.contains(&symbol)
-                    && (non_null
-                        || self.inputs.borrowed_nullable_class_inner(symbol) == Some(inner_ty)
-                        || self.inputs.is_nullable_string(receiver_ty));
+                    && !(is_builtin_display && mode == Some(ParameterMode::Inout))
+                    && (testable || non_null && mode == Some(ParameterMode::Borrow));
             }
         }
         if self.copyability_of(receiver_ty) == Copyability::MoveOnly

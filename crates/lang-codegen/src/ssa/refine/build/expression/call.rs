@@ -1,9 +1,20 @@
 //! Call evaluation, delivery and cleanup in the refined CFG.
 use super::super::container::narrowed_owner::MutationOwner;
 use super::{nullable_argument::WhenArgument, *};
-use lang_frontend::{name_resolution::UnitSymbolId, type_checking::BuiltinType};
+use lang_frontend::{
+    name_resolution::UnitSymbolId,
+    type_checking::{BuiltinType, UnitCallReceiverOrigin},
+};
 
 impl Builder<'_, '_> {
+    /// 实参提前离开后，其余实参不再求值，其中的析构点也不会到达。
+    fn skip_arguments(&mut self, skipped: impl Iterator<Item = ExpressionId>) -> Lowered {
+        for argument in skipped {
+            self.unreachable_drop_scopes.push(self.span(argument));
+        }
+        Lowered::Diverged
+    }
+
     pub(in crate::ssa::refine::build) fn call(
         &mut self,
         expression: ExpressionId,
@@ -118,7 +129,7 @@ impl Builder<'_, '_> {
             None
         };
         let mut receiver_reads = Vec::new();
-        let receiver = if is_extension {
+        let mut receiver = if is_extension {
             None
         } else {
             self.receiver_before_arguments(call, &descriptor, &mut receiver_reads, span)?
@@ -130,8 +141,7 @@ impl Builder<'_, '_> {
         let mut call_args = Vec::with_capacity(arguments.len() + ext_offset);
         if is_extension
             && let Some(rec) = descriptor.receiver()
-            && let lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(expression) =
-                rec.origin()
+            && let UnitCallReceiverOrigin::Expression(expression) = rec.origin()
             && expression.source_unit() == self.inputs.source_unit
         {
             call_args.push((
@@ -170,6 +180,7 @@ impl Builder<'_, '_> {
         let mut narrowed_owners = Vec::new();
         let mut field_owners = Vec::new();
         let mut reserved_inout = Vec::new();
+        let mut reserved_elements = Vec::new();
         let mut deferred_null_values = Vec::new();
         let mut view_reads = Vec::new();
         let mut delivered = Vec::new();
@@ -192,10 +203,7 @@ impl Builder<'_, '_> {
                 if self.expression(value_expression)? != Lowered::Diverged {
                     return Err(error(LoweringErrorKind::InvalidModel, call_arg_span));
                 }
-                for (_, skipped, ..) in call_args {
-                    self.unreachable_drop_scopes.push(self.span(skipped));
-                }
-                return Ok(Lowered::Diverged);
+                return Ok(self.skip_arguments(call_args.map(|(_, skipped, ..)| skipped)));
             }
             if let Some((target, slots, suffix)) =
                 self.direct_forward(call, value_expression, param_slot)?
@@ -272,6 +280,17 @@ impl Builder<'_, '_> {
                     }
                 };
                 lowered_slots[param_slot] = Some(slot);
+                continue;
+            }
+            if let Some(kind) = self.reserved_element(call, value_expression, mode, parameter_type)
+            {
+                let Some(element) =
+                    self.reserve_element(value_expression, param_slot, kind, call_arg_span)?
+                else {
+                    return Ok(self.skip_arguments(call_args.map(|(_, skipped, ..)| skipped)));
+                };
+                view_reads.extend((mode == ParameterMode::Borrow).then_some(value_expression));
+                reserved_elements.push(element);
                 continue;
             }
             if mode == ParameterMode::Inout {
@@ -548,10 +567,7 @@ impl Builder<'_, '_> {
                 match result? {
                     Lowered::Unit => continue,
                     Lowered::Diverged => {
-                        for (_, skipped, ..) in call_args {
-                            self.unreachable_drop_scopes.push(self.span(skipped));
-                        }
-                        return Ok(Lowered::Diverged);
+                        return Ok(self.skip_arguments(call_args.map(|(_, skipped, ..)| skipped)));
                     }
                     Lowered::Value(_) => {
                         return Err(error(LoweringErrorKind::InvalidModel, call_arg_span));
@@ -571,10 +587,7 @@ impl Builder<'_, '_> {
             };
             self.expected_nullable = saved_expected;
             let Some(value) = value? else {
-                for (_, skipped, ..) in call_args {
-                    self.unreachable_drop_scopes.push(self.span(skipped));
-                }
-                return Ok(Lowered::Diverged);
+                return Ok(self.skip_arguments(call_args.map(|(_, skipped, ..)| skipped)));
             };
             identity_checkpoint!("actual-operand-evaluated");
             match mode {
@@ -713,7 +726,7 @@ impl Builder<'_, '_> {
                 continue;
             }
             if self.inputs.is_field_projection(expression) {
-                let path = self.nested_owner_loans(expression, self.span(expression))?;
+                let path = self.field_owner_loans(expression, self.span(expression))?;
                 lowered_slots[param_slot] = path.last().map(|leaf| leaf.loan);
                 field_owners.extend(path);
                 continue;
@@ -725,6 +738,9 @@ impl Builder<'_, '_> {
                 writebacks.push(writeback);
             }
         }
+        let (elements, containers) =
+            self.lend_elements(call, reserved_elements, &mut receiver, &mut lowered_slots)?;
+        field_owners.extend(elements);
         for (param_slot, nullable, span) in deferred_null_values {
             lowered_slots[param_slot] = Some(self.value(
                 ROp::NullableNull { nullable },
@@ -826,6 +842,7 @@ impl Builder<'_, '_> {
                     let active = self.receiver_at_call(receiver, span)?;
                     writebacks.extend(active.writeback);
                     narrowed_receiver = active.narrowed;
+                    field_owners.extend(active.chain);
                     (Some(active.operand), active.loans)
                 }
                 None => (None, Vec::new()),
@@ -907,13 +924,12 @@ impl Builder<'_, '_> {
             self.end_short_call_loan(loan, span)?;
             self.pending_call_loans.retain(|&active| active != loan);
         }
-        for owner in field_owners.into_iter().rev() {
-            self.end_owner_loan(owner, span)?;
-        }
+        self.end_owner_loans(field_owners, span)?;
         for loan in receiver_loans.into_iter().rev() {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
             self.pending_call_loans.retain(|&active| active != loan);
         }
+        self.end_lent_containers(containers, span)?;
         for writeback in writebacks {
             self.write_back(writeback)?;
         }
@@ -936,8 +952,7 @@ impl Builder<'_, '_> {
         }
         if let Some(receiver_desc) = descriptor.receiver()
             && receiver_desc.mode() != ParameterMode::Value
-            && let lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(receiver_expr) =
-                receiver_desc.origin()
+            && let UnitCallReceiverOrigin::Expression(receiver_expr) = receiver_desc.origin()
             && receiver_expr.source_unit() == self.inputs.source_unit
         {
             self.drops(UnitDropPoint::AfterExpression(receiver_expr))?;

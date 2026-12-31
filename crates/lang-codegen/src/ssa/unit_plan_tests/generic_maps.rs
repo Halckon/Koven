@@ -3,7 +3,7 @@ use super::*;
 use crate::ssa::unit_plan::resolve_concrete_type;
 
 #[test]
-fn generic_map_arguments_preserve_constructor_key_and_value_and_reject_nested_templates() {
+fn generic_map_arguments_preserve_constructor_key_and_value_and_resolve_nested_templates() {
     let mut sources = SourceMap::new();
     let (source, file) = parsed(
         &mut sources,
@@ -51,7 +51,27 @@ fn generic_map_arguments_preserve_constructor_key_and_value_and_reject_nested_te
         };
         let result = resolve(BTreeMap::from([(k, key), (v, value)]));
         if name == "nested" {
-            let error = result.expect_err("closed Map must not legitimize nested substitution");
+            let nested = types
+                .get(result.expect("the published nested map resolves"))
+                .cloned();
+            let Some(UnitTypeKind::Intrinsic {
+                constructor: actual,
+                arguments,
+            }) = nested
+            else {
+                panic!("nested map keeps its constructor");
+            };
+            assert_eq!((actual, arguments[0]), (constructor, key));
+            assert_eq!(
+                types.get(arguments[1]),
+                Some(&UnitTypeKind::Intrinsic {
+                    constructor: IntrinsicTypeConstructor::List,
+                    arguments: vec![value],
+                })
+            );
+            // `List<String>` 从未发布，lowering 不得自行创建。
+            let error = resolve(BTreeMap::from([(k, key), (v, key)]))
+                .expect_err("an unpublished nested value stays unsupported");
             assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
             assert_eq!(error.span, Some(parameter.span()));
             continue;

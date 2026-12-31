@@ -540,12 +540,11 @@ impl Checker<'_, '_> {
         accepts: impl Fn(&Self, UnitTypeId) -> bool,
     ) -> Option<bool> {
         let root = self.id(self.ungrouped(expression));
-        if let Some(field) = self.inputs.borrowed_case_field(root) {
-            let admitted = self.active_borrowed_case(&field)
-                && self
-                    .inputs
-                    .shared_field_operand_target(binary, expression)
-                    .is_some();
+        if self.inputs.borrowed_case_field(root).is_some() {
+            let admitted = self
+                .inputs
+                .shared_field_operand_target(binary, expression)
+                .is_some();
             self.migrated |= admitted;
             return Some(admitted);
         }
@@ -638,10 +637,9 @@ impl Checker<'_, '_> {
         {
             return None;
         }
-        if let Some(field) = self.inputs.borrowed_case_field(id) {
-            let active = self.active_borrowed_case(&field);
-            self.migrated |= active;
-            return active.then_some(field_ty);
+        if self.inputs.borrowed_case_field(id).is_some() {
+            self.migrated = true;
+            return Some(field_ty);
         }
         if self.inputs.owned_case_payload(projection) {
             let active = self.borrowed_enum_payload(projection) == Some(true);

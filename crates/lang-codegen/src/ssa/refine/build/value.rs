@@ -20,12 +20,12 @@ use crate::ssa::{
 };
 
 /// 比较一侧操作数的借用。
-struct EqualityOperand {
-    loan: Slot,
+pub(super) struct EqualityOperand {
+    pub(super) loan: Slot,
     /// 没有析构事实、须由比较自行释放的临时值。
-    temporary: Option<(ExpressionId, Slot)>,
+    pub(super) temporary: Option<(ExpressionId, Slot)>,
     /// 比较后随借用一起结束读取的字段接收者。
-    receivers: Vec<ExpressionId>,
+    pub(super) receivers: Vec<ExpressionId>,
 }
 
 impl EqualityOperand {
@@ -107,31 +107,10 @@ impl Builder<'_, '_> {
             (left, right)
         };
         let loans = self.pending_call_loans.split_off(loan_boundary);
-        let equal = self.body.block();
-        let unequal = self.body.block();
-        let join = self.body.block();
         let boolean = self.ssa_type(self.expression_type(expression)?, span)?;
         let result = self.body.slot(EntityType::Value(boolean));
-        if uses_loans {
-            self.branch_move_value_equality(&plan, left, right, (equal, unequal), span)?;
-        } else {
-            self.branch_value_equality(&plan, left, right, (equal, unequal), span)?;
-        }
-        for (block, fields_equal) in [(equal, true), (unequal, false)] {
-            self.block = Some(block);
-            for &loan in loans.iter().rev() {
-                self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
-            }
-            self.push(
-                ROp::Constant(ScalarConstant::Boolean(
-                    fields_equal == (operator == BinaryOperator::Equal),
-                )),
-                vec![result],
-                span,
-            )?;
-            self.goto(join, span)?;
-        }
-        self.block = Some(join);
+        let expected = operator == BinaryOperator::Equal;
+        self.equality_result(&plan, (left, right), &loans, (result, expected), span)?;
         for receiver in receivers {
             self.drops(UnitDropPoint::AfterExpression(self.unit(receiver)))?;
         }
@@ -148,7 +127,7 @@ impl Builder<'_, '_> {
     }
 
     /// 借用一侧操作数并登记其借用；`None` 表示求值已离开当前路径。
-    fn equality_operand_loan(
+    pub(super) fn equality_operand_loan(
         &mut self,
         binary: ExpressionId,
         expression: ExpressionId,
@@ -570,7 +549,7 @@ impl Builder<'_, '_> {
         };
         self.push(op, results.clone(), span)?;
         for (component, slot) in descriptor.components().iter().zip(results) {
-            self.bindings.insert(component.symbol(), slot);
+            self.bind_owned(component.symbol(), slot, span)?;
         }
         Ok(Lowered::Unit)
     }
@@ -820,31 +799,25 @@ impl Builder<'_, '_> {
         self.deliver(value);
         if let Some(loan) = self.inout_loan(symbol) {
             self.end_views_of(symbol, span)?;
+            self.sync_dead();
+            if self.dead.remove(&symbol) {
+                // 根槽里的旧值已移走或析构，重新初始化。
+                self.bind_owned(symbol, slot, span)?;
+                self.forget_narrowing(symbol);
+                return Ok(Lowered::Unit);
+            }
             let assignment = self.unit(assignment);
             let facts = self.collect_drops(UnitDropPoint::BeforeReplacement(assignment));
+            let replaced = self.inputs.replaced_through_loan(assignment, symbol);
             let op = if self.move_only(declared) {
-                if !matches!(
-                    facts.as_slice(),
-                    [(_, UnitDropTarget::ReplacedInout {
-                        assignment: planned, symbol: root,
-                    } | UnitDropTarget::ReplacedCapture {
-                        assignment: planned, symbol: root, ..
-                    }, _)] if *planned == assignment && *root == symbol
-                ) {
+                if !matches!(facts.as_slice(), [(_, target, _)] if *target == replaced) {
                     return Err(error(LoweringErrorKind::MissingFact, span));
                 }
                 self.finish_drops(&facts);
                 ROp::LoanReplace { loan, value: slot }
             } else {
                 if !facts.is_empty()
-                    && !matches!(
-                        facts.as_slice(),
-                        [(_, UnitDropTarget::ReplacedInout {
-                            assignment: planned, symbol: root,
-                        } | UnitDropTarget::ReplacedCapture {
-                            assignment: planned, symbol: root, ..
-                        }, _)] if *planned == assignment && *root == symbol
-                    )
+                    && !matches!(facts.as_slice(), [(_, target, _)] if *target == replaced)
                 {
                     return Err(error(LoweringErrorKind::InvalidModel, span));
                 }
@@ -936,9 +909,71 @@ impl Builder<'_, '_> {
         }
         Ok(adapted)
     }
+
+    pub(super) fn return_expression(
+        &mut self,
+        expression: ExpressionId,
+        value: Option<ExpressionId>,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        if self.inputs.borrow_return.is_some() {
+            let value = value.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            return self.lower_borrow_return(expression, value, span);
+        }
+        if self.inputs.carrier_return.is_some() {
+            let value = value.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            return self.lower_carrier_return(expression, value, span);
+        }
+        let invariant = self.invariant_return_entry(expression, value, span)?;
+        let unit_return = self.is_unit(self.inputs.return_type);
+        let result = match value {
+            Some(value) => {
+                let saved_expected = self.expected_nullable;
+                self.expected_nullable = if matches!(
+                    self.inputs.typed.types().get(self.inputs.return_type),
+                    Some(lang_frontend::type_checking::UnitTypeKind::Nullable(_))
+                ) {
+                    self.ssa_type(self.inputs.return_type, span).ok()
+                } else {
+                    None
+                };
+                let lowered = match self.returned_nullable_binding(value) {
+                    Ok(Some(owner)) => Ok(Lowered::Value(owner)),
+                    Ok(None) => self.expression_for_storage(value, self.inputs.return_type),
+                    Err(error) => Err(error),
+                };
+                self.expected_nullable = saved_expected;
+                let result = match lowered? {
+                    Lowered::Value(slot) => {
+                        Some(self.adapt(slot, value, self.inputs.return_type)?)
+                    }
+                    Lowered::Diverged => {
+                        self.unreachable_drop_points
+                            .push(UnitDropPoint::ControlTransfer(self.unit(expression)));
+                        return Ok(Lowered::Diverged);
+                    }
+                    // An explicit Unit return still evaluates its operand and runs exit cleanup.
+                    Lowered::Unit if unit_return && self.is_unit(self.expression_type(value)?) => {
+                        None
+                    }
+                    Lowered::Unit => {
+                        return Err(error(LoweringErrorKind::MissingFact, self.span(value)));
+                    }
+                };
+                self.deliver(value);
+                result
+            }
+            None => None,
+        };
+        self.end_enclosing_index_receiver_loans(span)?;
+        self.finish_return_drops(UnitDropPoint::ControlTransfer(self.unit(expression)), span)?;
+        self.arm_mixed_loop_return(self.unit(expression), unit_return && value.is_none(), span)?;
+        self.owner_return(expression, result, unit_return, span)?;
+        self.invariant_return_emitted(invariant.as_ref(), span)?;
+        Ok(Lowered::Diverged)
+    }
 }
 
 mod compound;
 pub(in crate::ssa::refine::build) mod field;
 mod move_equality;
-mod return_expression;

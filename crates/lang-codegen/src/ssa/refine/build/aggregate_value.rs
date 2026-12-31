@@ -190,8 +190,7 @@ impl Builder<'_, '_> {
             if let Some(captured) = self.captured_box_field_loan(expression, span)? {
                 captured
             } else if let Some(parent) = self.inputs.field_chain_temporary(expression) {
-                // 标量叶子的清理以去括号后的父对象标识，与 frontend 的 `field_read` 一致。
-                let parent = self.ungrouped_expr(parent.expression())?;
+                let parent = self.inputs.retired_parent_name(parent.expression());
                 match self.temporary_field_loan(expression, parent)? {
                     Some(projected) => projected,
                     None => return Ok(Lowered::Diverged),
@@ -342,7 +341,8 @@ impl Builder<'_, '_> {
                     Lowered::Diverged => return Ok(Lowered::Diverged),
                     Lowered::Unit => return Err(error(LoweringErrorKind::InvalidModel, span)),
                 };
-                self.register_temporary(expression, value)?;
+                let retired = receiver.map(|receiver| self.inputs.retired_parent_name(receiver));
+                self.register_temporary(retired.unwrap_or(expression), value)?;
                 let loan = self.lend(value, LoanKind::Shared, span)?;
                 (
                     loan.loan,
@@ -366,7 +366,10 @@ impl Builder<'_, '_> {
         };
         // An earlier argument may already reborrow this Inout root. Read through
         // a shared loan of just the field, keeping disjoint sibling access intact.
-        let result = if !self.pending_call_loans.is_empty()
+        // 外围循环独占它的另一个字段，或闭包仍借着它时同样如此。
+        let result = if (!self.pending_call_loans.is_empty()
+            || !self.held_containers.is_empty()
+            || self.lends_exclusive)
             && let EntityType::Loan {
                 kind: LoanKind::Exclusive,
                 target,

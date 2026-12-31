@@ -5,8 +5,6 @@ use super::*;
 use lang_frontend::parser::Statement;
 
 mod mutable_pointer_facts;
-mod nested_formal;
-mod three_level;
 use mutable_pointer_facts::MutablePointerLayoutFacts;
 
 #[allow(clippy::too_many_arguments)]
@@ -30,9 +28,15 @@ pub(in crate::ssa) fn declare(
     let mut local_initializers = BTreeMap::new();
     let mut iteration_elements = None;
     let mut mutable_layout = None;
-    let mut callback_arguments = None;
-    let mut three_level_arguments = None;
-    for (ordinal, instance) in instances.iter().enumerate() {
+    for ordinal in moved_callable::order(
+        instances,
+        source_plan,
+        names,
+        typed,
+        owned,
+        parsed_by_source,
+    ) {
+        let instance = &instances[ordinal];
         let item =
             lang_frontend::type_checking::UnitItemId::new(instance.source_unit(), instance.item());
         if owned.requires_named_owned_body(item) && owned.nullable_owned_loop(typed, item).is_none()
@@ -87,59 +91,17 @@ pub(in crate::ssa) fn declare(
             .collect::<Vec<_>>();
         for &(expression, span) in &lambdas {
             let id = UnitExpressionId::new(instance.source_unit(), expression);
-            let mut parents = lambdas
+            // 直接外层是包含它的 lambda 中最内层的一个，与嵌套层数无关。
+            let parent = lambdas
                 .iter()
-                .filter(|(_, owner)| strictly_contains(*owner, span));
-            let mut thin_parent = None;
-            let first = parents.next();
-            let enclosing = if let (Some(first), Some(second)) = (first, parents.next()) {
-                // This extension is a bounded, independently authenticated chain, not
-                // a general relaxation of the existing two-level environment gate.
-                let (middle, outer) = if strictly_contains(second.1, first.1) {
-                    (first.0, second.0)
-                } else if strictly_contains(first.1, second.1) {
-                    (second.0, first.0)
-                } else {
-                    return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-                };
-                let middle = UnitExpressionId::new(instance.source_unit(), middle);
-                let outer = UnitExpressionId::new(instance.source_unit(), outer);
-                if parents.next().is_some()
-                    || !instance.substitutions().is_empty()
-                    || instance.key().static_self().is_some()
-                    || !three_level_arguments
-                        .get_or_insert_with(|| {
-                            three_level::ChainIndex::new(parsed_by_source, names, typed, owned)
-                        })
-                        .admits(parsed, names, typed, &references, [outer, middle, id])
-                {
-                    return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-                }
-                Some(middle)
-            } else if let Some(&(lambda, parent_span)) = first {
-                let parent = UnitExpressionId::new(instance.source_unit(), lambda);
-                let independent = nested::array_initializer(owned, typed, parsed, id);
-                let list = nested::admit(owned, typed, id, parent);
-                if !list && !independent {
-                    thin_parent =
-                        nested::thin_child(owned, typed, parsed, id, parent, (names, &references))
-                            .map(|shape| (parent_span, shape));
-                }
-                if thin_parent.is_none()
-                    && !list
-                    && !independent
-                    && !callback_arguments
-                        .get_or_insert_with(|| {
-                            nested_formal::Arguments::index(parsed_by_source, typed, owned)
-                        })
-                        .admits(parsed, names, typed, owned, id, parent)
-                {
-                    return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-                }
-                Some(parent)
-            } else {
-                None
-            };
+                .filter(|(_, owner)| strictly_contains(*owner, span))
+                .min_by_key(|(_, owner)| owner.end() - owner.start());
+            let enclosing =
+                parent.map(|&(lambda, _)| UnitExpressionId::new(instance.source_unit(), lambda));
+            let thin_parent = parent.zip(enclosing).and_then(|(&(_, span), parent)| {
+                nested::thin_child(owned, typed, parsed, id, parent, (names, &references))
+                    .map(|shape| (span, shape))
+            });
             let node = parsed
                 .ast()
                 .expressions()
@@ -421,6 +383,10 @@ pub(in crate::ssa) fn declare(
                 && let Some((call, custody)) = source_plan
                     .and_then(|plan| plan.direct_capture_formation(instance.source_token(), id))
                 && enclosing.is_none()
+                // 私有 worker 没有环境可供内层闭包取用；含内层闭包的改走根槽（ADR-0036）。
+                && !lambdas
+                    .iter()
+                    .any(|(_, inner)| strictly_contains(span, *inner))
                 && instance.substitutions().is_empty()
                 && !instance.key().is_specialized()
                 && typed.call(call).is_some_and(|descriptor| {
@@ -453,14 +419,8 @@ pub(in crate::ssa) fn declare(
             }
             let capture_count = capture_facts.len();
             for capture in capture_facts {
-                if capture.borrow_kind()
-                    == Some(lang_frontend::ownership_checking::LoanKind::Exclusive)
-                {
-                    return Err(lowering_error(
-                        LoweringErrorKind::UnsupportedNode,
-                        capture.reference_span(),
-                    ));
-                }
+                let exclusive = capture.borrow_kind()
+                    == Some(lang_frontend::ownership_checking::LoanKind::Exclusive);
                 let (symbol, borrow_kind) = match capture.source() {
                     UnitClosureCaptureSource::Symbol(symbol) => (symbol, capture.borrow_kind()),
                     // The frontend rejects writes through a captured receiver.
@@ -689,14 +649,28 @@ pub(in crate::ssa) fn declare(
                 } else {
                     None
                 };
+                let checked = if checked.is_none()
+                    && matches!(
+                        typed.types().get(concrete),
+                        Some(UnitTypeKind::Function { .. })
+                    ) {
+                    moved_callable::layout(
+                        (&closures, instance.source_token()),
+                        source_plan,
+                        names,
+                        parsed,
+                        capture,
+                    )
+                } else {
+                    checked
+                };
                 let factory = matches!(
                     checked,
                     Some(capture_layout::CapturedLayout::FactoryPointer)
                 );
                 // Reborrow the existing callable view as a shared reference. In particular,
                 // there is no owned callable to reopen or release in the capturing body.
-                let (ty, callable_view) = if enclosing.is_none()
-                    && checked.is_none()
+                let (ty, callable_view) = if checked.is_none()
                     && crate::ssa::unit_plan::is_borrow_view_capture(
                         typed,
                         instance.key(),
@@ -728,6 +702,10 @@ pub(in crate::ssa) fn declare(
                 };
                 let (mode, storage) = match capture.mode() {
                     ClosureCaptureMode::Owned => (SsaCaptureMode::Owned, ty),
+                    ClosureCaptureMode::Shared if exclusive => (
+                        SsaCaptureMode::Exclusive,
+                        capture_layout::exclusive_capture_storage(module, ty, capture_span)?,
+                    ),
                     ClosureCaptureMode::Shared => (
                         SsaCaptureMode::Shared,
                         capture_layout::shared_capture_storage(module, ty, span)?,

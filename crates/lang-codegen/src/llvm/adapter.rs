@@ -6,6 +6,7 @@ pub(crate) use module_lowering::abort;
 pub(crate) use module_lowering::borrowed_generate;
 mod c_library_lowering;
 pub(crate) mod call;
+mod capture_slot;
 mod debug_locals;
 #[allow(unused_imports)]
 pub(crate) use call::integer_range;

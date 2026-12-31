@@ -247,12 +247,16 @@ impl Checker<'_, '_> {
                     }),
                     _ => false,
                 })
+            // 旧路线对 Box、Rc 与枚举 case 的构造一律报 UnsupportedNode。
             || typed.construction(id).is_some_and(|d| {
                 matches!(
                     d.target(),
-                    UnitConstructionTarget::IntrinsicBox | UnitConstructionTarget::IntrinsicRc
-                ) || (include_when && matches!(d.target(), UnitConstructionTarget::EnumCase(_)))
+                    UnitConstructionTarget::IntrinsicBox
+                        | UnitConstructionTarget::IntrinsicRc
+                        | UnitConstructionTarget::EnumCase(_)
+                )
             })
+            || self.lends_text_field(payload)
         {
             return true;
         }
@@ -268,9 +272,26 @@ impl Checker<'_, '_> {
             }
             Expression::If { condition, .. } => self.if_requires_refine(*condition),
             Expression::String { .. } => self.interpolation_requires_refine(id),
+            Expression::TypeTest { .. } => true,
             Expression::When {
                 subject, entries, ..
             } if include_when => self.when_requires_refine(id, *subject, entries),
+            _ => false,
+        }
+    }
+
+    /// 字符串字段就地借作运算数或接收者（`x + a.name`、`a.name.length`、`a.name.isEmpty()`）；
+    /// 旧路线读字段只复制 Copyable 值。
+    fn lends_text_field(&self, payload: &Expression) -> bool {
+        let is_text_field = |expression: ExpressionId| {
+            self.inputs
+                .typed
+                .aggregate_projection(self.id(self.ungrouped(expression)))
+                .is_some_and(|field| self.string(self.c(field.ty())))
+        };
+        match payload {
+            Expression::Binary { left, right, .. } => is_text_field(*left) || is_text_field(*right),
+            Expression::Member { receiver, .. } => is_text_field(*receiver),
             _ => false,
         }
     }
@@ -511,7 +532,7 @@ impl Checker<'_, '_> {
             false
         };
         let named = self.map_require_receiver(descriptor);
-        if !named && !field_receiver_ok {
+        if !named && !field_receiver_ok && !self.nested_container(receiver) {
             return false;
         }
         if self.expression_type(expression) != Some(self.c(descriptor.value_type())) {

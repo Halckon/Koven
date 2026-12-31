@@ -143,9 +143,11 @@ fun testReturn(): Result<Unit, Trace> = Err(Trace("detail".clone()))
     fs::remove_file(project.join("cases/app/Errors.ko")).unwrap();
 
     project.write("src/app/Third.ko", "package app\nfun extra(): Unit {}\n");
-    let rejected = tests(true);
-    assert_eq!(rejected.status.code(), Some(2), "{rejected:?}");
-    assert!(String::from_utf8_lossy(&rejected.stderr).contains("deferred codegen facts"));
+    let listed = tests(true);
+    assert!(
+        listed.status.success() && listed.stderr.is_empty(),
+        "{listed:?}"
+    );
     fs::remove_file(project.join("src/app/Third.ko")).unwrap();
 
     // A test file cannot supply the resource owner in place of production.
@@ -154,9 +156,11 @@ fun testReturn(): Result<Unit, Trace> = Err(Trace("detail".clone()))
         "src/app/Resource.ko",
         "package app\nfun unrelated(): Unit {}\n",
     );
-    let rejected = tests(true);
-    assert_eq!(rejected.status.code(), Some(2), "{rejected:?}");
-    assert!(String::from_utf8_lossy(&rejected.stderr).contains("deferred codegen facts"));
+    let listed = tests(true);
+    assert!(
+        listed.status.success() && listed.stderr.is_empty(),
+        "{listed:?}"
+    );
     fs::remove_file(project.join("cases/app/Resource.ko")).unwrap();
     project.write("src/app/Resource.ko", resource);
     project.write(
@@ -183,17 +187,15 @@ fun harmless(): Unit {}
         &format!("{resource}{}", caller.replace("package app", "")),
     );
     let rejected = check();
-    assert_eq!(rejected.status.code(), Some(2), "{rejected:?}");
-    assert_eq!(
-        rejected.stderr,
-        b"error: check failed: ownership analysis contains deferred codegen facts
-"
+    assert!(
+        rejected.status.success() && rejected.stderr.is_empty(),
+        "{rejected:?}"
     );
     let forbidden = project.join("forbidden");
-    let rejected = project_build(&manifest, "app.main", &forbidden, None);
+    let built = project_build(&manifest, "app.main", &forbidden, None);
     assert!(
-        !rejected.status.success() && !forbidden.exists(),
-        "{rejected:?}"
+        built.status.success() && built.stderr.is_empty() && forbidden.exists(),
+        "{built:?}"
     );
 }
 

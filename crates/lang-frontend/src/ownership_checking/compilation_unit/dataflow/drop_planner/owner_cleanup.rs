@@ -112,6 +112,9 @@ impl DropPlanner<'_, '_> {
             }
         }
         let closure = state.take_closure(symbol);
+        if state.is_conditional(symbol) {
+            self.record_conditional_drop(point, symbol);
+        }
         if let Some(value) = state.remove_value(symbol) {
             self.drop_owned_value_with_binding_drop(point, value, closure, state, cause);
             if let Some(closure) = closure
@@ -126,6 +129,57 @@ impl DropPlanner<'_, '_> {
                 {
                     state.remember_shared_retirement(symbol, self.checker.unit_expression(closure));
                 }
+            }
+        }
+    }
+
+    /// 登记函数正在交付的结果表达式，返回外层登记供调用方恢复。
+    pub(super) fn enter_returned_value(
+        &mut self,
+        mut value: ExpressionId,
+    ) -> Result<Option<ExpressionId>, crate::ownership_checking::OwnershipCheckingError> {
+        while let Expression::Group { expression } = self
+            .checker
+            .parsed
+            .ast()
+            .expressions()
+            .get(value)?
+            .payload()
+        {
+            value = *expression;
+        }
+        Ok(self.returned_value.replace(value))
+    }
+
+    /// `return a ?: b`：左侧非空时 `b` 没有移走，由函数出口按声明逆序析构。Elvis 求值后立即进入
+    /// 该出口，因此它若是最后声明、最先析构的值，在非空分支出口析构次序不变，合流后两边都不再持有它。
+    /// 更早声明的值不能提前，仍留给合流判定（SPEC-1569）。
+    pub(super) fn settle_returned_fallback(
+        &mut self,
+        elvis: ExpressionId,
+        present: &mut ValueState,
+        absent: &ValueState,
+    ) {
+        if self.returned_value != Some(elvis)
+            || present.lambda.is_some()
+            || !present.iterations.is_empty()
+            || !present.pending_temporaries.is_empty()
+        {
+            return;
+        }
+        while let Some(symbol) = present.values.last().map(|value| value.symbol)
+            && absent.position(symbol).is_none()
+        {
+            self.drop_named(
+                PlannerDropPoint::BranchExit {
+                    control: elvis,
+                    branch: 0,
+                },
+                symbol,
+                present,
+            );
+            if present.position(symbol).is_some() {
+                return;
             }
         }
     }

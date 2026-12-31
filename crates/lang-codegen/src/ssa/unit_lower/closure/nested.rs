@@ -1,53 +1,6 @@
 //! Narrow nested-thunk layout proof; shared access to an owned outer slot.
 use super::*;
-use lang_frontend::type_checking::{CompilationUnitTypes, IntrinsicTypeConstructor};
-
-pub(super) fn admit(
-    owned: &dyn UnitLoweringFacts,
-    typed: &CompilationUnitTypes,
-    inner: UnitExpressionId,
-    outer: UnitExpressionId,
-) -> bool {
-    shared_parent_field(owned, inner, outer).is_some_and(|capture| {
-        matches!(
-            typed.types().get(capture.ty()),
-            Some(UnitTypeKind::Intrinsic {
-                constructor: IntrinsicTypeConstructor::List,
-                ..
-            })
-        )
-    })
-}
-
-/// A direct array/list initializer lambda. Capture-free initializers need only
-/// the index parameter; shared non-callable captures reborrow from the
-/// enclosing thunk's locals or shared environment.
-pub(super) fn array_initializer(
-    owned: &dyn UnitLoweringFacts,
-    typed: &CompilationUnitTypes,
-    parsed: &lang_frontend::parser::ParsedFile,
-    inner: UnitExpressionId,
-) -> bool {
-    use lang_frontend::type_checking::{ContainerConstructionKind, SequentialContainerKind};
-    owned.captures_of(inner).all(|capture| {
-        capture.mode() == ClosureCaptureMode::Shared
-            && capture.effect() == ClosureCaptureEffect::Borrow
-            && capture.borrow_kind() == Some(lang_frontend::ownership_checking::LoanKind::Shared)
-            && !capture_layout::unit_callable(typed, capture.ty())
-    }) && typed.container_constructions().iter().any(|ctor| {
-        let id = ctor.expression();
-        id.source_unit() == inner.source_unit()
-            && ctor.kind() == ContainerConstructionKind::RuntimeLength
-            && matches!(
-                ctor.container(),
-                SequentialContainerKind::Array | SequentialContainerKind::List
-            )
-            && parsed.ast().expressions().get(id.expression()).is_ok_and(|node| {
-                matches!(node.payload(), Expression::Call { arguments, .. }
-                    if matches!(arguments.as_slice(), [_, init] if init.value == inner.expression()))
-            })
-    })
-}
+use lang_frontend::type_checking::CompilationUnitTypes;
 
 fn shared_parent_field(
     owned: &dyn UnitLoweringFacts,

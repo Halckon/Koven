@@ -278,7 +278,7 @@ impl super::RefineInputs<'_> {
     pub(super) fn ordinary_when(&self, control: UnitExpressionId) -> bool {
         use lang_frontend::type_checking::{
             Copyability,
-            NullableWhenSubjectCategory::{BorrowRoot, OwnedRoot},
+            NullableWhenSubjectCategory::{BorrowRoot, InoutRoot, OwnedRoot},
             ParameterMode,
         };
         self.nullable_when_descriptor(control)
@@ -300,6 +300,16 @@ impl super::RefineInputs<'_> {
                         OwnedRoot => true,
                         BorrowRoot => {
                             mode == Some(ParameterMode::Borrow) || self.lends_shared_storage(root)
+                        }
+                        // `inout` 主体：分支里的读取各自从独占借用只读重借视图；改写与
+                        // `if (x != null)` 相同，先取出载荷再放回（SPEC-1575）。
+                        InoutRoot => {
+                            mode == Some(ParameterMode::Inout)
+                                && (self
+                                    .concrete(descriptor.nullable_type())
+                                    .is_some_and(|ty| self.is_nullable_string(ty))
+                                    || self.borrowed_nullable_class_inner(root).is_some()
+                                    || self.borrowed_nullable_inline_inner(root).is_some())
                         }
                         _ => false,
                     }

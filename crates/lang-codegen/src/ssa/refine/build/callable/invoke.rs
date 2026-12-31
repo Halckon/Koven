@@ -3,6 +3,21 @@ use super::*;
 use crate::ssa::refine::body::RTerm;
 
 impl Builder<'_, '_> {
+    /// 当前 lambda 捕获的函数值对外提供的视图类型。
+    pub(in crate::ssa::refine::build) fn captured_callable_view(
+        &self,
+        symbol: lang_frontend::name_resolution::UnitSymbolId,
+    ) -> Option<SsaTypeId> {
+        let RefineBody::Lambda(thunk) = &self.inputs.body else {
+            return None;
+        };
+        thunk
+            .captures
+            .iter()
+            .find(|capture| capture.symbol == symbol)
+            .and_then(|capture| capture.callable_view)
+    }
+
     pub(in crate::ssa::refine::build) fn prepare_callable_callee(
         &mut self,
         expression: ExpressionId,
@@ -28,13 +43,7 @@ impl Builder<'_, '_> {
                 }
             }
             if let Some(&loan) = self.borrowed.get(&symbol) {
-                if let RefineBody::Lambda(thunk) = &self.inputs.body
-                    && let Some(target) = thunk
-                        .captures
-                        .iter()
-                        .find(|capture| capture.symbol == symbol)
-                        .and_then(|capture| capture.callable_view)
-                {
+                if let Some(target) = self.captured_callable_view(symbol) {
                     let view = self.value(
                         ROp::CallableViewOf { source: loan },
                         EntityType::Loan {
@@ -43,7 +52,13 @@ impl Builder<'_, '_> {
                         },
                         callee_span,
                     )?;
-                    return Ok(Some(PreparedCallee::OpenedCapture(view)));
+                    // 每次调用只打开一次；实参提前离开时由出口归还。
+                    self.pending_call_loans.push(view);
+                    return Ok(Some(PreparedCallee::Lent {
+                        view,
+                        loans: vec![view],
+                        reads: Vec::new(),
+                    }));
                 }
                 return Ok(Some(PreparedCallee::View(loan)));
             }
@@ -116,18 +131,6 @@ impl Builder<'_, '_> {
                 )
             }
 
-            PreparedCallee::OpenedCapture(view) => {
-                if !arguments.is_empty() || !self.is_unit(return_type) {
-                    return Err(error(LoweringErrorKind::InvalidModel, span));
-                }
-                self.push(
-                    ROp::CallableInvokeView { view, arguments },
-                    Vec::new(),
-                    span,
-                )?;
-                self.push(ROp::BorrowEnd { loan: view }, Vec::new(), span)?;
-                return Ok((Lowered::Unit, None));
-            }
             PreparedCallee::View(view) => (ROp::CallableInvokeView { view, arguments }, None),
             PreparedCallee::Value {
                 callable,

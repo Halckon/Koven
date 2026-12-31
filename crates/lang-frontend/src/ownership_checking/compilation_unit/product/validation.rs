@@ -35,6 +35,18 @@ impl CompilationUnitOwnership {
         &self.deferred
     }
 
+    /// 没有诊断，且全部推迟都只因资源的析构位置不能静态确定。
+    pub(in crate::ownership_checking::compilation_unit) fn awaits_only_resource_lifetimes(
+        &self,
+    ) -> bool {
+        self.diagnostics.is_empty()
+            && !self.deferred.is_empty()
+            && self
+                .deferred
+                .iter()
+                .all(|fact| fact.reason() == OwnershipDeferredReason::ResourceLifetime)
+    }
+
     /// 无 ownership error、drop plan 完整且不含常量来源时才发布基础 codegen view。
     pub fn validate(self) -> Result<ValidatedCompilationUnitOwnership, Box<Self>> {
         if !self.has_valid_ownership_model() {

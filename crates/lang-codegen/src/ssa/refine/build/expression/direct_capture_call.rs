@@ -1,4 +1,4 @@
-//! Transport only a last inline, direct-only, scalar-capture callback.
+//! Transport only a last inline, direct-only callback and the loans of its captures.
 use super::*;
 use crate::ssa::{
     model::LoanKind,
@@ -22,8 +22,7 @@ impl Builder<'_, '_> {
     ) -> Result<OpenDirectCapture, LoweringError> {
         let missing = || error(LoweringErrorKind::MissingFact, span);
         let unsupported = || error(LoweringErrorKind::UnsupportedNode, span);
-        if !self.loops.is_empty()
-            || self.inputs.partial_resource.is_some()
+        if self.inputs.partial_resource.is_some()
             || self.inputs.loop_resource.is_some()
             || self.inputs.direct_capture_worker.is_some()
         {
@@ -59,14 +58,34 @@ impl Builder<'_, '_> {
         self.sync_dead();
         for (symbol, permission) in permissions {
             let ty = self.symbol_type(symbol).ok_or_else(missing)?;
-            if self.inputs.parameters.contains(&symbol)
-                || self.dead.contains(&symbol)
-                || self.borrowed.contains_key(&symbol)
-            {
+            let target = self.ssa_type(ty, span)?;
+            // 根槽、`inout` 形参与外层可写捕获：独占捕获从它再借出整个存储。
+            if permission == CheckedLoanKind::Exclusive && self.inout_loan(symbol).is_some() {
+                slots.push(self.lend_capture_slot(symbol, span)?);
+                continue;
+            }
+            // 借用形参、`for` 绑定等已是借用：只读捕获从它再借出。
+            if let Some(&source) = self.borrowed.get(&symbol) {
+                if permission != CheckedLoanKind::Shared
+                    || !matches!(self.body.slots[source.0],
+                        EntityType::Loan { target: held, .. } if held == target)
+                {
+                    return Err(unsupported());
+                }
+                slots.push(self.value(
+                    ROp::SharedReborrow { source },
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target,
+                    },
+                    span,
+                )?);
+                continue;
+            }
+            if self.dead.contains(&symbol) {
                 return Err(unsupported());
             }
             let move_only = self.move_only(ty);
-            let target = self.ssa_type(ty, span)?;
             let owner = *self.bindings.get(&symbol).ok_or_else(missing)?;
             if self.body.slots.get(owner.0) != Some(&EntityType::Value(target)) {
                 return Err(missing());
@@ -75,9 +94,9 @@ impl Builder<'_, '_> {
                 CheckedLoanKind::Shared => LoanKind::Shared,
                 CheckedLoanKind::Exclusive => {
                     self.end_views_of(symbol, span)?;
+                    // Distinct Copyable bindings may currently name one SSA value.
+                    // Address each writable binding separately before lending it.
                     if !move_only {
-                        // Distinct Copyable bindings may currently name one SSA value.
-                        // Address each writable binding separately before lending it.
                         self.push(ROp::Copy { source: owner }, vec![owner], span)?;
                     }
                     LoanKind::Exclusive

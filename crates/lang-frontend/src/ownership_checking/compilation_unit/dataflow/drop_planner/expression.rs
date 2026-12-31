@@ -387,10 +387,11 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 if self.expression(right, self.elvis_fallback_use(id), state)? {
                     if branch_cleanup {
                         self.drop_branch_exit(id, 1, state);
+                        self.settle_returned_fallback(id, &mut continuing[0], state);
                     }
                     continuing.push(std::mem::take(state));
                 }
-                *state = self.merge_observed_values(continuing);
+                *state = self.merge_elvis_states(id, None, continuing);
                 Ok(true)
             }
             Expression::Binary {

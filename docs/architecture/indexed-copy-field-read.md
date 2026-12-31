@@ -13,7 +13,10 @@
 - SSA 校验器不按「类型 + 字段」推断元素内部的两处不相交，只看最外层元素：常量下标不同的两个元素，其内部也不相交（[SPEC-1563](../archive/specs/1563-v1-place-and-temporary-operands.md)）。
 
 元素字段是容器或 Map 时，下标读取、查询与 `in` 就地借用该字段（[SPEC-1523](../archive/specs/1523-v1-accepted-source-lowering.md)）。
-临时容器的元素字段报 L0164；写入元素字段内的元素仍由 `IndexPlace` 暂缓；元素字段的 `inout` 传递仍不支持。
+元素之内的容器与对象可以改写、作独占接收者或 `inout` 实参，也可继续嵌套元素（[SPEC-1574](../archive/specs/1574-v1-element-inner-containers.md)），
+也可作 `replace`、`swap` 的操作数或共享接收者，值类字段可作独占位置（[SPEC-1575](../archive/specs/1575-v1-nullable-value-places.md)）；
+访问范围仍是最外层元素；`ps[1].xs[i] = v` 的下标与右值求值期间，前端拒绝改写 `ps`。
+临时容器的元素字段报 L0164，对它按下标写入仍由 `IndexPlace` 暂缓。
 下标可含 `return`、`break`、`continue`（[SPEC-1563](../archive/specs/1563-v1-place-and-temporary-operands.md)），退出前先归还为求下标而持有的借用；含 `?` 的下标仍不支持。
 
 下文记录首个切片的合同；其中「仅支持……」的限制以本节为准。

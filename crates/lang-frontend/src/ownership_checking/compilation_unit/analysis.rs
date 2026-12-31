@@ -1,7 +1,8 @@
 //! Shared private ownership analysis; public capability gates remain distinct.
 use super::{
     CompilationUnitOwnership, OwnershipBindingKind, OwnershipCheckingError,
-    UnitOwnershipBindingDescriptor, capture, contracts, dataflow,
+    UnitOwnershipBindingDescriptor, ValidatedCompilationUnitOwnership, capture, contracts,
+    dataflow,
 };
 use crate::{
     name_resolution::ValidatedCompilationUnitNames, type_checking::ValidatedCompilationUnitTypes,
@@ -49,6 +50,7 @@ pub(super) fn analyze_inner(
             stage_indexed_local: false,
             publish_indexed_local: false,
             factory_pair: None,
+            conditional_slots: false,
         },
         None,
     )
@@ -62,6 +64,7 @@ pub(super) struct AnalysisPolicy {
     pub(super) stage_indexed_local: bool,
     pub(super) publish_indexed_local: bool,
     pub(super) factory_pair: Option<[crate::source::SourceId; 2]>,
+    pub(super) conditional_slots: bool,
 }
 
 pub(super) fn analyze_inner_with_policy(
@@ -81,6 +84,7 @@ pub(super) fn analyze_inner_with_policy(
         stage_indexed_local,
         publish_indexed_local,
         factory_pair,
+        conditional_slots,
     } = policy;
     if !typed.is_compatible_with_raw(sources, inputs, names, environment) {
         return Err(OwnershipCheckingError::MismatchedCompilationUnitTypes);
@@ -111,7 +115,8 @@ pub(super) fn analyze_inner_with_policy(
         .with_mixed_loop(mixed_loop)
         .with_indexed_local_probe(stage_indexed_local)
         .with_indexed_local_publication(publish_indexed_local)
-        .with_factory_pair(factory_pair);
+        .with_factory_pair(factory_pair)
+        .with_conditional_slots(conditional_slots);
     let mut dataflow = dataflow::analyze(
         sources,
         inputs,
@@ -406,6 +411,61 @@ pub fn check_compilation_unit_ownership(
     )
 }
 
+/// 普通规划只因资源析构位置被推迟时，按 ADR-0053 以隐藏的可空槽重新规划。
+///
+/// `refused` 是同一输入的普通产物。还有其他推迟原因，或重新规划仍不完整时返回 `None`，由调用方照旧拒绝。
+/// 结果不含专用资源凭据，按普通产物验证和 lowering。
+pub fn check_compilation_unit_conditional_ownership(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &ValidatedCompilationUnitTypes,
+    refused: &CompilationUnitOwnership,
+) -> Result<Option<ValidatedCompilationUnitOwnership>, OwnershipCheckingError> {
+    if !refused.is_compatible_with(typed) || !refused.awaits_only_resource_lifetimes() {
+        return Ok(None);
+    }
+    let owned = analyze_conditional(
+        sources,
+        inputs,
+        names.names(),
+        environment,
+        typed.types(),
+        false,
+    )?;
+    Ok(owned.validate().ok())
+}
+
+/// 条件槽重跑；基础单元与常量单元只在各自的验证出口上不同。
+pub(super) fn analyze_conditional(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &CompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &CompilationUnitTypes,
+    constant_control: bool,
+) -> Result<CompilationUnitOwnership, OwnershipCheckingError> {
+    analyze_inner_with_policy(
+        sources,
+        inputs,
+        names,
+        environment,
+        typed,
+        AnalysisPolicy {
+            constant_control,
+            #[cfg(test)]
+            finite_route: super::finite_route::TestPolicy::Normal,
+            select_nested: !constant_control,
+            stage_indexed_local: false,
+            publish_indexed_local: false,
+            factory_pair: None,
+            conditional_slots: true,
+        },
+        None,
+    )
+}
+
 pub(in crate::ownership_checking) fn check_with_mixed_loop_capture(
     sources: &SourceMap,
     inputs: &[SourceUnitInput<'_>],
@@ -429,6 +489,7 @@ pub(in crate::ownership_checking) fn check_with_mixed_loop_capture(
             stage_indexed_local: publish_indexed_local,
             publish_indexed_local,
             factory_pair,
+            conditional_slots: false,
         },
         Some(capture),
     )?;
@@ -514,5 +575,6 @@ fn suppress_failed_execution_facts(
         dataflow.field_replacements.clear();
         dataflow.drops.clear();
         dataflow.conditional_receiver_drops.clear();
+        dataflow.conditional_owners = Default::default();
     }
 }

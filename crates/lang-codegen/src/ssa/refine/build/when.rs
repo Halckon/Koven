@@ -2,6 +2,7 @@
 //! subject is evaluated once and compared by value or by integer Range membership; a
 //! Copyable enum subject is tested by case.
 mod boolean;
+mod candidate;
 mod case;
 mod joins;
 mod membership;
@@ -140,14 +141,9 @@ impl Builder<'_, '_> {
         };
         // Selectors compare the original scalar, even if one of them rebinds
         // the local. Keep its symbol for the existing narrowing checks.
-        let membership_selector = root.is_some_and(|ty| !self.move_only(ty))
-            && entries.iter().enumerate().any(|(entry, row)| {
-                row.conditions.iter().enumerate().any(|(alternative, _)| {
-                    self.inputs.is_when_membership(control, entry, alternative)
-                })
-            });
+        let value_selector = self.enum_value_selector(control, root, entries)?;
         if !string
-            && (root.is_none() || membership_selector)
+            && (root.is_none() || value_selector)
             && let Some(expression) = subject_expression
             && let Some(
                 WhenSubject::Value(slot) | WhenSubject::CopyableNullable { owner: slot, .. },
@@ -172,6 +168,14 @@ impl Builder<'_, '_> {
             }
             _ => None,
         };
+        let narrows = |index: usize| {
+            string_borrow
+                .as_ref()
+                .is_some_and(|borrow| borrow.narrowed_arms.contains(&index))
+        };
+        let last_narrowed = string_borrow
+            .as_ref()
+            .and_then(|borrow| borrow.narrowed_arms.last().copied());
         let mut string_view = None;
         let subjectless = subject.is_none();
         let outer_pending_views = subjectless.then(|| std::mem::take(&mut self.pending_views));
@@ -199,7 +203,7 @@ impl Builder<'_, '_> {
             };
             if index >= reachable_entries || self.block.is_none() {
                 self.unreachable_drop_scopes.push(entry.span);
-                self.unreachable_drop_points.push(exit_point);
+                self.skip_branch_drops(control, index);
                 for alternative in 0..entry.conditions.len() {
                     self.skip_when_alternative(control, index, alternative);
                 }
@@ -211,6 +215,7 @@ impl Builder<'_, '_> {
             self.pending_call_loans.extend(&field_loans);
             self.short_ranges = outer_short_ranges.clone();
             let body = self.body.block();
+            let arm_view = string_view;
             let mut matched_paths = Vec::new();
             let mut matched_temporaries = None;
             if entry.else_span.is_some() {
@@ -239,7 +244,8 @@ impl Builder<'_, '_> {
                 let incoming_view = string_view;
                 let views_before = self.active_views.clone();
                 if let Some(borrow) = &string_borrow
-                    && matches!(condition, WhenCondition::Expression(id) if *id == borrow.null)
+                    && let WhenCondition::Expression(null) = condition
+                    && borrow.null == Some(*null)
                     && let Some(WhenSubject::Value(owner)) = subject
                 {
                     let target = self.ssa_type(borrow.inner, entry.span)?;
@@ -254,16 +260,17 @@ impl Builder<'_, '_> {
                             when_null: matched,
                             when_non_null: next,
                         },
-                        self.span(borrow.null),
+                        self.span(*null),
                     )?;
                     // A borrowed String subject is its original loan, not the
                     // child view. Keep that exact backing generation for cleanup.
                     let borrowed_source = match self.body.slots.get(owner.0) {
                         Some(EntityType::Value(_)) => None,
-                        Some(EntityType::Loan {
-                            kind: LoanKind::Shared,
-                            ..
-                        }) if self.borrowed.get(&borrow.symbol) == Some(&owner) => Some(owner),
+                        Some(EntityType::Loan { .. })
+                            if self.borrowed.get(&borrow.symbol) == Some(&owner) =>
+                        {
+                            Some(owner)
+                        }
                         _ => return Err(error(LoweringErrorKind::InvalidModel, entry.span)),
                     };
                     string_view = Some((borrow.symbol, slot, borrowed_source));
@@ -329,12 +336,8 @@ impl Builder<'_, '_> {
                     }
                     // A later comparison can share a body with null. Retire the
                     // miss-only view before entering that body or dropping its owner.
-                    if let Some((_, loan, _)) = incoming_view
-                        && !string_borrow
-                            .as_ref()
-                            .is_some_and(|borrow| borrow.narrowed_arms.contains(&index))
-                    {
-                        self.push(ROp::BorrowEnd { loan }, Vec::new(), entry.span)?;
+                    if !narrows(index) {
+                        self.end_string_view(incoming_view, entry.span)?;
                     }
                     self.end_field_loans(&field_loans, entry.span)?;
                     self.drops(match_point)?;
@@ -396,6 +399,10 @@ impl Builder<'_, '_> {
                 if string::last_selector(entries) == Some((index, alternative)) {
                     self.end_field_loans(&field_loans, entry.span)?;
                 }
+                // 其后没有分支再读主体：先归还视图，落空边才能析构主体。
+                if alternative + 1 == selector_count && last_narrowed <= Some(index) {
+                    self.end_string_view(string_view.take(), entry.span)?;
+                }
                 self.drops(miss_point)?;
             }
             let unmatched = self.block;
@@ -416,7 +423,7 @@ impl Builder<'_, '_> {
             if !self.body.blocks[body.0].has_predecessor {
                 let span = self.statement_span(entry.body)?;
                 self.unreachable_drop_scopes.push(span);
-                self.unreachable_drop_points.push(exit_point);
+                self.skip_branch_drops(control, index);
                 continue;
             }
             let unmatched_temporaries = std::mem::replace(
@@ -424,15 +431,11 @@ impl Builder<'_, '_> {
                 matched_temporaries.unwrap_or_default(),
             );
             let mark = self.enter(body);
+            self.branch_entry_drops(control, index)?;
             self.pending_call_loans = outer_pending_loans.clone();
             let case_mark = self.borrowed_cases.len();
-            if string_borrow
-                .as_ref()
-                .is_some_and(|borrow| borrow.narrowed_arms.contains(&index))
-                && let Some((symbol, slot, borrowed_source)) = string_view
-            {
-                let view = self.guard_view(symbol, slot, body, borrowed_source);
-                self.active_views.push(view);
+            if let Some(borrow) = string_borrow.as_ref().filter(|_| narrows(index)) {
+                self.enter_string_view(borrow, arm_view, body, entry.span)?;
             }
             if let Some((case, slot)) = selected_case {
                 self.borrowed_cases.push((case, slot));
@@ -507,6 +510,7 @@ impl Builder<'_, '_> {
                         || self.inputs.typed.expression_falls_through(control) == Some(false)))
         {
             // The finite subject domain leaves no value on the remaining miss edge.
+            self.skip_branch_drops(control, entries.len());
             let fallthrough = self.collect_drops(UnitDropPoint::BranchExit {
                 control,
                 branch: entries.len(),
@@ -521,6 +525,7 @@ impl Builder<'_, '_> {
             if subjectless {
                 self.leave_continuing_branch(&outer_views, span, true)?;
             }
+            self.branch_entry_drops(control, entries.len())?;
             self.drops(UnitDropPoint::BranchExit {
                 control,
                 branch: entries.len(),
@@ -537,11 +542,7 @@ impl Builder<'_, '_> {
             }
         }
         if !falls_through {
-            self.unreachable_drop_points
-                .push(UnitDropPoint::BranchExit {
-                    control,
-                    branch: entries.len(),
-                });
+            self.skip_branch_drops(control, entries.len());
         }
         self.pending_call_loans = outer_pending_loans;
         self.short_ranges = outer_short_ranges;
@@ -710,6 +711,16 @@ impl Builder<'_, '_> {
                         self.span(control.expression()),
                     );
                 };
+                let (owner, reborrow) = self.shared_test_source(owner, span)?;
+                if let Some(loan) = reborrow {
+                    let test_span = self.span(control.expression());
+                    return self.reborrowed_null_branch(
+                        (owner, loan),
+                        proof,
+                        (matched, next),
+                        test_span,
+                    );
+                }
                 self.body.blocks[next.0].view = Some(proof);
                 self.body.blocks[next.0].carry_sibling = Some(matched);
                 self.body.blocks[matched.0].carry_sibling = Some(next);
@@ -758,10 +769,18 @@ impl Builder<'_, '_> {
             {
                 return self.branch_nullable_tag_is_null(tag, edges, span);
             }
-            (Some(subject), WhenCondition::Expression(condition)) if root.is_some() => {
-                let root = root.ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
+            (Some(subject), WhenCondition::Expression(condition))
+                if let Some(root) = root
+                    && self.case_candidate(*condition, root)? =>
+            {
                 let variant = self.case_value_variant(root, *condition, span)?;
                 return self.branch_enum_variant(subject, variant, false, edges, span);
+            }
+            (
+                Some(WhenSubject::Value(subject) | WhenSubject::BorrowedTag { loan: subject, .. }),
+                WhenCondition::Expression(condition),
+            ) if let Some(root) = root.filter(|root| self.move_only(*root)) => {
+                return self.owner_candidate(subject, root, *condition, edges);
             }
             (Some(WhenSubject::Value(subject)), WhenCondition::Expression(condition)) => {
                 (subject, *condition)
@@ -782,7 +801,10 @@ impl Builder<'_, '_> {
                 self.node(condition)?.0,
                 Expression::Literal(lang_frontend::parser::LiteralKind::Null)
             );
-        let mut candidate_loan = None;
+        let mut candidate_loans = Vec::new();
+        let copyable_inner = self
+            .inputs
+            .copyable_nullable_inner(self.expression_type(condition)?);
         let operation = if null {
             match self.body.slots[subject.0] {
                 EntityType::Value(_) => ROp::NullableIsNull { owner: subject },
@@ -791,24 +813,37 @@ impl Builder<'_, '_> {
             }
         } else {
             let candidate = if completed.is_some()
-                && matches!(self.node(condition)?.0, Expression::Name)
+                && self.inputs.string_field_subject(condition).is_some()
             {
+                let (loan, loans, _) = self.field_projection_loan(condition, condition_span)?;
+                candidate_loans = loans;
+                loan
+            } else if completed.is_some() && matches!(self.node(condition)?.0, Expression::Name) {
                 let (loan, scoped) = self.string_when_name_candidate(condition, condition_span)?;
-                candidate_loan = scoped;
+                candidate_loans.extend(scoped);
                 loan
             } else {
                 let Some(value) = self.required(condition)? else {
                     return Ok(());
                 };
-                value
+                match copyable_inner {
+                    // 可空候选为 null 时与非空主体不等，否则比较载荷。
+                    Some(inner) => {
+                        let inner = self.ssa_type(inner, condition_span)?;
+                        self.unwrap_copyable_nullable(value, inner, next, condition_span)?
+                    }
+                    None => value,
+                }
             };
             if completed.is_some() {
+                let (subject, scoped) = self.text_comparison_operand(subject, condition_span)?;
+                candidate_loans.extend(scoped);
                 ROp::StringEqual {
                     left: subject,
                     right: candidate,
                 }
             } else if let Some(plan) = {
-                let ty = self.expression_type(condition)?;
+                let ty = copyable_inner.unwrap_or(self.expression_type(condition)?);
                 crate::ssa::refine::value_equality::ValueEquality::nominal(self.inputs, ty, ty)
             } {
                 return self.branch_value_equality(
@@ -827,12 +862,13 @@ impl Builder<'_, '_> {
             }
         };
         let equal = self.value(operation, EntityType::Value(boolean), condition_span)?;
-        if let Some(loan) = candidate_loan {
-            self.push(ROp::BorrowEnd { loan }, Vec::new(), condition_span)?;
-        }
+        self.end_field_loans(&candidate_loans, condition_span)?;
         if let Some(completed) = completed.filter(|_| !null) {
             self.drops(completed)?;
-            if matches!(self.node(condition)?.0, Expression::Name) {
+            if matches!(
+                self.node(condition)?.0,
+                Expression::Name | Expression::Member { .. }
+            ) {
                 self.drops(UnitDropPoint::AfterExpression(self.unit(condition)))?;
             }
         }
@@ -891,7 +927,14 @@ impl Builder<'_, '_> {
             && self.move_only(root_ty)
         {
             if let Some(symbol) = self.inputs.borrowed_enum_subject(expression, root_ty) {
-                let loan = self.borrowed_enum_loan(root_ty, symbol, self.span(expression))?;
+                let span = self.span(expression);
+                let (loan, view) = self.borrowed_enum_loan(root_ty, symbol, span)?;
+                let mut subject = WhenSubject::BorrowedTag { loan, symbol };
+                if let Some(loan) = view {
+                    // `inout` 主体只读出标记；分支内仍可替换整个枚举。
+                    subject = WhenSubject::Tag(self.discriminant(loan, span)?);
+                    self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+                }
                 let mut current = expression;
                 let mut operands = vec![current];
                 while let (Expression::Group { expression: inner }, _) = self.node(current)? {
@@ -901,7 +944,7 @@ impl Builder<'_, '_> {
                 for op in operands.into_iter().rev() {
                     self.drops(UnitDropPoint::AfterExpression(self.unit(op)))?;
                 }
-                return Ok(Some(WhenSubject::BorrowedTag { loan, symbol }));
+                return Ok(Some(subject));
             }
             let mut operands = Vec::new();
             let mut current = expression;
@@ -933,18 +976,7 @@ impl Builder<'_, '_> {
                         return Ok(None);
                     };
                     self.ensure_named_case_when_owner(expression, owner)?;
-                    let integer = self
-                        .inputs
-                        .typed
-                        .types()
-                        .builtin(BuiltinType::Int)
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, leaf_span))
-                        .and_then(|ty| self.ssa_type(ty, leaf_span))?;
-                    let tag = self.value(
-                        ROp::TaggedDiscriminant { owner },
-                        EntityType::Value(integer),
-                        leaf_span,
-                    )?;
+                    let tag = self.discriminant(owner, leaf_span)?;
                     for op in operands.into_iter().rev() {
                         self.register_temporary(op, owner)?;
                         self.drops(UnitDropPoint::AfterExpression(self.unit(op)))?;
@@ -956,15 +988,5 @@ impl Builder<'_, '_> {
         Ok(self
             .required_when_value(expression)?
             .map(WhenSubject::Value))
-    }
-
-    pub(super) fn boolean_type(&self, span: Span) -> Result<SsaTypeId, LoweringError> {
-        let boolean = self
-            .inputs
-            .typed
-            .types()
-            .builtin(BuiltinType::Boolean)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        self.ssa_type(boolean, span)
     }
 }

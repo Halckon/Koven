@@ -266,7 +266,6 @@ fn unit_resource_deinit_rejects_unimplemented_resource_shapes() {
     for text in [
         "class Resource<T>(val value: T) { deinit() {} }\nfun entry(): Unit { val resource = Resource<Int>(7) }",
         "class Resource { deinit() { val action = { 1 } } }\nfun entry(): Unit { val resource = Resource() }",
-        "class Resource(val value: Int) { deinit() {} }\nfun entry(): Unit { val resource = Resource(7); val action: move () -> Int = move { resource.value } }",
     ] {
         let mut sources = SourceMap::new();
         let (source, parsed) = parsed(&mut sources, "p/main.ko", &format!("package p\n{text}"));

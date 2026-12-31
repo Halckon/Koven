@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::ExpressionId,
-    name_resolution::{SymbolKind, UnitSymbolId},
+    name_resolution::UnitSymbolId,
     ownership_checking::{ConstructionRootKind, LoanKind, RcOwnershipEffectKind},
     parser::{Expression, WhenCondition, WhenEntry},
     type_checking::{
@@ -176,12 +176,13 @@ impl Checker<'_, '_> {
                 self.known.contains(&symbol)
                     && match self.inputs.typed.non_null_use(receiver) {
                         None => {
-                            matches!(
+                            (matches!(
                                 self.parameter_mode(symbol),
                                 None | Some(ParameterMode::Value | ParameterMode::Borrow)
-                            ) && self
-                                .symbol_type(symbol)
-                                .is_some_and(|ty| self.rc_payload(ty) == Some(payload_ty))
+                            ) || self.inputs.lends_exclusive_storage(symbol))
+                                && self
+                                    .symbol_type(symbol)
+                                    .is_some_and(|ty| self.rc_payload(ty) == Some(payload_ty))
                         }
                         Some(fact) => {
                             fact.symbol() == symbol
@@ -384,6 +385,15 @@ impl Checker<'_, '_> {
         // Each arm tail of a callable result is formed as a concrete callable (SPEC-1362).
         let callable = self.view_or_function(ty);
         let mut can_reach_entry = true;
+        let narrowed = nullable_string
+            .then(|| {
+                self.inputs
+                    .string_when_else_borrow(self.ungrouped(subject), entries)
+            })
+            .flatten();
+        if narrowed.is_some() {
+            self.note_owner_tails(ty, entries.iter().map(|entry| entry.body));
+        }
         entries.iter().enumerate().all(|(index, entry)| {
             if !can_reach_entry {
                 return true;
@@ -413,27 +423,32 @@ impl Checker<'_, '_> {
                             }
                             WhenCondition::Expression(condition) if tagged => {
                                 self.case_value_condition(*condition, subject_type)
+                                    || copy_enum && self.enum_candidate(*condition, subject_type)
+                                    || move_enum
+                                        && self.owner_candidate(subject, *condition, subject_type)
                             }
                             WhenCondition::Expression(condition) if nullable_enum => {
                                 matches!(
                                 self.inputs.copyable_when_selector(*condition),
                                 Some(crate::ssa::refine::nullable_when::CopyableWhenSelector::Null)
-                            ) || nullable_enum_inner.is_some_and(|inner| {
-                                    self.case_value_condition(*condition, inner)
-                                })
+                            ) || nullable_copy_enum_inner
+                                    .is_some_and(|inner| self.enum_candidate(*condition, inner))
+                                    || nullable_move_enum_inner.is_some_and(|inner| {
+                                        self.case_value_condition(*condition, inner)
+                                    })
                             }
                             WhenCondition::Expression(condition) if nullable_scalar => {
                                 self.inputs.copyable_when_selector(*condition).is_some()
-                                    || (self.expression_type(*condition) == nullable_inner
-                                        && self.expression(*condition))
                                     || nullable_inner.is_some_and(|inner| {
-                                        self.enum_type(inner)
-                                            && self.case_value_condition(*condition, inner)
+                                        if self.enum_type(inner) {
+                                            self.enum_candidate(*condition, inner)
+                                        } else {
+                                            self.compared_candidate(*condition, inner)
+                                        }
                                     })
                             }
                             WhenCondition::Expression(condition) => {
-                                self.expression_type(*condition) == Some(subject_type)
-                                    && self.expression(*condition)
+                                self.compared_candidate(*condition, subject_type)
                             }
                             WhenCondition::Contains { expression, .. } => self
                                 .when_membership(
@@ -474,22 +489,10 @@ impl Checker<'_, '_> {
                         }
                         ok
                     });
-            let mark = self.borrowed_cases.len();
-            if selector_count == 1
-                && let Some(symbol) = borrowed_subject
-                && let Some(condition) = entry.conditions.first()
-                && let Some(case) = self
-                    .inputs
-                    .positive_enum_case(condition, subject_type, symbol)
+            if let Some(borrow) = &narrowed
+                && borrow.narrowed_arms.contains(&index)
             {
-                self.borrowed_cases.push(case);
-            }
-            if nullable_string
-                && let Some(borrow) = self
-                    .inputs
-                    .string_when_else_borrow(self.ungrouped(subject), entries)
-            {
-                self.string_when_arguments.extend(borrow.arguments);
+                self.view_symbols.insert(borrow.symbol);
             }
             let ok = conditions_ok
                 && (!can_match
@@ -498,7 +501,6 @@ impl Checker<'_, '_> {
                     } else {
                         self.statement(entry.body)
                     });
-            self.borrowed_cases.truncate(mark);
             self.view_symbols = saved;
             ok
         })
@@ -643,13 +645,32 @@ impl Checker<'_, '_> {
                     self.known.contains(&symbol)
                         && (self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
                             || self.for_borrowed.contains(&symbol))
-                }) =>
+                }) || self.inout_string_name(expression) =>
             {
                 true
             }
             Expression::Member { .. } | Expression::Index { .. } => false,
             _ => self.expression(expression),
         }
+    }
+
+    /// `inout` 的 `String` 或 `String?` 形参：`when` 在比较期间经它的独占借用只读重借。
+    fn inout_string_name(&self, expression: ExpressionId) -> bool {
+        self.reference(expression).is_some_and(|symbol| {
+            self.parameter_mode(symbol) == Some(ParameterMode::Inout)
+                && self.known.contains(&symbol)
+                && self
+                    .expression_type(expression)
+                    .is_some_and(|ty| self.text_type(ty))
+                && self
+                    .symbol_type(symbol)
+                    .is_some_and(|ty| self.expression_type(expression) == Some(ty))
+        })
+    }
+
+    /// `String` 或 `String?`；二者用同一相等比较。
+    fn text_type(&self, ty: UnitTypeId) -> bool {
+        self.string(ty) || self.inputs.is_nullable_string(ty)
     }
 
     fn string_when_candidate(&mut self, expression: ExpressionId, nullable: bool) -> bool {
@@ -659,44 +680,40 @@ impl Checker<'_, '_> {
         };
         match node.payload() {
             Expression::Literal(lang_frontend::parser::LiteralKind::Null) => nullable,
-            // Declared shared parameters and owned local String bindings can be borrowed
-            // directly for the duration of the comparison.
+            // 任何共享借用的名称（形参、循环变量、`borrow val`）与自有局部都可在比较期间直接借用。
+            Expression::Name | Expression::Member { .. }
+                if let Some(ty) = self.inputs.string_field_subject(expression) =>
+            {
+                self.tested_field_read(expression, ty)
+            }
             Expression::Name => {
-                self.inputs.function_item.is_some()
-                    && ((self.borrowed_string_name(expression)
+                self.borrowed_string_name(expression)
+                    || self.inout_string_name(expression)
+                    || (self
+                        .inputs
+                        .typed
+                        .non_null_use(self.id(expression))
+                        .is_none()
                         && self.reference(expression).is_some_and(|symbol| {
-                            self.inputs.parameters.contains(&symbol)
-                                && self.inputs.typed.symbol_type(symbol)
-                                    == self.inputs.typed.types().builtin(BuiltinType::String)
-                        }))
-                        || (self
-                            .inputs
-                            .typed
-                            .non_null_use(self.id(expression))
-                            .is_none()
-                            && self.reference(expression).is_some_and(|symbol| {
-                                symbol.source_unit() == self.inputs.source_unit
-                                    && self
-                                        .inputs
-                                        .names
-                                        .names()
-                                        .source_units()
-                                        .get(symbol.source_unit().index())
-                                        .and_then(|unit| {
-                                            unit.resolution().symbols().get(symbol.symbol().index())
-                                        })
-                                        .is_some_and(|declared| {
-                                            declared.kind() == SymbolKind::Variable
-                                        })
-                                    && self
+                            let nullable = self
+                                .symbol_type(symbol)
+                                .is_some_and(|ty| self.inputs.is_nullable_string(ty));
+                            symbol.source_unit() == self.inputs.source_unit
+                                && (self.parameter_mode(symbol) == Some(ParameterMode::Value)
+                                    || nullable
+                                        && self.known.contains(&symbol)
+                                        && self.parameter_mode(symbol)
+                                            == Some(ParameterMode::Borrow)
+                                    || self
                                         .inputs
                                         .owned
                                         .formed_owned_locals()
                                         .binary_search(&symbol)
-                                        .is_ok()
-                                    && self.inputs.typed.symbol_type(symbol)
-                                        == self.inputs.typed.types().builtin(BuiltinType::String)
-                            })))
+                                        .is_ok())
+                                && self
+                                    .symbol_type(symbol)
+                                    .is_some_and(|ty| self.text_type(ty))
+                        }))
             }
             Expression::String { .. } => self.expression(expression),
             Expression::Call { .. }
@@ -709,7 +726,7 @@ impl Checker<'_, '_> {
                 ..
             } => {
                 self.expression_type(expression)
-                    == self.inputs.typed.types().builtin(BuiltinType::String)
+                    .is_some_and(|ty| self.text_type(ty))
                     && self.expression(expression)
             }
             _ if self

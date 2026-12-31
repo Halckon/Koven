@@ -5,16 +5,16 @@ use crate::{
     ownership_checking::{LoanKind, UnitCallArgumentOwnershipKind},
     parser::Expression,
     type_checking::{
-        Copyability, ExpressionCategory, NominalKind, ParameterMode, UnitCallReceiverOrigin,
-        UnitCallTarget, UnitTypeKind,
+        Copyability, ExpressionCategory, ParameterMode, UnitCallReceiverOrigin, UnitCallTarget,
+        UnitTypeKind,
     },
 };
 
 use super::{
-    AccessKind, ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Checker, OwnershipBindingKind,
-    OwnershipCheckingError, State, UnitCallReceiverOwnershipContract,
-    UnitConditionalReceiverDeliveryFact, UnitReceiverOwnershipFact, UnitReceiverOwnershipKind,
-    UnitReceiverOwnershipTarget, add_parameter_label,
+    AccessKind, ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Checker, OwnershipCheckingError,
+    State, UnitCallReceiverOwnershipContract, UnitConditionalReceiverDeliveryFact,
+    UnitReceiverOwnershipFact, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
+    add_parameter_label,
 };
 
 impl Checker<'_> {
@@ -547,8 +547,9 @@ impl Checker<'_> {
                             UnitReceiverOwnershipKind::ExclusiveLoan,
                         )
                     };
-                if !self.access_place(
+                if !self.access_place_with_expression(
                     &place,
+                    Some(expression),
                     access,
                     contract.receiver_span(),
                     contract.declaration_span(),
@@ -930,6 +931,7 @@ impl Checker<'_> {
             overlaps && loan.conflicts_with(access)
         });
         let Some(conflict) = conflict else {
+            self.note_index_receiver_write(&ActiveLoanTarget::This, None, access, primary, state);
             self.record_loop_access(ActiveLoanTarget::This, access, primary, state);
             return Ok(true);
         };
@@ -972,22 +974,6 @@ impl Checker<'_> {
         add_parameter_label(self.sources, &mut diagnostic, contract.declaration_span())?;
         self.diagnostics.push(diagnostic);
         Ok(())
-    }
-
-    fn is_mutable_receiver_place(
-        &self,
-        expression: crate::ast::ExpressionId,
-    ) -> Result<bool, OwnershipCheckingError> {
-        if self.expression_nominal_kind(expression) == Some(NominalKind::Class) {
-            let Some(place) = self.place(expression)? else {
-                return Ok(false);
-            };
-            return Ok(self
-                .bindings
-                .get(&place.root())
-                .is_none_or(|binding| binding.kind() != OwnershipBindingKind::Shared));
-        }
-        self.is_mutable_place(expression)
     }
 }
 

@@ -751,11 +751,11 @@ fn unsupported_closure_surfaces_remain_atomic_boundaries() {
     for (path, source) in [
         (
             "test/exclusive-capture.ko",
-            "package test\nfun entry(): Unit { var n = 1; val update: () -> Unit = { n = 2 }; update() }",
+            "package test\nfun entry(): Unit { var n = 1; val update: () -> Unit = { n = 2 }; val again: () -> Unit = { update() }; again() }",
         ),
         (
             "test/exclusive-move-only-capture.ko",
-            "package test\nfun entry(): Unit { var text = \"old\"; val update: () -> Unit = { text = \"new\" }; update() }",
+            "package test\nfun run(f: (() -> Unit) -> Unit): Unit { f({ }) }\nfun entry(): Unit { var text = \"old\"; val update: (() -> Unit) -> Unit = { next -> text = \"new\" }; run(update) }",
         ),
         (
             "test/temporary.ko",

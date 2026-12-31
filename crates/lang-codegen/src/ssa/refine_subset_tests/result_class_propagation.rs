@@ -457,8 +457,10 @@ fun f(own first: Result<String, String>, stop: Int): Result<String, String> {
     lower_owned_result_refine(source);
 }
 
+/// 函数里构造了枚举（`Ok(…)`），旧路线整体无法降级；临时来源的遍历因此由 Refine 承担，
+/// 与遍历体内有没有可达的 `?` 无关（SPEC-1564）。
 #[test]
-fn result_exit_qualifies_only_its_own_reachable_temporary_iteration() {
+fn temporary_iteration_beside_a_case_construction_is_refined() {
     for body in [
         r#"for (item in listOf(1)) { return Ok(item) }"#,
         r#"for (item in listOf(1)) { return Ok(item); val dead = read()? }"#,
@@ -469,11 +471,7 @@ fn result_exit_qualifies_only_its_own_reachable_temporary_iteration() {
             "package p\nfun read(): Result<Int, String> = Ok(1)\n\
              fun f(): Result<Int, String> {{ {body}; return Ok(0) }}\n"
         );
-        let (_, routed) = route_result(&source);
-        assert!(
-            !routed,
-            "no propagation exit for the first provider: {body}"
-        );
+        lower_owned_result_refine(&source);
     }
 }
 

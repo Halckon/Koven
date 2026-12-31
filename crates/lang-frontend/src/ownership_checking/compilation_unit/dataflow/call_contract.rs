@@ -132,7 +132,9 @@ impl Checker<'_> {
                         "inout argument is not a mutable place",
                         contract.loan_begin_span(),
                     )?;
-                    if let Some(place) = self.place(contract.argument().expression())? {
+                    if let Some(place) =
+                        self.borrowed_operand_place(contract.argument().expression())?
+                    {
                         diagnostic.add_label(
                             self.sources,
                             self.symbol_span(place.root())?,
@@ -142,16 +144,6 @@ impl Checker<'_> {
                     add_parameter_label(self.sources, &mut diagnostic, contract.parameter_span())?;
                     self.diagnostics.push(diagnostic);
                     return Ok(());
-                }
-                if kind == LoanKind::Exclusive
-                    && self.is_element_field_projection(contract.argument().expression())?
-                {
-                    // 独占借用只记录元素，后端尚不能把它收窄到字段（SPEC-1380）。
-                    return self.emit_borrow_binding_diagnostic(
-                        crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
-                        "passing a field of a container element as inout is not yet supported",
-                        contract.argument_span(),
-                    );
                 }
                 let borrow_use = (kind == LoanKind::Shared)
                     .then(|| {
@@ -267,8 +259,9 @@ impl Checker<'_> {
                                 } else {
                                     AccessKind::ExclusiveLoan
                                 };
-                                if !self.access_place(
+                                if !self.access_place_with_expression(
                                     &place,
+                                    Some(contract.argument().expression()),
                                     access,
                                     contract.loan_begin_span(),
                                     contract.parameter_span(),
@@ -295,8 +288,7 @@ impl Checker<'_> {
                             } else if self
                                 .projects_into_element(contract.argument().expression())?
                             {
-                                // The place model has no field step after an index, so
-                                // this loan has no proven origin yet (SPEC-0961).
+                                // 临时容器没有具名根，借用没有可登记的来源（SPEC-0961）。
                                 return self.emit_borrow_binding_diagnostic(
                                     crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
                                     "borrowing a field of a container element is not yet supported",

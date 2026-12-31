@@ -1,7 +1,7 @@
 //! Actual block-local generations used only for the extra abort transport.
 //! Ordinary upward-exposed uses and definitions remain unchanged.
 use super::*;
-use crate::ssa::model::{EntityType, LoanKind};
+use crate::ssa::model::EntityType;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Generation {
@@ -14,8 +14,9 @@ pub(super) struct AbortExit {
     current: BTreeMap<Slot, Generation>,
     members: BTreeMap<Generation, Vec<Slot>>,
     retired: BTreeSet<Generation>,
-    // Only the closed, locally formed String literal backing a Shared root
-    // loan. Never carry an arbitrary Value or a Place because a loan exists.
+    // The owner whose storage a locally formed loan borrows. While the loan is
+    // held, that owner cannot have been consumed, so it must reach the next
+    // block together with the loan. Places themselves are never carried.
     backing: BTreeMap<Generation, (Generation, Slot)>,
 }
 
@@ -29,8 +30,7 @@ impl AbortExit {
 
     pub(super) fn new(body: &RefinedBody, block: BlockRef) -> Self {
         let mut state = Self::default();
-        let mut strings = BTreeMap::new();
-        let mut roots = BTreeMap::new();
+        let mut roots: BTreeMap<Generation, (Generation, Slot)> = BTreeMap::new();
         for (ordinal, stmt) in body.blocks[block.0].statements.iter().enumerate() {
             for slot in stmt.op.retired_slots(&body.slots) {
                 state.retired.insert(state.generation(slot));
@@ -49,40 +49,30 @@ impl AbortExit {
             }
 
             // Read operand identities before redefining any result slot.
-            // These three exact operations establish the only extra backing
-            // Value proof; a loan of a named/incoming owner, a nested field,
-            // a Copyable literal, or an unrelated String is not this proof.
+            // A place names the Value it projects from; a loan of that place
+            // names the same owner, whichever block formed the owner.
             if let [result] = stmt.results.as_slice() {
                 let generation = Generation::Defined(ordinal, 0);
                 match stmt.op {
-                    ROp::StringLiteral { string, .. }
-                        if body.slots.get(result.0) == Some(&EntityType::Value(string)) =>
+                    ROp::RootPlace { owner }
+                    | ROp::HeapPayloadPlace { owner }
+                    | ROp::TaggedPayloadPlace { owner, .. }
+                    | ROp::SharedPayloadPlace { owner }
+                    | ROp::ContainerElementPlace { owner, .. }
+                        if matches!(body.slots.get(owner.0), Some(EntityType::Value(_)))
+                            && matches!(body.slots.get(result.0), Some(EntityType::Place(_))) =>
                     {
-                        strings.insert(generation, *result);
+                        roots.insert(generation, (state.generation(owner), owner));
                     }
-                    ROp::RootPlace { owner } => {
-                        let owner_generation = state.generation(owner);
-                        if strings.get(&owner_generation) == Some(&owner)
-                            && !state.retired.contains(&owner_generation)
-                            && let Some(EntityType::Value(ty)) = body.slots.get(owner.0)
-                            && body.slots.get(result.0) == Some(&EntityType::Place(*ty))
-                        {
-                            roots.insert(generation, (owner_generation, owner, *ty));
+                    ROp::FieldPlace { base, .. } => {
+                        if let Some(&root) = roots.get(&state.generation(base)) {
+                            roots.insert(generation, root);
                         }
                     }
-                    ROp::BorrowBegin {
-                        place,
-                        kind: LoanKind::Shared,
-                    } => {
-                        if let Some(&(owner_generation, owner, ty)) =
+                    ROp::BorrowBegin { place, .. } => {
+                        if let Some(&(owner_generation, owner)) =
                             roots.get(&state.generation(place))
                             && !state.retired.contains(&owner_generation)
-                            && body.slots.get(place.0) == Some(&EntityType::Place(ty))
-                            && body.slots.get(result.0)
-                                == Some(&EntityType::Loan {
-                                    kind: LoanKind::Shared,
-                                    target: ty,
-                                })
                         {
                             state.backing.insert(generation, (owner_generation, owner));
                         }
@@ -105,8 +95,8 @@ impl AbortExit {
         state
     }
 
-    /// The preexisting live-in/defined-loan candidate roster, with the
-    /// one proven new case of a locally formed literal loan's actual owner.
+    /// The preexisting live-in/defined-loan candidate roster, with each
+    /// locally formed loan's actual owner.
     /// Do not expand this to branch-local Alias destinations: a shared name
     /// may denote different owners on different incoming edges.
     fn available_candidates(

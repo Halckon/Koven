@@ -48,6 +48,7 @@ pub(in crate::ssa) fn prepare_types(
             )
         })?;
     }
+    intern_conditional_owner_slots(inputs, types, module)?;
     for id in inputs.conditional_temporary_ids() {
         // A nested callable's generic arguments may not be bound in the current instance.
         let Some(ty) = inputs
@@ -61,6 +62,55 @@ pub(in crate::ssa) fn prepare_types(
         module.add_nullable_handle_type(owner).map_err(|_| {
             crate::ssa::lowering_support::error(
                 crate::ssa::lowering_support::LoweringErrorKind::InvalidModel,
+                inputs.span,
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// ADR-0053：条件拥有的绑定在合流后存为隐藏的 `T?`，该类型不一定在源码中出现。
+fn intern_conditional_owner_slots(
+    inputs: &RefineInputs<'_>,
+    types: &mut crate::ssa::unit_lower::type_lower::UnitTypeLowering,
+    module: &mut crate::ssa::model::Module,
+) -> Result<(), LoweringError> {
+    use crate::ssa::model::SsaTypeKind;
+    let Some(facts) = inputs.owned.conditional_owners() else {
+        return Ok(());
+    };
+    for &symbol in facts.symbols() {
+        if symbol.source_unit() != inputs.source_unit {
+            continue;
+        }
+        // 嵌套可调用体的泛型实参在当前实例中可能未绑定，由它自己的实例准备。
+        let Some(ty) = inputs
+            .typed
+            .symbol_type(symbol)
+            .and_then(|ty| inputs.concrete(ty))
+        else {
+            continue;
+        };
+        if inputs.typed.copyability(ty) != lang_frontend::type_checking::Copyability::MoveOnly {
+            continue;
+        }
+        let owner = types.intern(module, inputs.typed, ty, inputs.span)?;
+        if matches!(
+            inputs.typed.types().get(ty),
+            Some(lang_frontend::type_checking::UnitTypeKind::Nullable(_))
+        ) {
+            continue;
+        }
+        match module.type_kind(owner) {
+            Some(SsaTypeKind::HeapOwner { .. } | SsaTypeKind::SharedOwner { .. }) => {
+                module.add_nullable_handle_type(owner)
+            }
+            Some(SsaTypeKind::MapContainer { .. }) => module.add_nullable_map_type(owner),
+            _ => module.add_inline_nullable_type(owner),
+        }
+        .map_err(|_| {
+            crate::ssa::lowering_support::error(
+                crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode,
                 inputs.span,
             )
         })?;

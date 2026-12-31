@@ -5,9 +5,12 @@ mod binding_return;
 pub(in crate::ssa::refine) mod first_borrowed_rebind;
 mod mixed_break;
 mod named_range_return;
+mod opened_container;
 mod retained_provider;
 mod selected_owned_loop;
 use selected_owned_loop::FirstDelivery;
+mod held_container;
+pub(super) use held_container::HeldContainer;
 pub(super) use source_loan::IndexReceiverPath;
 use source_loan::SourceLoan;
 mod sequential_cursor;
@@ -17,8 +20,9 @@ mod unit_terminal;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     ownership_checking::{
-        LoanKind as FrontendLoanKind, UnitDropPoint, UnitDropTarget,
-        UnitIterationCleanupAction as Action, UnitIterationSourceAccess, UnitLoanTarget,
+        LoanKind as FrontendLoanKind, UnitConditionalOwnerEdge as Edge, UnitDropPoint,
+        UnitDropTarget, UnitIterationCleanupAction as Action, UnitIterationSourceAccess,
+        UnitLoanTarget,
     },
     parser::Expression,
     source::Span,
@@ -51,6 +55,12 @@ impl Builder<'_, '_> {
                 && span.end() <= loop_span.end()
             {
                 reassigned.extend(self.mutated_root(expression, node.payload()));
+                // 写元素内字段或以元素作接收者，同样要取出判空容器的载荷。
+                reassigned.extend(
+                    self.mutated_receiver(expression, node.payload())
+                        .and_then(|receiver| self.inputs.element_path(receiver))
+                        .and_then(|path| self.container_binding(path.container)),
+                );
             }
             if loop_span.source_id() == span.source_id()
                 && loop_span.start() <= span.start()
@@ -97,6 +107,7 @@ impl Builder<'_, '_> {
         self.end_reassigned_loop_views(span)?;
         let header = self.body.block();
         let exit = self.body.block();
+        self.conditional_owner_edge(Edge::LoopEntry(statement), span)?;
         self.goto(header, span)?;
         let mark = self.enter(header);
         let exit_temporaries = self.temporaries.clone();
@@ -157,6 +168,7 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<(), LoweringError> {
         self.prepare_loop_backedge(frame, span)?;
+        self.conditional_owner_edge(Edge::LoopBackedge(frame.statement), span)?;
         self.goto(frame.continue_target, span)
     }
 
@@ -296,6 +308,23 @@ impl Builder<'_, '_> {
         loop_body: StatementId,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
+        let held = self.held_containers.len();
+        let opened = self.open_iterated_container(source, span)?;
+        let lowered = self.provider_for(statement, source, loop_body, span)?;
+        self.held_containers.truncate(held);
+        if let Some(opened) = opened {
+            self.close_iterated_container(opened, span)?;
+        }
+        Ok(lowered)
+    }
+
+    fn provider_for(
+        &mut self,
+        statement: StatementId,
+        source: ExpressionId,
+        loop_body: StatementId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
         let statement_id = UnitStatementId::new(self.inputs.source_unit, statement);
         if self.inputs.owned.map_iteration(statement_id).is_some() {
             return self.map_for(statement, source, loop_body, span);
@@ -422,6 +451,7 @@ impl Builder<'_, '_> {
         let body_block = self.body.block();
         let exhausted = self.body.block();
         let exit = self.body.block();
+        self.conditional_owner_edge(Edge::LoopEntry(statement_id), span)?;
         self.goto(header, span)?;
         let mark = self.enter(header);
         self.leave_unclaimed(mark, span)?;
@@ -623,6 +653,7 @@ impl Builder<'_, '_> {
             self.body.blocks[block.0].pinned = vec![seed, source_loan, cursor];
         }
         self.body.blocks[exit.0].origin = Some(span);
+        self.conditional_owner_edge(Edge::LoopEntry(statement_id), span)?;
         self.goto(header, span)?;
         let mark = self.enter(header);
         self.leave_unclaimed(mark, span)?;

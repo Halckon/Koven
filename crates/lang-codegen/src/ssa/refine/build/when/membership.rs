@@ -152,7 +152,12 @@ impl Builder<'_, '_> {
                 created.push(loan);
                 loan
             }
-            _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
+            EntityType::Loan { .. } => {
+                let (loan, scoped) = self.text_comparison_operand(subject, span)?;
+                created.extend(scoped);
+                loan
+            }
+            EntityType::Place(_) => return Err(error(LoweringErrorKind::InvalidModel, span)),
         };
         if !self.move_only(actual) {
             return Ok((loan, created));

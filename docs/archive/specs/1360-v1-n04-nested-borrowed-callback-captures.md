@@ -37,7 +37,8 @@
 - `child_callback_reborrows_the_parent_capture`：内层零捕获、只借外层捕获、同时借形参与捕获。
 - `child_callback_borrows_parameters_locals_and_outer_containers`：`map`/`fold`/`forEach` 两层组合，借用列表、标量与外层局部。
 - `child_callback_does_not_take_over_owner_cleanup`：两层共享的 MoveOnly 值与外层每轮局部各析构一次，次序逐字节固定。
-- `deeper_nesting_and_proof_carrying_captures_stay_rejected`：三层嵌套、函数值形参与已收窄可空值仍报 `UnsupportedNode`。
+- `deeper_nesting_and_proof_carrying_captures_stay_rejected`：三层嵌套、函数值形参与已收窄可空值仍报 `UnsupportedNode`
+  （后由 [SPEC-1569](1569-v1-adjacent-gaps.md) 支持，测试改名为 `deeper_nesting_and_proof_carrying_captures`）。
 
 ## 本地实测
 

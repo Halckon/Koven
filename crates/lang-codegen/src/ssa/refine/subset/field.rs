@@ -1,5 +1,6 @@
 //! Subset rules for local variables, assignments, field replacement (SPEC-0358), and drop facts.
 mod conditional_drop;
+pub(super) mod inline_reach;
 mod nested_owner;
 mod unused_result;
 mod value_class;
@@ -280,19 +281,12 @@ impl Checker<'_, '_> {
                 self.migrated = true;
                 self.copyability_of(target_ty) == Copyability::Copyable
                     || !descriptor.falls_through()
+                    // 根槽绑定的旧值在下一次赋值前已移走或析构，由重新初始化核对。
+                    || self.inputs.lives_in_slot(symbol)
                     || self.inputs.owned.drops().iter().any(|fact| {
                         fact.point() == UnitDropPoint::BeforeReplacement(assignment_id)
-                            && matches!(
-                                fact.target(),
-                                UnitDropTarget::ReplacedInout {
-                                    assignment,
-                                    symbol: root,
-                                } | UnitDropTarget::ReplacedCapture {
-                                    assignment,
-                                    symbol: root,
-                                    ..
-                                } if assignment == assignment_id && root == symbol
-                            )
+                            && fact.target()
+                                == self.inputs.replaced_through_loan(assignment_id, symbol)
                     })
             }
             None => {
@@ -351,37 +345,10 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let (owner, is_this) = match projection.receiver() {
-            UnitAggregateProjectionReceiver::Expression(receiver) => {
-                if receiver.source_unit() != self.inputs.source_unit {
-                    return false;
-                }
-                let is_this = self
-                    .inputs
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .get(self.ungrouped(receiver.expression()))
-                    .is_ok_and(|node| matches!(node.payload(), Expression::This));
-                (Owner::Expression(receiver.expression()), is_this)
-            }
-            UnitAggregateProjectionReceiver::This(declaration) => (Owner::This(declaration), true),
-        };
         // SPEC-0952：接收者本身是字段投影链时，被赋值字段的 owner 取链末端类型。
-        let owner_ok = (self.nested_receiver_owner(projection.receiver()))
-            .or_else(|| self.owner_type(owner, ParameterMode::Inout))
-            .is_some_and(|owner| {
-                self.class_field(owner, projection.field())
-                    || (is_this
-                        && (self.value_class(owner) || self.move_value_class(owner))
-                        && self.value_signature(owner).is_some_and(|(nominal, args)| {
-                            args.is_empty()
-                                && nominal
-                                    .fields()
-                                    .iter()
-                                    .any(|field| field.symbol() == projection.field())
-                        }))
-            });
+        let owner_ok = self
+            .assigned_owner(projection.receiver())
+            .is_some_and(|owner| self.nominal_field(owner, projection.field()));
         if !owner_ok || !self.delivered(value) {
             return false;
         }
@@ -414,7 +381,7 @@ impl Checker<'_, '_> {
                     {
                         return true;
                     }
-                    let direct = self.shared_if_entry_drop(control, branch, fact.target());
+                    let direct = self.callable_entry_drop(control, branch, fact.target());
                     if let UnitDropTarget::Named(symbol) = fact.target()
                         && self.fact_in_function(fact.value_origin())
                         && !self.inside_lambda(fact.value_origin())
@@ -468,8 +435,9 @@ impl Checker<'_, '_> {
                 UnitDropTarget::Named(_)
                 | UnitDropTarget::Temporary(_)
                 | UnitDropTarget::ReplacedField { .. }
-                | UnitDropTarget::ReplacedInout { .. }
-                | UnitDropTarget::ReplacedCapture { .. } => true,
+                | UnitDropTarget::ReplacedInout { .. } => true,
+                UnitDropTarget::ReplacedCapture { closure, .. } => matches!(&self.inputs.body,
+                    RefineBody::Lambda(thunk) if thunk.expression == closure),
                 UnitDropTarget::This(owner) => self.inputs.receiver.is_some_and(|receiver| {
                     receiver.owner == owner && receiver.mode == ParameterMode::Value
                 }),
@@ -877,5 +845,129 @@ impl Checker<'_, '_> {
                     && self.adaptable(value.expression(), parameter)
                     && self.delivered(value.expression())
             })
+    }
+
+    /// Read a Copyable field through the projection's verified value-class receiver.
+    pub(super) fn value_projection(&mut self, expression: ExpressionId) -> bool {
+        let id = self.id(expression);
+        let typed = self.inputs.typed;
+        let Some(projection) = typed.aggregate_projection(id) else {
+            return false;
+        };
+        let field_type = self.c(projection.ty());
+        let inline_nullable = self.inline_nullable_field(field_type, projection.receiver());
+        if projection.kind() != UnitAggregateProjectionKind::Field
+            || self.expression_type_of(id) != Some(field_type)
+            || !(self.nullable_scalar_inner(field_type)
+                || self.range_type(field_type)
+                || self.value_class(field_type)
+                || self.enum_type(field_type)
+                || inline_nullable)
+        {
+            return false;
+        }
+        let (owner, is_this) = match projection.receiver() {
+            UnitAggregateProjectionReceiver::Expression(receiver) => {
+                if receiver.source_unit() != self.inputs.source_unit {
+                    return false;
+                }
+                let receiver_expr = receiver.expression();
+                let inner = self.ungrouped(receiver_expr);
+                if let Some(propagation) = typed.result_propagation(self.id(inner)) {
+                    let owner_type = self.c(propagation.success_type());
+                    return receiver_expr != inner
+                        && self.expression_type(receiver_expr) == Some(owner_type)
+                        && self.value_class(owner_type)
+                        && self
+                            .value_signature(owner_type)
+                            .is_some_and(|(nominal, _)| {
+                                nominal
+                                    .fields()
+                                    .iter()
+                                    .any(|field| field.symbol() == projection.field())
+                            })
+                        && self.expression(receiver_expr);
+                }
+                if typed.aggregate_projection(self.id(inner)).is_some() {
+                    let Some(owner_type) = self.expression_type(inner) else {
+                        return false;
+                    };
+                    if inline_nullable || !self.value_class(owner_type) {
+                        return false;
+                    }
+                    // `r.error.v` 与先绑定 `val e = r.error` 再读字段等价：构造端先按普通
+                    // 枚举载荷读取复制活动载荷，再从该值投影字段。
+                    if !self.enum_projection(inner) && !self.value_projection(inner) {
+                        return false;
+                    }
+                    self.migrated = true;
+                    return self
+                        .value_signature(owner_type)
+                        .is_some_and(|(nominal, _)| {
+                            nominal
+                                .fields()
+                                .iter()
+                                .any(|field| field.symbol() == projection.field())
+                        });
+                }
+                // `rc.value.n`：载荷可复制，构造端先读出载荷再取字段，与 `val v = rc.value` 相同。
+                if typed.rc_operation(self.id(inner)).is_some() {
+                    return self.expression_type(inner).is_some_and(|owner| {
+                        self.value_class(owner) && self.nominal_field(owner, projection.field())
+                    }) && self.expression(receiver_expr);
+                }
+                // `(o ?: V(4)).a`、`(if (b) x else y).a`：先得到选出的值，再从中复制字段。
+                if self.temporary_value_call(inner) || self.inputs.is_joined_value(inner) {
+                    return self.computed_value_class_field(
+                        inner,
+                        receiver_expr,
+                        projection.field(),
+                    );
+                }
+                if !self.plain(receiver_expr) {
+                    return false;
+                }
+                let Ok(node) = self.inputs.parsed.ast().expressions().get(inner) else {
+                    return false;
+                };
+                match node.payload() {
+                    Expression::Name => {
+                        let Some(symbol) = self.reference(inner) else {
+                            return false;
+                        };
+                        if !self.known.contains(&symbol)
+                            || self.callables.contains(&symbol)
+                            || typed.non_null_use(self.id(inner)).is_some_and(|fact| {
+                                fact.symbol() != symbol
+                                    || (self.copyability_of(self.c(fact.narrowed_type()))
+                                        == Copyability::Copyable
+                                        && inline_nullable)
+                            })
+                        {
+                            return false;
+                        }
+                        (Owner::Expression(inner), false)
+                    }
+                    Expression::This => (Owner::Expression(inner), true),
+                    Expression::Member { safe: false, .. }
+                        if !inline_nullable && typed.call(self.id(inner)).is_some() =>
+                    {
+                        return self.computed_value_class_field(
+                            inner,
+                            receiver_expr,
+                            projection.field(),
+                        );
+                    }
+                    _ => return false,
+                }
+            }
+            UnitAggregateProjectionReceiver::This(declaration) => (Owner::This(declaration), true),
+        };
+        let Some(owner_type) =
+            self.owner_type(owner, lang_frontend::type_checking::ParameterMode::Borrow)
+        else {
+            return false;
+        };
+        self.value_class_field_admitted(owner_type, is_this, inline_nullable, projection.field())
     }
 }

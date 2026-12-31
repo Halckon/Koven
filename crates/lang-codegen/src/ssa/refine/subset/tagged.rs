@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use lang_frontend::{
     ast::{ExpressionId, TypeRefId},
     ownership_checking::ConstructionRootKind,
-    parser::Expression,
+    parser::{BinaryOperator, Expression},
     type_checking::{
         Copyability, ExpressionCategory, NominalKind, ParameterMode,
         UnitAggregateProjectionDescriptor, UnitAggregateProjectionKind,
@@ -18,6 +18,29 @@ use crate::ssa::{
 };
 
 impl Checker<'_, '_> {
+    /// `==`、`!=` 与 `when` 的主体是否按枚举判别值比较；`when` 的候选与主体按同一规则比较。
+    pub(super) fn compares_discriminants(&self, node: &Expression) -> bool {
+        let (left, right) = match node {
+            Expression::Binary {
+                operator: BinaryOperator::Equal | BinaryOperator::NotEqual,
+                left,
+                right,
+                ..
+            } => (*left, *right),
+            Expression::When {
+                subject: Some(subject),
+                ..
+            } => (*subject, *subject),
+            _ => return false,
+        };
+        let (Some(left), Some(right)) = (self.expression_type(left), self.expression_type(right))
+        else {
+            return false;
+        };
+        ValueEquality::comparison(self.inputs, left, right)
+            .is_some_and(|plan| plan.requires_discriminant())
+    }
+
     /// A concrete Copyable enum whose payloads have supported inline layouts.
     pub(super) fn enum_type(&self, ty: UnitTypeId) -> bool {
         self.copyable_enum_type_seen(ty, &mut BTreeSet::new(), &mut BTreeMap::new())
@@ -358,17 +381,57 @@ impl Checker<'_, '_> {
         expression: ExpressionId,
         subject: UnitTypeId,
     ) -> bool {
-        let id = self.id(self.ungrouped(expression));
         self.inputs
-            .typed
-            .construction(id)
-            .filter(|descriptor| descriptor.expression() == id)
-            .is_some_and(|descriptor| {
-                matches!(descriptor.target(), UnitConstructionTarget::EnumCase(_))
-                    && descriptor.arguments().is_empty()
-                    && self.c(descriptor.result_type()) == subject
-                    && self.expression_type(expression) == Some(subject)
-            })
+            .payloadless_case(self.id(self.ungrouped(expression)), subject)
+            && self.expression_type(expression) == Some(subject)
+    }
+
+    /// 枚举主体的普通条件：无载荷 case 只比较判别值；其他候选求值后按 `subject == candidate`
+    /// 比较，候选可以是可空的同一枚举。
+    pub(super) fn enum_candidate(&mut self, candidate: ExpressionId, inner: UnitTypeId) -> bool {
+        self.case_value_condition(candidate, inner)
+            || self.compared_candidate(candidate, inner)
+                && ValueEquality::nominal(self.inputs, inner, inner).is_some()
+    }
+
+    /// MoveOnly 枚举主体按借用比较整个值，两侧都不移动。候选不得再提到主体：求值它时主体
+    /// 只被 `when` 借用。`inout` 主体进入时只读出判别值，没有可比较的借用。
+    pub(super) fn owner_candidate(
+        &mut self,
+        subject: ExpressionId,
+        candidate: ExpressionId,
+        root: UnitTypeId,
+    ) -> bool {
+        let symbol = self.reference(self.ungrouped(subject));
+        let Ok(node) = self.inputs.parsed.ast().expressions().get(candidate) else {
+            return false;
+        };
+        let span = node.span();
+        let mentions_subject = symbol.is_some_and(|symbol| {
+            self.inputs
+                .references
+                .range((span.start(), span.start())..=(span.end(), span.end()))
+                .any(|(_, reference)| *reference == symbol)
+        });
+        !mentions_subject
+            && symbol.is_none_or(|symbol| self.parameter_mode(symbol) != Some(ParameterMode::Inout))
+            && self
+                .expression_type(candidate)
+                .is_some_and(|ty| ValueEquality::storage(self.inputs, ty) == root)
+            && ValueEquality::comparison(self.inputs, root, root).is_some()
+            && self.nominal_equality_operand(candidate, candidate, true)
+    }
+
+    /// 可复制主体的候选与主体的非空类型相同，或是它的可空形式。
+    pub(super) fn compared_candidate(
+        &mut self,
+        candidate: ExpressionId,
+        inner: UnitTypeId,
+    ) -> bool {
+        self.expression_type(candidate).is_some_and(|ty| {
+            ValueEquality::storage(self.inputs, ty) == inner
+                || self.inputs.copyable_nullable_inner(ty) == Some(inner)
+        }) && self.expression(candidate)
     }
 
     /// `is C` / `!is C` against a case of the subject's own enum root.
@@ -412,14 +475,6 @@ impl Checker<'_, '_> {
                 || self.enum_operand(operand))
     }
 
-    /// 借用枚举的载荷可读：处于已匹配的 `when` 分支，或接收者的静态类型已收窄到该 case。
-    pub(super) fn active_borrowed_case(
-        &self,
-        field: &crate::ssa::refine::borrowed_box::CaseField,
-    ) -> bool {
-        field.typed_case || self.borrowed_cases.contains(&field.case)
-    }
-
     fn enum_operand(&mut self, expression: ExpressionId) -> bool {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
             return false;
@@ -456,12 +511,9 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        if let Some(field) = self.inputs.borrowed_case_field(id) {
-            if take {
-                return false;
-            }
-            self.migrated = true;
-            return self.active_borrowed_case(&field);
+        if self.inputs.borrowed_case_field(id).is_some() {
+            self.migrated |= !take;
+            return !take;
         }
         let root = match projection.receiver() {
             UnitAggregateProjectionReceiver::This(owner) => {

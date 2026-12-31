@@ -160,7 +160,9 @@ impl Builder<'_, '_> {
         if let Some((symbol, payload)) =
             crate::ssa::refine::elvis::named_owner_exit(self.inputs, expression, left, right)
         {
-            return self.named_owner_exit_elvis(expression, left, right, symbol, payload, span);
+            return self.taking_from_slot(symbol, span, |this| {
+                this.named_owner_exit_elvis(expression, left, right, symbol, payload, span)
+            });
         }
         let (source, payload, retire_empty) =
             crate::ssa::refine::elvis::returning_call_operand(self.inputs, expression, left, right)
@@ -294,6 +296,20 @@ impl Builder<'_, '_> {
 
 impl Builder<'_, '_> {
     pub(super) fn named_owned_elvis_join(
+        &mut self,
+        expression: ExpressionId,
+        left: ExpressionId,
+        right: ExpressionId,
+        symbol: UnitSymbolId,
+        payload: UnitTypeId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        self.taking_from_slot(symbol, span, |this| {
+            this.join_named_owner(expression, left, right, symbol, payload, span)
+        })
+    }
+
+    fn join_named_owner(
         &mut self,
         expression: ExpressionId,
         left: ExpressionId,

@@ -60,13 +60,7 @@ sentinel
         .replace("work(true)", "work(true, true)");
     directory.write("independent-columns.ko", &independent);
     let denied = directory.invoke("human", &["check", "independent-columns.ko"]);
-    assert_output(
-        &denied,
-        2,
-        "",
-        "error: check failed: ownership analysis contains deferred codegen facts
-",
-    );
+    assert_output(&denied, 0, "", "");
     directory.assert_no_temporaries();
 }
 
@@ -153,12 +147,7 @@ fun main(): Unit {
     assert_ne!(correlated, source);
     directory.write("correlated-columns.ko", &correlated);
     let denied = directory.invoke("human", &["check", "correlated-columns.ko"]);
-    assert_output(
-        &denied,
-        2,
-        "",
-        "error: check failed: ownership analysis contains deferred codegen facts\n",
-    );
+    assert_output(&denied, 0, "", "");
     directory.assert_no_temporaries();
 }
 
@@ -239,11 +228,6 @@ fun main(): Unit {
     assert_ne!(branch_write, source);
     directory.write("fresh-loop-branch-write.ko", &branch_write);
     let denied = directory.invoke("human", &["check", "fresh-loop-branch-write.ko"]);
-    assert_output(
-        &denied,
-        2,
-        "",
-        "error: check failed: ownership analysis contains deferred codegen facts\n",
-    );
+    assert_output(&denied, 0, "", "");
     directory.assert_no_temporaries();
 }

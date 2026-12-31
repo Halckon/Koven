@@ -108,4 +108,10 @@ impl CompilationUnitOwnership {
     pub fn conditional_receiver_drops(&self) -> &[UnitConditionalReceiverDropFact] {
         &self.conditional_receiver_drops
     }
+
+    /// 只在部分入边上移走的资源绑定（ADR-0053）；普通规划的产物中为空。
+    #[must_use]
+    pub const fn conditional_owners(&self) -> &UnitConditionalOwners {
+        &self.conditional_owners
+    }
 }

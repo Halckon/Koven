@@ -1,8 +1,7 @@
 //! SPEC-1360：同步回调内再写一个同步回调，内层可借用外层的参数、局部值与外层已有的共享捕获。
 //! 每例经单文件与项目两个入口构建运行，逐字节断言输出。
-use std::{ffi::OsStr, fs};
 
-use super::{TestDirectory, assert_both_native_entries, run};
+use super::assert_both_native_entries;
 
 /// 内层只借用外层已捕获的值，或完全不捕获。
 #[test]
@@ -69,23 +68,6 @@ fun main() {
     );
 }
 
-fn assert_build_unsupported(source_text: &str) {
-    let directory = TestDirectory::create();
-    let source = directory.join("main.ko");
-    fs::write(&source, source_text).expect("source write");
-    let output = directory.join("out");
-    let built = run([
-        OsStr::new("build"),
-        source.as_os_str(),
-        OsStr::new("-o"),
-        output.as_os_str(),
-    ]);
-    assert_eq!(built.status.code(), Some(2), "{built:?}");
-    let stderr = String::from_utf8_lossy(&built.stderr);
-    assert!(stderr.contains("UnsupportedNode"), "{built:?}");
-    assert!(!output.exists(), "{built:?}");
-}
-
 /// Narrow direct three-layer Borrow extension: each nested invocation lends
 /// the actual outer formal through its immediate parent's shared environment.
 #[test]
@@ -98,10 +80,10 @@ fun main() { println("${apply { x -> apply { y -> apply { z -> x + z } + y } }}"
     );
 }
 
-/// 拒绝对照：四层回调、不同捕获身份、内层借用外层的函数值形参、内层借用已收窄的可空值。
+/// 四层回调、不同捕获身份、内层借用外层的函数值形参、内层借用已收窄的可空值（SPEC-1569）。
 #[test]
-fn deeper_nesting_and_proof_carrying_captures_stay_rejected() {
-    assert_build_unsupported(
+fn deeper_nesting_and_proof_carrying_captures() {
+    assert_both_native_entries(
         r#"fun apply(f: (Int) -> Int): Int = f(1)
 fun shift(n: Int?): Int {
     if (n != null) { return apply { x -> apply { y -> y + n + x } } }
@@ -109,37 +91,44 @@ fun shift(n: Int?): Int {
 }
 fun main() { println("${shift(3)}") }
 "#,
+        b"5\n",
     );
-    assert_build_unsupported(
+    assert_both_native_entries(
         r#"fun apply(f: (Int) -> Int): Int = f(1)
 fun main() { println("${apply { w -> apply { x -> apply { y -> apply { z -> w + z } + y } + x } }}") }
 "#,
+        b"4\n",
     );
-    assert_build_unsupported(
+    assert_both_native_entries(
         r#"fun apply(f: (Int) -> Int): Int = f(1)
 fun main() { println("${apply { x -> apply { y -> apply { z -> y + z } + x } }}") }
 "#,
+        b"3\n",
     );
-    assert_build_unsupported(
+    assert_both_native_entries(
         r#"fun apply(f: (Int) -> Int): Int = f(1)
 fun other(f: (Int) -> Int): Int = f(1)
 fun main() { println("${apply { x -> apply { y -> other { z -> x + z } + y } }}") }
 "#,
+        b"3\n",
     );
-    assert_build_unsupported(
+    assert_both_native_entries(
         r#"fun apply(f: (Int) -> Int): Int = f(1)
 fun main() { println("${apply { x -> apply { y -> apply(f = { z -> x + z }) + y } }}") }
 "#,
+        b"3\n",
     );
-    assert_build_unsupported(
+    assert_both_native_entries(
         r#"fun apply(f: (Int) -> Int): Int = f(1)
 fun main() { println("${apply { x -> apply { y -> val f: (Int) -> Int = { z -> x + z }; apply(f) + y } }}") }
 "#,
+        b"3\n",
     );
-    assert_build_unsupported(
+    assert_both_native_entries(
         r#"fun apply(f: (Int) -> Int): Int = f(1)
 fun outer(g: (Int) -> Int): Int = apply { x -> apply { y -> g(y) } }
 fun main() { println("${outer { n -> n + 1 }}") }
 "#,
+        b"2\n",
     );
 }

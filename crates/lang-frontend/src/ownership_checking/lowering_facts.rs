@@ -357,6 +357,10 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         &self,
         call: UnitExpressionId,
     ) -> Option<UnitConditionalReceiverDeliveryFact>;
+    /// ADR-0053 条件拥有事实；专用视图不携带，返回 `None`。
+    fn conditional_owners(&self) -> Option<&UnitConditionalOwners> {
+        None
+    }
     /// Original conditional receiver drops query.
     fn conditional_receiver_drops(&self) -> &[UnitConditionalReceiverDropFact];
     /// Original construction plans query.

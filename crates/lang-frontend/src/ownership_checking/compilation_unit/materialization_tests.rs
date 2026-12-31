@@ -121,7 +121,7 @@ fn ownership_error_or_deferred_fact_prevents_partial_materialization_publication
             true,
         ),
         (
-            "package a\nconst val TEXT = \"s\"\nclass Holder(val items: MutableList<Int>)\nfun read(): String = TEXT\nfun deferred(inout holders: MutableList<Holder>): Unit { holders[0].items[0] = 1 }",
+            "package a\nconst val TEXT = \"s\"\nclass Holder(val items: MutableList<Int>)\nfun read(): String = TEXT\nfun make(): MutableList<Holder> = make()\nfun deferred(): Unit { make()[0].items[0] = 1 }",
             false,
         ),
     ] {

@@ -50,6 +50,7 @@ fun run(own xs: List<Int>, own ys: List<Int>, flags: List<Boolean>) {
                     stage_indexed_local: false,
                     publish_indexed_local: false,
                     factory_pair: None,
+                    conditional_slots: false,
                 },
                 None,
             )

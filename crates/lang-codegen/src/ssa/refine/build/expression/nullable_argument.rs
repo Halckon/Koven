@@ -154,6 +154,18 @@ impl Builder<'_, '_> {
         else {
             return Ok(None);
         };
+        self.taking_from_slot(symbol, span, |this| {
+            this.take_narrowed_argument(argument, symbol, parameter, span)
+        })
+    }
+
+    fn take_narrowed_argument(
+        &mut self,
+        argument: ExpressionId,
+        symbol: lang_frontend::name_resolution::UnitSymbolId,
+        parameter: UnitTypeId,
+        span: Span,
+    ) -> Result<Option<Slot>, LoweringError> {
         self.sync_dead();
         let owner = self
             .bindings
@@ -438,6 +450,17 @@ impl Builder<'_, '_> {
         symbol: lang_frontend::name_resolution::UnitSymbolId,
         inner: UnitTypeId,
     ) -> Result<Slot, LoweringError> {
+        self.taking_from_slot(symbol, self.span(expression), |this| {
+            this.take_nullable_binding(expression, symbol, inner)
+        })
+    }
+
+    fn take_nullable_binding(
+        &mut self,
+        expression: ExpressionId,
+        symbol: lang_frontend::name_resolution::UnitSymbolId,
+        inner: UnitTypeId,
+    ) -> Result<Slot, LoweringError> {
         let span = self.span(expression);
         let missing = || error(LoweringErrorKind::MissingFact, span);
         self.sync_dead();
@@ -513,7 +536,7 @@ impl Builder<'_, '_> {
         Ok(value)
     }
 
-    pub(super) fn take_nullable_owner(
+    pub(in crate::ssa::refine::build) fn take_nullable_owner(
         &mut self,
         symbol: lang_frontend::name_resolution::UnitSymbolId,
         owner: Slot,

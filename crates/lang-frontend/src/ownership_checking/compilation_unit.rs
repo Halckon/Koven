@@ -106,6 +106,10 @@ mod capture;
 mod common_backing_cleanup;
 mod computed_callee_cleanup;
 mod conditional_alias_cleanup;
+mod conditional_owner;
+pub use conditional_owner::{
+    UnitConditionalOwnerEdge, UnitConditionalOwnerState, UnitConditionalOwners,
+};
 mod retained_alias_cleanup;
 mod retained_map_choice;
 pub use retained_alias_cleanup::{UnitRetainedAliasFirstCall, UnitRetainedConditionalAliasCleanup};
@@ -194,7 +198,9 @@ pub use binding::UnitOwnershipBindingDescriptor;
 pub use capture::{UnitClosureCaptureDescriptor, UnitClosureCaptureSource, UnitClosureDescriptor};
 pub use constant::{
     CompilationUnitConstantOwnership, ConstEnabledOwnedUnit, UnitConstantMaterializationPlan,
-    UnitShortCircuitPlan, UnitShortCircuitRhs, check_compilation_unit_constant_ownership,
+    UnitShortCircuitPlan, UnitShortCircuitRhs,
+    check_compilation_unit_constant_conditional_ownership,
+    check_compilation_unit_constant_ownership,
 };
 pub use construction::{
     UnitConstructionDeliveryEffect, UnitConstructionOwnershipPlan,
@@ -642,6 +648,7 @@ pub struct CompilationUnitOwnership {
     drops: Vec<UnitDropFact>,
     named_drop_targets: std::collections::BTreeSet<UnitSymbolId>,
     conditional_receiver_drops: Vec<UnitConditionalReceiverDropFact>,
+    conditional_owners: UnitConditionalOwners,
     captures: Vec<UnitClosureCaptureDescriptor>,
     closures: Vec<UnitClosureDescriptor>,
     transferabilities: Vec<Transferability>,
@@ -674,9 +681,11 @@ impl ValidatedCompilationUnitOwnership {
     }
 }
 
-pub use analysis::check_compilation_unit_ownership;
 pub(crate) use analysis::check_compilation_unit_ownership_recovering;
 pub(super) use analysis::check_with_mixed_loop_capture;
+pub use analysis::{
+    check_compilation_unit_conditional_ownership, check_compilation_unit_ownership,
+};
 pub use dataflow::ConditionalRangeCustody;
 mod nested_range_binding;
 #[doc(hidden)]

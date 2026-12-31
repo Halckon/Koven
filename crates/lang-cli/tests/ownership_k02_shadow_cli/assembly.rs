@@ -152,14 +152,12 @@ fn project_build_never_uses_a_clean_prefix_of_a_rejected_or_deferred_unit() {
                 assert_eq!(build.stderr, check.stderr);
                 (1, 0, 5)
             }
-            // 与 K04 的 moving_without_reinitialization_leaves_drops_unpublished 保持一致。
+            // SPEC-1576: conditional owner drop slots allow check to succeed; build fails on missing entry.
             "" => {
-                assert_eq!(check.status.code(), Some(2));
-                let reason = "ownership analysis contains deferred codegen facts";
-                assert_eq!(stderr(&check), format!("error: check failed: {reason}\n"));
+                assert!(check.status.success() && check.stderr.is_empty());
                 assert_eq!(
                     stderr(&build),
-                    format!("error: project build failed: {reason}\n")
+                    "error: project build failed: project entry `absent` was not found\n"
                 );
                 (0, 0, 6)
             }
