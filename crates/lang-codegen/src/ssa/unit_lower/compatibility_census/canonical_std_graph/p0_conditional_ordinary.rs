@@ -100,8 +100,21 @@ fn p004_visible_drop_control_same_object() {
 #[ignore = "P0-03 exact ordinary selected poll body compile only, never native poll"]
 fn p003_original_poll_ordinary_conditional_owner_paths() {
     assert_eq!((DIRECT.len(), ALTERNATIVE.len()), (638, 674));
-    for case in [Case::Direct, Case::Alternative] {
+    for (case, expected) in [
+        (Case::Direct, [0x2ed3fc5a43bdaf85, 0x02447266de016336]),
+        (Case::Alternative, [0x13a47c797ea35995, 0xdca92e5b227e4d02]),
+    ] {
         for rooted in [false, true] {
+            let text = if rooted {
+                format!("package app\n{}", case.raw())
+            } else {
+                case.raw().to_owned()
+            };
+            assert_eq!(
+                super::fingerprint(&text),
+                expected[usize::from(rooted)],
+                "exact original poll source in both layouts"
+            );
             inspect(case, rooted);
         }
     }
@@ -373,7 +386,7 @@ fn inspect(case: Case, rooted: bool) {
                 worker.id(),
             )
         });
-        let (program, entry) = lowered.unwrap_or_else(|e| {
+        let (mut program, entry) = lowered.unwrap_or_else(|e| {
             panic!("actual selected poll gate refused: {e:?}; routes={routes:?}")
         });
         verify_program(&program).expect("selected poll actual SSA");
@@ -393,7 +406,79 @@ fn inspect(case: Case, rooted: bool) {
             "timeout(reason)"
         });
         let (abort, abort_span) = expression("exitProcess(3)");
-        let (_, or_left) = expression("peers.size == 0");
+        let (or_left_id, or_left) = expression("peers.size == 0");
+        let (size, size_span) = expression("peers.size");
+        let call_text = sources.slice(timeout_span).unwrap();
+        let (negated, negated_span) = expression(&format!("!{call_text}"));
+        let (guard, _) = expression(&format!("peers.size == 0 || !{call_text}"));
+        let Expression::Binary {
+            left,
+            operator: lang_frontend::parser::BinaryOperator::LogicalOr,
+            right,
+            ..
+        } = ast.expressions().get(guard.expression()).unwrap().payload()
+        else {
+            panic!("authored OR guard")
+        };
+        assert_eq!(
+            (*left, *right),
+            (or_left_id.expression(), negated.expression())
+        );
+        let Expression::Prefix {
+            operator: lang_frontend::parser::PrefixOperator::Not,
+            operand,
+            ..
+        } = ast
+            .expressions()
+            .get(negated.expression())
+            .unwrap()
+            .payload()
+        else {
+            panic!("authored timeout negation")
+        };
+        assert_eq!(*operand, timeout.expression());
+        let Expression::Binary {
+            left,
+            operator: lang_frontend::parser::BinaryOperator::Equal,
+            right,
+            ..
+        } = ast
+            .expressions()
+            .get(or_left_id.expression())
+            .unwrap()
+            .payload()
+        else {
+            panic!("authored peers.size equality")
+        };
+        assert_eq!(*left, size.expression());
+        let zero = ast.expressions().get(*right).unwrap();
+        assert_eq!(sources.slice(zero.span()), Ok("0"));
+        assert!(matches!(
+            zero.payload(),
+            Expression::Literal(lang_frontend::parser::LiteralKind::Integer(
+                lang_frontend::parser::IntegerLiteralKind::Unsuffixed
+            ))
+        ));
+        let yes = one(
+            ast.expressions()
+                .iter()
+                .filter_map(|(_, node)| match node.payload() {
+                    Expression::If {
+                        condition,
+                        then_branch,
+                        else_branch: None,
+                        ..
+                    } if inside(scope, node.span()) && *condition == guard.expression() => {
+                        Some(*then_branch)
+                    }
+                    _ => None,
+                }),
+            "authored guard controls exitProcess",
+        );
+        assert!(inside(
+            ast.statements().get(yes).unwrap().span(),
+            abort_span
+        ));
         // Exact checked source and actual ordinary delivery, never infer a loan
         // from spelling or an old private observation.
         for id in [accept, append, timeout, abort] {
@@ -428,10 +513,122 @@ fn inspect(case: Case, rooted: bool) {
         };
         let accept_target = target_span(accept, "accept", "koven/net/net.ko");
         let abort_target = target_span(abort, "exitProcess", "koven/system/system.ko");
-        assert!(
-            types.types().aggregate_projection(success).is_some()
-                && types.types().aggregate_projection(err).is_some()
+        use lang_frontend::type_checking::{
+            BuiltinType, ParameterMode, UnitAggregateProjectionReceiver, UnitCallReceiverOrigin,
+        };
+        let typed = types.types();
+        let signature = typed
+            .signatures()
+            .declaration(worker.id())
+            .unwrap()
+            .callable()
+            .unwrap();
+        let [listener, peers] = signature.parameters() else {
+            panic!("authored poll formals")
+        };
+        assert_eq!(
+            (listener.name(), listener.mode()),
+            (Some("listener"), ParameterMode::Borrow)
         );
+        assert_eq!(
+            (peers.name(), peers.mode()),
+            (Some("peers"), ParameterMode::Inout)
+        );
+        let reference = |id: UnitExpressionId| {
+            assert_eq!(id.source_unit(), unit);
+            let node = ast.expressions().get(id.expression()).unwrap();
+            let [reference] = names.names().references_at(unit, node.span()) else {
+                panic!("unique authored receiver reference")
+            };
+            let UnitReferenceTarget::Symbol(symbol) = reference.target() else {
+                panic!("actual local/formal receiver")
+            };
+            *symbol
+        };
+        let listener_symbol = listener.symbol().unwrap();
+        let peers_symbol = peers.symbol().unwrap();
+        assert_eq!(
+            product.binding_kind(listener_symbol),
+            Some(lang_frontend::ownership_checking::OwnershipBindingKind::Shared)
+        );
+        assert_eq!(
+            product.binding_kind(peers_symbol),
+            Some(lang_frontend::ownership_checking::OwnershipBindingKind::Exclusive)
+        );
+        let receiver = typed
+            .call(accept)
+            .unwrap()
+            .receiver()
+            .expect("actual accept receiver");
+        let UnitCallReceiverOrigin::Expression(listener_id) = receiver.origin() else {
+            panic!("explicit accept receiver")
+        };
+        assert_eq!(reference(listener_id), listener_symbol);
+        assert_eq!(
+            (receiver.mode(), receiver.ty()),
+            (ParameterMode::Borrow, listener.ty())
+        );
+        let append_fact = typed
+            .container_append(append)
+            .expect("checked actual append");
+        let size_fact = typed.container_size(size).expect("checked actual size");
+        assert_eq!(reference(append_fact.receiver()), peers_symbol);
+        assert_eq!(reference(size_fact.receiver()), peers_symbol);
+        assert_eq!(reference(append_fact.element()), child);
+        assert_eq!(append_fact.container_type(), peers.ty());
+        assert_eq!(size_fact.container_type(), peers.ty());
+        assert_eq!(
+            Some(size_fact.result_type()),
+            typed.types().builtin(BuiltinType::Int)
+        );
+        assert_eq!(
+            typed.expression_type(UnitExpressionId::new(unit, *right)),
+            typed.types().builtin(BuiltinType::Int)
+        );
+        assert_eq!(
+            Some(typed.call(timeout).unwrap().return_type()),
+            typed.types().builtin(BuiltinType::Boolean)
+        );
+        assert_eq!(
+            Some(typed.call(abort).unwrap().return_type()),
+            typed.types().builtin(BuiltinType::Nothing)
+        );
+        for (call, source, symbol, kind) in [
+            (
+                accept,
+                listener_id,
+                listener_symbol,
+                lang_frontend::ownership_checking::UnitReceiverOwnershipKind::SharedLoan,
+            ),
+            (
+                append,
+                append_fact.receiver(),
+                peers_symbol,
+                lang_frontend::ownership_checking::UnitReceiverOwnershipKind::ExclusiveLoan,
+            ),
+        ] {
+            let fact = product
+                .receiver_fact(call)
+                .expect("actual authored receiver ownership fact");
+            assert_eq!(fact.source(), UnitCallReceiverOrigin::Expression(source));
+            assert_eq!(fact.kind(), kind);
+            assert!(
+                matches!(fact.target(),lang_frontend::ownership_checking::UnitReceiverOwnershipTarget::Place(place) if place.root()==symbol && place.is_root())
+            );
+        }
+        let success_projection = typed
+            .aggregate_projection(success)
+            .expect("actual success projection");
+        let error_projection = typed
+            .aggregate_projection(err)
+            .expect("actual Err projection");
+        for projection in [success_projection, error_projection] {
+            let UnitAggregateProjectionReceiver::Expression(subject) = projection.receiver() else {
+                panic!("explicit original Result subject")
+            };
+            assert_eq!(reference(subject), root);
+        }
+        assert_ne!(success_projection.field(), error_projection.field());
         let delivery=one(product.value_deliveries().iter().filter(|row|row.call()==append && matches!(row.source(),lang_frontend::ownership_checking::UnitValueDeliverySource::Place(place) if place.root()==child && place.is_root())),"actual moved child delivery");
         assert_eq!(
             delivery.kind(),
@@ -444,9 +641,36 @@ fn inspect(case: Case, rooted: bool) {
             }),
             "actual timeout Shared loan",
         );
-        assert!(
-            matches!(timeout_loan.target(),lang_frontend::ownership_checking::UnitLoanTarget::Place(place) if place.root()==if case==Case::Direct{root}else{local("reason").0})
-        );
+        let reason_span = if case == Case::Direct {
+            assert!(
+                matches!(timeout_loan.target(),lang_frontend::ownership_checking::UnitLoanTarget::Place(place) if place.root()==root && place.as_field_path()==Some([error_projection.field()].as_slice()))
+            );
+            None
+        } else {
+            assert!(
+                !conditional_root,
+                "adjacent named Err route owns reason rather than retaining Result"
+            );
+            let (reason, marker) = local("reason");
+            assert!(
+                matches!(timeout_loan.target(),lang_frontend::ownership_checking::UnitLoanTarget::Place(place) if place.root()==reason && place.is_root())
+            );
+            let drops = product
+                .drops()
+                .iter()
+                .filter(|row| row.target() == UnitDropTarget::Named(reason))
+                .collect::<Vec<_>>();
+            assert!(
+                !drops.is_empty(),
+                "actual ordinary named reason lifetime facts"
+            );
+            assert!(
+                drops
+                    .iter()
+                    .all(|row| row.value_origin() == marker && !row.is_conditional_temporary())
+            );
+            Some(marker)
+        };
         let exact_argument = if case == Case::Direct {
             err
         } else {
@@ -466,7 +690,7 @@ fn inspect(case: Case, rooted: bool) {
             &program,
             ast.items().get(timeout_decl.root()).unwrap().span(),
         );
-        paths::poll(
+        let decisions = paths::poll(
             module,
             f,
             paths::PollSpans {
@@ -479,11 +703,54 @@ fn inspect(case: Case, rooted: bool) {
                 abort: abort_span,
                 abort_target,
                 or_left,
+                size: size_span,
+                zero: zero.span(),
+                negated_timeout: negated_span,
                 root: root_span,
+                reason: reason_span,
             },
             timeout_fn.id(),
             conditional_root,
         );
+        // Swap the genuine target+argument edges, not the types, owners or
+        // instructions. General SSA must still verify while the source-specific
+        // OR/timeout polarity proof rejects the otherwise legal opposite branch.
+        let swap = |program: &mut Program, block: crate::ssa::model::BlockId| {
+            let function = program
+                .module_mut(entry.module())
+                .unwrap()
+                .function_mut(entry)
+                .unwrap();
+            let term = &mut function.blocks[block.index()]
+                .terminator
+                .as_mut()
+                .unwrap()
+                .kind;
+            let crate::ssa::model::TerminatorKind::Conditional {
+                when_true,
+                when_false,
+                ..
+            } = term
+            else {
+                panic!("actual conditional to mutate")
+            };
+            std::mem::swap(when_true, when_false);
+        };
+        for block in [decisions.or_branch, decisions.timeout_branch] {
+            swap(&mut program, block);
+            verify_program(&program).expect("polarity mutation remains valid generic SSA");
+            let changed = program
+                .module(entry.module())
+                .unwrap()
+                .function(entry)
+                .unwrap();
+            assert!(
+                !decisions.matches_source_polarity(changed),
+                "wrong source polarity cannot pass exact oracle"
+            );
+            swap(&mut program, block);
+        }
+        verify_program(&program).expect("original exact selected SSA restored");
         println!(
             "P003 selected actual poll strict physical compiler-only proof; no network execution"
         );
