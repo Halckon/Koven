@@ -117,6 +117,8 @@ const STANDARD: [(&str, &str); 19] = [
     asset!("koven/math/big.ko"),
     asset!("koven/system/environment.ko"),
 ];
+// 按需源：只在用户源引用时加载，include_big 为假时两者都不登记。
+const ON_DEMAND: [&str; 2] = ["koven/math/big.ko", "koven/system/environment.ko"];
 
 pub(in crate::ssa) fn register_standard(
     sources: &mut SourceMap,
@@ -146,7 +148,6 @@ fn register_standard_roster(
     descriptors: &mut Vec<UnitSourceDescriptor>,
     names: &mut NameEnvironment,
     types: &mut TypeEnvironment,
-    // 是否同时登记按需源 big 与 environment（两者都只在用户源引用时加载）。
     include_big: bool,
 ) {
     let user_count = descriptors.len();
@@ -160,9 +161,7 @@ fn register_standard_roster(
     }
     for (ordinal, (path, text)) in STANDARD
         .into_iter()
-        .filter(|(path, _)| {
-            include_big || (*path != "koven/math/big.ko" && *path != "koven/system/environment.ko")
-        })
+        .filter(|(path, _)| include_big || !ON_DEMAND.contains(path))
         .enumerate()
     {
         let id = if path == DISPLAY_PATH {
