@@ -186,7 +186,8 @@ fun main(): Unit {
     );
 }
 
-/// 大于单次读取缓冲与历史整读上限的文件分多块读完，字节逐一核对，任何一块都不超过 maxBytes。
+/// 大于单次读取缓冲与历史整读上限的文件分多块读完，字节逐一核对；maxBytes 为 16 MiB 时任何一块都不超过
+/// 单次 1 MiB 的读取缓冲（短读）。
 #[test]
 fn file_source_streams_inputs_larger_than_one_chunk_in_both_entries() {
     let data: Vec<u8> = (0..3 * 1024 * 1024 + 17)
@@ -196,7 +197,7 @@ fn file_source_streams_inputs_larger_than_one_chunk_in_both_entries() {
         (sum * 31 + u64::from(*byte)) % 1_000_000_007
     });
     let expected = format!(
-        "total={} sum={sum} manyChunks=true withinMax=true\n",
+        "total={} sum={sum} manyChunks=true withinChunk=true\n",
         data.len()
     );
     for_both_entries(
@@ -220,7 +221,7 @@ fun digest(path: String, max: Int): Result<String, IoError> {
         }
     }
     source.close()?
-    return Ok("total=${total} sum=${sum} manyChunks=${chunks > 1} withinMax=${largest <= max}")
+    return Ok("total=${total} sum=${sum} manyChunks=${chunks > 1} withinChunk=${largest <= 1048576}")
 }
 
 fun main(): Unit {
@@ -424,6 +425,19 @@ fn standard_stream_info_reports_inherited_descriptors_in_both_entries() {
             report.starts_with("stdin Other stdin.info tty=false\n"),
             "{label}: {report}"
         );
+
+        // socketpair 的一端作 stdin：Socket，无大小与位置。
+        let (socket, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let socketed = Command::new(&executable)
+            .stdin(std::os::fd::OwnedFd::from(socket))
+            .stdout(Stdio::null())
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&socketed.stderr);
+        assert!(
+            report.starts_with("stdin Socket size=- position=- "),
+            "{label}: {report}"
+        );
     }
 }
 
@@ -623,7 +637,7 @@ fun main(): Unit {
 }
 
 /// 关闭后使用与重复关闭报 L0131，活动借用期间关闭报 L0135；用户源码不能解构或读取 `FileSource`
-/// 的私有字段、命名 `FileHandle` 或直接调用新增宿主原语。
+/// 的私有字段、命名 `FileHandle`、直接调用六个新增宿主原语或句柄解码原语。
 #[test]
 fn file_source_lifetime_and_privacy_are_checked_at_compile_time() {
     let directory = TestDirectory::create();
@@ -638,6 +652,8 @@ fn file_source_lifetime_and_privacy_are_checked_at_compile_time() {
         ("println(s.path)", "error[L0080]"),
         ("val h: FileHandle? = null", "error[L0080]"),
         ("val n = fileSourceOpen(path)", "error[L0164]"),
+        ("val n = fileSourceRead(s, 1)", "error[L0164]"),
+        ("val n = fileLoadedSize(0L)", "error[L0164]"),
         ("val n = stdinReadBytes(1)", "error[L0164]"),
         ("val n = streamInfo(0)", "error[L0164]"),
         ("val n = streamIsTerminal(0)", "error[L0164]"),
@@ -654,4 +670,42 @@ fn file_source_lifetime_and_privacy_are_checked_at_compile_time() {
         assert_eq!(checked.status.code(), Some(1), "{statements}: {checked:?}");
         assert!(stderr.contains(code), "{statements}: {stderr}");
     }
+}
+
+/// 宿主读取失败（Linux 上 `/proc/self/mem` 在未映射的偏移 0 处 read 报 EIO）按宿主原因表归为 Other，
+/// `path` 为打开时的原路径；失败不消费读流，之后仍可正常关闭。
+#[test]
+fn file_source_read_failures_keep_the_source_closable_in_both_entries() {
+    if !Path::new("/proc/self/mem").exists() {
+        eprintln!("skipped: /proc/self/mem is not available");
+        return;
+    }
+    for_both_entries(
+        r#"
+fun optionalPath(path: String?): String {
+    if (path == null) { return "path=-" }
+    return "path=" + path
+}
+
+fun probe(path: String): Result<Unit, IoError> {
+    val source = File.source(path)?
+    val r = source.read(16)
+    println(when (r) {
+        is Ok -> "read"
+        is Err -> describe(r.error) + " " + optionalPath(r.error.path)
+    })
+    source.close()?
+    println("closed")
+    return Ok(Unit)
+}
+
+fun main(): Unit {
+    val r = probe("/proc/self/mem")
+}
+"#,
+        |_| {},
+        plain,
+        "Other FileSource.read path=/proc/self/mem\nclosed\n",
+        "",
+    );
 }

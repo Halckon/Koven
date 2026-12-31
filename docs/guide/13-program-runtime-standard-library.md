@@ -92,8 +92,8 @@ fun main(args: Array<String>): Result<Unit, E> { ... }
 `koven.system` 提供 `fun exitProcess(status: Int): Nothing`（v0.90）与只读的 [`getenv`](#标准流信息与环境变量)（v0.107），均须显式 import（如 `import koven.system.exitProcess`），不自动进入内建环境。
 
 - 调用立即结束整个进程，可在任意线程调用，结果类型 `Nothing`，不返回。
-- 不运行任何 Koven 析构或 `deinit`，不隐式 join 其他线程（与 abort 相同；线程一节“函数返回时线程都已结束”只约束  正常返回），不关闭用户资源，也不额外刷新输出；本库标准输出无库缓冲，已写出的字节不受影响。这不等于句柄泄漏：  进程结束后描述符与内存由操作系统回收。
-- `status` 可为任意 `Int`。在现行 Linux 与 macOS 宿主上，父进程经普通等待接口观察到的退出码为 `status` 的低 8 位；  不承诺其他宿主。`kovenc run` 透传该退出码。
+- 不运行任何 Koven 析构或 `deinit`，不隐式 join 其他线程（与 abort 相同；线程一节“函数返回时线程都已结束”只约束正常返回），不关闭用户资源，也不额外刷新输出；本库标准输出无库缓冲，已写出的字节不受影响。这不等于句柄泄漏：  进程结束后描述符与内存由操作系统回收。
+- `status` 可为任意 `Int`。在现行 Linux 与 macOS 宿主上，父进程经普通等待接口观察到的退出码为 `status` 的低 8 位；不承诺其他宿主。`kovenc run` 透传该退出码。
 - `kovenc test` 中，测试执行期间调用 `exitProcess` 记为 `exited`（失败），无论 `status` 为何：`exitProcess(0)` 不记为
   passed，非零退出也不记为 returned-error，见[测试进程与报告](#测试进程与报告)。
 
@@ -592,11 +592,11 @@ EINTR 自动重试，File 不产生 Interrupted。`writeBytes` 和 `writeText` �
 
 #### 标准流与便利文件
 
-readLine 上限按终止符之前的原始字节计；超额／编码错误后 stdin 状态未恢复，不保证下一次调用续行。readLine 的错误使用 `operation = "stdin.readLine"` 与 `path = null`，检查按以下顺序：maxBytes 为负时返回InvalidInput，不读取 stdin；宿主读取失败按[便利文件读写](#便利文件读写)的宿主原因表分类；终止符之前的字节超过 maxBytes 时返回 LimitExceeded，不返回截断行，等于上限仍合法；行内容不是严格 UTF-8 时返回 InvalidEncoding。EOF 前的孤立 CR 不是终止符，计入内容。readLine 不做库缓冲，只消费到所返回行的终止符为止。宿主 EINTR 在无进展时重试，已读写部分保留进度；无法重试的中断才返回 Interrupted。
+readLine 上限按终止符之前的原始字节计；超额／编码错误后 stdin 状态未恢复，不保证下一次调用续行。readLine 的错误使用 `operation = "stdin.readLine"` 与 `path = null`，检查按以下顺序：maxBytes 为负时返回 InvalidInput，不读取 stdin；宿主读取失败按[便利文件读写](#便利文件读写)的宿主原因表分类；终止符之前的字节超过 maxBytes 时返回 LimitExceeded，不返回截断行，等于上限仍合法；行内容不是严格 UTF-8 时返回 InvalidEncoding。EOF 前的孤立 CR 不是终止符，计入内容。readLine 不做库缓冲，只消费到所返回行的终止符为止。宿主 EINTR 在无进展时重试，已读写部分保留进度；无法重试的中断才返回 Interrupted。
 
 便利文件 API 在所有正常返回路径关闭自己打开的句柄。操作与关闭都失败时保留操作错误，只有关闭失败时返回关闭错误。关闭失败不得无条件重试，以免误关已复用句柄。标准流不归调用者所有，不关闭宿主标准句柄。显式可关闭流 owner 须定义 close 次数、drop 的尽力清理及不可观测错误，不能由 RAII 推导关闭必成功；[`FileSink`](#文件输出流-filesink) 与 [`FileSource`](#文件读取流-filesource-与标准输入原始字节) 按此定义。
 
-`koven.io.DirectoryEntryKind` 公开 File、Directory、Symlink、Other 四个 case。普通 MoveOnly class`DirectoryEntry(name: String, kind: DirectoryEntryKind, size: Long?)` 持有 name，提供同名公开只读字段与普通构造器。仅 `Directory.list` 保证只有普通文件带 size，用户构造的值不受此约束。宿主大小无法表示、条目消失、不可读或文件名无法表示时整个调用失败，释放已建条目，不返回部分列表。列表不保证原子快照。条目元信息读取不跟随链接。入口目录与四个便利读写函数按宿主规则打开路径，[定位写与同步](#定位写与同步)另行限制末段链接。
+`koven.io.DirectoryEntryKind` 公开 File、Directory、Symlink、Other 四个 case。普通 MoveOnly class `DirectoryEntry(name: String, kind: DirectoryEntryKind, size: Long?)` 持有 name，提供同名公开只读字段与普通构造器。仅 `Directory.list` 保证只有普通文件带 size，用户构造的值不受此约束。宿主大小无法表示、条目消失、不可读或文件名无法表示时整个调用失败，释放已建条目，不返回部分列表。列表不保证原子快照。条目元信息读取不跟随链接。入口目录与四个便利读写函数按宿主规则打开路径，[定位写与同步](#定位写与同步)另行限制末段链接。
 
 `koven.io.Directory` 是显式导入的标准单例，`list` 以 Borrow 读取实参。错误的 `operation` 为 `Directory.list`，`path` 独立持有原 path（条目级错误亦然）。检查按以下顺序，任一失败即返回 Err：
 

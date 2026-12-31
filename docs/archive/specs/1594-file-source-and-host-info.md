@@ -50,7 +50,7 @@
 | D21 | `StreamInfo` 是普通 MoveOnly class，构造器公开，字段是查询时快照 | 同 `DirectoryEntry` |
 | D22 | `getenv` 为 `koven.system` 顶层函数（同 `exitProcess`），返回 `Result<String?, IoError>` | 复用 IoError，可直接在 `main(): Result<Unit, IoError>` 中用 `?`；不新增错误类型 |
 | D23 | 不存在 null、空值空 String；值严格 UTF-8 解码，非法为 InvalidEncoding，不替换字节；名字为空、含 `=` 或 NUL 为 InvalidInput 不访问宿主；`operation = "getenv"`、`path = null` | 交接：区分不存在与空值，明确非法键与非 UTF-8 策略 |
-| D24 | 不提供修改环境的接口；`getenv` 放在独立的 `koven/system/environment.ko`，只在用户源引用 `koven.system.getenv`（精确导入或限定名）或通配导入 `koven.system` 时加载 | 只用 `exitProcess` 的程序不为 `koven.io` 付出加载成本（实测见下） |
+| D24 | 不提供修改环境的接口；`getenv` 放在独立的 `koven/system/environment.ko`，只在用户源引用 `koven.system.getenv`（精确导入、别名导入或限定名）或通配导入 `koven.system` 时加载，并带上 `koven.io`（通配导入因此也会加载 `koven.io`） | 只精确导入 `exitProcess` 的程序不为 `koven.io` 付出加载成本（实测见下） |
 
 ## 实现
 
@@ -77,26 +77,27 @@
 |---|---|---|
 | 普通、短、空文件；含 NUL 与非法 UTF-8 字节；一字节分块切开多字节字符；maxBytes 为负与 0；EOF 后仍 EOF | 逐字节对照 | `file_source_reads_raw_chunks_*` |
 | 目录、缺失、含 NUL、空路径在打开时报错 | Other／NotFound／InvalidInput／NotFound | 同上 |
-| 大于单次缓冲与历史整读上限的流（3 MiB + 17） | 多块读完，总长与滚动校验和一致，任何一块不超过 maxBytes | `file_source_streams_inputs_larger_*` |
+| 大于单次缓冲与历史整读上限的流（3 MiB + 17），maxBytes 16 MiB | 多块读完，总长与滚动校验和一致，任何一块不超过 1 MiB 读取缓冲 | `file_source_streams_inputs_larger_*` |
+| 宿主读取失败（Linux `/proc/self/mem` 的 EIO） | Other、`path` 为原路径，之后仍可关闭 | `file_source_read_failures_*` |
 | 非 seekable 读端：FIFO 阻塞到写者，分两次写入得到两次短读，写端关闭后 EOF | `[97 98]`、`[99 100]`、`eof` | `interactive::a_fifo_source_*` |
 | 打开后改名并在旧路径重建 | 仍读原文件，新文件不变 | `interactive::a_file_source_keeps_reading_*` |
 | 早退、`?` 提前返回、移入容器、覆盖、同路径两个独立位置 | `/proc/self/fd` 回到起点 | `file_source_lifecycle_*` |
-| 关闭后使用、重复关闭 L0131，借用中关闭 L0135；私有字段、`FileHandle`、五个新原语不可从用户源访问 | 编译期 | `file_source_lifetime_and_privacy_*` |
+| 关闭后使用、重复关闭 L0131，借用中关闭 L0135；私有字段、`FileHandle`、六个新原语与句柄解码原语不可从用户源访问 | 编译期 | `file_source_lifetime_and_privacy_*` |
 | stdin：普通文件、管道、空输入三种来源；readLine／readBytes 交替；已关闭 stdin | 结果一致；关闭时 Other | `stdin_bytes_and_lines_interleave_*` |
-| 标准流信息：stdin 为偏移 5 的普通文件（size 12、position 5）、stdout 为新文件、管道、`/dev/null`、目录、已关闭 | File／Pipe／CharacterDevice／Directory／Other | `standard_stream_info_*` |
+| 标准流信息：stdin 为偏移 5 的普通文件（size 12、position 5）、stdout 为新文件、管道、`/dev/null`、目录、socketpair、已关闭 | File／Pipe／CharacterDevice／Directory／Socket／Other | `standard_stream_info_*` |
 | 伪终端（`TERM` 已移除） | 三条流均 Terminal、isTerminal 为真 | `a_pseudo_terminal_*` |
 | getenv：有值、空值、未设置、多字节 UTF-8、`\xff`、空名、`A=B`、含 NUL | `[value]`、`[]`、absent、`[é€]`、InvalidEncoding、3×InvalidInput | `getenv_distinguishes_*` |
 
-按需加载：`standard_packages_are_demanded_by_imports_and_qualified_names` 覆盖 `import koven.system.getenv`、限定名、
-`koven.system.*` 与只导入 `exitProcess`；`standard_dependencies_match_sources` 核对 environment 源只引用 `koven.io`。
+按需加载：`standard_packages_are_demanded_by_imports_and_qualified_names` 覆盖 `import koven.system.getenv`、别名导入、限定名、
+`koven.system.*`、只导入 `exitProcess`，以及不触发的 `getenvX` 与 `getenv.sub.*`；`standard_dependencies_match_sources` 核对 environment 源只引用 `koven.io`。
 
 ## 本地实测
 
-Linux x86_64，debug `kovenc`，基于 FileSink 分支 `cec74238`（main `5fad120a` + SPEC-1592/1593）：
+Linux x86_64，debug `kovenc`。全量回归在 FileSink 分支 `cec74238` 上跑，变基到 main `96583d5d2`（合入 #1027，Guide 与编译器源码不变，只多 sha2 升级与一项 FileSink 测试）后复跑 IO 与标准源用例：
 
 | 项 | 结果 |
 |---|---|
-| `cargo test -p lang-cli --test native_cli io_file_source` | 10/10 |
+| `cargo test -p lang-cli --test native_cli io_file_source` | 11/11 |
 | `cargo test -p lang-cli --test native_cli io_`（含既有 file、sink、stdin、stdout、stderr、directory、path） | 58/58 |
 | `cargo test -p lang-cli --bin kovenc` | 105 通过 |
 | valgrind `--leak-check=full`：生命周期程序 | 0 错误，无泄漏 |
@@ -110,6 +111,6 @@ Linux x86_64，debug `kovenc`，基于 FileSink 分支 `cec74238`（main `5fad12
 - IO-S3：元数据与目录创建只出接口与宿主映射论证（[S3 论证](../../proposals/io-s3-metadata-and-directories.md)），未实现。
 - IO-S4（同句柄 sync、定位、截断、改名与删除）与 SYS-02（子进程）只记为后续，未开始。
 - 不在本片：原始字节的环境变量值、`FileSource` 自身的元信息（归 S3）、读流的定位与缓冲。
-- 编译器缺口（与本片无关，用户自定义函数在 FileSink 分支 `cec74238` 上同样复现，交 E2/E3 主线）：`val x = call()? ?: break`（或 `?: return`）在 `call` 返回
+- 编译器缺口（用户自定义函数在 FileSink 分支 `cec74238` 上同样复现，与本片无关，交 E2/E3 主线）：`val x = call()? ?: break`（或 `?: return`）在 `call` 返回
   `Result<T?, E>` 且 `T` 为 owner（`String`、`Array<UByte>`）时 build 报 UnsupportedNode；分两步 `val m = call()?` 再
   `val x = m ?: break` 可用。本片测试与示例采用两步写法。

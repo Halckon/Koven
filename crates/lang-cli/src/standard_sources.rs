@@ -43,8 +43,8 @@ const TIME_PATH: &str = "koven/time/time.ko";
 const TIME_TEXT: &str = include_str!("../../lang-std/koven/time/time.ko");
 const BIG_PATH: &str = "koven/math/big.ko";
 const BIG_TEXT: &str = include_str!("../../lang-std/koven/math/big.ko");
-const ENVIRONMENT_PATH: &str = "koven/system/environment.ko";
-const ENVIRONMENT_TEXT: &str = include_str!("../../lang-std/koven/system/environment.ko");
+const ENV_PATH: &str = "koven/system/environment.ko";
+const ENV_TEXT: &str = include_str!("../../lang-std/koven/system/environment.ko");
 const MEMBERS_PATH: &str = "koven/builtin/members.ko";
 const MEMBERS_TEXT: &str = include_str!("../../lang-std/koven/builtin/members.ko");
 const STANDARD_ROOT: &str = "koven-std";
@@ -69,7 +69,7 @@ const EMBEDDED_STANDARD: [(&str, &str); 18] = [
     (TIME_PATH, TIME_TEXT),
     (MEMBERS_PATH, MEMBERS_TEXT),
     (BIG_PATH, BIG_TEXT),
-    (ENVIRONMENT_PATH, ENVIRONMENT_TEXT),
+    (ENV_PATH, ENV_TEXT),
 ];
 
 /// 逻辑路径是否属于 `mode` 下会追加的某份标准源码；断言库只在测试模式追加。
@@ -354,23 +354,14 @@ fn append_demanded_standard_sources(
     // SPEC-1594：只读环境变量只在用户源引用 `koven.system.getenv` 时追加在末尾，既有标准 descriptor
     // 位置不变；授予文本原语（按字节检查名字、严格解码值）与环境变量原语。
     if demand.environment() {
-        let environment = register(
-            sources,
-            descriptors.len(),
-            ENVIRONMENT_PATH,
-            ENVIRONMENT_TEXT,
-        )?;
+        let env = register(sources, descriptors.len(), ENV_PATH, ENV_TEXT)?;
         types
-            .authorize_text_source(sources, environment)
+            .authorize_text_source(sources, env)
             .map_err(UnitBuildError::StandardSource)?;
         types
-            .authorize_environment_source(sources, environment)
+            .authorize_environment_source(sources, env)
             .map_err(UnitBuildError::StandardSource)?;
-        descriptors.push(UnitSourceDescriptor::new(
-            &root,
-            ENVIRONMENT_PATH,
-            environment,
-        ));
+        descriptors.push(UnitSourceDescriptor::new(&root, ENV_PATH, env));
     }
     if mode == ProjectMode::Test {
         let assertions = register(sources, descriptors.len(), ASSERT_PATH, ASSERT_TEXT)?;

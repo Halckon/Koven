@@ -85,7 +85,7 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
             );
         };
         // SPEC-1594：environment 源取得文本原语与环境变量身份，system 源不取得环境变量身份。
-        assert_eq!(environment.logical_path(), Some(ENVIRONMENT_PATH));
+        assert_eq!(environment.logical_path(), Some(ENV_PATH));
         assert!(types.is_authorized_environment_source(environment.source_id()));
         assert!(types.is_authorized_text_source(environment.source_id()));
         assert!(!types.is_authorized_environment_source(system.source_id()));
@@ -460,9 +460,9 @@ fn standard_packages_are_demanded_by_imports_and_qualified_names() {
         STDERR_PATH,
         FILE_PATH,
         SYSTEM_PATH,
-        ENVIRONMENT_PATH,
+        ENV_PATH,
     ];
-    let cases: [(&str, &[&str]); 13] = [
+    let cases: [(&str, &[&str]); 16] = [
         ("fun main(): Unit {}\n", &[]),
         (
             "// koven.net koven.io\nfun main(): Unit { val s = \"koven.text\" }\n",
@@ -508,6 +508,19 @@ fn standard_packages_are_demanded_by_imports_and_qualified_names() {
         ),
         (
             "import koven.system.exitProcess\nfun main(): Unit {}\n",
+            &[SYSTEM_PATH],
+        ),
+        (
+            "import koven.system.getenv as env\nfun main(): Unit {}\n",
+            with_environment,
+        ),
+        // 同名前缀的其他名称与子路径不是 getenv。
+        (
+            "import koven.system.getenvX\nfun main(): Unit {}\n",
+            &[SYSTEM_PATH],
+        ),
+        (
+            "import koven.system.getenv.sub.*\nfun main(): Unit {}\n",
             &[SYSTEM_PATH],
         ),
     ];
@@ -579,7 +592,7 @@ fn standard_dependencies_match_sources() {
         }
     }
     // SPEC-1594：environment 源只引用 koven.io（及自身 package），由 environment 的判定直接带上 io。
-    let environment = references(ENVIRONMENT_TEXT);
+    let environment = references(ENV_TEXT);
     for other in demand::ON_DEMAND_PACKAGES {
         assert_eq!(
             environment.package(other),

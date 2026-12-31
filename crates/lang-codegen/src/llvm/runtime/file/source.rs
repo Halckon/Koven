@@ -236,8 +236,34 @@ impl<'ctx> Natives<'ctx> {
         self.call_void(b, self.free, &[buffer.into()])?;
         self.return_status(b, self.constant(END_OF_INPUT))?;
 
+        // 短读时把缓冲缩到实际字节数；缩小失败保留原缓冲（仍然有效）。
         b.position_at_end(got);
-        self.return_buffer_handle(b, function, buffer, count)?;
+        let short = b.build_int_compare(IntPredicate::ULT, count, capacity, "short")?;
+        let shrink = block("shrink");
+        let deliver = block("deliver");
+        b.build_conditional_branch(short, shrink, deliver)?;
+        b.position_at_end(shrink);
+        let shrunk = self
+            .call(b, self.realloc, &[buffer.into(), count.into()], "shrunk")?
+            .into_pointer_value();
+        let kept = b
+            .build_select(
+                b.build_is_null(shrunk, "shrink_failed")?,
+                buffer,
+                shrunk,
+                "kept",
+            )?
+            .into_pointer_value();
+        b.build_unconditional_branch(deliver)?;
+        b.position_at_end(deliver);
+        let data = b.build_phi(self.pointer, "data")?;
+        data.add_incoming(&[(&buffer, got), (&kept, shrink)]);
+        self.return_buffer_handle(
+            b,
+            function,
+            data.as_basic_value().into_pointer_value(),
+            count,
+        )?;
         Ok(function)
     }
 
@@ -319,6 +345,12 @@ impl<'ctx> Natives<'ctx> {
         let kind = pick(is(libc::S_IFDIR, "dir")?, 1, kind, "kind_dir")?;
         let kind = pick(regular, 0, kind, "kind")?;
         let file_size = self.stat_file_size(b, stat_buffer)?;
+        // 同 Directory.list：负的 st_size 不可信，视为没有大小，不交给 Koven 侧解码。
+        let has_size = b.build_and(
+            regular,
+            b.build_int_compare(IntPredicate::SGE, file_size, long.const_zero(), "size_ok")?,
+            "has_size",
+        )?;
         // position 只对普通文件查询；lseek 失败（-1）即无值。
         let position = self
             .call(
@@ -346,7 +378,7 @@ impl<'ctx> Natives<'ctx> {
                 "blksize_address",
             )?
         };
-        // blksize_t 在 Linux 为 64 位、在 Darwin 为 32 位。
+        // blksize_t 的宽度随宿主而定（x86_64 Linux 为 64 位，aarch64 Linux 与 Darwin 为 32 位）。
         let blksize_type = if BLKSIZE_BITS == 32 {
             self.context.i32_type()
         } else {
@@ -368,7 +400,7 @@ impl<'ctx> Natives<'ctx> {
         };
         let flags = b.build_or(
             b.build_or(
-                flag(regular, 1, "size_flag")?,
+                flag(has_size, 1, "size_flag")?,
                 flag(has_position, 2, "position_flag")?,
                 "flags_low",
             )?,
@@ -380,7 +412,7 @@ impl<'ctx> Natives<'ctx> {
                 .map(|value| value.into_int_value())
         };
         let fields = [
-            keep(regular, file_size, "size_field")?,
+            keep(has_size, file_size, "size_field")?,
             keep(has_position, position, "position_field")?,
             keep(has_block_size, block_size, "blksize_field")?,
         ];

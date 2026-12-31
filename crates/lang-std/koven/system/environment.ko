@@ -27,6 +27,9 @@ public fun getenv(name: String): Result<String?, IoError> {
     }
     val handle = environmentRead(name)
     if (handle == -7L) { return Ok(null) }
+    if (handle < 0L) {
+        return Err(IoError(IoErrorKind.Other, "getenv", null, "could not read the environment"))
+    }
     val bytes = Array<UByte>(fileLoadedSize(handle), { index -> fileLoadedByte(handle, index) })
     fileRelease(handle)
     if (textUtf8ErrorOffset(bytes) >= 0) {
