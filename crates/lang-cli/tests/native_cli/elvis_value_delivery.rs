@@ -532,3 +532,28 @@ fun main(): Unit {
         b"mk:g1\nfb:f1\ng1:9\nmk:g2\ng2:1\nmk:g3\nfb:f3\ndrop:f3\ng3:7\nmk:n1\nfb:f4\ndrop:f4\nn1:10\nmk:n2\nfb:f5\nint:after_elvis\ndrop:f5\nn2:10\nmk:n3\nfb:f6\nmk:r3\ndrop:f6\ndrop:r3\nn3:7\ndrop:g2\ndrop:f1\n",
     );
 }
+
+/// SPEC-1335 G3：字符串 `+` 拼接右侧（左侧为字面量/名称/字符串）的调用实参与直接 Elvis（含 `deinit` 验证）。
+#[test]
+fn elvis_call_argument_in_string_concat_rhs() {
+    assert_both_native_entries(
+        r#"
+class R(val x: Int, val tag: String) {
+    deinit() { println("drop:" + this.tag) }
+}
+
+fun mk(flag: Boolean, own t: String): R? = if (flag) R(1, t) else null
+fun showR(r: R): String = "r${r.x}"
+fun findStr(flag: Boolean): String? = if (flag) "hi" else null
+
+fun main(): Unit {
+    val prefix = "p="
+    println("a=" + showR(mk(false, "a") ?: R(9, "f1")))
+    println(prefix + showR(mk(true, "p1") ?: R(9, "f2")))
+    println("s=" + (findStr(false) ?: "none"))
+    println("l=" + (showR(mk(false, "b") ?: R(4, "f3"))))
+}
+"#,
+        b"drop:f1\na=r9\ndrop:p1\np=r1\ns=none\ndrop:f3\nl=r4\n",
+    );
+}

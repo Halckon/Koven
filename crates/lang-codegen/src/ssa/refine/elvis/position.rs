@@ -463,7 +463,7 @@ pub(super) fn string_concat_operand(
             reads_from(inputs, *left, expression)
                 || branch_value(inputs, *left, expression)
                 || ungroup(*left).is_some_and(|l| string_concat_operand(inputs, l, expression))
-                || ((ungroup(*right) == Some(expression)
+                || ((reads_from(inputs, *right, expression)
                     || branch_value(inputs, *right, expression))
                     && ungroup(*left).is_some_and(|l| {
                         ast.expressions().get(l).is_ok_and(|n| {
