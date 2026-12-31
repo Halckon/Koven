@@ -472,3 +472,82 @@ fun main(): Unit {
         b"rp1:ok\nrp2:null\nrs1:ok\nrs2:hi\nrs3:null\nrs4:hi\nrs5:hi:ok\nrw:hi\neq:l\neq:r\nneq:ok\ncat:hi!\n",
     );
 }
+
+#[test]
+fn rc_nullable_copyable_value_elvis() {
+    assert_both_native_entries(
+        r#"
+value class Score(val n: Int)
+
+enum class Mode {
+    A,
+    B
+}
+
+fun main(): Unit {
+    val ri1: Rc<Int?> = Rc(42)
+    val ri2 = ri1.share()
+    val xi1: Int = ri1.value ?: 0
+    val xi2 = ri2.value ?: 0
+    println("i1:" + xi1.toString() + ":" + xi2.toString())
+
+    val ri_null: Rc<Int?> = Rc(null)
+    val xi_null: Int = ri_null.value ?: 99
+    println("i_null:" + xi_null.toString())
+
+    val rb1: Rc<Boolean?> = Rc(false)
+    val xb1: Boolean = rb1.value ?: true
+    println(if (xb1) "b1:t" else "b1:f")
+
+    val rb_null: Rc<Boolean?> = Rc(null)
+    val xb_null: Boolean = rb_null.value ?: true
+    println(if (xb_null) "b_null:t" else "b_null:f")
+
+    val rs1: Rc<Score?> = Rc(Score(7))
+    val xs1: Score = rs1.value ?: Score(0)
+    println("s1:" + xs1.n.toString())
+
+    val rs_null: Rc<Score?> = Rc(null)
+    val xs_null: Score = rs_null.value ?: Score(9)
+    println("s_null:" + xs_null.n.toString())
+
+    val rm1: Rc<Mode?> = Rc(Mode.B)
+    val xm1: Mode = rm1.value ?: Mode.A
+    println(if (xm1 == Mode.B) "m1:b" else "m1:a")
+
+    val rm_null: Rc<Mode?> = Rc(null)
+    val xm_null: Mode = rm_null.value ?: Mode.A
+    println(if (xm_null == Mode.B) "m_null:b" else "m_null:a")
+}
+"#,
+        b"i1:42:42\ni_null:99\nb1:f\nb_null:t\ns1:7\ns_null:9\nm1:b\nm_null:a\n",
+    );
+}
+
+#[test]
+fn rc_nullable_move_only_value_elvis_rejected_l0132() {
+    let source = std::env::temp_dir().join(format!(
+        "koven_rc_move_only_elvis_{}_{}.kv",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("time")
+            .as_nanos()
+    ));
+    std::fs::write(
+        &source,
+        "fun main(): Unit {\n    val r: Rc<String?> = Rc(\"hi\")\n    val x = r.value ?: \"none\"\n    println(x)\n}\n",
+    )
+    .expect("write source");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_koven"))
+        .args(["run", source.to_str().expect("utf8 path")])
+        .output()
+        .expect("run koven");
+    let _ = std::fs::remove_file(&source);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("L0132") && stderr.contains("cannot move a non-Copyable payload out of Rc"),
+        "unexpected stderr: {stderr}"
+    );
+}

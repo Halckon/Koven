@@ -210,14 +210,20 @@ pub(super) fn copyable_value_join(
     let indexed_lookup = inputs.typed.container_get_or_null(at(source));
     let mut local_slot = false;
     let field_projection = lookup_payload_supported()
-        && inputs
+        && (inputs
             .typed
             .aggregate_projection(at(source))
             .is_some_and(|projection| {
                 projection.kind() == UnitAggregateProjectionKind::Field
                     && inputs.concrete(projection.ty()) == Some(wrapper)
                     && inputs.typed.expression_falls_through(at(left)) == Some(true)
-            });
+            })
+            || inputs
+                .rc_value_access(source)
+                .is_some_and(|(_, payload_ty)| {
+                    payload_ty == wrapper
+                        && inputs.typed.expression_falls_through(at(left)) == Some(true)
+                }));
     // The validated operation fixes the receiver and target types, including
     // float-to-integer and Int-to-Char conversions. Reuse its nullable result.
     let nullable_operation = scalar
