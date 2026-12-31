@@ -24,6 +24,33 @@ pub(super) struct PrimitiveSources {
 }
 
 impl TypeEnvironment {
+    /// Existing explicit host grants only. This does not classify paths or
+    /// authorize a new source. The CF-X03 source gate combines these exact IDs
+    /// with the validated builtin Result/Display/Pair declarations.
+    pub(crate) fn registered_standard_source_grants(&self) -> impl Iterator<Item = SourceId> + '_ {
+        let primitive = self.primitive_sources;
+        self.text_sources
+            .iter()
+            .copied()
+            .chain(self.range_sources.iter().copied())
+            .chain(self.range_extension_sources.iter().copied())
+            .chain(
+                [
+                    primitive.stdout,
+                    primitive.stderr,
+                    primitive.math,
+                    primitive.concurrent,
+                    primitive.file,
+                    primitive.net,
+                    primitive.system,
+                    primitive.time,
+                    primitive.big_number,
+                ]
+                .into_iter()
+                .flatten(),
+            )
+    }
+
     /// Authorize only the actual host-loaded text source; package and path grant no access.
     pub fn authorize_text_source(
         &mut self,

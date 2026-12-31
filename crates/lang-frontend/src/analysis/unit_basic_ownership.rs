@@ -1,3 +1,5 @@
+mod factory_authority;
+
 use crate::{
     name_resolution::{SourceUnitInput, ValidatedCompilationUnitNames},
     ownership_checking::{
@@ -87,35 +89,7 @@ pub fn analyze_final_basic_unit_ownership_with_factory_sources(
     factory_sources: Option<([SourceId; 2], &[SourceId])>,
 ) -> Result<(BasicOwnershipOutcome, Option<MixedLoopCleanupProof>), OwnershipCheckingError> {
     let factory_pair = factory_sources.and_then(|(pair, standard)| {
-        use std::collections::HashSet;
-        if pair[0] == pair[1] || inputs.len() != 2 + standard.len() {
-            return None;
-        }
-        let expected = pair
-            .into_iter()
-            .chain(standard.iter().copied())
-            .collect::<HashSet<_>>();
-        let actual = inputs
-            .iter()
-            .map(|input| input.source_id())
-            .collect::<HashSet<_>>();
-        let index = names.names().index();
-        if expected.len() != inputs.len()
-            || expected != actual
-            || index.source_units().len() != inputs.len()
-            || !pair.iter().all(|id| {
-                inputs
-                    .iter()
-                    .any(|input| input.source_id() == *id && input.root_identity().is_some())
-                    && index
-                        .source_units()
-                        .iter()
-                        .any(|unit| unit.source_id() == *id && unit.project_name().is_none())
-            })
-        {
-            return None;
-        }
-        Some(pair)
+        factory_authority::checked_pair(inputs, names, environment, pair, standard)
     });
 
     let staged =
