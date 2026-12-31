@@ -745,6 +745,13 @@ impl Checker<'_, '_> {
         if let Some(ok) = self.element_operand(expression) {
             return ok;
         }
+        if let Some((root, payload)) = self.inputs.rc_value_access(expression) {
+            let ok = payload == ty
+                && self.storage_type(payload)
+                && self.rc_operation_on_owner(root).is_some();
+            self.migrated |= ok;
+            return ok;
+        }
         if let Some(target) = self.inputs.shared_field_operand_target(binary, expression) {
             let temporary = match target {
                 lang_frontend::ownership_checking::UnitLoanTarget::Place(_) => None,

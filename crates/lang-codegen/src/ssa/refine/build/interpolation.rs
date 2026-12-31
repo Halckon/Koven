@@ -174,6 +174,11 @@ impl Builder<'_, '_> {
         {
             // Use the ordinary value path for scalar reads and Copyable enum payloads.
             None
+        } else if string_receiver && let Some((rc_root, _)) = self.inputs.rc_value_access(root) {
+            let (loan, created, reads) = self.rc_payload_loan(rc_root, operand_span)?;
+            field_loans = created;
+            field_reads = reads;
+            Some(loan)
         } else if (!string_receiver
             || self.inputs.interpolated_class_string_field(operand)
             || named_tagged_string_field

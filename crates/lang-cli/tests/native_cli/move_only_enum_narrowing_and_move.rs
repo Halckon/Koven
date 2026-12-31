@@ -551,3 +551,34 @@ fn rc_nullable_move_only_value_elvis_rejected_l0132() {
         "unexpected stderr: {stderr}"
     );
 }
+
+#[test]
+fn rc_nullable_string_equality_and_interpolation() {
+    assert_both_native_entries(
+        r#"
+fun main(): Unit {
+    val r1: Rc<String?> = Rc("hi")
+    val r2: Rc<String?> = Rc("hi")
+    val rn1: Rc<String?> = Rc(null)
+    val rn2: Rc<String?> = Rc(null)
+
+    if (r1.value == "hi") { println("eq:hit") } else { println("eq:no") }
+    if (r1.value == "bye") { println("eq:bad") } else { println("eq:miss") }
+    if (rn1.value == "hi") { println("eq:bad") } else { println("eq:null") }
+    if (r1.value != "bye") { println("neq:hit") } else { println("neq:no") }
+    if (rn1.value != "hi") { println("neq:null") } else { println("neq:no") }
+    if (r1.value != null && r1.value == "hi") { println("and:ok") } else { println("and:no") }
+    if ("hi" == r1.value) { println("rev:ok") } else { println("rev:no") }
+    if (r1.value == r2.value) { println("rc:eq") } else { println("rc:no") }
+    if (rn1.value == rn2.value) { println("rc:nn") } else { println("rc:no") }
+
+    val rs1: Rc<String> = Rc("hi")
+    val rs2: Rc<String> = Rc("!")
+    println("v=${rs1.value}")
+    println("${rs1.value}${rs2.value}")
+    println("${rs1.value}:${rs1.value}")
+}
+"#,
+        b"eq:hit\neq:miss\neq:null\nneq:hit\nneq:null\nand:ok\nrev:ok\nrc:eq\nrc:nn\nv=hi\nhi!\nhi:hi\n",
+    );
+}
