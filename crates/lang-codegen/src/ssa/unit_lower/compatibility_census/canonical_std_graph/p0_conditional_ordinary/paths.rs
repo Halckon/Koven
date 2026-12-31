@@ -144,10 +144,10 @@ fn transfer(f: &Function, edge: &SsaEdge, proofs: &mut BTreeMap<ValueId, Proof>)
     for (a, p) in edge.arguments.iter().zip(&dst.parameters) {
         if let EntityId::Value(p) = *p {
             proofs.remove(&p);
-            if let EntityId::Value(a) = *a {
-                if let Some(state) = old.get(&a) {
-                    proofs.insert(p, *state);
-                }
+            if let EntityId::Value(a) = *a
+                && let Some(state) = old.get(&a)
+            {
+                proofs.insert(p, *state);
             }
         }
     }
