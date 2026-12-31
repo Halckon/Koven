@@ -181,3 +181,97 @@ fn map_with_value_rejects_a_non_returning_callback_signature() {
             })
     );
 }
+
+#[test]
+fn map_with_inout_reborrows_shared_and_ends_only_query_loans_in_both_units() {
+    let text = r#"fun visit(inout m: MutableMap<String, String>): Boolean {
+    return m.withValue("a", { value -> println(value) })
+}
+fun entry(): Unit {
+    var m = mutableMapOf("a" to "old")
+    println("${visit(&m)}")
+}"#;
+    for program in [memory_unit(text).unwrap(), unit(text).unwrap()] {
+        verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        let module = &program.modules[0];
+        let mut count = 0;
+        for function in &module.functions {
+            for (query, instruction) in function.instructions.iter().enumerate() {
+                let Operation::MapWithValue {
+                    source,
+                    key,
+                    action,
+                } = instruction.operation
+                else {
+                    continue;
+                };
+                count += 1;
+                let EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                } = function.entity(EntityId::Loan(source)).unwrap().ty
+                else {
+                    panic!(
+                        "Map query must consume the shared reborrow, not the caller's exclusive loan"
+                    );
+                };
+                let (formation, parent) = function
+                    .instructions
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, row)| match row.operation {
+                        Operation::SharedReborrow { source: parent }
+                            if row.results == [EntityId::Loan(source)] =>
+                        {
+                            Some((index, parent))
+                        }
+                        _ => None,
+                    })
+                    .expect("query uses its own physical SharedReborrow");
+                let incoming = function.entity(EntityId::Loan(parent)).unwrap();
+                assert_eq!(
+                    incoming.ty,
+                    EntityType::Loan {
+                        kind: LoanKind::Exclusive,
+                        target
+                    }
+                );
+                assert!(matches!(
+                    incoming.definition,
+                    Definition::BlockParameter { .. }
+                ));
+                assert!(formation < query);
+                let end = |loan| {
+                    function.instructions.iter().enumerate().filter_map(|(index, row)| {
+                    matches!(row.operation, Operation::BorrowEnd { loan: ended } if ended == loan).then_some(index)
+                }).collect::<Vec<_>>()
+                };
+                let EntityId::Loan(key) = key else {
+                    panic!("query uses a loan of the temporary key")
+                };
+                let [action_end] = end(action)[..] else {
+                    panic!("one callback end")
+                };
+                let [key_end] = end(key)[..] else {
+                    panic!("one key end")
+                };
+                let [source_end] = end(source)[..] else {
+                    panic!("one query receiver end")
+                };
+                assert!(query < action_end && action_end < key_end && key_end < source_end);
+                assert!(
+                    end(parent).is_empty(),
+                    "caller owns the incoming exclusive loan"
+                );
+                let result = function.entity(instruction.results[0]).unwrap().ty;
+                assert!(!crate::ssa::verify_ownership::root_exchange::integer::map::verify_map_operation(
+                    module, function,
+                    &Operation::MapWithValue { source: parent, key: EntityId::Loan(key), action },
+                    &[result]
+                ));
+            }
+        }
+        assert_eq!(count, 1);
+    }
+}

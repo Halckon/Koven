@@ -537,6 +537,22 @@ impl Builder<'_, '_> {
             field.loan
         } else if let Some(view) = view {
             view
+        } else if let Some(source) = self.inout_loan(self.named_container_symbol(receiver, span)?) {
+            // `withValue` is a Shared query even when its named receiver is an
+            // incoming exclusive parameter. Keep that parameter intact and end
+            // only this query's reborrow, after the key and callback loans.
+            let map_ty = self.expression_type(receiver)?;
+            let target = self.ssa_type(map_ty, receiver_span)?;
+            let loan = self.value(
+                ROp::SharedReborrow { source },
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                },
+                receiver_span,
+            )?;
+            self.pending_call_loans.push(loan);
+            loan
         } else if let Some(&loan) = self
             .borrowed
             .get(&self.named_container_symbol(receiver, span)?)

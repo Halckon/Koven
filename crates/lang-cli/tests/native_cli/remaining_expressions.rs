@@ -737,3 +737,41 @@ fun main() { val k = 4; println("${ap(move { k + 1 })}") }
         }
     }
 }
+
+/// `withValue` loans an inout Map read-only until the synchronous callback returns.
+#[test]
+fn with_value_reborrows_inout_map_for_a_scoped_callback() {
+    both(&[
+        (
+            r#"fun visit(inout m: MutableMap<String, String>): Boolean {
+    return m.withValue("a", { value -> println(value) })
+}
+fun main(): Unit {
+    var m = mutableMapOf("a" to "old")
+    println("${visit(&m)}")
+    m.put("a", "next")
+    println("${visit(&m)}")
+}
+"#,
+            "old\ntrue\nnext\ntrue\n",
+        ),
+        (
+            r#"value class Entry(val label: String) {
+    fun emit(row: String): Unit { println(this.label); println(row) }
+}
+fun visit(inout sinks: MutableMap<String, Entry>, key: String, row: String): Boolean {
+    return sinks.withValue(key, { value -> value.emit(row) })
+}
+fun main(): Unit {
+    var sinks = mutableMapOf("a" to Entry("old"))
+    println("${visit(&sinks, "a", "first")}")
+    println("${visit(&sinks, "missing", "silent")}")
+    println("${visit(&sinks, "a", "second")}")
+    sinks.put("b", Entry("after"))
+    println("${visit(&sinks, "b", "third")}")
+}
+"#,
+            "old\nfirst\ntrue\nfalse\nold\nsecond\ntrue\nafter\nthird\ntrue\n",
+        ),
+    ]);
+}
