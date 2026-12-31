@@ -30,17 +30,17 @@ struct WrapperSlots {
     parent: usize,
 }
 #[derive(Clone, Copy, Debug)]
-struct Physical {
-    host: FunctionId,
-    writer_thunk: FunctionId,
-    wrapper_thunk: FunctionId,
-    root: LoanId,
-    initial: ValueId,
-    held: LoanId,
-    writer: ValueId,
-    wrapper: ValueId,
-    view: LoanId,
-    parent: LoanId,
+pub(super) struct Physical {
+    pub(super) host: FunctionId,
+    pub(super) writer_thunk: FunctionId,
+    pub(super) wrapper_thunk: FunctionId,
+    pub(super) root: LoanId,
+    pub(super) initial: ValueId,
+    pub(super) held: LoanId,
+    pub(super) writer: ValueId,
+    pub(super) wrapper: ValueId,
+    pub(super) view: LoanId,
+    pub(super) parent: LoanId,
 }
 
 #[derive(Debug, Default)]
@@ -332,7 +332,7 @@ pub(in crate::ssa) fn final_artifact(program: &Program, verification: &Result<()
         };
         let init=find(EntityId::Value(ids.initial));
         assert_eq!(init.origin,Origin::Source(p.plan.root_initializer_span));
-        assert_eq!(init.operation,Operation::Constant(ScalarConstant::Integer(0)));
+        assert_eq!(init.operation,Operation::Constant(ScalarConstant::Integer(p.plan.root_initializer_literal)));
         let open=find(EntityId::Loan(ids.root));
         assert_eq!(open.operation,Operation::CaptureSlot(CaptureSlot::Open{value:ids.initial}));
         let held=find(EntityId::Loan(ids.held));
@@ -353,9 +353,11 @@ pub(in crate::ssa) fn final_artifact(program: &Program, verification: &Result<()
         let ingress=host.instructions.iter().filter(|row|row.origin==Origin::Source(p.plan.ingress_span)
             && matches!(&row.operation,Operation::CallableInvoke{callable,arguments} if *callable==ids.wrapper && arguments.is_empty())).count();
         assert_eq!(ingress,1);
+        super::physical_certificate::check_real_candidate_and_mutations(module, &p.plan, ids);
         let errors=verification.as_ref().expect_err("normal independent verifier remains closed");
         p.report.final_calls+=1;
         p.report.verification_errors=errors.errors.len();
+        assert_eq!(errors.errors.len(), 1, "exact original old denial only");
         p.report.actual_old_denial=errors.errors.iter().any(|error|
             matches!(error.kind,VerifyErrorKind::OperationContract{reason:"a closure with exclusive captures cannot be captured"})
             && error.location==VerifyLocation::Instruction(formed_wrapper.id));
@@ -375,6 +377,8 @@ fn sealed_private_wrapper_observes_actual_emission_without_verifier_permission()
         for text in [
             "fun main(): Unit { var n = 0; val w = { n = 1 }; val x = { w() }; x() }",
             r#"fun main(): Unit { var n = 0; val w = { n += 1; println("${n}") }; val x = { w(); w() }; x() }"#,
+            "fun main() { var number = 7; val write = { number = 11 }; val run = { write(); write() }; run() }",
+            r#"fun main() { var number = 7; val write = { number += 3; println("${number}") }; val run = { write() }; run() }"#,
         ] {
             let mut sources = SourceMap::new();
             let (source, file) = parsed(&mut sources, "wrapper-emission.ko", text);

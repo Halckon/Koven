@@ -5,6 +5,7 @@ use super::*;
 
 mod actual_writer_baseline;
 pub(in crate::ssa) mod emission_probe;
+mod physical_certificate;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::UnitReferenceTarget,
@@ -23,26 +24,35 @@ use lang_frontend::{
 #[derive(Debug, PartialEq, Eq)]
 struct SourcePlan {
     lexical: DeclarationId,
+    host_span: Span,
     source_unit: SourceUnitId,
     root: UnitSymbolId,
     root_initializer: UnitExpressionId,
     root_span: Span,
+    root_statement_span: Span,
     root_initializer_span: Span,
+    root_initializer_literal: i128,
     writer_symbol: UnitSymbolId,
+    writer_binding_span: Span,
     writer: UnitExpressionId,
     writer_span: Span,
     writer_assignment: UnitExpressionId,
     writer_assignment_span: Span,
     writer_assignment_target: UnitExpressionId,
+    writer_assignment_target_span: Span,
     writer_assignment_value: UnitExpressionId,
+    writer_assignment_value_span: Span,
+    writer_assignment_literal: i128,
     writer_assignment_operator: AssignmentOperator,
     writer_print: Option<SourcePrint>,
     wrapper_symbol: UnitSymbolId,
+    wrapper_binding_span: Span,
     wrapper: UnitExpressionId,
     wrapper_span: Span,
     ingress: UnitExpressionId,
     ingress_span: Span,
     calls: Vec<(UnitExpressionId, Span)>,
+    call_refs: Vec<Span>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -51,6 +61,8 @@ struct SourcePrint {
     target: UnitCallTarget,
     argument: UnitExpressionId,
     interpolation: UnitExpressionId,
+    argument_span: Span,
+    interpolation_span: Span,
     span: Span,
 }
 
@@ -417,6 +429,8 @@ fn nominate_inner(
             target: descriptor.target(),
             argument: id(argument.value),
             interpolation: id(*expression),
+            argument_span: span(argument.value)?,
+            interpolation_span: span(*expression)?,
             span: span(print)?,
         })
     } else {
@@ -498,28 +512,48 @@ fn nominate_inner(
         return None;
     }
     *gate = "source-qualified frozen spans";
+    let literal = |expression: ExpressionId| {
+        let node = exprs.get(expression).ok()?;
+        let Expression::Literal(LiteralKind::Integer(kind)) = node.payload() else {
+            return None;
+        };
+        lang_frontend::type_checking::integer_literal_magnitude(
+            index.view.sources().slice(node.span()).ok()?,
+            *kind,
+        )
+        .and_then(|value| i128::try_from(value).ok())
+    };
     Some(SourcePlan {
         lexical,
+        host_span: scope,
         source_unit,
         root,
         root_initializer: id(initial),
         root_span: root_name,
+        root_statement_span: stmts.get(*root_stmt).ok()?.span(),
         root_initializer_span: span(initial)?,
+        root_initializer_literal: literal(initial)?,
         writer_symbol,
+        writer_binding_span: writer_name,
         writer: writer_id,
         writer_span: span(writer)?,
         writer_assignment: id(assignment),
         writer_assignment_span: span(assignment)?,
         writer_assignment_target: id(*target),
+        writer_assignment_target_span: span(*target)?,
         writer_assignment_value: id(*value),
+        writer_assignment_value_span: span(*value)?,
+        writer_assignment_literal: literal(*value)?,
         writer_assignment_operator: *operator,
         writer_print: print_receipt,
         wrapper_symbol,
+        wrapper_binding_span: wrapper_name,
         wrapper: wrapper_id,
         wrapper_span: span(wrapper)?,
         ingress: id(ingress),
         ingress_span: span(ingress)?,
         calls,
+        call_refs: writer_refs,
     })
 }
 
