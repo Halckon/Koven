@@ -469,14 +469,16 @@ fn supported_nested_runtime_field_recipe_with(
         UnitTypeKind::Intrinsic {
             constructor,
             arguments,
-        } if *constructor == IntrinsicTypeConstructor::List
-            // SPEC-0919：`Channel<T>` 的端点字段只是按元素类型参数化的指针。
-            || matches!(
-                constructor,
-                IntrinsicTypeConstructor::Sender | IntrinsicTypeConstructor::Receiver
-            )
-            || (owner.kind() == NominalKind::Class
-                && *constructor == IntrinsicTypeConstructor::MutableList) =>
+        } if matches!(
+            constructor,
+            IntrinsicTypeConstructor::List
+                | IntrinsicTypeConstructor::Array
+                | IntrinsicTypeConstructor::Rc
+                // SPEC-0919：`Channel<T>` 的端点字段只是按元素类型参数化的指针。
+                | IntrinsicTypeConstructor::Sender
+                | IntrinsicTypeConstructor::Receiver
+        ) || (owner.kind() == NominalKind::Class
+            && *constructor == IntrinsicTypeConstructor::MutableList) =>
         {
             matches!(
                 arguments.as_slice(),

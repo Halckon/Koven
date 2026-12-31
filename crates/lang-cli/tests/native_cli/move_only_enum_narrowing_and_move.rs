@@ -882,3 +882,27 @@ fun main() {
 "#;
     assert_both_native_entries(source, b"85\n");
 }
+
+#[test]
+fn generic_class_rc_and_array_fields() {
+    let source = r#"
+class Wrap<T>(val inner: Rc<T>)
+class WrapList<T>(val inner: Rc<List<T>>)
+value class VWrap<T>(val inner: Rc<T>)
+class WrapArr<T>(val inner: Array<T>)
+
+fun main() {
+    val wi = Wrap(Rc(42))
+    val ws = Wrap(Rc("hello"))
+    val wl = WrapList(Rc(listOf(10, 20, 30)))
+    var sum = 0
+    for (x in wl.inner.value) {
+        sum = sum + x
+    }
+    val vw = VWrap(Rc(7))
+    val wa = WrapArr(arrayOf(1, 2))
+    println((wi.inner.value + ws.inner.value.length + sum + wl.inner.value.size + vw.inner.value + wa.inner.size).toString())
+}
+"#;
+    assert_both_native_entries(source, b"119\n");
+}
