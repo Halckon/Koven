@@ -11,6 +11,8 @@ pub(crate) mod arm_loop_receipt;
 mod body;
 mod borrowed_box;
 mod box_value;
+#[cfg(all(test, feature = "loan-observation-test-support"))]
+pub(in crate::ssa) mod brx04_private;
 pub(in crate::ssa) mod build;
 mod input_proofs;
 mod named_rotation_entry;

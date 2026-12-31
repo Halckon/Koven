@@ -69,6 +69,16 @@ fn ordered(f: &Function, ids: &[InstructionId]) -> bool {
 #[test]
 #[ignore = "BR-X04 private scoped first CG gate; not default support or native acceptance"]
 fn brx04_private_actual_cg_first_gate() {
+    inspect(false);
+}
+
+#[test]
+#[ignore = "BR-X04 exact private indexed lexical consumer; no default or native admission"]
+fn brx04_private_actual_indexed_lexical_refine() {
+    inspect(true);
+}
+
+fn inspect(strict: bool) {
     // Keep the exact same source as the FE private proof, not a substitute.
     let frontend = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -223,23 +233,35 @@ fn brx04_private_actual_cg_first_gate() {
                     assert!(facts.drops().iter().any(|row| std::ptr::eq(row, proof.owner_drop())));
                     assert!(proof.action_order()[0] < proof.action_order()[1]);
                     assert_ordinary_refused();
-                    let ((lowered, routes), visited) = route_gate_trace::observe_partial(&[work_span], || {
+                    let run = || route_gate_trace::observe_partial(&[work_span], || {
                         observe(|| lower_unit_from_facts(sources, &inputs, names, typed.types(), facts, None, main.id()))
                     });
+                    let ((lowered, routes), visited) = if strict {
+                        use crate::ssa::refine::brx04_private;
+                        let ordinary = check_compilation_unit_ownership(sources, &inputs, names, &types, &typed).unwrap();
+                        assert!(brx04_private::with(&proof, &ordinary, &typed, || panic!("ordinary refused product cannot arm a private CG receipt")).is_none());
+                        brx04_private::with(&proof, facts, &typed, || {
+                            assert!(brx04_private::with(&proof, facts, &typed, || panic!("private receipt cannot be reentered")).is_none());
+                            run()
+                        }).expect("one scoped actual FE receipt")
+                    } else { run() };
                     println!("BR-X04 layout split={split} index={index} actual source={work_span:?} gate visited={visited} completed={routes:?}");
                     let (program, entry) = match lowered {
                         Ok(result) => result,
                         Err(error) => {
                             println!("BR-X04 actual first CG refusal {error:?} source={:?}", error.span.map(|s| sources.slice(s)));
+                            assert!(!strict, "private exact Refine lowering refused");
                             return;
                         }
                     };
                     if let Err(error) = crate::ssa::verify::verify_program(&program) {
                         println!("BR-X04 actual SSA refusal {error:?}");
+                        assert!(!strict, "private exact Refine SSA refused");
                         return;
                     }
                     if let Err(error) = crate::llvm::render_verified_program_with_entry(&program, entry) {
                         println!("BR-X04 actual LLVM refusal {error:?}");
+                        assert!(!strict, "private exact Refine LLVM refused");
                         return;
                     }
                     let [f] = program.module(entry.module()).unwrap().functions.iter()
@@ -251,6 +273,7 @@ fn brx04_private_actual_cg_first_gate() {
                     println!("BR-X04 actual verified exercise={:?} route={observed:?}", f.id);
                     if observed != ["refine"] {
                         // A verified Compatibility result is not Refine closure.
+                        assert!(!strict, "private exact actor did not select Refine");
                         return;
                     }
                     let field_index = |ty, field| {

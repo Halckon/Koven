@@ -339,6 +339,12 @@ impl Builder<'_, '_> {
             root = inner;
         }
         let id = self.unit(root);
+        #[cfg(all(test, feature = "loan-observation-test-support"))]
+        let span = if crate::ssa::refine::brx04_private::field_origin(self.inputs, id) {
+            self.span(root)
+        } else {
+            span
+        };
         let projection = self
             .inputs
             .typed
