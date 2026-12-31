@@ -974,6 +974,10 @@ pub(crate) enum ScalarConstant {
 #[path = "operation/map_with_tests.rs"]
 mod map_with_tests;
 
+#[cfg(test)]
+#[path = "operation/map_callback_field_receipt_tests.rs"]
+mod map_callback_field_receipt_tests;
+
 #[path = "operation/file.rs"]
 mod file;
 pub(crate) use file::FileCall;
