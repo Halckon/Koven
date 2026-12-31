@@ -16,13 +16,14 @@ impl DropPlanner<'_, '_> {
         ) {
             return typed.aggregate_projection(argument);
         }
-        // Preserve the actual pending outer argument token. Only a direct
-        // expression-body print may use its grouped leaf as projection identity.
-        if self.returned_value != Some(loan.call().expression())
-            || self.function_block_item.is_some()
-            || !self
-                .checker
-                .has_direct_imported_grouped_field_body(loan.call())
+        // Preserve the actual pending outer argument token. An exact authored
+        // function expression body is immutable authority at both pending
+        // retirement and later collection of its real CallReturn action.
+        // Planner returned_value/function_block_item have already been restored
+        // by collection time; neither is proof of this exact authored site.
+        if !self
+            .checker
+            .has_direct_imported_grouped_field_body(loan.call())
         {
             return None;
         }

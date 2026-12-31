@@ -159,7 +159,10 @@ mod tests {
 fun read(p: Part): Unit = println((p.value))
 fun blockRead(p: Part): Unit { println((p.value)) }
 fun nestedRead(flag: Boolean, p: Part): Unit =
-    if (flag) { return println((p.value)) } else { println("other") }
+    if (flag) {
+        println((p.value))
+        return
+    } else { println("other") }
 "#,
             true,
         );
