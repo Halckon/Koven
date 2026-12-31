@@ -20,7 +20,8 @@ use lang_frontend::{
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod ordinary;
-pub(in crate::ssa::refine) use ordinary::{OrdinaryConsumer, OrdinaryPlan};
+pub(in crate::ssa) use ordinary::attach_test_issued_local;
+pub(in crate::ssa::refine) use ordinary::{IssuedPhysical, OrdinaryConsumer, OrdinaryPlan};
 
 struct Evidence<'v, 'p: 'v> {
     view: &'v OwnedCompilationUnitView<'v, 'p>,
@@ -641,6 +642,26 @@ fun neighbor(inout x: W) { x.xs.add(6) }
             owned.ownership().vpl01_in_function(typed.types(), function),
             Some(receipt)
         );
+        if sources.slice(a.call_span).unwrap() == "vs[i].xs.add(4)" {
+            let (declaration, initializer, initializer_span) = receipt
+                .local_formation()
+                .expect("actual completed local root formation");
+            assert_eq!(sources.slice(declaration).unwrap(), "vs");
+            assert_eq!(
+                file.ast()
+                    .expressions()
+                    .get(initializer.expression())
+                    .unwrap()
+                    .span(),
+                initializer_span
+            );
+            assert_eq!(
+                sources.slice(initializer_span).unwrap(),
+                "mutableListOf(V(mutableListOf(1), R(8)))"
+            );
+        } else {
+            assert!(receipt.local_formation().is_none());
+        }
         assert_eq!(receipt.begin(), a.begin);
         assert_eq!(receipt.end(), a.call_span);
         assert_eq!(receipt.receiver(), matches!(a.use_, Use::Append));

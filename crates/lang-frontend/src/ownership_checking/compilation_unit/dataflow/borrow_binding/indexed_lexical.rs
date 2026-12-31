@@ -197,6 +197,14 @@ impl Index {
         Arc::ptr_eq(&self.analysis, typed.analysis_owner()).then_some(())?;
         self.elements.get(&expr).copied().flatten()
     }
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn vpl_construction(
+        &self,
+        typed: &CompilationUnitTypes,
+        expr: UnitExpressionId,
+    ) -> Option<&crate::type_checking::UnitContainerConstructionDescriptor> {
+        Arc::ptr_eq(&self.analysis, typed.analysis_owner()).then_some(())?;
+        self.formations.get(&expr)?.as_ref()
+    }
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn vpl_append(
         &self,
         typed: &CompilationUnitTypes,

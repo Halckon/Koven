@@ -295,6 +295,23 @@ fn exact(
     }
 }
 
+fn exact_owned_local(
+    values: &[super::super::model::OwnedValue],
+    symbol: UnitSymbolId,
+    declaration: Span,
+) -> Option<&super::super::model::OwnedValue> {
+    // ValueState.insert maintains declaration order; a narrow lookup need
+    // not rescan unrelated live owners at each call or binding.
+    let start = values.partition_point(|value| value.declaration.start() < declaration.start());
+    let mut matching = values
+        .get(start..)?
+        .iter()
+        .take_while(|value| value.declaration.start() == declaration.start())
+        .filter(|value| value.symbol == symbol && value.declaration == declaration);
+    let owner = matching.next()?;
+    (matching.next().is_none() && owner.indexed_generation.is_none()).then_some(owner)
+}
+
 fn observe(
     planner: &DropPlanner<'_, '_>,
     values: &[super::super::model::OwnedValue],
@@ -322,15 +339,15 @@ fn observe(
         Some(SymbolKind::Variable)
             if site.index.is_some() && planner.loan_provenance().formed_owned.contains(&root) =>
         {
-            let mut roots = values.iter().filter(|value| value.symbol == root);
-            let Some(owner) = roots.next().filter(|v| v.indexed_generation.is_none()) else {
+            let Some(owner) = planner
+                .checker
+                .symbol_span(root)
+                .ok()
+                .and_then(|span| exact_owned_local(values, root, span))
+            else {
                 pending.poisoned = true;
                 return;
             };
-            if roots.next().is_some() {
-                pending.poisoned = true;
-                return;
-            }
             Some(owner.clone())
         }
         Some(SymbolKind::ValueParameter)
@@ -378,12 +395,26 @@ fn observe(
 /// A proven ordinary VPL-01 release. It cannot be created from typed descriptors
 /// or by constructing an external Site; the only constructor is the planner.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UnitVpl01Receipt(Vpl01Observation, UnitItemId);
+pub struct UnitVpl01Receipt(Vpl01Observation, UnitItemId, Option<LocalFormation>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LocalFormation {
+    declaration: Span,
+    initializer: UnitExpressionId,
+    initializer_span: Span,
+}
 
 impl UnitVpl01Receipt {
     /// Actual enclosing ordinary function item, frozen on the planner edge.
     pub fn function(&self) -> UnitItemId {
         self.1
+    }
+
+    /// Exact completed original local MutableList construction, if the same
+    /// actual lexical owner survived through the selected call edge.
+    pub fn local_formation(&self) -> Option<(Span, UnitExpressionId, Span)> {
+        self.2
+            .map(|row| (row.declaration, row.initializer, row.initializer_span))
     }
 
     /// The exact source-qualified call, operand, parent, root, and index identity.
@@ -558,30 +589,103 @@ fn nominate(planner: &DropPlanner<'_, '_>, action: &Action) -> Option<Vpl01Site>
 }
 
 #[derive(Default)]
-pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) struct Tracker(
-    RefCell<BTreeMap<UnitExpressionId, (Vpl01Site, Pending)>>,
-);
+pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) struct Tracker {
+    pending: RefCell<BTreeMap<UnitExpressionId, (Vpl01Site, Pending)>>,
+    locals: RefCell<BTreeMap<UnitSymbolId, Option<LocalFormation>>>,
+}
 
 impl Tracker {
     pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn finish(
         self,
     ) -> Vec<(UnitItemId, UnitExpressionId, Option<UnitVpl01Receipt>)> {
-        self.0
+        let locals = self.locals.into_inner();
+        self.pending
             .into_inner()
             .into_iter()
             .filter_map(|(call, (_, pending))| {
                 let function = pending.function?;
+                let local = pending.lexical_owner.as_ref().and_then(|owner| {
+                    let row = locals.get(&owner.symbol).copied().flatten()?;
+                    (owner.origin == owner.declaration && owner.declaration == row.declaration)
+                        .then_some(row)
+                });
                 Some((
                     function,
                     call,
                     (!pending.poisoned)
                         .then_some(pending.finished)
                         .flatten()
-                        .map(|proof| UnitVpl01Receipt(proof, function)),
+                        .map(|proof| UnitVpl01Receipt(proof, function, local)),
                 ))
             })
             .collect()
     }
+}
+
+/// Capture only a completed actual local MutableList<V> construction at
+/// the owning binding transition. No general owner metadata is published.
+pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn record_local_formation(
+    planner: &DropPlanner<'_, '_>,
+    symbol: UnitSymbolId,
+    initializer: crate::ast::ExpressionId,
+    state: &super::super::model::ValueState,
+) {
+    use crate::type_checking::ContainerConstructionKind;
+    if state.lambda.is_some()
+        || planner.checker.constant_control
+        || !planner.loop_boundaries.is_empty()
+    {
+        return;
+    }
+    let checker = planner.checker;
+    let typed = checker.typed;
+    let Some(index) = checker.indexed_lexical_index else {
+        return;
+    };
+    let initializer = checker.unit_expression(initializer);
+    let Some(construction) = index.vpl_construction(typed, initializer) else {
+        return;
+    };
+    if construction.container() != SequentialContainerKind::MutableList
+        || !matches!(
+            construction.kind(),
+            ContainerConstructionKind::ListForm | ContainerConstructionKind::EmptyMutableList
+        )
+        || typed.symbol_type(symbol) != Some(construction.container_type())
+        || index
+            .vpl_nominal(typed, construction.element_type())
+            .is_none()
+    {
+        return;
+    }
+    let Some(owner) = checker
+        .symbol_span(symbol)
+        .ok()
+        .and_then(|span| exact_owned_local(&state.values, symbol, span))
+        .filter(|owner| owner.origin == owner.declaration)
+    else {
+        return;
+    };
+    let Ok(node) = checker
+        .parsed
+        .ast()
+        .expressions()
+        .get(initializer.expression())
+    else {
+        return;
+    };
+    let row = LocalFormation {
+        declaration: owner.declaration,
+        initializer,
+        initializer_span: node.span(),
+    };
+    planner
+        .vpl01
+        .locals
+        .borrow_mut()
+        .entry(symbol)
+        .and_modify(|entry| *entry = None)
+        .or_insert(Some(row));
 }
 
 pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn record(
@@ -601,14 +705,14 @@ pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn r
     // lambda's local value-place token to the authored host function.
     if lambda.is_some() {
         if let Some(call) = call
-            && let Some((_, pending)) = planner.vpl01.0.borrow_mut().get_mut(&call)
+            && let Some((_, pending)) = planner.vpl01.pending.borrow_mut().get_mut(&call)
         {
             pending.poisoned = true;
         }
         return;
     }
     if let Some(site) = nominate(planner, action) {
-        let mut entries = planner.vpl01.0.borrow_mut();
+        let mut entries = planner.vpl01.pending.borrow_mut();
         let (frozen, pending) = entries
             .entry(site.call)
             .or_insert_with(|| (site, Pending::default()));
@@ -619,7 +723,7 @@ pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn r
             observe(planner, values, action, phase, site, pending);
         }
     } else if let Some(call) = call
-        && let Some((_, pending)) = planner.vpl01.0.borrow_mut().get_mut(&call)
+        && let Some((_, pending)) = planner.vpl01.pending.borrow_mut().get_mut(&call)
     {
         pending.poisoned = true;
     }

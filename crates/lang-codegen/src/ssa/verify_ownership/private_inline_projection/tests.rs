@@ -16,6 +16,7 @@ struct Fixture {
     child: LoanId,
     alternate: Option<LoanId>,
     alternate_callee: FunctionId,
+    alternate_owner: Option<ValueId>,
     receipt: PrivateInlineReceipt,
     wrong_declaration: lang_frontend::name_resolution::DeclarationId,
     wrong_field: lang_frontend::name_resolution::UnitSymbolId,
@@ -23,14 +24,23 @@ struct Fixture {
 }
 
 fn synthetic_fixture(element: bool, direct: bool) -> Fixture {
+    synthetic_fixture_kind(element, direct, false)
+}
+
+fn synthetic_fixture_kind(element: bool, direct: bool, local: bool) -> Fixture {
     // Derive source identities from real validated names and types. These are
     // separate from the manually emitted physical operation. This is NOT yet
     // the production source-to-slot translation.
-    let body = match (element, direct) {
-        (false, false) => "fun f(inout a: V) { a.xs.add(2) }",
-        (false, true) => "fun f(inout a: V) { push(&a.xs, 2) }",
-        (true, false) => "fun f(inout a: MutableList<V>) { a[0].xs.add(2) }",
-        (true, true) => "fun f(inout a: MutableList<V>) { push(&a[0].xs, 2) }",
+    let body = if local {
+        assert!(element && !direct);
+        r#"fun f(own i: Int, own n: Int) { val a = mutableListOf(V(mutableListOf(1), R(8))); val b = mutableListOf(V(mutableListOf(7), R(9))); a[i].xs.add(n); println("${a.size}"); println("${b.size}") }"#
+    } else {
+        match (element, direct) {
+            (false, false) => "fun f(inout a: V) { a.xs.add(2) }",
+            (false, true) => "fun f(inout a: V) { push(&a.xs, 2) }",
+            (true, false) => "fun f(inout a: MutableList<V>) { a[0].xs.add(2) }",
+            (true, true) => "fun f(inout a: MutableList<V>) { push(&a[0].xs, 2) }",
+        }
     };
     let source = format!(
         "package p\nclass R(var n: Int) {{ deinit() {{ println(\"dR\") }} }}\n         value class V(var xs: MutableList<Int>, var r: R)\n         fun push(inout xs: MutableList<Int>, own n: Int): Unit {{ xs.add(n) }}\n{body}"
@@ -51,11 +61,15 @@ fn synthetic_fixture(element: bool, direct: bool) -> Fixture {
     let field = &nominal.fields()[0];
     let nominal_span = names.names().index().declarations()[decl.index()].name_span();
     let nodes = file.ast().expressions();
-    let call_text = match (element, direct) {
-        (false, false) => "a.xs.add(2)",
-        (false, true) => "push(&a.xs, 2)",
-        (true, false) => "a[0].xs.add(2)",
-        (true, true) => "push(&a[0].xs, 2)",
+    let call_text = if local {
+        "a[i].xs.add(n)"
+    } else {
+        match (element, direct) {
+            (false, false) => "a.xs.add(2)",
+            (false, true) => "push(&a.xs, 2)",
+            (true, false) => "a[0].xs.add(2)",
+            (true, true) => "push(&a[0].xs, 2)",
+        }
     };
     let (source_call, operand) = if direct {
         let call = typed
@@ -89,12 +103,13 @@ fn synthetic_fixture(element: bool, direct: bool) -> Fixture {
         &sources, &inputs, &names, &te, &typed, &_owned,
     )
     .unwrap();
-    let source_identity = crate::ssa::refine::inline_projection_authority::freeze_source_identity(
-        &view,
-        source_call,
-        operand,
-    )
-    .expect("validated source identity before SSA");
+    let mut source_identity =
+        crate::ssa::refine::inline_projection_authority::freeze_source_identity(
+            &view,
+            source_call,
+            operand,
+        )
+        .expect("validated source identity before SSA");
     let wrong_declaration = declaration(&names, "p", "R");
     let wrong_field = nominal.fields()[1].symbol();
     let wrong_call = typed
@@ -258,9 +273,28 @@ fn synthetic_fixture(element: bool, direct: bool) -> Fixture {
             origin.clone(),
         )
         .unwrap();
-    let function_id = module.add_function("f", vec![], origin.clone()).unwrap();
+    let caller_row = names
+        .names()
+        .index()
+        .declarations()
+        .get(declaration(&names, "p", "f").index())
+        .unwrap();
+    let caller_span = file.ast().items().get(caller_row.root()).unwrap().span();
+    let function_id = module
+        .add_function(
+            "f",
+            vec![],
+            if local {
+                Origin::Source(caller_span)
+            } else {
+                origin.clone()
+            },
+        )
+        .unwrap();
     let function = module.function_mut(function_id).unwrap();
-    let parameters = if element {
+    let parameters = if local {
+        vec![EntityType::Value(i32_type), EntityType::Value(i32_type)]
+    } else if element {
         vec![
             exclusive(owner_list),
             EntityType::Value(i32_type),
@@ -276,17 +310,76 @@ fn synthetic_fixture(element: bool, direct: bool) -> Fixture {
     };
     let block = function.add_block(parameters, origin.clone()).unwrap();
     let parameters = function.block(block).unwrap().parameters.clone();
+    let mut alternate_owner = None;
+    let mut local_owner = None;
     let (parent, parent_origin, alternate) = if element {
-        let [owner @ EntityId::Loan(_), EntityId::Value(index), _] = parameters.as_slice() else {
-            panic!("element parameters")
+        let (owner, index) = if local {
+            use lang_frontend::ownership_checking::UnitLoweringFacts;
+            let proof = _owned
+                .ownership()
+                .vpl01(typed.types(), source_call)
+                .expect("actual ordinary local receipt");
+            let (_, _, initializer_span) =
+                proof.local_formation().expect("actual root construction");
+            let alternate_span = typed
+                .types()
+                .container_constructions()
+                .iter()
+                .find_map(|row| {
+                    let span = nodes.get(row.expression().expression()).ok()?.span();
+                    (sources.slice(span).ok()? == "mutableListOf(V(mutableListOf(7), R(9)))")
+                        .then_some(span)
+                })
+                .expect("actual other same-type construction");
+            assert_ne!(initializer_span, alternate_span);
+            let mut construct = |at| {
+                let (_, values) = function
+                    .append_instruction(
+                        block,
+                        Operation::ContainerConstruct {
+                            container: owner_list,
+                            elements: Vec::new(),
+                        },
+                        vec![EntityType::Value(owner_list)],
+                        Origin::Source(at),
+                    )
+                    .unwrap();
+                let [EntityId::Value(value)] = values.as_slice() else {
+                    panic!("local owner")
+                };
+                *value
+            };
+            let first = construct(initializer_span);
+            let second = construct(alternate_span);
+            local_owner = Some(first);
+            alternate_owner = Some(second);
+            let [EntityId::Value(index), EntityId::Value(append)] = parameters.as_slice() else {
+                panic!("scalar slots")
+            };
+            source_identity =
+                crate::ssa::refine::inline_projection_authority::attach_test_issued_local(
+                    source_identity,
+                    proof,
+                    function_id,
+                    caller_span,
+                    (owner_type, list_type, owner_list),
+                    EntityId::Value(first),
+                    *index,
+                    *append,
+                )
+                .expect("frozen local source identity");
+            (EntityId::Value(first), *index)
+        } else {
+            let [owner @ EntityId::Loan(_), EntityId::Value(index), _] = parameters.as_slice()
+            else {
+                panic!("element parameters")
+            };
+            (*owner, *index)
         };
         let (_, place) = function
             .append_instruction(
                 block,
-                Operation::ContainerElementPlace {
-                    owner: *owner,
-                    index: *index,
-                },
+                Operation::ContainerElementPlace { owner, index },
                 vec![EntityType::Place(owner_type)],
                 origin.clone(),
             )
@@ -311,9 +404,9 @@ fn synthetic_fixture(element: bool, direct: bool) -> Fixture {
         (
             *parent,
             PrivateInlineParent::Element {
-                owner: *owner,
+                owner,
                 place: *place,
-                index: *index,
+                index,
             },
             None,
         )
@@ -327,7 +420,7 @@ fn synthetic_fixture(element: bool, direct: bool) -> Fixture {
             Some(*alternate),
         )
     };
-    let EntityId::Value(value) = parameters[2] else {
+    let EntityId::Value(value) = parameters[if local { 1 } else { 2 }] else {
         panic!("scalar")
     };
     let (formation, child) = function
@@ -387,6 +480,11 @@ fn synthetic_fixture(element: bool, direct: bool) -> Fixture {
             )
             .unwrap();
     }
+    for owner in alternate_owner.into_iter().chain(local_owner) {
+        function
+            .append_instruction(block, Operation::Drop { owner }, Vec::new(), origin.clone())
+            .unwrap();
+    }
     function
         .set_terminator(block, TerminatorKind::Return { values: vec![] }, origin)
         .unwrap();
@@ -419,6 +517,7 @@ fn synthetic_fixture(element: bool, direct: bool) -> Fixture {
         child,
         alternate,
         alternate_callee,
+        alternate_owner,
         receipt,
         wrong_declaration,
         wrong_field,
@@ -639,5 +738,122 @@ fn private_inline_projection_exact_loan_receipt_and_inline_gep() {
                 });
             }
         }
+    }
+}
+
+/// Change the operation AND mutable receipt consistently. The independently
+/// issued source IDs and original local initializer must still reject them.
+#[test]
+fn ordinary_vpl_issued_local_index_and_append_identity_reject_swaps() {
+    let positive = synthetic_fixture_kind(true, false, true);
+    verify_program(&positive.program).expect("private local identity method");
+    crate::llvm::render_verified_program(&positive.program)
+        .expect("verified private local inline GEP");
+    for mutation in [0, 1, 2, 3] {
+        let mut fixture = synthetic_fixture_kind(true, false, true);
+        let function = fixture
+            .program
+            .module_mut(fixture.module)
+            .unwrap()
+            .function_mut(fixture.function)
+            .unwrap();
+        let PrivateInlineParent::Element {
+            owner,
+            place,
+            index,
+        } = fixture.receipt.parent_origin
+        else {
+            panic!("element root")
+        };
+        let PrivateInlineConsumer::Append { element } = fixture.receipt.use_ else {
+            panic!("append")
+        };
+        let Definition::InstructionResult {
+            instruction: project,
+            ..
+        } = function.entity(EntityId::Place(place)).unwrap().definition
+        else {
+            panic!("project")
+        };
+        let alternate = fixture.alternate_owner.expect("other same-type list");
+        match mutation {
+            0 => {
+                let Operation::ContainerElementPlace { owner, .. } =
+                    &mut function.instructions[project.index()].operation
+                else {
+                    panic!("project")
+                };
+                *owner = EntityId::Value(alternate);
+                let receipt = &mut function
+                    .private_inline_receipts
+                    .get_mut(&fixture.child)
+                    .unwrap()
+                    .receipt;
+                receipt.parent_origin = PrivateInlineParent::Element {
+                    owner: EntityId::Value(alternate),
+                    place,
+                    index,
+                };
+            }
+            1 => {
+                let Operation::ContainerElementPlace { index, .. } =
+                    &mut function.instructions[project.index()].operation
+                else {
+                    panic!("project")
+                };
+                *index = element;
+                let receipt = &mut function
+                    .private_inline_receipts
+                    .get_mut(&fixture.child)
+                    .unwrap()
+                    .receipt;
+                receipt.parent_origin = PrivateInlineParent::Element {
+                    owner,
+                    place,
+                    index: element,
+                };
+            }
+            2 => {
+                let Operation::ContainerAppendInout { element, .. } =
+                    &mut function.instructions[fixture.receipt.consumer.index()].operation
+                else {
+                    panic!("append")
+                };
+                *element = index;
+                function
+                    .private_inline_receipts
+                    .get_mut(&fixture.child)
+                    .unwrap()
+                    .receipt
+                    .use_ = PrivateInlineConsumer::Append { element: index };
+            }
+            _ => {
+                let Definition::InstructionResult { instruction, .. } =
+                    function.entity(owner).unwrap().definition
+                else {
+                    panic!("local source")
+                };
+                let Definition::InstructionResult {
+                    instruction: other, ..
+                } = function
+                    .entity(EntityId::Value(alternate))
+                    .unwrap()
+                    .definition
+                else {
+                    panic!("other source")
+                };
+                function.instructions[instruction.index()].origin =
+                    function.instructions[other.index()].origin.clone();
+            }
+        }
+        let errors = verify_program(&fixture.program).unwrap_err();
+        assert!(
+            errors.errors.iter().any(|error| matches!(
+                error.kind,
+                VerifyErrorKind::OperationContract { reason: CONTRACT }
+            )),
+            "mutation={mutation} {errors:?}"
+        );
+        assert!(crate::llvm::render_verified_program(&fixture.program).is_err());
     }
 }

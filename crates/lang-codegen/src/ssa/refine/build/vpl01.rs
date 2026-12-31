@@ -2,7 +2,7 @@
 //! real Builder path, held closed at dispatch pending receipt parity.
 use super::*;
 use crate::ssa::refine::{
-    emit::vpl01::{ParentSlots, Planned},
+    emit::vpl01::{IssuedSlots, ParentSlots, Planned},
     inline_projection_authority::{OrdinaryConsumer, OrdinaryPlan},
 };
 use lang_frontend::type_checking::BuiltinType;
@@ -83,6 +83,10 @@ impl Builder<'_, '_> {
         } else {
             None
         };
+        let issued = IssuedSlots::reserved(plan, root, index).ok_or_else(invalid)?;
+        if self.body.vpl_issued.insert(plan.call, issued).is_some() {
+            return Err(invalid());
+        }
         Ok(Reserved { root, index })
     }
 
@@ -201,6 +205,15 @@ impl Builder<'_, '_> {
                 let reserved = self.reserve_vpl(plan)?;
                 let slot = self.required_element(element)?.ok_or_else(invalid)?;
                 let element_slot = self.adapt(slot, element, int)?;
+                if !self
+                    .body
+                    .vpl_issued
+                    .get_mut(&plan.call)
+                    .ok_or_else(invalid)?
+                    .evaluated_append(plan, element, element_slot)
+                {
+                    return Err(invalid());
+                }
                 self.deliver(element);
                 let active = self.activate_vpl(plan, reserved, Some(element_slot))?;
                 self.push(

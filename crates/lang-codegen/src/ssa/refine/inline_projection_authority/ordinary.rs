@@ -4,7 +4,8 @@
 use super::*;
 use crate::ssa::{
     model::{
-        EntityId, Function, FunctionId, InstructionId, LoanId, SsaTypeId,
+        Definition, EntityId, Function, FunctionId, InstructionId, LoanId, Operation, SsaTypeId,
+        ValueId,
         definition::{
             PrivateInlineAuthorization, PrivateInlineConsumer, PrivateInlineParent,
             PrivateInlineReceipt,
@@ -26,7 +27,25 @@ pub(super) struct FrozenOrdinaryIdentity {
     owner: SsaTypeId,
     field: SsaTypeId,
     root_entry: Option<usize>,
+    root_type: SsaTypeId,
+    local_root: Option<LocalRoot>,
     callee: Option<FunctionId>,
+    issued: Option<IssuedPhysical>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LocalRoot {
+    declaration: Span,
+    initializer: UnitExpressionId,
+    initializer_span: Span,
+}
+
+/// Resolved independently from the separately sealed source evaluation
+/// Slots, not from the mutable physical projection or its receipt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ssa::refine) struct IssuedPhysical {
+    pub(in crate::ssa::refine) root: EntityId,
+    pub(in crate::ssa::refine) index: Option<ValueId>,
+    pub(in crate::ssa::refine) append: Option<ValueId>,
 }
 impl FrozenOrdinaryIdentity {
     pub(super) fn matches(self, receipt: &PrivateInlineReceipt, function: &Function) -> bool {
@@ -37,27 +56,54 @@ impl FrozenOrdinaryIdentity {
         {
             return false;
         }
+        let Some(issued) = self.issued else {
+            return false;
+        };
         let entry = function.blocks.first();
-        let root_matches = match (self.root_entry, receipt.parent_origin) {
-            (Some(expected), PrivateInlineParent::Parameter { entry_index }) => {
+        let root_matches = match (self.root_entry, self.local_root, receipt.parent_origin) {
+            (Some(expected), None, PrivateInlineParent::Parameter { entry_index }) => {
                 expected == entry_index
+                    && issued.index.is_none()
+                    && issued.root == EntityId::Loan(receipt.parent)
+                    && entry.and_then(|block| block.parameters.get(expected)) == Some(&issued.root)
             }
-            (Some(expected), PrivateInlineParent::Element { owner, .. }) => {
-                entry.and_then(|block| block.parameters.get(expected)) == Some(&owner)
+            (Some(expected), None, PrivateInlineParent::Element { owner, index, .. }) => {
+                issued.root == owner
+                    && issued.index == Some(index)
+                    && entry.and_then(|block| block.parameters.get(expected)) == Some(&owner)
             }
             (
                 None,
+                Some(local),
                 PrivateInlineParent::Element {
-                    owner: EntityId::Value(_),
+                    owner: owner @ EntityId::Value(_),
+                    index,
                     ..
                 },
-            ) => true,
+            ) => {
+                if issued.root != owner || issued.index != Some(index) {
+                    return false;
+                }
+                let Some(entity) = function.entity(owner) else {
+                    return false;
+                };
+                let Definition::InstructionResult {
+                    instruction,
+                    index: 0,
+                } = entity.definition
+                else {
+                    return false;
+                };
+                entity.ty == crate::ssa::model::EntityType::Value(self.root_type) && function.instruction(instruction).is_some_and(|inst| inst.origin.span() == local.initializer_span && matches!(inst.operation, Operation::ContainerConstruct { container, .. } if container == self.root_type))
+            }
             _ => false,
         };
         root_matches
-            && match (self.callee, receipt.use_) {
-                (None, PrivateInlineConsumer::Append { .. }) => true,
-                (Some(expected), PrivateInlineConsumer::Direct { callee, .. }) => {
+            && match (self.callee, receipt.use_, issued.append) {
+                (None, PrivateInlineConsumer::Append { element }, Some(expected)) => {
+                    element == expected
+                }
+                (Some(expected), PrivateInlineConsumer::Direct { callee, .. }, None) => {
                     expected == callee
                 }
                 _ => false,
@@ -95,14 +141,25 @@ pub(in crate::ssa::refine) struct OrdinaryPlan {
 
 impl OrdinaryPlan {
     pub(in crate::ssa::refine) fn physical_receipt(
-        self,
+        mut self,
+        issued: IssuedPhysical,
         parent: LoanId,
         parent_origin: PrivateInlineParent,
         formation: InstructionId,
         consumer: InstructionId,
         use_: PrivateInlineConsumer,
         end: InstructionId,
-    ) -> PrivateInlineAuthorization {
+    ) -> Option<PrivateInlineAuthorization> {
+        if self
+            .source
+            .ordinary
+            .as_mut()?
+            .issued
+            .replace(issued)
+            .is_some()
+        {
+            return None;
+        }
         let receipt = PrivateInlineReceipt {
             parent,
             parent_origin,
@@ -121,7 +178,7 @@ impl OrdinaryPlan {
             use_,
             end,
         };
-        PrivateInlineAuthorization::new(self.source, receipt)
+        Some(PrivateInlineAuthorization::new(self.source, receipt))
     }
 
     /// Select the actual routine and exact source receipt using the already-
@@ -278,6 +335,36 @@ impl OrdinaryPlan {
             return None;
         }
         let root_physical = *types.type_ids.get(&root_ty)?;
+        let local_root = if root_entry.is_none() {
+            let (declaration, initializer, initializer_span) = receipt.local_formation()?;
+            let symbol = inputs
+                .names
+                .names()
+                .source_units()
+                .get(site.root.source_unit().index())?
+                .resolution()
+                .symbols()
+                .get(site.root.symbol().index())?;
+            if initializer.source_unit() != inputs.source_unit
+                || declaration != symbol.span()
+                || initializer_span != nodes.get(initializer.expression()).ok()?.span()
+                || initializer_span.end() > call_span.start()
+                || inputs.typed.expression_type(initializer) != Some(root_ty)
+            {
+                return None;
+            }
+            Some(LocalRoot {
+                declaration,
+                initializer,
+                initializer_span,
+            })
+        } else {
+            if receipt.local_formation().is_some() {
+                return None;
+            }
+            None
+        };
+
         let (consumer, use_, callee_span, callee_id) = if receipt.receiver() {
             let callee_node = nodes.get(*callee).ok()?;
             if !matches!(callee_node.payload(), Expression::Member { receiver, safe: false, .. } if *receiver == site.operand.expression())
@@ -386,7 +473,10 @@ impl OrdinaryPlan {
                 owner: owner_physical,
                 field: field_physical,
                 root_entry,
+                root_type: root_physical,
+                local_root,
                 callee: callee_id,
+                issued: None,
             }),
         };
         Some(Self {
@@ -406,4 +496,51 @@ impl OrdinaryPlan {
             consumer,
         })
     }
+}
+
+/// Method-only mutation fixture: source identity comes from the real ordinary
+/// FE receipt, while the deliberately hand-emitted SSA tests that replacing
+/// both the mutable physical receipt and operation cannot change issued IDs.
+/// This does not certify the ordinary Builder or open the ordinary selector.
+pub(in crate::ssa) fn attach_test_issued_local(
+    mut source: PrivateSourceIdentity,
+    proof: &lang_frontend::ownership_checking::UnitVpl01Receipt,
+    caller: FunctionId,
+    caller_span: Span,
+    types: (SsaTypeId, SsaTypeId, SsaTypeId),
+    root: EntityId,
+    index: ValueId,
+    append: ValueId,
+) -> Option<PrivateSourceIdentity> {
+    let (declaration, initializer, initializer_span) = proof.local_formation()?;
+    let site = proof.site();
+    if source.authority.call != site.call
+        || source.authority.operand != site.operand
+        || source.authority.declaration != site.declaration
+        || source.authority.field != site.field
+        || !matches!(source.authority.parent, Parent::Element { root, index, .. } if root == site.root && Some(index) == site.index)
+        || !proof.receiver()
+    {
+        return None;
+    }
+    source.ordinary = Some(FrozenOrdinaryIdentity {
+        caller,
+        caller_span,
+        owner: types.0,
+        field: types.1,
+        root_entry: None,
+        root_type: types.2,
+        local_root: Some(LocalRoot {
+            declaration,
+            initializer,
+            initializer_span,
+        }),
+        callee: None,
+        issued: Some(IssuedPhysical {
+            root,
+            index: Some(index),
+            append: Some(append),
+        }),
+    });
+    Some(source)
 }
