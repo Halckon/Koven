@@ -316,7 +316,7 @@ impl EntityId {
     }
 }
 
-mod definition;
+pub(in crate::ssa) mod definition;
 pub(crate) use definition::{Definition, EntityData, ScopedSnapshotOrigin};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -606,6 +606,8 @@ pub(crate) struct Function {
     pub(crate) loans: Vec<EntityData>,
     pub(crate) debug_locals: Vec<super::debug_locals::DebugLocal>,
     pub(crate) scoped_snapshot_origins: BTreeMap<InstructionId, ScopedSnapshotOrigin>,
+    #[cfg(test)]
+    pub(crate) private_inline_receipts: BTreeMap<LoanId, definition::PrivateInlineReceipt>,
     pub(crate) origin: Origin,
 }
 
@@ -962,6 +964,8 @@ impl Module {
             loans: Vec::new(),
             debug_locals: Vec::new(),
             scoped_snapshot_origins: BTreeMap::new(),
+            #[cfg(test)]
+            private_inline_receipts: BTreeMap::new(),
             origin,
         });
         Ok(id)

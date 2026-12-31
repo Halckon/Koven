@@ -49,6 +49,39 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 )?;
                 self.loans.insert(*result, pointer);
             }
+            #[cfg(test)]
+            Operation::PrivateExclusiveInlineFieldLoan(projection) => {
+                let base = &projection.base;
+                let field = &projection.field;
+                let [EntityId::Loan(result)] = instruction.results.as_slice() else {
+                    return Err(invalid_result_count(
+                        "private inline field loan",
+                        1,
+                        instruction.results.len(),
+                    ));
+                };
+                let EntityType::Loan { target, .. } = self
+                    .function
+                    .entity(EntityId::Loan(*base))
+                    .ok_or_else(|| {
+                        LlvmAdapterError::InvalidSsa(
+                            "private inline field base is missing".to_owned(),
+                        )
+                    })?
+                    .ty
+                else {
+                    return Err(LlvmAdapterError::InvalidSsa(
+                        "private inline field base is not a loan".to_owned(),
+                    ));
+                };
+                let pointer = self.builder.build_struct_gep(
+                    self.dependencies.type_map.aggregate_type(target)?,
+                    self.access(crate::ssa::model::PlaceAccess::Loan(*base))?,
+                    *field as u32,
+                    &format!("l{}", result.index()),
+                )?;
+                self.loans.insert(*result, pointer);
+            }
             Operation::SharedHeapFieldLoan { base, field }
             | Operation::ExclusiveHeapFieldLoan { base, field } => {
                 let [EntityId::Loan(result)] = instruction.results.as_slice() else {

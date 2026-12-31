@@ -1,0 +1,531 @@
+//! Synthetic actual typed SSA exercises only; the ordinary Refine emitter remains closed.
+use super::*;
+use crate::ssa::{
+    model::{ModuleId, Origin, Program, TypeOrigin},
+    unit_lower_test_support::{analyze, declaration, parsed},
+    verify::verify_program,
+};
+use lang_frontend::{
+    name_resolution::SourceUnitInput, source::SourceMap, type_checking::standard_environments,
+};
+
+struct Fixture {
+    program: Program,
+    module: ModuleId,
+    function: FunctionId,
+    child: LoanId,
+    alternate: Option<LoanId>,
+    alternate_callee: FunctionId,
+    receipt: PrivateInlineReceipt,
+}
+
+fn synthetic_fixture(element: bool, direct: bool) -> Fixture {
+    // Derive source identities from real validated names and types. These are
+    // separate from the manually emitted physical operation. This is NOT yet
+    // the production source-to-slot translation.
+    let body = match (element, direct) {
+        (false, false) => "fun f(inout a: V) { a.xs.add(2) }",
+        (false, true) => "fun f(inout a: V) { push(&a.xs, 2) }",
+        (true, false) => "fun f(inout a: MutableList<V>) { a[0].xs.add(2) }",
+        (true, true) => "fun f(inout a: MutableList<V>) { push(&a[0].xs, 2) }",
+    };
+    let source = format!(
+        "package p\nclass R(var n: Int) {{ deinit() {{ println(\"dR\") }} }}\n         value class V(var xs: MutableList<Int>, var r: R)\n         fun push(inout xs: MutableList<Int>, own n: Int): Unit {{ xs.add(n) }}\n{body}"
+    );
+    let mut sources = SourceMap::new();
+    let (id, file) = parsed(&mut sources, "p/main.ko", &source);
+    let inputs = [SourceUnitInput::new("root", "p/main.ko", id, &file)];
+    let (ne, te) = standard_environments();
+    let (names, typed, _owned) = analyze(&sources, &inputs, &ne, &te);
+    let decl = declaration(&names, "p", "V");
+    let nominal = typed
+        .types()
+        .signatures()
+        .declaration(decl)
+        .unwrap()
+        .nominal()
+        .unwrap();
+    let field = &nominal.fields()[0];
+    let nominal_span = names.names().index().declarations()[decl.index()].name_span();
+    let nodes = file.ast().expressions();
+    let call_text = match (element, direct) {
+        (false, false) => "a.xs.add(2)",
+        (false, true) => "push(&a.xs, 2)",
+        (true, false) => "a[0].xs.add(2)",
+        (true, true) => "push(&a[0].xs, 2)",
+    };
+    let (source_call, operand) = if direct {
+        let call = typed
+            .types()
+            .calls()
+            .iter()
+            .find(|call| {
+                sources
+                    .slice(nodes.get(call.expression().expression()).unwrap().span())
+                    .unwrap()
+                    == call_text
+            })
+            .unwrap();
+        (
+            call.expression(),
+            lang_frontend::type_checking::UnitExpressionId::new(
+                call.expression().source_unit(),
+                call.source_arguments(&file).unwrap()[0].value,
+            ),
+        )
+    } else {
+        let append = typed
+            .types()
+            .container_appends()
+            .iter()
+            .find(|append| sources.slice(append.span()).unwrap() == call_text)
+            .unwrap();
+        (append.expression(), append.receiver())
+    };
+    let projection_span = nodes.get(operand.expression()).unwrap().span();
+    let call_span = nodes.get(source_call.expression()).unwrap().span();
+    assert_eq!(
+        typed.types().aggregate_projection(operand).unwrap().field(),
+        field.symbol()
+    );
+    #[cfg(feature = "loan-observation-test-support")]
+    {
+        use lang_frontend::{
+            name_resolution::UnitReferenceTarget,
+            ownership_checking::{Vpl01Site, legacy_ownership_eq, observe_vpl01_private},
+            type_checking::UnitAggregateProjectionReceiver,
+        };
+        let projection = typed.types().aggregate_projection(operand).unwrap();
+        let UnitAggregateProjectionReceiver::Expression(parent) = projection.receiver() else {
+            panic!("written parent")
+        };
+        let (root_expr, index) = if element {
+            let descriptor = typed.types().element_place(parent).unwrap();
+            (descriptor.receiver(), Some(descriptor.index()))
+        } else {
+            (parent, None)
+        };
+        let root_span = nodes.get(root_expr.expression()).unwrap().span();
+        let [reference] = names
+            .names()
+            .references_at(root_expr.source_unit(), root_span)
+        else {
+            panic!("one root reference")
+        };
+        let UnitReferenceTarget::Symbol(root) = reference.target() else {
+            panic!("named root")
+        };
+        let site = Vpl01Site {
+            source: id,
+            call: source_call,
+            operand,
+            parent,
+            index,
+            root: *root,
+            declaration: decl,
+            field: field.symbol(),
+        };
+        let (product, observations) =
+            observe_vpl01_private(&sources, &inputs, &names, &te, &typed, &[site]).unwrap();
+        assert!(legacy_ownership_eq(_owned.ownership(), &product));
+        let [observed] = observations.as_slice() else {
+            panic!("actual bounded source pending receipt {observations:?}")
+        };
+        assert_eq!(observed.site, site);
+        assert_eq!(observed.end, call_span);
+        assert_eq!(observed.receiver, !direct);
+    }
+    let origin = Origin::Source(call_span);
+
+    let mut program = Program::default();
+    let module_id = program.add_module("p");
+    let module = program.module_mut(module_id).unwrap();
+    let i32_type = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let list_type = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::MutableList,
+        element: i32_type,
+    });
+    let payload = module
+        .add_aggregate_type("R.payload", vec![i32_type])
+        .unwrap();
+    let resource = module.declare_heap_owner("R").unwrap();
+    module.define_heap_owner(resource, payload).unwrap();
+    let receiver = EntityType::Loan {
+        kind: LoanKind::Shared,
+        target: resource,
+    };
+    let deinit = module
+        .add_instance_function("R.deinit", receiver, vec![], origin.clone())
+        .unwrap();
+    let body = module.function_mut(deinit).unwrap();
+    let entry = body.add_block(vec![receiver], origin.clone()).unwrap();
+    body.set_terminator(
+        entry,
+        TerminatorKind::Return { values: vec![] },
+        origin.clone(),
+    )
+    .unwrap();
+    module.set_deinit(resource, deinit).unwrap();
+    let owner_type = module
+        .add_aggregate_type("V", vec![list_type, resource])
+        .unwrap();
+    module.set_type_origin(
+        owner_type,
+        TypeOrigin {
+            primary: nominal_span,
+            declaration: nominal_span,
+        },
+    );
+    let owner_list = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::MutableList,
+        element: owner_type,
+    });
+    let exclusive = |target| EntityType::Loan {
+        kind: LoanKind::Exclusive,
+        target,
+    };
+    let callee = module.add_function("push", vec![], origin.clone()).unwrap();
+    let push = module.function_mut(callee).unwrap();
+    let block = push
+        .add_block(
+            vec![exclusive(list_type), EntityType::Value(i32_type)],
+            origin.clone(),
+        )
+        .unwrap();
+    let formals = push.block(block).unwrap().parameters.clone();
+    let [EntityId::Loan(xs), EntityId::Value(n)] = formals.as_slice() else {
+        panic!("push parameters")
+    };
+    push.append_instruction(
+        block,
+        Operation::ContainerAppendInout {
+            loan: *xs,
+            element: *n,
+        },
+        vec![],
+        origin.clone(),
+    )
+    .unwrap();
+    push.set_terminator(
+        block,
+        TerminatorKind::Return { values: vec![] },
+        origin.clone(),
+    )
+    .unwrap();
+    let alternate_callee = module
+        .add_function("push_other", vec![], origin.clone())
+        .unwrap();
+    let other = module.function_mut(alternate_callee).unwrap();
+    let entry = other
+        .add_block(
+            vec![exclusive(list_type), EntityType::Value(i32_type)],
+            origin.clone(),
+        )
+        .unwrap();
+    other
+        .set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            origin.clone(),
+        )
+        .unwrap();
+    let function_id = module.add_function("f", vec![], origin.clone()).unwrap();
+    let function = module.function_mut(function_id).unwrap();
+    let parameters = if element {
+        vec![
+            exclusive(owner_list),
+            EntityType::Value(i32_type),
+            EntityType::Value(i32_type),
+        ]
+    } else {
+        // Independent same-type formal is here only for the wrong-parent mutation.
+        vec![
+            exclusive(owner_type),
+            exclusive(owner_type),
+            EntityType::Value(i32_type),
+        ]
+    };
+    let block = function.add_block(parameters, origin.clone()).unwrap();
+    let parameters = function.block(block).unwrap().parameters.clone();
+    let (parent, parent_origin, alternate) = if element {
+        let [owner @ EntityId::Loan(_), EntityId::Value(index), _] = parameters.as_slice() else {
+            panic!("element parameters")
+        };
+        let (_, place) = function
+            .append_instruction(
+                block,
+                Operation::ContainerElementPlace {
+                    owner: *owner,
+                    index: *index,
+                },
+                vec![EntityType::Place(owner_type)],
+                origin.clone(),
+            )
+            .unwrap();
+        let [EntityId::Place(place)] = place.as_slice() else {
+            panic!("element place")
+        };
+        let (_, parent) = function
+            .append_instruction(
+                block,
+                Operation::BorrowBegin {
+                    place: *place,
+                    kind: LoanKind::Exclusive,
+                },
+                vec![exclusive(owner_type)],
+                origin.clone(),
+            )
+            .unwrap();
+        let [EntityId::Loan(parent)] = parent.as_slice() else {
+            panic!("element loan")
+        };
+        (
+            *parent,
+            PrivateInlineParent::Element {
+                owner: *owner,
+                place: *place,
+                index: *index,
+            },
+            None,
+        )
+    } else {
+        let [EntityId::Loan(parent), EntityId::Loan(alternate), _] = parameters.as_slice() else {
+            panic!("direct parents")
+        };
+        (
+            *parent,
+            PrivateInlineParent::Parameter { entry_index: 0 },
+            Some(*alternate),
+        )
+    };
+    let EntityId::Value(value) = parameters[2] else {
+        panic!("scalar")
+    };
+    let (formation, child) = function
+        .append_instruction(
+            block,
+            Operation::PrivateExclusiveInlineFieldLoan(PrivateInlineProjection {
+                base: parent,
+                field: 0,
+            }),
+            vec![exclusive(list_type)],
+            Origin::Source(projection_span),
+        )
+        .unwrap();
+    let [EntityId::Loan(child)] = child.as_slice() else {
+        panic!("inline loan")
+    };
+    let child = *child;
+    let (operation, use_) = if direct {
+        (
+            Operation::DirectCall {
+                receiver: None,
+                callee,
+                arguments: vec![EntityId::Loan(child), EntityId::Value(value)],
+            },
+            PrivateInlineConsumer::Direct {
+                callee,
+                parameter: 0,
+            },
+        )
+    } else {
+        (
+            Operation::ContainerAppendInout {
+                loan: child,
+                element: value,
+            },
+            PrivateInlineConsumer::Append { element: value },
+        )
+    };
+    let (consumer, _) = function
+        .append_instruction(block, operation, vec![], origin.clone())
+        .unwrap();
+    let (end, _) = function
+        .append_instruction(
+            block,
+            Operation::BorrowEnd { loan: child },
+            vec![],
+            origin.clone(),
+        )
+        .unwrap();
+    if element {
+        function
+            .append_instruction(
+                block,
+                Operation::BorrowEnd { loan: parent },
+                vec![],
+                origin.clone(),
+            )
+            .unwrap();
+    }
+    function
+        .set_terminator(block, TerminatorKind::Return { values: vec![] }, origin)
+        .unwrap();
+    let receipt = PrivateInlineReceipt {
+        parent,
+        parent_origin,
+        owner_type,
+        field_type: list_type,
+        field_index: 0,
+        declaration: decl,
+        field_symbol: field.symbol(),
+        nominal_span,
+        field_span: field.span(),
+        projection_span,
+        source_call,
+        call_span,
+        formation,
+        consumer,
+        use_,
+        end,
+    };
+    function.private_inline_receipts.insert(child, receipt);
+    Fixture {
+        program,
+        module: module_id,
+        function: function_id,
+        child,
+        alternate,
+        alternate_callee,
+        receipt,
+    }
+}
+
+fn reject(fixture: &Fixture, mutate: impl FnOnce(&mut Function)) {
+    let mut program = fixture.program.clone();
+    mutate(
+        program
+            .module_mut(fixture.module)
+            .unwrap()
+            .function_mut(fixture.function)
+            .unwrap(),
+    );
+    assert!(verify_program(&program).is_err());
+    assert!(crate::llvm::render_verified_program(&program).is_err());
+}
+
+fn reject_contract(fixture: &Fixture, mutate: impl FnOnce(&mut Function)) {
+    let mut program = fixture.program.clone();
+    mutate(
+        program
+            .module_mut(fixture.module)
+            .unwrap()
+            .function_mut(fixture.function)
+            .unwrap(),
+    );
+    let errors = verify_program(&program).unwrap_err();
+    assert!(
+        errors.errors.iter().any(|error| matches!(
+            error.kind,
+            VerifyErrorKind::OperationContract { reason: CONTRACT }
+        )),
+        "{errors:?}"
+    );
+    assert!(crate::llvm::render_verified_program(&program).is_err());
+}
+
+#[test]
+fn private_inline_projection_exact_loan_receipt_and_inline_gep() {
+    for element in [false, true] {
+        for direct in [false, true] {
+            let fixture = synthetic_fixture(element, direct);
+            verify_program(&fixture.program).expect("bounded private physical receipt");
+            let ir = crate::llvm::render_verified_program(&fixture.program)
+                .expect("verified inline GEP");
+            assert!(
+                ir.lines()
+                    .any(|line| line.contains("getelementptr inbounds")
+                        && line.contains(&format!("l{}", fixture.child.index()))),
+                "{ir}"
+            );
+            reject_contract(&fixture, |function| {
+                function.private_inline_receipts.clear();
+            });
+            reject(&fixture, |function| {
+                let projection = &mut function.instructions[fixture.receipt.formation.index()];
+                projection.operation =
+                    Operation::PrivateExclusiveInlineFieldLoan(PrivateInlineProjection {
+                        base: fixture.receipt.parent,
+                        field: 1,
+                    });
+            });
+            reject_contract(&fixture, |function| {
+                let receipt = function
+                    .private_inline_receipts
+                    .get_mut(&fixture.child)
+                    .unwrap();
+                receipt.call_span = receipt.field_span;
+            });
+            reject_contract(&fixture, |function| {
+                let receipt = function
+                    .private_inline_receipts
+                    .get_mut(&fixture.child)
+                    .unwrap();
+                receipt.consumer = receipt.end;
+            });
+            reject(&fixture, |function| {
+                function.instructions[fixture.receipt.end.index()].operation =
+                    Operation::BorrowEnd {
+                        loan: fixture.receipt.parent,
+                    };
+            });
+            reject(&fixture, |function| {
+                let entry = function.blocks.first_mut().unwrap();
+                let index = entry
+                    .instructions
+                    .iter()
+                    .position(|&id| id == fixture.receipt.consumer)
+                    .unwrap();
+                entry.instructions.swap(index, index + 1);
+            });
+            if let Some(other) = fixture.alternate {
+                reject_contract(&fixture, |function| {
+                    function.instructions[fixture.receipt.formation.index()].operation =
+                        Operation::PrivateExclusiveInlineFieldLoan(PrivateInlineProjection {
+                            base: other,
+                            field: 0,
+                        });
+                });
+            }
+            if let PrivateInlineParent::Element { place, .. } = fixture.receipt.parent_origin {
+                reject_contract(&fixture, |function| {
+                    let Definition::InstructionResult { instruction, .. } =
+                        function.entity(EntityId::Place(place)).unwrap().definition
+                    else {
+                        panic!("element place")
+                    };
+                    let EntityId::Value(other_index) = function.blocks[0].parameters[2] else {
+                        panic!("other Int")
+                    };
+                    let Operation::ContainerElementPlace { index, .. } =
+                        &mut function.instructions[instruction.index()].operation
+                    else {
+                        panic!("element")
+                    };
+                    *index = other_index;
+                });
+            }
+            if matches!(fixture.receipt.use_, PrivateInlineConsumer::Direct { .. }) {
+                reject_contract(&fixture, |function| {
+                    let Operation::DirectCall { callee, .. } =
+                        &mut function.instructions[fixture.receipt.consumer.index()].operation
+                    else {
+                        panic!("direct")
+                    };
+                    *callee = fixture.alternate_callee;
+                });
+                reject(&fixture, |function| {
+                    let Operation::DirectCall { arguments, .. } =
+                        &mut function.instructions[fixture.receipt.consumer.index()].operation
+                    else {
+                        panic!("direct")
+                    };
+                    arguments[1] = EntityId::Loan(fixture.child);
+                });
+            }
+        }
+    }
+}

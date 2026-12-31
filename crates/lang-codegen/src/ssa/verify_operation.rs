@@ -587,6 +587,16 @@ pub(super) fn verify_operation(
                             }]
                     })
         }
+        #[cfg(test)]
+        Operation::PrivateExclusiveInlineFieldLoan(projection) => {
+            super::verify_ownership::vpl::operation_contract(
+                module,
+                function,
+                projection.base,
+                projection.field,
+                &results,
+            )
+        }
         Operation::SharedHeapFieldLoan { base, field } => {
             matches!(
                 function

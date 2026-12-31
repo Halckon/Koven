@@ -130,6 +130,12 @@ pub(super) fn record_call(
             );
             continue;
         }
+        #[cfg(test)]
+        if vpl::selected_direct(function, *loan, instruction, index) {
+            // Exact validated private inline storage is not a local SSA snapshot;
+            // this does not classify it as a generic heap/parameter loan.
+            continue;
+        }
         let is_move_only = module.type_ownership(target) == Some(Ownership::MoveOnly);
         let is_param = is_move_only && is_parameter_loan(function, reborrows, *loan);
         let uses_heap =

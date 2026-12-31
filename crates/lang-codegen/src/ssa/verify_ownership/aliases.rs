@@ -442,6 +442,14 @@ impl AliasRoots {
                         changed |=
                             union_from(&mut roots, instruction.results[0], EntityId::Loan(*base));
                     }
+                    #[cfg(test)]
+                    Operation::PrivateExclusiveInlineFieldLoan(projection) => {
+                        changed |= union_from(
+                            &mut roots,
+                            instruction.results[0],
+                            EntityId::Loan(projection.base),
+                        );
+                    }
                     Operation::SharedHeapFieldLoan { base, .. }
                     | Operation::ExclusiveHeapFieldLoan { base, .. } => {
                         changed |=
@@ -607,6 +615,10 @@ pub(in crate::ssa) mod map {
                         | Operation::MapIterationKeyLoan { source, .. }
                         | Operation::MapIterationValueLoan { source, .. }
                         | Operation::MapRequireValue { source, .. } => (source, true),
+                        #[cfg(test)]
+                        Operation::PrivateExclusiveInlineFieldLoan(projection) => {
+                            (projection.base, true)
+                        }
                         Operation::SharedFieldLoan { base: source, .. }
                         | Operation::SharedReferenceFollow { source } => (source, false),
                         Operation::BorrowBegin { place, .. } => {
