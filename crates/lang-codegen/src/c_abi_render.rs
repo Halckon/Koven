@@ -99,7 +99,8 @@ impl CFnAbiPlan {
                         param.ty.expect("slice scalar param").c_type_name()
                     )
                 }
-                CParamPassing::PodStructConstPtr(idx) => {
+                CParamPassing::PodStructConstPtr(idx)
+                | CParamPassing::NullablePodStructPtr(idx) => {
                     let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
                     format!("const {} *{name}", pod_structs[idx].name)
                 }
@@ -130,7 +131,8 @@ impl CFnAbiPlan {
                 let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
                 parts.push(format!("{} *{out_val}", ty.c_type_name()));
             }
-            CResultPlan::PodStructOut { struct_index } => {
+            CResultPlan::PodStructOut { struct_index }
+            | CResultPlan::NullablePodStructOut { struct_index } => {
                 let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
                 parts.push(format!("{} *{out_val}", pod_structs[struct_index].name));
             }

@@ -276,6 +276,8 @@ pub enum CParamPassing {
     PodStructConstPtr(usize),
     /// Exclusive non-null pointer to POD struct (`S *argN`) for `inout x: S`.
     PodStructInOutPtr(usize),
+    /// Nullable read-only pointer to POD struct (`const S *argN`, `NULL` = `null`) for `x: S?`.
+    NullablePodStructPtr(usize),
     /// Read-only POD struct sequence view (`const S *argN_ptr, size_t argN_len`) for `List<S>` / `Array<S>`.
     PodStructSliceView(usize),
 }
@@ -362,6 +364,11 @@ pub enum CResultPlan {
         /// Index into `CLibraryExportPlan::pod_structs`.
         struct_index: usize,
     },
+    /// Nullable POD struct return via out-pointer (`S *out_val`) returning `bool` (`true` = present).
+    NullablePodStructOut {
+        /// Index into `CLibraryExportPlan::pod_structs`.
+        struct_index: usize,
+    },
 }
 
 impl CResultPlan {
@@ -372,7 +379,7 @@ impl CResultPlan {
             Self::Void | Self::PodStructOut { .. } => "void",
             Self::Direct { ty, .. } => ty.c_type_name(),
             Self::StringBuffer => "int32_t",
-            Self::NullableScalarOut { .. } => "bool",
+            Self::NullableScalarOut { .. } | Self::NullablePodStructOut { .. } => "bool",
         }
     }
 }
@@ -442,7 +449,8 @@ impl CFnAbiPlan {
                     extension: CArgExtension::None,
                 });
             }
-            CResultPlan::PodStructOut { struct_index } => {
+            CResultPlan::PodStructOut { struct_index }
+            | CResultPlan::NullablePodStructOut { struct_index } => {
                 physical_arguments.push(CPhysicalSlot {
                     logical_index: self.parameters.len(),
                     physical_index: physical_arguments.len(),
@@ -633,12 +641,15 @@ impl CLibraryExportPlan {
         })
     }
 
-    /// Returns true if any exported signature returns a nullable scalar via `T *out_val`.
+    /// Returns true if any exported signature returns a nullable value via `bool` + `out_val`.
     #[must_use]
     pub fn has_nullable_scalar_return(&self) -> bool {
-        self.exports
-            .iter()
-            .any(|export| matches!(export.result, CResultPlan::NullableScalarOut { .. }))
+        self.exports.iter().any(|export| {
+            matches!(
+                export.result,
+                CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. }
+            )
+        })
     }
 
     /// Returns true if any exported signature contains a read-only `ScalarSliceView` parameter.
@@ -729,6 +740,7 @@ impl CLibraryExportPlan {
                         ty: CScalarType::Bool,
                         ..
                     } | CResultPlan::NullableScalarOut { .. }
+                        | CResultPlan::NullablePodStructOut { .. }
                 )
         })
     }

@@ -141,7 +141,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     CParamPassing::InOutPointer
                     | CParamPassing::NullableScalarPtr
                     | CParamPassing::PodStructConstPtr(_)
-                    | CParamPassing::PodStructInOutPtr(_) => {
+                    | CParamPassing::PodStructInOutPtr(_)
+                    | CParamPassing::NullablePodStructPtr(_) => {
                         param_types.push(ptr_type.into());
                     }
                     CParamPassing::StringView
@@ -159,7 +160,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     param_types.push(size_type.into());
                     param_types.push(ptr_type.into());
                 }
-                CResultPlan::NullableScalarOut { .. } | CResultPlan::PodStructOut { .. } => {
+                CResultPlan::NullableScalarOut { .. }
+                | CResultPlan::PodStructOut { .. }
+                | CResultPlan::NullablePodStructOut { .. } => {
                     param_types.push(ptr_type.into());
                 }
                 CResultPlan::Void | CResultPlan::Direct { .. } => {}
@@ -173,7 +176,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     c_scalar_basic_type(self.context, ty).fn_type(&param_types, false)
                 }
                 CResultPlan::StringBuffer => self.context.i32_type().fn_type(&param_types, false),
-                CResultPlan::NullableScalarOut { .. } => {
+                CResultPlan::NullableScalarOut { .. }
+                | CResultPlan::NullablePodStructOut { .. } => {
                     self.context.bool_type().fn_type(&param_types, false)
                 }
             };
@@ -191,7 +195,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     | CParamPassing::InOutPointer
                     | CParamPassing::NullableScalarPtr
                     | CParamPassing::PodStructConstPtr(_)
-                    | CParamPassing::PodStructInOutPtr(_) => {
+                    | CParamPassing::PodStructInOutPtr(_)
+                    | CParamPassing::NullablePodStructPtr(_) => {
                         if let Some(llvm_param) = wrapper.get_nth_param(phys_idx) {
                             llvm_param.set_name(&param.name);
                         }
@@ -231,8 +236,10 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             } else {
                 None
             };
-            let out_nullable_idx = if matches!(export.result, CResultPlan::NullableScalarOut { .. })
-            {
+            let out_nullable_idx = if matches!(
+                export.result,
+                CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. }
+            ) {
                 let idx = phys_idx;
                 if let Some(p) = wrapper.get_nth_param(idx) {
                     p.set_name("out_val");
@@ -254,7 +261,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 CResultPlan::Direct { extension, .. } => {
                     apply_ext_attr(self.context, wrapper, AttributeLoc::Return, extension);
                 }
-                CResultPlan::NullableScalarOut { .. } => {
+                CResultPlan::NullableScalarOut { .. }
+                | CResultPlan::NullablePodStructOut { .. } => {
                     apply_ext_attr(
                         self.context,
                         wrapper,
@@ -300,7 +308,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         )?;
                         param_slots.push(Some(slot));
                     }
-                    CParamPassing::NullableScalarPtr => {
+                    CParamPassing::NullableScalarPtr | CParamPassing::NullablePodStructPtr(_) => {
                         if !param.internal_shared_slot {
                             param_slots.push(None);
                             continue;
@@ -438,6 +446,21 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             .into_pointer_value();
                         phys_arg_idx += 1;
                         let arg = self.lower_nullable_scalar_param(
+                            &builder,
+                            wrapper,
+                            param,
+                            raw_ptr,
+                            param_slots[idx],
+                        )?;
+                        call_args.push(arg);
+                    }
+                    CParamPassing::NullablePodStructPtr(_) => {
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper NullablePodStructPtr parameter")
+                            .into_pointer_value();
+                        phys_arg_idx += 1;
+                        let arg = self.lower_nullable_pod_struct_param(
                             &builder,
                             wrapper,
                             param,
@@ -717,8 +740,20 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 CResultPlan::NullableScalarOut { ty } => {
                     let out_val = out_nullable_ptr
                         .expect("NullableScalarOut return always has out_val pointer");
-                    self.lower_nullable_scalar_return(
-                        &builder, wrapper, export, call_site, ty, out_val,
+                    self.lower_nullable_return(
+                        &builder,
+                        wrapper,
+                        export,
+                        call_site,
+                        ty == CScalarType::Bool,
+                        out_val,
+                    )?;
+                }
+                CResultPlan::NullablePodStructOut { .. } => {
+                    let out_val = out_nullable_ptr
+                        .expect("NullablePodStructOut return always has out_val pointer");
+                    self.lower_nullable_return(
+                        &builder, wrapper, export, call_site, false, out_val,
                     )?;
                 }
                 CResultPlan::PodStructOut { .. } => {

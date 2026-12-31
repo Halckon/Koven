@@ -30,6 +30,25 @@ fn nullable_scalar_from_ssa_kind(module: &Module, kind: &SsaTypeKind) -> Option<
         .and_then(CScalarType::from_ssa_kind)
 }
 
+/// Returns the inner aggregate `SsaTypeId` when `kind` is a non-niche `InlineNullable` wrapping an `Aggregate`.
+fn nullable_aggregate_inner_from_ssa_kind(
+    module: &Module,
+    kind: &SsaTypeKind,
+) -> Option<SsaTypeId> {
+    let SsaTypeKind::InlineNullable {
+        inner,
+        niche: false,
+    } = kind
+    else {
+        return None;
+    };
+    matches!(
+        module.type_kind(*inner),
+        Some(SsaTypeKind::Aggregate { .. })
+    )
+    .then_some(*inner)
+}
+
 /// Classifies a single SSA function under the C ABI contract (standalone test entry).
 #[cfg(test)]
 pub(crate) fn classify_c_fn_abi(
@@ -244,6 +263,44 @@ fn classify_c_fn_abi_with_pods(
             });
             continue;
         }
+        if let Some(inner_agg_ty) = nullable_aggregate_inner_from_ssa_kind(module, kind) {
+            if is_exclusive_loan {
+                return Err(CAbiError::UnsupportedParameter {
+                    export_name: export_name.to_owned(),
+                    index,
+                    reason: "inout nullable POD struct parameters are excluded from C ABI",
+                });
+            }
+            let struct_index = match pods.register(module, inner_agg_ty) {
+                Ok(idx) => idx,
+                Err(Ok(err)) => return Err(err),
+                Err(Err(reason)) => {
+                    return Err(CAbiError::UnsupportedParameter {
+                        export_name: export_name.to_owned(),
+                        index,
+                        reason,
+                    });
+                }
+            };
+            let physical_index = next_physical_index;
+            next_physical_index += 1;
+            parameters.push(CParamPlan {
+                logical_index: index,
+                name: format!("arg{index}"),
+                ty: None,
+                passing: CParamPassing::NullablePodStructPtr(struct_index),
+                extension: CArgExtension::None,
+                physical_slots: vec![CPhysicalSlot {
+                    logical_index: index,
+                    physical_index,
+                    kind: CSlotKind::ConstStructPtr(struct_index),
+                    extension: CArgExtension::None,
+                }],
+                internal_shared_slot: is_shared_loan,
+                ssa_type: Some(ty_id),
+            });
+            continue;
+        }
         if matches!(kind, SsaTypeKind::Aggregate { .. }) {
             let struct_index = match pods.register(module, ty_id) {
                 Ok(idx) => idx,
@@ -353,6 +410,23 @@ fn classify_c_fn_abi_with_pods(
                 _ => {
                     if let Some(scalar) = nullable_scalar_from_ssa_kind(module, kind) {
                         (CResultPlan::NullableScalarOut { ty: scalar }, Some(*ty_id))
+                    } else if let Some(inner_agg_ty) =
+                        nullable_aggregate_inner_from_ssa_kind(module, kind)
+                    {
+                        let struct_index = match pods.register(module, inner_agg_ty) {
+                            Ok(idx) => idx,
+                            Err(Ok(err)) => return Err(err),
+                            Err(Err(reason)) => {
+                                return Err(CAbiError::UnsupportedReturn {
+                                    export_name: export_name.to_owned(),
+                                    reason,
+                                });
+                            }
+                        };
+                        (
+                            CResultPlan::NullablePodStructOut { struct_index },
+                            Some(*ty_id),
+                        )
                     } else {
                         let Some(scalar) = CScalarType::from_ssa_kind(kind) else {
                             return Err(CAbiError::UnsupportedReturn {

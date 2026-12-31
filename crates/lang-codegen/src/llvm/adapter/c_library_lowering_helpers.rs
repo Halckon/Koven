@@ -139,6 +139,65 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         }
     }
 
+    pub(super) fn lower_nullable_pod_struct_param(
+        &self,
+        builder: &Builder<'ctx>,
+        wrapper: FunctionValue<'ctx>,
+        param: &CParamPlan,
+        raw_ptr: PointerValue<'ctx>,
+        slot: Option<PointerValue<'ctx>>,
+    ) -> Result<BasicMetadataValueEnum<'ctx>, LlvmAdapterError> {
+        let ssa_ty = param
+            .ssa_type
+            .ok_or_else(|| LlvmAdapterError::Build("missing SSA InlineNullable type".into()))?;
+        let nullable_ty = self.type_map.basic_type(ssa_ty)?.into_struct_type();
+        let payload_ty = nullable_ty.get_field_type_at_index(1).ok_or_else(|| {
+            LlvmAdapterError::Build("missing InlineNullable payload field".into())
+        })?;
+        let is_null = builder.build_is_null(raw_ptr, &format!("{}_is_null", param.name))?;
+        let null_bb = self
+            .context
+            .append_basic_block(wrapper, &format!("{}_null", param.name));
+        let some_bb = self
+            .context
+            .append_basic_block(wrapper, &format!("{}_some", param.name));
+        let merge_bb = self
+            .context
+            .append_basic_block(wrapper, &format!("{}_merge", param.name));
+        builder.build_conditional_branch(is_null, null_bb, some_bb)?;
+
+        builder.position_at_end(null_bb);
+        let null_val = nullable_ty.const_zero();
+        builder.build_unconditional_branch(merge_bb)?;
+
+        builder.position_at_end(some_bb);
+        let loaded = builder.build_load(payload_ty, raw_ptr, &format!("{}_val", param.name))?;
+        let with_tag = builder.build_insert_value(
+            nullable_ty.get_undef(),
+            self.context.bool_type().const_all_ones(),
+            0,
+            &format!("{}_with_tag", param.name),
+        )?;
+        let some_val = builder
+            .build_insert_value(with_tag, loaded, 1, &format!("{}_some_val", param.name))?
+            .into_struct_value();
+        let some_exit_bb = builder.get_insert_block().ok_or_else(|| {
+            LlvmAdapterError::Build("missing insert block for nullable pod some".into())
+        })?;
+        builder.build_unconditional_branch(merge_bb)?;
+
+        builder.position_at_end(merge_bb);
+        let nullable_phi = builder.build_phi(nullable_ty, &format!("{}_nullable", param.name))?;
+        nullable_phi.add_incoming(&[(&null_val, null_bb), (&some_val, some_exit_bb)]);
+        let nullable_val = nullable_phi.as_basic_value();
+        if let Some(slot) = slot {
+            builder.build_store(slot, nullable_val)?;
+            Ok(slot.into())
+        } else {
+            Ok(nullable_val.into())
+        }
+    }
+
     pub(super) fn lower_string_view_param(
         &self,
         builder: &Builder<'ctx>,
@@ -422,13 +481,13 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         Ok(())
     }
 
-    pub(super) fn lower_nullable_scalar_return(
+    pub(super) fn lower_nullable_return(
         &self,
         builder: &Builder<'ctx>,
         wrapper: FunctionValue<'ctx>,
         export: &CFnAbiPlan,
         call_site: CallSiteValue<'ctx>,
-        ty: CScalarType,
+        bool_scalar_out: bool,
         out_val: PointerValue<'ctx>,
     ) -> Result<(), LlvmAdapterError> {
         let ret_val = match call_site.try_as_basic_value() {
@@ -449,7 +508,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
 
         builder.position_at_end(some_bb);
         let payload = builder.build_extract_value(ret_val, 1, "ret_payload")?;
-        if ty == CScalarType::Bool {
+        if bool_scalar_out {
             let out_byte = builder.build_int_z_extend(
                 payload.into_int_value(),
                 self.context.i8_type(),

@@ -320,3 +320,144 @@ fn pod_slice_view_avoids_shadowing_typedef_named_arg0_ptr() {
         "KOVEN_API int32_t c_consume(const arg0_ptr *arg0_p1_ptr, size_t arg0_p1_len);"
     );
 }
+
+#[test]
+fn classifier_accepts_nullable_pod_struct_params_and_returns_and_rejects_inout() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v04_nullable_pod");
+    let module = program.module_mut(module_id).expect("module");
+    let f64_ty = module.intern_type(SsaTypeKind::Float64);
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+
+    let point_ty = module
+        .add_aggregate_type("Point", vec![f64_ty, f64_ty])
+        .expect("Point");
+    let opt_point_ty = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: point_ty,
+        niche: false,
+    });
+    let flag_ty = module
+        .add_aggregate_type("FlagStruct", vec![bool_ty, i32_ty])
+        .expect("FlagStruct");
+    let opt_flag_ty = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: flag_ty,
+        niche: false,
+    });
+
+    let ok_id = module
+        .add_function("shift_opt", vec![opt_point_ty], dummy_origin())
+        .expect("shift_opt");
+    {
+        let f = module.function_mut(ok_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![
+                    EntityType::Value(opt_point_ty),
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: opt_point_ty,
+                    },
+                ],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    for (name, entity) in [
+        (
+            "bad_inout_opt_pod",
+            EntityType::Loan {
+                kind: LoanKind::Exclusive,
+                target: opt_point_ty,
+            },
+        ),
+        ("bad_opt_flag", EntityType::Value(opt_flag_ty)),
+    ] {
+        let id = module
+            .add_function(name, vec![], dummy_origin())
+            .expect(name);
+        let f = module.function_mut(id).expect("f");
+        let entry = f.add_block(vec![entity], dummy_origin()).expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
+        let plan = plan_c_library_exports(
+            target,
+            module,
+            &[CExportSpec::renamed("shift_opt", "c_shift_opt")],
+        )
+        .expect("nullable POD struct plan");
+        assert!(plan.has_pod_struct());
+        assert!(plan.uses_bool());
+        assert!(plan.has_nullable_scalar_return());
+        assert!(plan.needs_runtime_abort());
+        assert!(!plan.uses_stddef());
+
+        let export = &plan.exports[0];
+        assert_eq!(
+            export.parameters[0].passing,
+            CParamPassing::NullablePodStructPtr(0)
+        );
+        assert!(!export.parameters[0].internal_shared_slot);
+        assert_eq!(
+            export.parameters[1].passing,
+            CParamPassing::NullablePodStructPtr(0)
+        );
+        assert!(export.parameters[1].internal_shared_slot);
+        assert_eq!(
+            export.result,
+            CResultPlan::NullablePodStructOut { struct_index: 0 }
+        );
+
+        let site = export.call_site_plan(CCallDirection::ExportWrapper);
+        assert_eq!(site.physical_arguments.len(), 3);
+        assert_eq!(
+            site.physical_arguments[0].kind,
+            CSlotKind::ConstStructPtr(0)
+        );
+        assert_eq!(
+            site.physical_arguments[1].kind,
+            CSlotKind::ConstStructPtr(0)
+        );
+        assert_eq!(
+            site.physical_arguments[2].kind,
+            CSlotKind::MutableStructPtr(0)
+        );
+
+        let expected_proto =
+            "KOVEN_API bool c_shift_opt(const Point *arg0, const Point *arg1, Point *out_val);";
+        let header = plan.render_c_header("KOVEN_V04_NULLABLE_POD_H");
+        assert!(header.contains("#include <stdbool.h>"), "{header}");
+        assert!(header.contains(expected_proto), "{header}");
+        assert_eq!(export.render_c_prototype(&plan.pod_structs), expected_proto);
+    }
+
+    for bad in ["bad_inout_opt_pod", "bad_opt_flag"] {
+        let err = plan_c_library_exports(
+            CTarget::X86_64LinuxGnu,
+            module,
+            &[CExportSpec::same_name(bad)],
+        )
+        .expect_err("invalid nullable POD param should be rejected");
+        assert!(
+            matches!(err, CAbiError::UnsupportedParameter { index: 0, .. }),
+            "unexpected error for {bad}: {err:?}"
+        );
+    }
+}
