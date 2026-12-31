@@ -763,47 +763,13 @@ impl Checker<'_, '_> {
                         Ok(Expression::Name) => {
                             if let Some(symbol) = self.reference(ungrouped)
                                 && allow_local_root
-                                && self.move_value_class(owner_ty)
-                                && ((self.for_borrowed.contains(&symbol)
-                                    && !self.borrowed_bindings.contains(&symbol))
-                                    || (self.parameter_mode(symbol).is_some()
-                                        && matches!(
-                                            &self.inputs.body,
-                                            RefineBody::Lambda(thunk)
-                                                if thunk.expression.source_unit()
-                                                    == self.inputs.source_unit
-                                                    && self
-                                                        .inputs
-                                                        .parsed
-                                                        .ast()
-                                                        .expressions()
-                                                        .get(thunk.expression.expression())
-                                                        .is_ok_and(|node| matches!(
-                                                            node.payload(),
-                                                            Expression::Lambda {
-                                                                parameters,
-                                                                ..
-                                                            } if !parameters.is_empty()
-                                                        ))
-                                                    && !thunk
-                                                        .captures
-                                                        .iter()
-                                                        .any(|capture| capture.symbol == symbol)
-                                        )))
+                                && self.borrowed_move_value_root(symbol, owner_ty)
                             {
                                 return self
                                     .nominal_field(owner_ty, projection.field())
                                     .then_some(field_ty);
                             }
-                            self.reference(ungrouped).is_some_and(|symbol| {
-                                matches!(
-                                    self.parameter_mode(symbol),
-                                    Some(ParameterMode::Borrow | ParameterMode::Inout)
-                                ) || typed.non_null_use(self.id(ungrouped)).is_some()
-                                    || (allow_local_root
-                                        && self.parameter_mode(symbol).is_none()
-                                        && self.class_signature(owner_ty).is_some())
-                            })
+                            self.allowed_field_loan_name(ungrouped, owner_ty, allow_local_root)
                         }
                         _ => false,
                     };

@@ -334,4 +334,56 @@ impl Checker<'_, '_> {
                 projection.field(),
             )
     }
+
+    /// True for a `for`-loop element binding (not a `borrow val` binding) or an
+    /// explicit parameter of the current lambda thunk over a `MoveOnly` value class.
+    pub(super) fn borrowed_move_value_root(
+        &self,
+        symbol: UnitSymbolId,
+        owner_ty: UnitTypeId,
+    ) -> bool {
+        if !self.move_value_class(owner_ty) {
+            return false;
+        }
+        if self.for_borrowed.contains(&symbol) && !self.borrowed_bindings.contains(&symbol) {
+            return true;
+        }
+        self.parameter_mode(symbol).is_some()
+            && matches!(
+                &self.inputs.body,
+                RefineBody::Lambda(thunk)
+                    if thunk.expression.source_unit() == self.inputs.source_unit
+                        && self
+                            .inputs
+                            .parsed
+                            .ast()
+                            .expressions()
+                            .get(thunk.expression.expression())
+                            .is_ok_and(|node| matches!(
+                                node.payload(),
+                                Expression::Lambda { parameters, .. } if !parameters.is_empty()
+                            ))
+                        && !thunk
+                            .captures
+                            .iter()
+                            .any(|capture| capture.symbol == symbol)
+            )
+    }
+
+    pub(super) fn allowed_field_loan_name(
+        &self,
+        ungrouped: ExpressionId,
+        owner_ty: UnitTypeId,
+        allow_local_root: bool,
+    ) -> bool {
+        self.reference(ungrouped).is_some_and(|symbol| {
+            matches!(
+                self.parameter_mode(symbol),
+                Some(ParameterMode::Borrow | ParameterMode::Inout)
+            ) || self.inputs.typed.non_null_use(self.id(ungrouped)).is_some()
+                || (allow_local_root
+                    && self.parameter_mode(symbol).is_none()
+                    && self.class_signature(owner_ty).is_some())
+        })
+    }
 }
