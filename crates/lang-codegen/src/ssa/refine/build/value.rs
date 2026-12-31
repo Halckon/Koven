@@ -575,6 +575,17 @@ impl Builder<'_, '_> {
                 while let Ok((Expression::Group { expression }, _)) = self.node(inner) {
                     inner = expression;
                 }
+                if self
+                    .inputs
+                    .typed
+                    .rc_operation(self.unit(inner))
+                    .is_some_and(|rc| {
+                        rc.kind() == lang_frontend::type_checking::RcOperationKind::Value
+                            && self.move_only(self.c(rc.payload_type()))
+                    })
+                {
+                    return false;
+                }
                 self.inputs
                     .typed
                     .non_null_use(self.unit(inner))

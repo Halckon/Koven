@@ -167,6 +167,13 @@ impl Checker<'_, '_> {
             }
         }
         if self.copyability_of(receiver_ty) == Copyability::MoveOnly
+            && let Some((rc_root, payload)) = self.inputs.rc_value_access(root)
+        {
+            return payload == receiver_ty
+                && self.storage_type(payload)
+                && self.rc_operation_on_owner(rc_root).is_some();
+        }
+        if self.copyability_of(receiver_ty) == Copyability::MoveOnly
             && self
                 .inputs
                 .typed

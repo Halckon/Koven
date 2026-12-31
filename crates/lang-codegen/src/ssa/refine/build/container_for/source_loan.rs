@@ -37,6 +37,8 @@ impl Builder<'_, '_> {
                 Some(self.borrowed_string_field_loan(source, container_ty, span)?)
             } else if self.is_element_target(source) {
                 Some(self.borrowed_container_element_loan(source, container_ty, span)?)
+            } else if let Some((rc_root, _)) = self.inputs.rc_value_access(source) {
+                Some(Some(self.rc_payload_loan(rc_root, span)?))
             } else {
                 None
             };

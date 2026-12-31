@@ -187,6 +187,10 @@ impl Checker<'_, '_> {
         } else if let Some(parent) = self.inputs.move_only_element(receiver) {
             // `xss[i][j]`：外层元素本身也只借用。
             self.element_operand_place(&parent, temporary)
+        } else if let Some((rc_root, payload)) = self.inputs.rc_value_access(receiver) {
+            payload == container_ty
+                && self.storage_type(payload)
+                && self.rc_operation_on_owner(rc_root).is_some()
         } else if self
             .inputs
             .typed

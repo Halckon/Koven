@@ -763,15 +763,17 @@ impl Checker<'_, '_> {
                         .map(|node| node.payload())
                     {
                         Ok(Expression::This) => true,
-                        Ok(Expression::Name) => self.reference(ungrouped).is_some_and(|symbol| {
-                            matches!(
-                                self.parameter_mode(symbol),
-                                Some(ParameterMode::Borrow | ParameterMode::Inout)
-                            ) || typed.non_null_use(self.id(ungrouped)).is_some()
-                                || (allow_local_root
-                                    && self.parameter_mode(symbol).is_none()
-                                    && self.class_signature(owner_ty).is_some())
-                        }),
+                        Ok(Expression::Name) => {
+                            if let Some(symbol) = self.reference(ungrouped)
+                                && allow_local_root
+                                && self.borrowed_move_value_root(symbol, owner_ty)
+                            {
+                                return self
+                                    .nominal_field(owner_ty, projection.field())
+                                    .then_some(field_ty);
+                            }
+                            self.allowed_field_loan_name(ungrouped, owner_ty, allow_local_root)
+                        }
                         _ => false,
                     };
                     if !allowed_source {
@@ -781,8 +783,7 @@ impl Checker<'_, '_> {
                 }
             }
         };
-        // The local owner may be specialized; only the exact published
-        // field layout at this concrete parent can authorize the projection.
+        // Only the exact published field layout at this concrete parent authorizes projection.
         if !self.class(parent_ty) {
             return None;
         }
@@ -795,13 +796,8 @@ impl Checker<'_, '_> {
         (fields.get(index) == Some(&field_ty)).then_some(field_ty)
     }
 
-    /// Returns true if the call expression tree contains a field replacement (`replace(&h.field, ...)`).
-    ///
-    /// Capability contract:
-    /// Direct calls whose arguments involve field replacements require fine-grained loan management and
-    /// automatic `BorrowEnd` insertion on early-exit paths in `ssa::refine`.
-    /// Ordinary direct calls with control transfers but without field replacements remain on `unit_lower`
-    /// to preserve legacy prefix scope rejection contracts.
+    /// True if `call` contains a field replacement (`replace(&h.field, ...)`),
+    /// which requires fine-grained loan cleanup on early-exit paths in `ssa::refine`.
     fn call_has_field_replace(&self, call: ExpressionId) -> bool {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(call) else {
             return false;

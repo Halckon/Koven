@@ -9,7 +9,7 @@ use super::*;
 
 impl Builder<'_, '_> {
     /// 无载荷 case 值条件对应的变体；与它判等就是比较 tag，不构造也不读取载荷。
-    pub(super) fn case_value_variant(
+    pub(in crate::ssa::refine::build) fn case_value_variant(
         &self,
         root: UnitTypeId,
         expression: ExpressionId,

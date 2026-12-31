@@ -144,6 +144,7 @@ pub(crate) fn resolve_concrete_type(
                 | IntrinsicTypeConstructor::Array
                 | IntrinsicTypeConstructor::List
                 | IntrinsicTypeConstructor::MutableList
+                | IntrinsicTypeConstructor::Rc
                 | IntrinsicTypeConstructor::Map
                 | IntrinsicTypeConstructor::MutableMap
         ) && contains_type_parameter(typed, kind) =>

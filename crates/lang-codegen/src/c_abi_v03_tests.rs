@@ -253,7 +253,7 @@ fn classifier_accepts_read_only_numeric_scalar_slice_views_and_rejects_mutable_o
             },
         ),
         (
-            "bad_list_char",
+            "ok_list_char",
             EntityType::Loan {
                 kind: LoanKind::Shared,
                 target: list_char,
@@ -272,6 +272,21 @@ fn classifier_accepts_read_only_numeric_scalar_slice_views_and_rejects_mutable_o
         )
         .expect("term");
     }
+
+    let char_plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[CExportSpec::renamed("ok_list_char", "c_count_chars")],
+    )
+    .expect("List<Char> slice view should be accepted");
+    assert!(char_plan.has_scalar_slice_view());
+    assert!(char_plan.has_char_input());
+    assert!(char_plan.uses_stddef());
+    assert_eq!(char_plan.min_sentinel_alignment(), 4);
+    assert_eq!(
+        char_plan.exports[0].render_c_prototype(&char_plan.pod_structs),
+        "KOVEN_API void c_count_chars(const uint32_t *arg0_ptr, size_t arg0_len);"
+    );
 
     for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
         let plan = plan_c_library_exports(
@@ -311,13 +326,22 @@ fn classifier_accepts_read_only_numeric_scalar_slice_views_and_rejects_mutable_o
         );
     }
 
-    for bad in [
-        "bad_mut_list",
-        "bad_inout_list",
-        "bad_owned_list",
-        "bad_list_bool",
-        "bad_list_char",
-    ] {
+    let bool_plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[CExportSpec::renamed("bad_list_bool", "c_count_flags")],
+    )
+    .expect("List<Boolean> slice view should be accepted");
+    assert!(bool_plan.has_scalar_slice_view());
+    assert!(bool_plan.uses_bool());
+    assert!(bool_plan.uses_stddef());
+    assert_eq!(bool_plan.min_sentinel_alignment(), 1);
+    assert_eq!(
+        bool_plan.exports[0].render_c_prototype(&bool_plan.pod_structs),
+        "KOVEN_API void c_count_flags(const bool *arg0_ptr, size_t arg0_len);"
+    );
+
+    for bad in ["bad_mut_list", "bad_inout_list", "bad_owned_list"] {
         let err = plan_c_library_exports(
             CTarget::X86_64LinuxGnu,
             module,
@@ -387,7 +411,7 @@ fn classifier_accepts_nested_numeric_pod_structs_and_rejects_invalid_aggregates(
 
     for (name, ty) in [
         ("bad_empty", empty_ty),
-        ("bad_bool_pod", bool_struct_ty),
+        ("ok_bool_pod", bool_struct_ty),
         ("bad_owned_pod", owned_struct_ty),
     ] {
         let id = module
@@ -404,6 +428,19 @@ fn classifier_accepts_nested_numeric_pod_structs_and_rejects_invalid_aggregates(
         )
         .expect("term");
     }
+
+    let flag_plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[CExportSpec::renamed("ok_bool_pod", "c_flag")],
+    )
+    .expect("FlagStruct with Boolean field should be accepted");
+    assert!(flag_plan.uses_bool());
+    assert!(flag_plan.pod_structs[0].has_bool_field(&flag_plan.pod_structs));
+    assert_eq!(
+        flag_plan.pod_structs[0].layout(&flag_plan.pod_structs),
+        (8, 4)
+    );
 
     for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
         let plan = plan_c_library_exports(
@@ -450,7 +487,7 @@ fn classifier_accepts_nested_numeric_pod_structs_and_rejects_invalid_aggregates(
         Err(CAbiError::DuplicateExportSymbol("Point".to_owned()))
     );
 
-    for bad in ["bad_empty", "bad_bool_pod", "bad_owned_pod"] {
+    for bad in ["bad_empty", "bad_owned_pod"] {
         let err = plan_c_library_exports(
             CTarget::X86_64LinuxGnu,
             module,

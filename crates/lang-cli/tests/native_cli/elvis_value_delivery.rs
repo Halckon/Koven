@@ -444,3 +444,116 @@ fun main() {
         b"abc x\nabc\ny\nabc\n",
     );
 }
+
+/// SPEC-1335 G3：Elvis 表达式作为调用实参出现在 `if`/`when` 条件、前缀与二元运算中（含 `borrow`/`own` 形参与 `deinit`）。
+#[test]
+fn elvis_call_argument_in_conditions_and_binary_expressions() {
+    assert_both_native_entries(
+        r#"
+class R(val x: Int, val tag: String) {
+    deinit() { println("drop:" + this.tag) }
+}
+
+fun mk(flag: Boolean, own t: String): R? = if (flag) R(1, t) else null
+fun read(r: R): Int = r.x
+fun take(own r: R): Int = r.x
+fun isNine(r: R): Boolean = r.x == 9
+fun findStr(flag: Boolean): String? = if (flag) "hi" else null
+fun strLen(s: String): Int = s.length
+
+fun main(): Unit {
+    if (read(mk(false, "a") ?: R(9, "f1")) == 9) { println("eq_lhs") }
+    if (9 == read(mk(false, "b") ?: R(9, "f2"))) { println("eq_rhs") }
+    if (isNine(mk(false, "c") ?: R(9, "f3"))) { println("cond_call") }
+    if (!isNine(mk(true, "p4") ?: R(9, "f4"))) { println("prefix_not") }
+    if (take(mk(false, "d") ?: R(9, "f5")) == 9) { println("own_arg") }
+    val sum = read(mk(false, "e") ?: R(9, "f6")) + 1
+    println("sum:${sum}")
+    if (strLen(findStr(false) ?: "abc") == 3) { println("str_len") }
+    when (read(mk(false, "g") ?: R(9, "f7"))) {
+        9 -> println("when_nine")
+        else -> println("when_other")
+    }
+}
+"#,
+        b"drop:f1\neq_lhs\ndrop:f2\neq_rhs\ndrop:f3\ncond_call\ndrop:p4\nprefix_not\ndrop:f5\nown_arg\ndrop:f6\nsum:10\nstr_len\ndrop:f7\nwhen_nine\n",
+    );
+}
+
+/// SPEC-1335 G3：Elvis 表达式作为泛型调用实参与命名/重排调用实参（含求值顺序与 `deinit` 验证）。
+#[test]
+fn elvis_call_argument_in_generic_and_named_calls() {
+    assert_both_native_entries(
+        r#"
+class R(val x: Int, val tag: String) {
+    deinit() { println("drop:" + this.tag) }
+}
+
+fun mk(flag: Boolean, own t: String): R? {
+    println("mk:" + t)
+    return if (flag) R(1, t) else null
+}
+
+fun fb(x: Int, own t: String): R {
+    println("fb:" + t)
+    return R(x, t)
+}
+
+fun logInt(label: String, v: Int): Int {
+    println("int:" + label)
+    return v
+}
+
+fun <T> id(own x: T): T = x
+fun <T> second(a: T, b: Int): Int = b
+fun readPair(a: Int, r: R): Int = a + r.x
+fun takePair(r: R, own b: R): Int = r.x + b.x
+
+fun main(): Unit {
+    val g1 = id(mk(false, "g1") ?: fb(9, "f1"))
+    println("g1:${g1.x}")
+
+    val g2 = id<R>(mk(true, "g2") ?: fb(9, "f2"))
+    println("g2:${g2.x}")
+
+    val g3 = second(mk(false, "g3") ?: fb(4, "f3"), 7)
+    println("g3:${g3}")
+
+    val n1 = readPair(a = 1, r = mk(false, "n1") ?: fb(9, "f4"))
+    println("n1:${n1}")
+
+    val n2 = readPair(r = mk(false, "n2") ?: fb(8, "f5"), a = logInt("after_elvis", 2))
+    println("n2:${n2}")
+
+    val n3 = takePair(b = mk(false, "n3") ?: fb(6, "f6"), r = mk(true, "r3") ?: fb(0, "f7"))
+    println("n3:${n3}")
+}
+"#,
+        b"mk:g1\nfb:f1\ng1:9\nmk:g2\ng2:1\nmk:g3\nfb:f3\ndrop:f3\ng3:7\nmk:n1\nfb:f4\ndrop:f4\nn1:10\nmk:n2\nfb:f5\nint:after_elvis\ndrop:f5\nn2:10\nmk:n3\nfb:f6\nmk:r3\ndrop:f6\ndrop:r3\nn3:7\ndrop:g2\ndrop:f1\n",
+    );
+}
+
+/// SPEC-1335 G3：字符串 `+` 拼接右侧（左侧为字面量/名称/字符串）的调用实参与直接 Elvis（含 `deinit` 验证）。
+#[test]
+fn elvis_call_argument_in_string_concat_rhs() {
+    assert_both_native_entries(
+        r#"
+class R(val x: Int, val tag: String) {
+    deinit() { println("drop:" + this.tag) }
+}
+
+fun mk(flag: Boolean, own t: String): R? = if (flag) R(1, t) else null
+fun showR(r: R): String = "r${r.x}"
+fun findStr(flag: Boolean): String? = if (flag) "hi" else null
+
+fun main(): Unit {
+    val prefix = "p="
+    println("a=" + showR(mk(false, "a") ?: R(9, "f1")))
+    println(prefix + showR(mk(true, "p1") ?: R(9, "f2")))
+    println("s=" + (findStr(false) ?: "none"))
+    println("l=" + (showR(mk(false, "b") ?: R(4, "f3"))))
+}
+"#,
+        b"drop:f1\na=r9\ndrop:p1\np=r1\ns=none\ndrop:f3\nl=r4\n",
+    );
+}

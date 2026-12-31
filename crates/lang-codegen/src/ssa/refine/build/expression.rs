@@ -796,31 +796,29 @@ impl Builder<'_, '_> {
                     operands.push(self.hold_element_loan(read, &mut view_reads));
                     continue;
                 }
-                if matches!(
-                    self.inputs.shared_field_operand_target(expression, operand),
-                    Some(
-                        lang_frontend::ownership_checking::UnitLoanTarget::Place(_)
-                            | lang_frontend::ownership_checking::UnitLoanTarget::Temporary(_)
-                    )
-                ) || (matches!(
-                    self.inputs.shared_field_operand_target(expression, operand),
-                    Some(lang_frontend::ownership_checking::UnitLoanTarget::This(_))
-                ) && self
-                    .inputs
-                    .borrowed_case_field(self.unit(self.ungrouped_expr(operand)?))
-                    .is_some())
+                let field_loan = if let Some((root, _)) = self.inputs.rc_value_access(operand) {
+                    Some(self.rc_payload_loan(root, self.span(operand))?)
+                } else if let Some(target) =
+                    self.inputs.shared_field_operand_target(expression, operand)
+                    && {
+                        use lang_frontend::ownership_checking::UnitLoanTarget as T;
+                        matches!(target, T::Place(_) | T::Temporary(_))
+                            || matches!(target, T::This(_))
+                                && self
+                                    .inputs
+                                    .borrowed_case_field(self.unit(self.ungrouped_expr(operand)?))
+                                    .is_some()
+                    }
                 {
                     let operand_span = self.span(operand);
-                    let (loan, created, receivers) = self
-                        .borrowed_string_field_loan(
-                            operand,
-                            self.expression_type(operand)?,
-                            operand_span,
-                        )?
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, operand_span))?;
+                    let ty = self.expression_type(operand)?;
+                    let loan = self.borrowed_string_field_loan(operand, ty, operand_span)?;
+                    Some(loan.ok_or_else(|| error(LoweringErrorKind::MissingFact, operand_span))?)
+                } else {
+                    None
+                };
+                if let Some((loan, created, receivers)) = field_loan {
                     if presence.is_some() {
-                        // Copy the field's tag while evaluating this operand. The other
-                        // operand may legally write a disjoint field on the same owner.
                         field_presence = Some(
                             self.typed_value(ROp::NullableLoanIsNull { source: loan }, expression)?,
                         );

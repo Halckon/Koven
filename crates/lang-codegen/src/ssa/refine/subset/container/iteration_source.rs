@@ -8,6 +8,7 @@ use super::*;
 impl Checker<'_, '_> {
     pub(in crate::ssa::refine::subset) fn is_projected_source(&self, source: ExpressionId) -> bool {
         self.inputs.is_field_projection(source)
+            || self.inputs.rc_value_access(source).is_some()
             || self
                 .inputs
                 .typed
@@ -23,6 +24,42 @@ impl Checker<'_, '_> {
         container_ty: UnitTypeId,
         place: &UnitOwnershipPlace,
     ) -> bool {
+        if let Some((rc_root, payload)) = self.inputs.rc_value_access(source) {
+            return payload == container_ty
+                && self.storage_type(payload)
+                && self.rc_operation_on_owner(rc_root).is_some()
+                && self
+                    .inputs
+                    .typed
+                    .rc_operation(self.id(rc_root))
+                    .is_some_and(|op| {
+                        let mut root = self.ungrouped(op.receiver().expression());
+                        let mut fields = Vec::new();
+                        while let Some(proj) = self.inputs.typed.aggregate_projection(self.id(root))
+                        {
+                            fields.push(proj.field());
+                            match proj.receiver() {
+                                lang_frontend::type_checking::UnitAggregateProjectionReceiver::Expression(r) => {
+                                    root = self.ungrouped(r.expression());
+                                }
+                                lang_frontend::type_checking::UnitAggregateProjectionReceiver::This(_) => {
+                                    fields.reverse();
+                                    return place.fields() == &fields[..fields.len().saturating_sub(1)]
+                                        || place.fields().last() == fields.last();
+                                }
+                            }
+                        }
+                        fields.reverse();
+                        place.elements().is_empty()
+                            && ((self.reference(root) == Some(place.root())
+                                && place.fields() == fields.as_slice())
+                                || (matches!(
+                                    self.inputs.parsed.ast().expressions().get(root).map(|n| n.payload()),
+                                    Ok(Expression::This)
+                                ) && fields.first() == Some(&place.root())
+                                    && place.fields() == &fields[1..]))
+                    });
+        }
         let Some(field) = self
             .inputs
             .typed
@@ -47,7 +84,7 @@ impl Checker<'_, '_> {
                 .is_none_or(|&last| last == field.field())
             && (borrowed_case
                 || self.borrowed_enum_payload(field) == Some(true)
-                || self.stable_index_field_type(source) == Some(container_ty))
+                || self.shared_field_read_type(source, None) == Some(container_ty))
     }
 
     /// 来源是声明函数的调用结果，且所在函数含字符串插值或 lambda：旧路径两者都不能降级，

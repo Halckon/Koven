@@ -129,6 +129,7 @@ struct Checker<'i, 'a> {
     element_replacements: BTreeSet<UnitExpressionId>,
     /// Element or component bindings introduced by a sequential `for` loop (`Borrow` loans).
     for_borrowed: BTreeSet<UnitSymbolId>,
+    borrowed_bindings: BTreeSet<UnitSymbolId>,
     /// Active named element bindings of ordinary sequential providers.
     sequential_elements: BTreeSet<UnitSymbolId>,
     /// Local `borrow val` bindings holding a `RangeView` descriptor (`NewRangeDescriptor`).
@@ -583,6 +584,7 @@ impl<'i, 'a> Checker<'i, 'a> {
             replacements: BTreeSet::new(),
             element_replacements: BTreeSet::new(),
             for_borrowed: BTreeSet::new(),
+            borrowed_bindings: BTreeSet::new(),
             sequential_elements: BTreeSet::new(),
             range_view_bindings: BTreeSet::new(),
             view_symbols: BTreeSet::new(),

@@ -159,6 +159,13 @@ impl UnitSession {
         self.overlays.keys().map(String::as_str)
     }
 
+    /// 是否存在尚未通过全文替换恢复的失步打开文档。
+    pub(crate) fn has_out_of_sync_open_doc(&self) -> bool {
+        self.overlays
+            .values()
+            .any(|open| open.sync_error().is_some())
+    }
+
     /// 把磁盘事件的 URI 换成源集当前使用的拼写。
     /// 磁盘发现的源集必须按规范路径核验，避免符号链接改指后污染原源码。
     pub(crate) fn source_uri(&self, uri: &Uri) -> Option<Uri> {

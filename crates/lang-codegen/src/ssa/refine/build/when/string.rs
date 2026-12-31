@@ -63,7 +63,11 @@ impl Builder<'_, '_> {
         }
         let field = self.ungroup_when(subject)?;
         let (loan, mut loans) = if self.inputs.string_field_subject(subject).is_some() {
-            let (loan, loans, _) = self.field_projection_loan(field, span)?;
+            let (loan, loans, _) = if let Some((root, _)) = self.inputs.rc_value_access(field) {
+                self.rc_payload_loan(root, span)?
+            } else {
+                self.field_projection_loan(field, span)?
+            };
             (loan, loans)
         } else if self
             .inputs
@@ -185,5 +189,33 @@ impl Builder<'_, '_> {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
         }
         Ok(())
+    }
+
+    pub(super) fn string_when_field_drops(
+        &self,
+        field_loans: &[Slot],
+        subject: Option<ExpressionId>,
+    ) -> Vec<(
+        usize,
+        lang_frontend::ownership_checking::UnitDropTarget,
+        Span,
+    )> {
+        match (!field_loans.is_empty()).then_some(subject).flatten() {
+            Some(field) => self.collect_drops(UnitDropPoint::AfterExpression(self.unit(field))),
+            None => Vec::new(),
+        }
+    }
+
+    pub(super) fn string_when_field_candidate(
+        &mut self,
+        condition: ExpressionId,
+        span: Span,
+    ) -> Result<(Slot, Vec<Slot>), LoweringError> {
+        let (loan, loans, _) = if let Some((root, _)) = self.inputs.rc_value_access(condition) {
+            self.rc_payload_loan(root, span)?
+        } else {
+            self.field_projection_loan(condition, span)?
+        };
+        Ok((loan, loans))
     }
 }

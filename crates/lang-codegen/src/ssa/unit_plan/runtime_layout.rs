@@ -455,28 +455,30 @@ fn supported_nested_runtime_field_recipe_with(
     template: UnitTypeId,
     visiting: &mut BTreeSet<UnitTypeId>,
 ) -> bool {
-    if !visiting.insert(template) {
-        return false;
-    }
     let Some(kind) = typed.types().get(template) else {
         return false;
     };
     if !contains_type_parameter(typed, kind) {
         return true;
     }
-    match kind {
+    if !visiting.insert(template) {
+        return false;
+    }
+    let result = match kind {
         UnitTypeKind::TypeParameter(parameter) => owner.type_parameters().contains(parameter),
         UnitTypeKind::Intrinsic {
             constructor,
             arguments,
-        } if *constructor == IntrinsicTypeConstructor::List
-            // SPEC-0919：`Channel<T>` 的端点字段只是按元素类型参数化的指针。
-            || matches!(
-                constructor,
-                IntrinsicTypeConstructor::Sender | IntrinsicTypeConstructor::Receiver
-            )
-            || (owner.kind() == NominalKind::Class
-                && *constructor == IntrinsicTypeConstructor::MutableList) =>
+        } if matches!(
+            constructor,
+            IntrinsicTypeConstructor::List
+                | IntrinsicTypeConstructor::Array
+                | IntrinsicTypeConstructor::Rc
+                // SPEC-0919：`Channel<T>` 的端点字段只是按元素类型参数化的指针。
+                | IntrinsicTypeConstructor::Sender
+                | IntrinsicTypeConstructor::Receiver
+        ) || (owner.kind() == NominalKind::Class
+            && *constructor == IntrinsicTypeConstructor::MutableList) =>
         {
             matches!(
                 arguments.as_slice(),
@@ -489,31 +491,42 @@ fn supported_nested_runtime_field_recipe_with(
                     )
             )
         }
+        UnitTypeKind::Intrinsic {
+            constructor,
+            arguments,
+        } if *constructor == IntrinsicTypeConstructor::Map
+            || (owner.kind() == NominalKind::Class
+                && *constructor == IntrinsicTypeConstructor::MutableMap) =>
+        {
+            matches!(
+                arguments.as_slice(),
+                [key, value]
+                    if supported_nested_runtime_field_recipe_with(typed, owner, *key, visiting)
+                        && supported_nested_runtime_field_recipe_with(
+                            typed, owner, *value, visiting,
+                        )
+            )
+        }
         UnitTypeKind::Nominal {
             declaration,
             arguments,
         } => {
-            matches!(
-                arguments.as_slice(),
-                [argument]
-                    if supported_nested_runtime_field_recipe_with(
-                        typed,
-                        owner,
-                        *argument,
-                        visiting,
-                    )
-            ) && typed
-                .signatures()
-                .declaration(*declaration)
-                .and_then(|signature| signature.nominal())
-                .is_some_and(|nested| {
-                    nested.type_parameters().len() == 1
-                        && (nested.kind() == NominalKind::Class
-                            || (owner.kind() == NominalKind::ValueClass
-                                && matches!(
-                                    nested.kind(),
-                                    NominalKind::ValueClass | NominalKind::EnumClass
-                                )))
+            !arguments.is_empty()
+                && typed
+                    .signatures()
+                    .declaration(*declaration)
+                    .and_then(|signature| signature.nominal())
+                    .is_some_and(|nested| {
+                        nested.type_parameters().len() == arguments.len()
+                            && matches!(
+                                nested.kind(),
+                                NominalKind::Class
+                                    | NominalKind::ValueClass
+                                    | NominalKind::EnumClass
+                            )
+                    })
+                && arguments.iter().all(|argument| {
+                    supported_nested_runtime_field_recipe_with(typed, owner, *argument, visiting)
                 })
         }
         UnitTypeKind::Builtin(_)
@@ -526,7 +539,9 @@ fn supported_nested_runtime_field_recipe_with(
         | UnitTypeKind::IntegerLiteral(_)
         | UnitTypeKind::Deferred(_)
         | UnitTypeKind::Error => false,
-    }
+    };
+    visiting.remove(&template);
+    result
 }
 
 fn direct_owner_type_parameter(

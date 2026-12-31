@@ -2,6 +2,8 @@
 
 #[path = "c_library_lowering_helpers.rs"]
 mod helpers;
+#[path = "c_library_lowering_pod.rs"]
+mod pod_helpers;
 
 use std::path::Path;
 
@@ -100,7 +102,7 @@ fn apply_ext_attr(
 
 enum InOutWritebackKind<'ctx> {
     Scalar(CScalarType),
-    PodStruct(BasicTypeEnum<'ctx>),
+    PodStruct(BasicTypeEnum<'ctx>, usize),
 }
 
 impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
@@ -141,10 +143,13 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     CParamPassing::InOutPointer
                     | CParamPassing::NullableScalarPtr
                     | CParamPassing::PodStructConstPtr(_)
-                    | CParamPassing::PodStructInOutPtr(_) => {
+                    | CParamPassing::PodStructInOutPtr(_)
+                    | CParamPassing::NullablePodStructPtr(_) => {
                         param_types.push(ptr_type.into());
                     }
-                    CParamPassing::StringView | CParamPassing::ScalarSliceView => {
+                    CParamPassing::StringView
+                    | CParamPassing::ScalarSliceView
+                    | CParamPassing::PodStructSliceView(_) => {
                         param_types.push(ptr_type.into());
                         param_types.push(size_type.into());
                     }
@@ -157,7 +162,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     param_types.push(size_type.into());
                     param_types.push(ptr_type.into());
                 }
-                CResultPlan::NullableScalarOut { .. } | CResultPlan::PodStructOut { .. } => {
+                CResultPlan::NullableScalarOut { .. }
+                | CResultPlan::PodStructOut { .. }
+                | CResultPlan::NullablePodStructOut { .. } => {
                     param_types.push(ptr_type.into());
                 }
                 CResultPlan::Void | CResultPlan::Direct { .. } => {}
@@ -171,7 +178,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     c_scalar_basic_type(self.context, ty).fn_type(&param_types, false)
                 }
                 CResultPlan::StringBuffer => self.context.i32_type().fn_type(&param_types, false),
-                CResultPlan::NullableScalarOut { .. } => {
+                CResultPlan::NullableScalarOut { .. }
+                | CResultPlan::NullablePodStructOut { .. } => {
                     self.context.bool_type().fn_type(&param_types, false)
                 }
             };
@@ -189,7 +197,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     | CParamPassing::InOutPointer
                     | CParamPassing::NullableScalarPtr
                     | CParamPassing::PodStructConstPtr(_)
-                    | CParamPassing::PodStructInOutPtr(_) => {
+                    | CParamPassing::PodStructInOutPtr(_)
+                    | CParamPassing::NullablePodStructPtr(_) => {
                         if let Some(llvm_param) = wrapper.get_nth_param(phys_idx) {
                             llvm_param.set_name(&param.name);
                         }
@@ -201,7 +210,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         );
                         phys_idx += 1;
                     }
-                    CParamPassing::StringView | CParamPassing::ScalarSliceView => {
+                    CParamPassing::StringView
+                    | CParamPassing::ScalarSliceView
+                    | CParamPassing::PodStructSliceView(_) => {
                         if let Some(ptr_param) = wrapper.get_nth_param(phys_idx) {
                             ptr_param.set_name(&format!("{}_ptr", param.name));
                         }
@@ -227,8 +238,10 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             } else {
                 None
             };
-            let out_nullable_idx = if matches!(export.result, CResultPlan::NullableScalarOut { .. })
-            {
+            let out_nullable_idx = if matches!(
+                export.result,
+                CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. }
+            ) {
                 let idx = phys_idx;
                 if let Some(p) = wrapper.get_nth_param(idx) {
                     p.set_name("out_val");
@@ -250,7 +263,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 CResultPlan::Direct { extension, .. } => {
                     apply_ext_attr(self.context, wrapper, AttributeLoc::Return, extension);
                 }
-                CResultPlan::NullableScalarOut { .. } => {
+                CResultPlan::NullableScalarOut { .. }
+                | CResultPlan::NullablePodStructOut { .. } => {
                     apply_ext_attr(
                         self.context,
                         wrapper,
@@ -296,7 +310,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         )?;
                         param_slots.push(Some(slot));
                     }
-                    CParamPassing::NullableScalarPtr => {
+                    CParamPassing::NullableScalarPtr | CParamPassing::NullablePodStructPtr(_) => {
                         if !param.internal_shared_slot {
                             param_slots.push(None);
                             continue;
@@ -311,6 +325,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     }
                     CParamPassing::StringView
                     | CParamPassing::ScalarSliceView
+                    | CParamPassing::PodStructSliceView(_)
                     | CParamPassing::PodStructInOutPtr(_) => {
                         let ssa_ty = param.ssa_type.ok_or_else(|| {
                             LlvmAdapterError::Build("missing SSA slot type".into())
@@ -441,6 +456,22 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         )?;
                         call_args.push(arg);
                     }
+                    CParamPassing::NullablePodStructPtr(struct_idx) => {
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper NullablePodStructPtr parameter")
+                            .into_pointer_value();
+                        phys_arg_idx += 1;
+                        let arg = self.lower_nullable_pod_struct_param(
+                            &builder,
+                            wrapper,
+                            param,
+                            raw_ptr,
+                            param_slots[idx],
+                            (&export_plan.pod_structs, struct_idx),
+                        )?;
+                        call_args.push(arg);
+                    }
                     CParamPassing::StringView => {
                         let raw_ptr = wrapper
                             .get_nth_param(phys_arg_idx)
@@ -470,12 +501,50 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         phys_arg_idx += 2;
                         let slot = param_slots[idx]
                             .expect("ScalarSliceView parameter always has an entry stack slot");
-                        let arg = self.lower_scalar_slice_view_param(
-                            &builder, wrapper, param, raw_ptr, len, slot,
+                        let scalar = param.ty.ok_or_else(|| {
+                            LlvmAdapterError::Build(
+                                "missing scalar element type for ScalarSliceView".into(),
+                            )
+                        })?;
+                        let arg = self.lower_slice_view_param(
+                            &builder,
+                            wrapper,
+                            param,
+                            (raw_ptr, len),
+                            slot,
+                            (scalar.size_bytes() as u64, scalar.alignment() as u64, None),
                         )?;
                         call_args.push(arg);
                     }
-                    CParamPassing::PodStructConstPtr(_) => {
+                    CParamPassing::PodStructSliceView(struct_idx) => {
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper PodStructSliceView ptr parameter")
+                            .into_pointer_value();
+                        let len = wrapper
+                            .get_nth_param(phys_arg_idx + 1)
+                            .expect("wrapper PodStructSliceView len parameter")
+                            .into_int_value();
+                        phys_arg_idx += 2;
+                        let slot = param_slots[idx]
+                            .expect("PodStructSliceView parameter always has an entry stack slot");
+                        let (elem_size, elem_align) =
+                            export_plan.pod_structs[struct_idx].layout(&export_plan.pod_structs);
+                        let arg = self.lower_slice_view_param(
+                            &builder,
+                            wrapper,
+                            param,
+                            (raw_ptr, len),
+                            slot,
+                            (
+                                elem_size as u64,
+                                elem_align as u64,
+                                Some((&export_plan.pod_structs, struct_idx)),
+                            ),
+                        )?;
+                        call_args.push(arg);
+                    }
+                    CParamPassing::PodStructConstPtr(struct_idx) => {
                         let raw_ptr = wrapper
                             .get_nth_param(phys_arg_idx)
                             .expect("wrapper PodStructConstPtr parameter")
@@ -494,11 +563,44 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             LlvmAdapterError::Build("missing SSA POD struct type".into())
                         })?;
                         let struct_ty = self.type_map.basic_type(ssa_ty)?;
-                        let loaded = builder.build_load(
-                            struct_ty,
-                            raw_ptr,
-                            &format!("{}_in", param.name),
-                        )?;
+                        let loaded = if export_plan.pod_structs[struct_idx]
+                            .has_bool_field(&export_plan.pod_structs)
+                        {
+                            let c_ty =
+                                self.pod_struct_c_llvm_type(&export_plan.pod_structs, struct_idx);
+                            let raw = builder.build_load(
+                                c_ty,
+                                raw_ptr,
+                                &format!("{}_raw", param.name),
+                            )?;
+                            self.pod_struct_from_c_value(
+                                &builder,
+                                wrapper,
+                                (&export_plan.pod_structs, struct_idx),
+                                struct_ty.into_struct_type(),
+                                raw,
+                                &param.name,
+                            )?
+                        } else {
+                            let val = builder.build_load(
+                                struct_ty,
+                                raw_ptr,
+                                &format!("{}_in", param.name),
+                            )?;
+                            if export_plan.pod_structs[struct_idx]
+                                .has_char_field(&export_plan.pod_structs)
+                            {
+                                self.emit_pod_char_checks(
+                                    &builder,
+                                    wrapper,
+                                    &export_plan.pod_structs,
+                                    struct_idx,
+                                    val,
+                                    &param.name,
+                                )?;
+                            }
+                            val
+                        };
                         if let Some(slot) = param_slots[idx] {
                             builder.build_store(slot, loaded)?;
                             call_args.push(slot.into());
@@ -506,7 +608,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             call_args.push(loaded.into());
                         }
                     }
-                    CParamPassing::PodStructInOutPtr(_) => {
+                    CParamPassing::PodStructInOutPtr(struct_idx) => {
                         let raw_ptr = wrapper
                             .get_nth_param(phys_arg_idx)
                             .expect("wrapper PodStructInOutPtr parameter")
@@ -529,17 +631,50 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         let struct_ty = self.type_map.basic_type(ssa_ty)?;
                         let slot = param_slots[idx]
                             .expect("PodStructInOutPtr always has an entry stack slot");
-                        let loaded = builder.build_load(
-                            struct_ty,
-                            raw_ptr,
-                            &format!("{}_in", param.name),
-                        )?;
+                        let loaded = if export_plan.pod_structs[struct_idx]
+                            .has_bool_field(&export_plan.pod_structs)
+                        {
+                            let c_ty =
+                                self.pod_struct_c_llvm_type(&export_plan.pod_structs, struct_idx);
+                            let raw = builder.build_load(
+                                c_ty,
+                                raw_ptr,
+                                &format!("{}_raw", param.name),
+                            )?;
+                            self.pod_struct_from_c_value(
+                                &builder,
+                                wrapper,
+                                (&export_plan.pod_structs, struct_idx),
+                                struct_ty.into_struct_type(),
+                                raw,
+                                &param.name,
+                            )?
+                        } else {
+                            let val = builder.build_load(
+                                struct_ty,
+                                raw_ptr,
+                                &format!("{}_in", param.name),
+                            )?;
+                            if export_plan.pod_structs[struct_idx]
+                                .has_char_field(&export_plan.pod_structs)
+                            {
+                                self.emit_pod_char_checks(
+                                    &builder,
+                                    wrapper,
+                                    &export_plan.pod_structs,
+                                    struct_idx,
+                                    val,
+                                    &param.name,
+                                )?;
+                            }
+                            val
+                        };
                         builder.build_store(slot, loaded)?;
                         call_args.push(slot.into());
                         inout_writebacks.push((
                             raw_ptr,
                             slot,
-                            InOutWritebackKind::PodStruct(struct_ty),
+                            InOutWritebackKind::PodStruct(struct_ty, struct_idx),
                             &param.name,
                         ));
                     }
@@ -646,10 +781,25 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             builder.build_store(c_ptr, updated)?;
                         }
                     }
-                    InOutWritebackKind::PodStruct(struct_ty) => {
+                    InOutWritebackKind::PodStruct(struct_ty, struct_idx) => {
                         let updated =
                             builder.build_load(struct_ty, slot, &format!("{name}_out"))?;
-                        builder.build_store(c_ptr, updated)?;
+                        if export_plan.pod_structs[struct_idx]
+                            .has_bool_field(&export_plan.pod_structs)
+                        {
+                            let c_ty =
+                                self.pod_struct_c_llvm_type(&export_plan.pod_structs, struct_idx);
+                            let c_val = self.pod_struct_to_c_value(
+                                &builder,
+                                (&export_plan.pod_structs, struct_idx),
+                                c_ty,
+                                updated,
+                                name,
+                            )?;
+                            builder.build_store(c_ptr, c_val)?;
+                        } else {
+                            builder.build_store(c_ptr, updated)?;
+                        }
                     }
                 }
             }
@@ -678,11 +828,31 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 CResultPlan::NullableScalarOut { ty } => {
                     let out_val = out_nullable_ptr
                         .expect("NullableScalarOut return always has out_val pointer");
-                    self.lower_nullable_scalar_return(
-                        &builder, wrapper, export, call_site, ty, out_val,
+                    self.lower_nullable_return(
+                        &builder,
+                        wrapper,
+                        export,
+                        call_site,
+                        (ty == CScalarType::Bool, None),
+                        out_val,
                     )?;
                 }
-                CResultPlan::PodStructOut { .. } => {
+                CResultPlan::NullablePodStructOut { struct_index } => {
+                    let out_val = out_nullable_ptr
+                        .expect("NullablePodStructOut return always has out_val pointer");
+                    let pod_bool_out = export_plan.pod_structs[struct_index]
+                        .has_bool_field(&export_plan.pod_structs)
+                        .then_some((export_plan.pod_structs.as_slice(), struct_index));
+                    self.lower_nullable_return(
+                        &builder,
+                        wrapper,
+                        export,
+                        call_site,
+                        (false, pod_bool_out),
+                        out_val,
+                    )?;
+                }
+                CResultPlan::PodStructOut { struct_index } => {
                     let out_val =
                         out_pod_ptr.expect("PodStructOut return always has out_val pointer");
                     let ret_val = match call_site.try_as_basic_value() {
@@ -694,7 +864,22 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             )));
                         }
                     };
-                    builder.build_store(out_val, ret_val)?;
+                    if export_plan.pod_structs[struct_index]
+                        .has_bool_field(&export_plan.pod_structs)
+                    {
+                        let c_ty =
+                            self.pod_struct_c_llvm_type(&export_plan.pod_structs, struct_index);
+                        let c_val = self.pod_struct_to_c_value(
+                            &builder,
+                            (&export_plan.pod_structs, struct_index),
+                            c_ty,
+                            ret_val,
+                            "out_pod",
+                        )?;
+                        builder.build_store(out_val, c_val)?;
+                    } else {
+                        builder.build_store(out_val, ret_val)?;
+                    }
                     builder.build_return(None)?;
                 }
             }

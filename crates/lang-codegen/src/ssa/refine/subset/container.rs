@@ -301,6 +301,13 @@ impl Checker<'_, '_> {
             return false;
         }
         let receiver = descriptor.receiver().expression();
+        if let Some((rc_root, payload)) = self.inputs.rc_value_access(receiver) {
+            let ok = payload == container_ty
+                && self.storage_type(payload)
+                && self.rc_operation_on_owner(rc_root).is_some();
+            self.migrated |= ok;
+            return ok;
+        }
         if self
             .inputs
             .has_shared_field_operand_loan(expression, receiver)
@@ -405,6 +412,8 @@ impl Checker<'_, '_> {
         let known_receiver = if let Some(ok) = self.temporary_field_operand(receiver, container_ty)
         {
             ok
+        } else if let Some((r, p)) = self.inputs.rc_value_access(receiver) {
+            p == container_ty && self.storage_type(p) && self.rc_operation_on_owner(r).is_some()
         } else if self.inputs.is_field_projection(receiver) {
             self.stable_index_field_type(receiver) == Some(container_ty)
         } else {

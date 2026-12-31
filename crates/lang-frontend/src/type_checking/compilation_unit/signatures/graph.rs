@@ -469,15 +469,29 @@ impl SignatureCollector<'_> {
                                 && !self.has_unbound_external_head(bound)
                                 && !self.satisfies_interface(argument, bound)?
                             {
+                                let primary = self.inputs[source_index]
+                                    .ast()
+                                    .type_refs()
+                                    .get(segment.arguments[index])
+                                    .map_err(TypeCheckingError::from)?
+                                    .span();
+                                let actual_interfaces = self.direct_interface_context(argument);
+                                let [actual_name, expected_name] =
+                                    crate::type_checking::compilation_unit::type_display::interface_bound_names(
+                                        &self.types,
+                                        self.names,
+                                        argument,
+                                        bound,
+                                        &actual_interfaces,
+                                        primary,
+                                    );
+                                let message = format!(
+                                    "type argument {actual_name} does not satisfy interface bound {expected_name}"
+                                );
                                 self.emit_with_label(
                                     codes::TYPE_ARGUMENT_BOUND,
-                                    "type argument does not satisfy its interface bound",
-                                    self.inputs[source_index]
-                                        .ast()
-                                        .type_refs()
-                                        .get(segment.arguments[index])
-                                        .map_err(TypeCheckingError::from)?
-                                        .span(),
+                                    &message,
+                                    primary,
                                     self.unit_symbol_span(parameter)?,
                                     "interface bound declared here",
                                 )?;
@@ -678,6 +692,33 @@ impl SignatureCollector<'_> {
             }
             _ => Ok(false),
         }
+    }
+
+    fn direct_interface_context(&self, mut ty: UnitTypeId) -> Vec<UnitTypeId> {
+        for _ in 0..8 {
+            match self.types.get(ty) {
+                Some(
+                    UnitTypeKind::EnumCase { root: inner, .. } | UnitTypeKind::StaticSelf(inner),
+                ) => {
+                    ty = *inner;
+                }
+                Some(UnitTypeKind::Nominal { declaration, .. }) => {
+                    return self
+                        .nominals
+                        .get(declaration)
+                        .map(|nom| nom.interfaces().to_vec())
+                        .unwrap_or_default();
+                }
+                Some(UnitTypeKind::TypeParameter(symbol)) => {
+                    return match self.type_parameters.get(symbol).map(|d| d.bound()) {
+                        Some(UnitTypeParameterBound::Interface(bound)) => vec![bound],
+                        _ => Vec::new(),
+                    };
+                }
+                _ => return Vec::new(),
+            }
+        }
+        Vec::new()
     }
 
     fn unit_symbol_span(

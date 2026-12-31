@@ -88,7 +88,8 @@ impl RefineInputs<'_> {
                 && self.is_receiver_capture(symbol)
     }
 
-    /// 可就地判型的 MoveOnly 枚举：共享接收者、形参、捕获，或经再借用读取的 `inout` 形参。
+    /// 可就地判型的 MoveOnly 枚举：共享接收者、形参、捕获，经再借用读取的 `inout` 形参，
+    /// 或非空收窄后的可空 MoveOnly 枚举绑定（`E?` 在 `e != null` 之后）。
     pub(super) fn borrowed_enum_subject(
         &self,
         subject: ExpressionId,
@@ -108,7 +109,7 @@ impl RefineInputs<'_> {
         {
             return Some(symbol);
         }
-        ((self.lends_shared_storage(symbol)
+        let direct = (self.lends_shared_storage(symbol)
             || self.captured_shared(symbol)
             || self.exclusive_formal(symbol)
             || self
@@ -119,8 +120,52 @@ impl RefineInputs<'_> {
             && self
                 .typed
                 .symbol_type(symbol)
-                .is_some_and(|ty| self.box_canonical(ty) == root))
-        .then_some(symbol)
+                .is_some_and(|ty| self.box_canonical(ty) == root);
+        if direct {
+            return Some(symbol);
+        }
+        (self.typed.copyability(root) == Copyability::MoveOnly)
+            .then(|| self.narrowed_nullable_enum_subject(subject, symbol, root))
+            .flatten()
+    }
+
+    fn narrowed_nullable_enum_subject(
+        &self,
+        subject: ExpressionId,
+        symbol: UnitSymbolId,
+        root: UnitTypeId,
+    ) -> Option<UnitSymbolId> {
+        let declared = self.typed.symbol_type(symbol)?;
+        let UnitTypeKind::Nullable(inner) = self.typed.types().get(self.box_canonical(declared))?
+        else {
+            return None;
+        };
+        if self.box_canonical(*inner) != root {
+            return None;
+        }
+        let leaf =
+            crate::ssa::borrow_result_support::ungroup(self.parsed, subject, self.span).ok()?;
+        let id = UnitExpressionId::new(self.source_unit, subject);
+        let leaf_id = UnitExpressionId::new(self.source_unit, leaf);
+        let narrowed_non_null = self
+            .typed
+            .non_null_use(id)
+            .or_else(|| self.typed.non_null_use(leaf_id))
+            .is_some_and(|fact| {
+                fact.symbol() == symbol && self.box_canonical(fact.narrowed_type()) == root
+            });
+        let narrowed_case = self
+            .typed
+            .expression_type(leaf_id)
+            .and_then(|ty| self.typed.types().get(ty))
+            .is_some_and(|kind| {
+                matches!(
+                    kind,
+                    UnitTypeKind::EnumCase { root: case_root, .. }
+                        if self.box_canonical(*case_root) == root
+                )
+            });
+        (narrowed_non_null || narrowed_case).then_some(symbol)
     }
 
     /// A stable owned local already narrowed to a concrete MoveOnly enum case

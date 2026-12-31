@@ -29,6 +29,26 @@ impl Checker<'_, '_> {
             }
             return ok;
         }
+        if let Some(access) = self.inputs.box_value_access(operand) {
+            let ok = access.payload == ty
+                && self.box_payload(access.box_type) == Some(access.payload)
+                && self.box_owner(&access);
+            if ok {
+                self.note_nullable(ty);
+                self.migrated = true;
+            }
+            return ok;
+        }
+        if let Some((root, payload)) = self.inputs.rc_value_access(operand) {
+            let ok = payload == ty
+                && self.storage_type(ty)
+                && self.rc_operation_on_owner(root).is_some();
+            if ok {
+                self.note_nullable(ty);
+                self.migrated = true;
+            }
+            return ok;
+        }
         let parent = self.inputs.field_chain_temporary(operand);
         let ok = self.shared_field_read_type(operand, parent) == Some(ty);
         if ok {
@@ -40,7 +60,7 @@ impl Checker<'_, '_> {
         ok
     }
 
-    /// 字段主体的条件只有 `null` 与 `is` / `!is`，都不求值新的操作数。
+    /// 字段主体的条件支持 `null`、`is` / `!is` 与无载荷 enum case 值比较，都不求值新的操作数。
     pub(in crate::ssa::refine::subset) fn tested_field_condition(
         &self,
         field: TestedField,
@@ -49,6 +69,9 @@ impl Checker<'_, '_> {
         match condition {
             WhenCondition::Expression(value) => {
                 field.nullable && is_null_literal(self.inputs.parsed, *value)
+                    || field
+                        .root
+                        .is_some_and(|root| self.case_value_condition(*value, root))
             }
             WhenCondition::TypeTest { type_ref, .. } => field
                 .root

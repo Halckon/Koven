@@ -345,6 +345,25 @@ impl Checker<'_> {
             operand = *expression;
         }
         let id = self.unit_expression(operand);
+        if let Some(rc) = self
+            .typed
+            .rc_operation(id)
+            .filter(|op| op.kind() == crate::type_checking::RcOperationKind::Value)
+            && rc.receiver().source_unit() == self.source_unit
+        {
+            let payload_kind = self.typed.types().get(rc.payload_type());
+            let nullable = self.is_nullable_builtin(payload_kind, BuiltinType::String);
+            if (nullable
+                || payload_kind == Some(&UnitTypeKind::Builtin(BuiltinType::String))
+                || self.is_move_only_value(operand))
+                && let Some(place) = self
+                    .place(rc.receiver().expression())?
+                    .filter(|place| place.is_root())
+            {
+                return Ok(Some(UnitLoanTarget::Place(place)));
+            }
+            return Ok(None);
+        }
         let Some(projection) = self.typed.aggregate_projection(id) else {
             return Ok(None);
         };

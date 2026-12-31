@@ -104,14 +104,22 @@ impl BodyChecker<'_> {
             {
                 continue;
             }
-            let failure = match bound {
+            let primary = origins.get(&parameter).copied().unwrap_or(fallback);
+            let failure: Option<(&str, std::borrow::Cow<'static, str>)> = match bound {
                 UnitTypeParameterBound::Any | UnitTypeParameterBound::Error => None,
                 UnitTypeParameterBound::Interface(interface) => {
                     let expected = self.substitute_type(interface, substitutions)?;
-                    (!self.satisfies_interface(actual, expected)?).then_some((
-                        codes::TYPE_ARGUMENT_BOUND,
-                        "constructor type argument does not satisfy its interface bound",
-                    ))
+                    (!self.satisfies_interface(actual, expected)?).then(|| {
+                        (
+                            codes::TYPE_ARGUMENT_BOUND,
+                            std::borrow::Cow::Owned(self.interface_bound_message(
+                                "constructor type argument",
+                                actual,
+                                expected,
+                                primary,
+                            )),
+                        )
+                    })
                 }
                 UnitTypeParameterBound::Capability(Capability::Copyable) => {
                     match self.copyability_of(actual) {
@@ -123,7 +131,9 @@ impl BodyChecker<'_> {
                         Copyability::Error if recovering_type_arguments => None,
                         Copyability::Error | Copyability::MoveOnly => Some((
                             codes::COPYABLE_TYPE_ARGUMENT_BOUND,
-                            "constructor type argument does not satisfy its Copyable bound",
+                            std::borrow::Cow::Borrowed(
+                                "constructor type argument does not satisfy its Copyable bound",
+                            ),
                         )),
                     }
                 }
@@ -138,7 +148,9 @@ impl BodyChecker<'_> {
                         UnitTransferability::Error | UnitTransferability::NotTransferable => {
                             Some((
                                 codes::TRANSFERABLE_TYPE_ARGUMENT_BOUND,
-                                "constructor type argument does not satisfy its Transferable bound",
+                                std::borrow::Cow::Borrowed(
+                                    "constructor type argument does not satisfy its Transferable bound",
+                                ),
                             ))
                         }
                     }
@@ -146,27 +158,33 @@ impl BodyChecker<'_> {
                 UnitTypeParameterBound::Capability(Capability::Hashable) => {
                     (!self.is_hashable_type(actual)).then_some((
                         codes::HASHABLE_TYPE_ARGUMENT_BOUND,
-                        "constructor type argument does not satisfy its Hashable bound",
+                        std::borrow::Cow::Borrowed(
+                            "constructor type argument does not satisfy its Hashable bound",
+                        ),
                     ))
                 }
                 UnitTypeParameterBound::Capability(Capability::Equatable) => {
                     (!self.is_equatable_type(actual)).then_some((
                         codes::HASHABLE_TYPE_ARGUMENT_BOUND,
-                        "constructor type argument does not satisfy its Equatable bound",
+                        std::borrow::Cow::Borrowed(
+                            "constructor type argument does not satisfy its Equatable bound",
+                        ),
                     ))
                 }
                 UnitTypeParameterBound::Capability(Capability::Comparable) => {
                     (!self.is_comparable_type(actual)).then_some((
                         codes::HASHABLE_TYPE_ARGUMENT_BOUND,
-                        "constructor type argument does not satisfy its Comparable bound",
+                        std::borrow::Cow::Borrowed(
+                            "constructor type argument does not satisfy its Comparable bound",
+                        ),
                     ))
                 }
             };
             if let Some((code, message)) = failure {
                 self.emit_maybe_label(
                     code,
-                    message,
-                    origins.get(&parameter).copied().unwrap_or(fallback),
+                    &message,
+                    primary,
                     Some(self.unit_symbol_span(parameter)?),
                     "type parameter bound declared here",
                 )?;
@@ -174,6 +192,55 @@ impl BodyChecker<'_> {
             }
         }
         Ok(result)
+    }
+
+    pub(in crate::type_checking::compilation_unit::bodies::checker) fn interface_bound_message(
+        &self,
+        prefix: &str,
+        actual: UnitTypeId,
+        expected: UnitTypeId,
+        primary: Span,
+    ) -> String {
+        let actual_interfaces = self.direct_interface_context(actual);
+        let [actual_name, expected_name] =
+            crate::type_checking::compilation_unit::type_display::interface_bound_names(
+                self.signatures.types(),
+                self.names,
+                actual,
+                expected,
+                &actual_interfaces,
+                primary,
+            );
+        format!("{prefix} {actual_name} does not satisfy interface bound {expected_name}")
+    }
+
+    fn direct_interface_context(&self, mut ty: UnitTypeId) -> Vec<UnitTypeId> {
+        use crate::type_checking::UnitTypeKind;
+        for _ in 0..8 {
+            match self.signatures.types().get(ty) {
+                Some(
+                    UnitTypeKind::EnumCase { root: inner, .. } | UnitTypeKind::StaticSelf(inner),
+                ) => {
+                    ty = *inner;
+                }
+                Some(UnitTypeKind::Nominal { declaration, .. }) => {
+                    return self
+                        .signatures
+                        .declaration(*declaration)
+                        .and_then(|sig| sig.nominal())
+                        .map(|nom| nom.interfaces().to_vec())
+                        .unwrap_or_default();
+                }
+                Some(UnitTypeKind::TypeParameter(symbol)) => {
+                    return match self.signatures.type_parameter(*symbol).map(|d| d.bound()) {
+                        Some(UnitTypeParameterBound::Interface(bound)) => vec![bound],
+                        _ => Vec::new(),
+                    };
+                }
+                _ => return Vec::new(),
+            }
+        }
+        Vec::new()
     }
 
     pub(super) fn complete_construction_expected(&self, ty: UnitTypeId) -> bool {

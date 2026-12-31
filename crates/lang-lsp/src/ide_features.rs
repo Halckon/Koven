@@ -96,13 +96,8 @@ pub(crate) fn hover_at(
                 signatures.push(sig);
             }
             if pkg_line.is_none() {
-                pkg_line = names
-                    .index()
-                    .packages()
-                    .get(target_source.package().index())
-                    .and_then(|pkg| pkg.name())
-                    .filter(|name| !name.is_default())
-                    .map(|name| format!("`package {}`", name.segments().join(".")));
+                pkg_line =
+                    member_hover::hover_origin_header(names, typed, target_source, target.span);
             }
             if let Some(doc) = doc_comment
                 && !docs.contains(&doc)
@@ -286,8 +281,8 @@ pub(crate) fn describe_target(
             && let Some(ty_text) = typed.and_then(|t| {
                 let sig = t.signatures().declaration(decl.id())?;
                 t.symbol_type(sig.symbol())
-                    .and_then(|ty| format_unit_type(ty, t, names))
-                    .or_else(|| format_unit_type(sig.ty(), t, names))
+                    .and_then(|ty| format_unit_type_for_hover(ty, t, names))
+                    .or_else(|| format_unit_type_for_hover(sig.ty(), t, names))
             })
             && span.start() <= target_span.end()
             && span.end() <= target_text.len()
@@ -368,12 +363,12 @@ pub(crate) fn describe_target(
                         .and_then(|ty| unwrap_nominal_instance(ty, t, owner_decl.id()));
                     let (owner_text, subst) = match instantiated {
                         Some((owner_ty, args)) => (
-                            format_unit_type(owner_ty, t, names)
+                            format_unit_type_for_hover(owner_ty, t, names)
                                 .unwrap_or_else(|| owner_decl.name().to_owned()),
                             vec![nominal_type_substitutions(nominal, args)],
                         ),
                         None => (
-                            format_unit_type(owner_sig.ty(), t, names)
+                            format_unit_type_for_hover(owner_sig.ty(), t, names)
                                 .unwrap_or_else(|| owner_decl.name().to_owned()),
                             Vec::new(),
                         ),
@@ -385,9 +380,13 @@ pub(crate) fn describe_target(
                             .payloads()
                             .iter()
                             .map(|f| {
-                                let ty =
-                                    format_unit_type_with_substitutions(f.ty(), t, names, &subst)
-                                        .unwrap_or_else(|| "?".to_owned());
+                                let ty = format_unit_type_for_hover_with_substitutions(
+                                    f.ty(),
+                                    t,
+                                    names,
+                                    &subst,
+                                )
+                                .unwrap_or_else(|| "?".to_owned());
                                 format!("{}: {ty}", f.name())
                             })
                             .collect::<Vec<_>>()
@@ -405,7 +404,8 @@ pub(crate) fn describe_target(
                 .and_then(
                     |t| match t.signatures().type_parameter(unit_symbol)?.bound() {
                         UnitTypeParameterBound::Interface(iface_ty) => {
-                            format_unit_type(iface_ty, t, names).map(|b| format!(" : {b}"))
+                            format_unit_type_for_hover(iface_ty, t, names)
+                                .map(|b| format!(" : {b}"))
                         }
                         UnitTypeParameterBound::Capability(cap) => Some(format!(" : {cap:?}")),
                         UnitTypeParameterBound::Any | UnitTypeParameterBound::Error => None,
@@ -420,7 +420,7 @@ pub(crate) fn describe_target(
                     } else {
                         t.symbol_type(unit_symbol)
                     };
-                    effective_ty.and_then(|ty| format_unit_type(ty, t, names))
+                    effective_ty.and_then(|ty| format_unit_type_for_hover(ty, t, names))
                 })
                 .map(|ty| format!(": {ty}"))
                 .unwrap_or_default()
@@ -690,7 +690,16 @@ pub(crate) fn format_unit_type(
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
 ) -> Option<String> {
-    format_unit_type_depth(ty, typed, names, &[], None, &[], false, 0)
+    format_unit_type_depth(ty, typed, names, &[], None, &[], false, false, 0)
+}
+
+/// 供 hover 使用的格式化：同包不同文件存在同名声明时附逻辑路径。
+pub(super) fn format_unit_type_for_hover(
+    ty: UnitTypeId,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+) -> Option<String> {
+    format_unit_type_depth(ty, typed, names, &[], None, &[], false, true, 0)
 }
 
 /// 按由内向外的分层替换表并行格式化 `UnitTypeId`（每层替换只向更外层继续，避免自指 `T -> T` 递归溢出）。
@@ -700,7 +709,17 @@ pub(crate) fn format_unit_type_with_substitutions(
     names: &CompilationUnitNames,
     substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
 ) -> Option<String> {
-    format_unit_type_depth(ty, typed, names, substitutions, None, &[], false, 0)
+    format_unit_type_depth(ty, typed, names, substitutions, None, &[], false, false, 0)
+}
+
+/// 供 hover 使用的带替换格式化：同包不同文件存在同名声明时附逻辑路径。
+pub(super) fn format_unit_type_for_hover_with_substitutions(
+    ty: UnitTypeId,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    substitutions: &[BTreeMap<UnitSymbolId, UnitTypeId>],
+) -> Option<String> {
+    format_unit_type_depth(ty, typed, names, substitutions, None, &[], false, true, 0)
 }
 
 /// 在分层 `UnitTypeId` 替换之外叠加显式类型实参文本替换（用于未闭合泛型调用恢复路径）。
@@ -718,6 +737,7 @@ pub(crate) fn format_unit_type_with_text_substitutions(
         substitutions,
         Some(text_substitutions),
         &[],
+        false,
         false,
         0,
     )
@@ -739,6 +759,7 @@ pub(crate) fn format_unit_type_for_signature_key(
         None,
         method_type_params,
         true,
+        false,
         0,
     )
 }
@@ -752,6 +773,7 @@ fn format_unit_type_depth(
     text_substitutions: Option<&BTreeMap<UnitSymbolId, String>>,
     method_type_params: &[UnitSymbolId],
     canonical_identity: bool,
+    disambiguate_namesakes: bool,
     depth: usize,
 ) -> Option<String> {
     if crate::ide_features_kernel::type_format_depth_exceeded(depth) {
@@ -768,6 +790,7 @@ fn format_unit_type_depth(
                 text_substitutions,
                 method_type_params,
                 canonical_identity,
+                disambiguate_namesakes,
                 depth + 1,
             )?;
             if matches!(
@@ -794,6 +817,7 @@ fn format_unit_type_depth(
                     text_substitutions,
                     method_type_params,
                     canonical_identity,
+                    disambiguate_namesakes,
                     depth + 1,
                 )?;
                 let mode = match p.mode() {
@@ -811,6 +835,7 @@ fn format_unit_type_depth(
                 text_substitutions,
                 method_type_params,
                 canonical_identity,
+                disambiguate_namesakes,
                 depth + 1,
             )?;
             let prefix = if *move_only { "move " } else { "" };
@@ -820,19 +845,25 @@ fn format_unit_type_depth(
             declaration,
             arguments,
         } => {
-            let base = if canonical_identity {
-                format!("decl#{declaration:?}")
+            let (base, file_suffix) = if canonical_identity {
+                (format!("decl#{declaration:?}"), String::new())
             } else {
-                names
+                let decl = names
                     .index()
                     .declarations()
                     .iter()
-                    .find(|d| d.id() == *declaration)
-                    .map_or("?", |d| d.name())
-                    .to_owned()
+                    .find(|d| d.id() == *declaration);
+                let name = decl.map_or("?", |d| d.name()).to_owned();
+                let suffix = if disambiguate_namesakes {
+                    decl.and_then(|d| member_hover::same_package_declaration_file_label(names, d))
+                        .map_or_else(String::new, |file| format!(" ({file})"))
+                } else {
+                    String::new()
+                };
+                (name, suffix)
             };
             if arguments.is_empty() {
-                Some(base)
+                Some(base + &file_suffix)
             } else {
                 let mut args = Vec::with_capacity(arguments.len());
                 for arg in arguments {
@@ -844,10 +875,11 @@ fn format_unit_type_depth(
                         text_substitutions,
                         method_type_params,
                         canonical_identity,
+                        disambiguate_namesakes,
                         depth + 1,
                     )?);
                 }
-                Some(format!("{base}<{}>", args.join(", ")))
+                Some(format!("{base}<{}>{file_suffix}", args.join(", ")))
             }
         }
         UnitTypeKind::Intrinsic {
@@ -868,6 +900,7 @@ fn format_unit_type_depth(
                         text_substitutions,
                         method_type_params,
                         canonical_identity,
+                        disambiguate_namesakes,
                         depth + 1,
                     )?);
                 }
@@ -882,6 +915,7 @@ fn format_unit_type_depth(
             text_substitutions,
             method_type_params,
             canonical_identity,
+            disambiguate_namesakes,
             depth + 1,
         ),
         UnitTypeKind::TypeParameter(sym) => {
@@ -895,6 +929,7 @@ fn format_unit_type_depth(
                         text_substitutions,
                         method_type_params,
                         canonical_identity,
+                        disambiguate_namesakes,
                         depth + 1,
                     );
                 }
@@ -906,6 +941,7 @@ fn format_unit_type_depth(
                     text_substitutions,
                     method_type_params,
                     canonical_identity,
+                    disambiguate_namesakes,
                     depth,
                 );
             }

@@ -135,3 +135,46 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - 仅限非空、非泛型、`Ownership::Copyable` 且字段递归为固定宽度数值标量（不含 `Boolean`/`Char`）或嵌套 POD `value class` 的 `Aggregate`；拒绝堆 `class`、含所有权字段类型、空结构体与泛型值类。
    - 头文件按拓扑依赖顺序在 `extern "C"` 内发射 `typedef struct { ... } Name;`，校验类型名、字段名及与导出函数名的冲突。
    - 全部跨架构统一按指针传递（避免 SysV AMD64 与 AAPCS64 寄存器拆分差异）：只读参数 `const S *argN`、`inout` 参数 `S *argN`（经入口栈槽隔离借用并按从左到右顺序回写，防同址别名破坏独占借用）、返回值 `void fn(..., S *out_val)`；任一指针为 `NULL` 时中止。
+
+---
+
+## C ABI v0.4 最终契约与能力矩阵（零前端变更）
+
+在 v0.3 标量、`String`、`Char`、可空标量、纯数值 POD `value class` 结构体与只读标量序列视图基础上，v0.4 的最终支持矩阵如下（以下各项均已实现并验证）：
+
+| 形态 | C ABI 签名 / 映射 | 边界校验与 `Boolean` / `Char` 语义 |
+|---|---|---|
+| 只读 POD 结构体 `S` | `const S *argN` | 非空校验；含 `Char` 递归校验 Unicode 标量值；含 `Boolean` 在入口规范化 `i8 != 0 -> i1` |
+| 可变 POD 结构体 `inout S` | `S *argN` | 非空校验 + 入口栈槽隔离借用 + 从左到右回写；含 `Char` 校验 Unicode；含 `Boolean` 入口规范化、回写零扩展为 `0/1` |
+| 返回 POD 结构体 `S` | `void fn(..., S *out_val)` | `out_val` 非空校验；含 `Boolean` 出口零扩展为 `0/1` |
+| 可空 POD 结构体参数 `S?` | `const S *argN` | `NULL` 表示 `null`；非空时同只读 `S`（`Char` Unicode 校验、`Boolean` 规范化 `i8 != 0 -> i1`） |
+| 可空 POD 结构体返回 `S?` | `bool fn(..., S *out_val)` | `out_val` 非空校验；`true` 写入 `*out_val`（含 `Boolean` 零扩展为 `0/1`），`false` 不写入 |
+| 只读 `Char` 序列 `List<Char>` / `Array<Char>` | `const uint32_t *argN_ptr, size_t argN_len` | 零拷贝；空指针/长度溢出/4 字节对齐校验 + 纯 SSA 循环校验 Unicode 标量值（拒绝 `> 0x10FFFF` 与 `0xD800..=0xDFFF`） |
+| 只读 `Boolean` 序列 `List<Boolean>` / `Array<Boolean>` | `const bool *argN_ptr, size_t argN_len` | 零拷贝；空指针/长度溢出校验 + 纯 SSA 循环严格校验每字节仅为 `0` 或 `1`（`byte > 1` 中止） |
+| 只读 POD 序列 `List<S>` / `Array<S>` | `const S *argN_ptr, size_t argN_len` | 零拷贝；空指针/长度溢出/`alignof(S)` 对齐校验；若 `S` 递归含 `Char` 或 `Boolean`，在纯 SSA 循环内按 `pod_struct_c_llvm_type` 严格校验 Unicode 标量值与 `Boolean` 字节 `0/1` |
+
+- **明确排除（v0.4 拒绝导出）**：`MutableList<T>` / `MutableList<S>`、`inout` 或按值传递的 `List`/`Array`、`inout S?`、非 `Copyable` 或含所有权字段（如 `String`）的值类、空结构体、泛型值类与递归值类。
+- **单一结构体与序列视图的 `Boolean` 语义差异**：单结构体（`const S*` / `inout S*` / `S?` / `S` 返回）因经由寄存器/栈槽拷贝，入口执行宽容规范化（`i8 != 0 -> i1`）、出口写回 `0/1`；只读序列视图（`List<Boolean>` / `Array<Boolean>` 与含 `Boolean` 字段的 `List<S>` / `Array<S>`）因零拷贝不能原地改写调用方内存，故执行严格 `0/1` 字节校验并在非法字节处调用 `abort()`，避免 LLVM `i1` UB。
+- **布局与头文件契约**：
+  - `CPodStructDef::layout` 按 C11 / SysV AMD64 / AAPCS64 自然对齐规则递归计算 `(size_bytes, alignment)`（含内部与尾填充）；空视图（`len == 0`）替换为满足 `min_sentinel_alignment()` 的非空哨兵地址。
+  - 每个 `typedef struct { ... } Name;` 后输出 C++17 `static_assert` 与 C11 `_Static_assert`（锁定 `sizeof` 与 `alignof`）。
+  - 每个含边界契约的导出原型上方输出单行 `/* Contract: ... */` 注释（标注非空/可空、对齐、`UTF-8`、`Unicode`、`bool-normalized` 与 `bool bytes must be 0/1`）。
+  - 按需包含 `<stddef.h>` 与 `<stdbool.h>`；参数名生成避开本库全部 `typedef` 名称。
+
+---
+
+## C ABI v0.5 演进草案（待评审，不改变 v0.4 行为）
+
+以下能力涉及跨边界所有权转移、可变缓冲或重入生命周期协议，需在实现前独立评审确认：
+
+1. **调用方缓冲的 `inout String`**：
+   - C 侧签名：`int32_t fn(..., uint8_t *argN_ptr, size_t argN_cap, size_t *argN_len)`（`0=ok`、`1=buffer_too_small`）。
+   - 入口校验 `argN_len != NULL`、`*argN_len <= argN_cap`、`(argN_ptr != NULL || *argN_len == 0)` 及初始 UTF-8 合法性；将输入拷贝至入口临时 `StringOwner` 槽位调用内部函数，返回时写回 `*argN_len`，若长度不超过 `argN_cap` 则 `memcpy` 回 `argN_ptr` 并 `drop` 临时所有权。
+2. **不透明资源句柄（Opaque Handle）**：
+   - 仅限显式导出的非 `Copyable` 堆类型 `T`，头文件发射 `typedef struct Koven_T Koven_T;`；构造/销毁配对输出 `Koven_T *<type>_new(...)` 与 `void <type>_free(Koven_T *handle)`（`NULL` 安全空操作）。
+   - 句柄销毁与借用参数（`const Koven_T *` / `Koven_T *`）不得在内部缓存逃逸指针；跨动态库边界统一走分配器配对的 `free` 符号。
+3. **只读回调（`fn` + `user_data`）**：
+   - 首期仅限同步借用回调（不得在导出函数返回后保留函数指针或 `user_data`），禁止跨越 C 栈帧展开异常。
+   - 回调签名按 v0.4 标量/POD/只读视图规则映射，附带 `void *user_data`；参数命名复用 `fresh_c_param_name` 避免遮蔽 `typedef`。
+4. **验证门禁**：
+   - Linux x86_64 真实 ELF `.so` 端到端链接与 `--version-script` 符号可见性校验（补充 CI 矩阵覆盖）。

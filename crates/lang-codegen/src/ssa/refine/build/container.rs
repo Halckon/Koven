@@ -485,46 +485,73 @@ impl Builder<'_, '_> {
     ) -> Result<Option<ProjectionLoan>, LoweringError> {
         let receiver_span = self.span(receiver);
         let target = self.ssa_type(container_ty, receiver_span)?;
-        let (loan, created, field_receivers) = if self
-            .inputs
-            .has_shared_field_operand_loan(expression, receiver)
-            || self.inputs.get_or_null_field_receiver(expression, receiver)
-            || self.inputs.field_chain_temporary(receiver).is_some()
-        {
-            let root = self.ungrouped_expr(receiver)?;
-            if self.is_enum_projection(root) {
-                self.borrowed_string_field_loan(receiver, container_ty, receiver_span)?
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, receiver_span))?
-            } else {
-                self.field_projection_loan(receiver, receiver_span)?
-            }
-        } else if let Some(loan) = self.this_receiver_loan(receiver)? {
-            (loan, Vec::new(), Vec::new())
-        } else if let Some(view) = self.narrowed_view(receiver)? {
-            (view, Vec::new(), Vec::new())
-        } else if let Some(parent) = self.inputs.move_only_element(receiver) {
-            let Some(loan) = self.element_loan(&parent, receiver_span)? else {
-                return Ok(None);
-            };
-            loan
-        } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
-            if let Some(source) = self.inout_loan(symbol) {
-                let loan = self.value(
-                    ROp::SharedReborrow { source },
-                    EntityType::Loan {
-                        kind: LoanKind::Shared,
-                        target,
-                    },
-                    receiver_span,
-                )?;
-                (loan, vec![loan], Vec::new())
-            } else if let Some(&loan) = self.borrowed.get(&symbol) {
+        let (loan, created, field_receivers) =
+            if let Some((rc_root, _)) = self.inputs.rc_value_access(receiver) {
+                self.rc_payload_loan(rc_root, receiver_span)?
+            } else if self
+                .inputs
+                .has_shared_field_operand_loan(expression, receiver)
+                || self.inputs.get_or_null_field_receiver(expression, receiver)
+                || self.inputs.field_chain_temporary(receiver).is_some()
+            {
+                let root = self.ungrouped_expr(receiver)?;
+                if self.is_enum_projection(root) {
+                    self.borrowed_string_field_loan(receiver, container_ty, receiver_span)?
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, receiver_span))?
+                } else {
+                    self.field_projection_loan(receiver, receiver_span)?
+                }
+            } else if let Some(loan) = self.this_receiver_loan(receiver)? {
                 (loan, Vec::new(), Vec::new())
+            } else if let Some(view) = self.narrowed_view(receiver)? {
+                (view, Vec::new(), Vec::new())
+            } else if let Some(parent) = self.inputs.move_only_element(receiver) {
+                let Some(loan) = self.element_loan(&parent, receiver_span)? else {
+                    return Ok(None);
+                };
+                loan
+            } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
+                if let Some(source) = self.inout_loan(symbol) {
+                    let loan = self.value(
+                        ROp::SharedReborrow { source },
+                        EntityType::Loan {
+                            kind: LoanKind::Shared,
+                            target,
+                        },
+                        receiver_span,
+                    )?;
+                    (loan, vec![loan], Vec::new())
+                } else if let Some(&loan) = self.borrowed.get(&symbol) {
+                    (loan, Vec::new(), Vec::new())
+                } else {
+                    let owner = *self
+                        .bindings
+                        .get(&symbol)
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, receiver_span))?;
+                    let place = self.value(
+                        ROp::RootPlace { owner },
+                        EntityType::Place(target),
+                        receiver_span,
+                    )?;
+                    let loan = self.value(
+                        ROp::BorrowBegin {
+                            place,
+                            kind: LoanKind::Shared,
+                        },
+                        EntityType::Loan {
+                            kind: LoanKind::Shared,
+                            target,
+                        },
+                        receiver_span,
+                    )?;
+                    (loan, vec![loan], Vec::new())
+                }
+            } else if let Some(element) = self.inputs.move_only_element(receiver) {
+                return self.element_loan(&element, receiver_span);
             } else {
-                let owner = *self
-                    .bindings
-                    .get(&symbol)
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, receiver_span))?;
+                let Some(owner) = self.required(receiver)? else {
+                    return Ok(None);
+                };
                 let place = self.value(
                     ROp::RootPlace { owner },
                     EntityType::Place(target),
@@ -542,31 +569,7 @@ impl Builder<'_, '_> {
                     receiver_span,
                 )?;
                 (loan, vec![loan], Vec::new())
-            }
-        } else if let Some(element) = self.inputs.move_only_element(receiver) {
-            return self.element_loan(&element, receiver_span);
-        } else {
-            let Some(owner) = self.required(receiver)? else {
-                return Ok(None);
             };
-            let place = self.value(
-                ROp::RootPlace { owner },
-                EntityType::Place(target),
-                receiver_span,
-            )?;
-            let loan = self.value(
-                ROp::BorrowBegin {
-                    place,
-                    kind: LoanKind::Shared,
-                },
-                EntityType::Loan {
-                    kind: LoanKind::Shared,
-                    target,
-                },
-                receiver_span,
-            )?;
-            (loan, vec![loan], Vec::new())
-        };
         Ok(Some((loan, created, field_receivers)))
     }
 
@@ -578,7 +581,12 @@ impl Builder<'_, '_> {
     ) -> Result<Lowered, LoweringError> {
         let receiver = descriptor.receiver().expression();
         let field_receiver = self.inputs.is_field_projection(receiver);
-        let (owner, mut created, field_receivers) = if field_receiver {
+        let rc_receiver = self.inputs.rc_value_access(receiver);
+        let (owner, mut created, field_receivers) = if let Some((rc_root, _)) = rc_receiver {
+            let held = self.rc_payload_loan(rc_root, self.span(receiver))?;
+            self.note_index_receiver(receiver, &held.1)?;
+            held
+        } else if field_receiver {
             let held = self.field_projection_loan(receiver, self.span(receiver))?;
             self.note_index_receiver(receiver, &held.1)?;
             held
@@ -644,7 +652,7 @@ impl Builder<'_, '_> {
         for parent in field_receivers {
             self.drops(UnitDropPoint::AfterExpression(self.unit(parent)))?;
         }
-        if field_receiver {
+        if field_receiver || rc_receiver.is_some() {
             self.drops(UnitDropPoint::AfterExpression(descriptor.receiver()))?;
         }
         Ok(value)
@@ -714,6 +722,11 @@ impl Builder<'_, '_> {
         }
         let (owner, mut created, mut reads) = if let Some(held) = self.held_container(receiver)? {
             (held, Vec::new(), Vec::new())
+        } else if let Some((rc_root, _)) = self.inputs.rc_value_access(receiver) {
+            let (owner, created, mut reads) = self.rc_payload_loan(rc_root, span)?;
+            self.note_index_receiver(receiver, &created)?;
+            reads.push(receiver);
+            (owner, created, reads)
         } else if descriptor.range {
             let symbol = self.named_container_symbol(receiver, span)?;
             let (view, created) = self.view_descriptor_loan(symbol, span)?;

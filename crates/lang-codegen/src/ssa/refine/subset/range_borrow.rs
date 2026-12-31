@@ -465,6 +465,7 @@ impl Checker<'_, '_> {
         if ok {
             self.known.insert(symbol);
             self.for_borrowed.insert(symbol);
+            self.borrowed_bindings.insert(symbol);
             self.migrated = true;
         }
         ok

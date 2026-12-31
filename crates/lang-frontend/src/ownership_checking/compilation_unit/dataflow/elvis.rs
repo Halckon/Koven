@@ -314,12 +314,17 @@ impl Checker<'_> {
                             matches!(self.typed.types().get(ty), Some(UnitTypeKind::Nullable(inner))
                                 if self.typed.copyability(*inner) == Copyability::MoveOnly)
                         })
-                        && self.place(left)?.is_some_and(|place| {
+                        && (self.place(left)?.is_some_and(|place| {
                             // `this.v` 以字段自身为根，同样是所有者的一部分。
                             !place.is_root()
                                 || self.symbol_kind(place.root())
                                     == Some(crate::name_resolution::SymbolKind::Field)
-                        }) =>
+                        }) || self
+                            .typed
+                            .rc_operation(self.unit_expression(left))
+                            .is_some_and(|op| {
+                                op.kind() == crate::type_checking::RcOperationKind::Value
+                            })) =>
                 {
                     // A resolved field/element must pass the usual partial-move
                     // checks before it could select an owned result.

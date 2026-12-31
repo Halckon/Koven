@@ -376,7 +376,12 @@ impl Checker<'_, '_> {
                 if receiver.source_unit() != self.inputs.source_unit {
                     return false;
                 }
-                self.rc_value_owner(receiver.expression())
+                let owner = self.rc_value_owner(receiver.expression());
+                if owner.is_some_and(|o| self.rc_inline_payload_field(o, projection.field())) {
+                    return self.shared_field_read_type(expression, None)
+                        == Some(self.c(projection.ty()));
+                }
+                owner
             }
             UnitAggregateProjectionReceiver::Expression(receiver) => {
                 if receiver.source_unit() != self.inputs.source_unit {
