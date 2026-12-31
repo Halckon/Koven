@@ -1,6 +1,7 @@
 //! Ordinary VPL-01 source evaluation and exact Slot mapping. This is the
 //! real Builder path, held closed at dispatch pending receipt parity.
 use super::*;
+use crate::ssa::model::LoanKind;
 use crate::ssa::refine::{
     emit::vpl01::{IssuedSlots, ParentSlots, Planned},
     inline_projection_authority::{OrdinaryConsumer, OrdinaryPlan},
