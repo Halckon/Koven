@@ -804,3 +804,34 @@ fun main() {
 "#;
     assert_both_native_entries(source, b"64\n");
 }
+
+#[test]
+fn rc_map_value_with_value_and_iteration() {
+    let source = r#"
+fun check(m: Rc<Map<String, Int>>): Int {
+    var out = 0
+    m.value.withValue("a") { v ->
+        out = v + 5
+    }
+    return out
+}
+
+fun main() {
+    val m: Rc<Map<String, Int>> = Rc(mapOf(Pair("a", 10), Pair("b", 20)))
+    var out = 0
+    val hit = m.value.withValue("a") { v ->
+        out = v + 5
+    }
+    val miss = m.value.withValue("z") { v ->
+        out = v + 99
+    }
+    var sum = 0
+    for ((k, v) in m.value) {
+        sum = sum + v + k.length
+    }
+    val m2 = m.share()
+    println(hit.toString() + ":" + miss.toString() + ":" + (out + sum + check(m2)).toString())
+}
+"#;
+    assert_both_native_entries(source, b"true:false:62\n");
+}

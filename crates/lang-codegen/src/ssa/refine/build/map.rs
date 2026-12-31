@@ -534,7 +534,14 @@ impl Builder<'_, '_> {
         let receiver = descriptor.receiver().expression();
         let receiver_span = self.span(receiver);
         let query_loans = self.pending_call_loans.len();
-        let field = if let Some(element) = self.inputs.move_only_element(receiver) {
+        let rc_loan = if let Some((rc_root, _)) = self.inputs.rc_value_access(receiver) {
+            Some(self.rc_payload_loan(rc_root, receiver_span)?)
+        } else {
+            None
+        };
+        let field = if rc_loan.is_some() {
+            None
+        } else if let Some(element) = self.inputs.move_only_element(receiver) {
             let Some(map) = self.element_map(&element, receiver)? else {
                 return Ok(Lowered::Diverged);
             };
@@ -543,7 +550,9 @@ impl Builder<'_, '_> {
             self.field_map(receiver)?
         };
         let view = self.narrowed_view(receiver)?;
-        let map_loan = if let Some(field) = &field {
+        let map_loan = if let Some((loan, ..)) = &rc_loan {
+            *loan
+        } else if let Some(field) = &field {
             field.loan
         } else if let Some(view) = view {
             view
@@ -580,7 +589,8 @@ impl Builder<'_, '_> {
             loan
         };
         if retained.is_some()
-            && (field.is_some()
+            && (rc_loan.is_some()
+                || field.is_some()
                 || view.is_some()
                 || self
                     .borrowed
@@ -686,6 +696,15 @@ impl Builder<'_, '_> {
         self.end_query_key_loans(query_loans, span)?;
         for arg in [key_read, action_read].into_iter().flatten() {
             self.drops(UnitDropPoint::AfterExpression(self.unit(arg)))?;
+        }
+        if let Some((_, created, reads)) = rc_loan {
+            for loan in created.into_iter().rev() {
+                self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            }
+            for read in reads {
+                self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
+            }
+            self.drops(UnitDropPoint::AfterExpression(self.unit(receiver)))?;
         }
         if view.is_some() {
             self.drop_receiver_chain(receiver)?;

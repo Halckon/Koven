@@ -235,10 +235,8 @@ impl Checker<'_, '_> {
                 self.shared_container_size_field(recv_expr, map_ty)
             } else if let Some(ok) = self.temporary_field_operand(recv_expr, map_ty) {
                 ok
-            } else if let Some((rc_root, payload)) = self.inputs.rc_value_access(recv_expr) {
-                payload == map_ty
-                    && self.storage_type(payload)
-                    && self.rc_operation_on_owner(rc_root).is_some()
+            } else if self.rc_map_receiver(recv_expr, map_ty) {
+                true
             } else {
                 self.named_map_owner(recv_expr, map_ty, true).is_some()
                     || self.nested_container(recv_expr)
@@ -250,9 +248,20 @@ impl Checker<'_, '_> {
     }
 
     /// 就地借用的 Map：具名绑定、对象的字段，或容器元素及其字段。
+    fn rc_map_receiver(&mut self, receiver: ExpressionId, map_ty: UnitTypeId) -> bool {
+        self.inputs
+            .rc_value_access(receiver)
+            .is_some_and(|(rc_root, payload)| {
+                payload == map_ty
+                    && self.storage_type(payload)
+                    && self.rc_operation_on_owner(rc_root).is_some()
+            })
+    }
+
     fn borrowed_map_receiver(&mut self, receiver: ExpressionId, map_ty: UnitTypeId) -> bool {
         self.named_map_owner(receiver, map_ty, true).is_some()
             || self.nested_container(receiver)
+            || self.rc_map_receiver(receiver, map_ty)
             || ((self.inputs.stable_field_place(receiver)
                 || self.inputs.element_field_path(receiver).is_some())
                 && self.shared_field_read_type(receiver, None) == Some(map_ty))
@@ -265,10 +274,8 @@ impl Checker<'_, '_> {
         if let Some(ok) = self.temporary_field_operand(receiver, map_ty) {
             return ok;
         }
-        if let Some((rc_root, payload)) = self.inputs.rc_value_access(receiver) {
-            return payload == map_ty
-                && self.storage_type(payload)
-                && self.rc_operation_on_owner(rc_root).is_some();
+        if self.rc_map_receiver(receiver, map_ty) {
+            return true;
         }
         if self.inputs.is_field_projection(receiver) {
             return !self.inputs.is_case_payload(receiver)
