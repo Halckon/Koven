@@ -1,15 +1,7 @@
-//! Explicit test-only admission of the authentic selected call; all other
+//! Admission of the exact authenticated ordinary selected call; all other
 //! statements and final drop checks use the normal subset traversal.
 use super::*;
 use crate::ssa::refine::inline_projection_authority::source_gate;
-
-pub(in crate::ssa::refine) fn accepts_vpl(
-    inputs: &RefineInputs<'_>,
-    call: UnitExpressionId,
-) -> bool {
-    source_gate::select(inputs).is_some_and(|proof| proof.site().call == call)
-        && accepts_with_loop_route(inputs, LoopRoute::Existing, Some(call)).0
-}
 
 impl Checker<'_, '_> {
     pub(super) fn vpl_statement(&mut self, expression: ExpressionId) -> bool {
@@ -17,7 +9,7 @@ impl Checker<'_, '_> {
             return false;
         };
         let site = proof.site();
-        if self.test_vpl_call.take() != Some(site.call)
+        if self.vpl_call.take() != Some(site.call)
             || self.id(expression) != site.call
             || !self.known.contains(&site.root)
             || !matches!(

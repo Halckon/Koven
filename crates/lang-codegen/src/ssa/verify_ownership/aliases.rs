@@ -442,7 +442,6 @@ impl AliasRoots {
                         changed |=
                             union_from(&mut roots, instruction.results[0], EntityId::Loan(*base));
                     }
-                    #[cfg(test)]
                     Operation::PrivateExclusiveInlineFieldLoan(projection) => {
                         changed |= union_from(
                             &mut roots,
@@ -615,7 +614,6 @@ pub(in crate::ssa) mod map {
                         | Operation::MapIterationKeyLoan { source, .. }
                         | Operation::MapIterationValueLoan { source, .. }
                         | Operation::MapRequireValue { source, .. } => (source, true),
-                        #[cfg(test)]
                         Operation::PrivateExclusiveInlineFieldLoan(projection) => {
                             (projection.base, true)
                         }

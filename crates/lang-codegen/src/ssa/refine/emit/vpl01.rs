@@ -1,5 +1,5 @@
-//! Resolve physical IDs from independently planned real Refine Slots. The
-//! ordinary selector is not enabled yet; no synthetic fixture creates a plan.
+//! Resolve physical IDs from independently planned real Refine Slots. Only
+//! the authenticated ordinary selector can issue the production plan.
 use super::*;
 use crate::ssa::{
     model::{

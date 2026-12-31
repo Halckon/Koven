@@ -427,7 +427,6 @@ pub(super) enum ROp {
         base: Slot,
         field: usize,
     },
-    #[cfg(test)]
     VplInlineFieldLoan {
         base: Slot,
         field: usize,
@@ -700,9 +699,7 @@ pub(super) struct RBlock {
 #[derive(Clone, Debug, Default)]
 pub(super) struct RefinedBody {
     pub(super) narrow_writer: super::narrow_writer_wrapper::Slots,
-    #[cfg(test)]
     pub(super) vpl_formations: std::collections::BTreeMap<Slot, super::emit::vpl01::Planned>,
-    #[cfg(test)]
     pub(super) vpl_issued: std::collections::BTreeMap<
         lang_frontend::type_checking::UnitExpressionId,
         super::emit::vpl01::IssuedSlots,

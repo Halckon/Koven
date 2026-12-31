@@ -1,9 +1,9 @@
-//! Exact private ordinary source-to-physical test through the original
-//! assembly transaction, not a hand-made SSA program or alternate verifier.
+//! Exact ordinary VPL-01 source-to-physical test through normal assembly,
+//! routing, verification and LLVM (no selected private route).
 use super::*;
 use crate::ssa::{
     model::{
-        EntityId, Operation,
+        Definition, EntityId, Operation,
         definition::{PrivateInlineConsumer, PrivateInlineParent},
     },
     unit_lower_test_support::{analyze, declaration, parsed},
@@ -42,36 +42,29 @@ fn lower(
     let (names_env, types_env) = standard_environments();
     let (names, typed, owned) = analyze(&sources, &inputs, &names_env, &types_env);
     let entry = declaration(&names, "p", "f");
-    let row = &names.names().index().declarations()[entry.index()];
-    let item = UnitItemId::new(row.source_unit(), row.root());
-    let (program, roots, _) = lower_unit_roots_with_display(
-        (&sources, &inputs),
-        &names,
-        typed.types(),
-        owned.ownership(),
-        None,
-        ((&[entry], false), None),
-        None,
-        None,
-        None,
-        None,
-        None,
-        Some(item),
-        None,
-        None,
-    )?;
-    let function = roots[&entry];
-    // A requested item must really have reached the exact selected emission;
-    // ordinary/fallback success is not an acceptance of this private route.
-    if program
+    let (result, routes) = crate::ssa::refine::observe_routing(|| {
+        lower_unit_from_facts(
+            &sources,
+            &inputs,
+            &names,
+            typed.types(),
+            owned.ownership(),
+            None,
+            entry,
+        )
+    });
+    let (program, function) = result?;
+    let caller = program
         .module(function.module())
-        .and_then(|module| module.function(function))
-        .is_none_or(|function| function.private_inline_receipts.len() != 1)
-    {
-        return Err(LoweringError {
-            kind: LoweringErrorKind::UnsupportedNode,
-            span: None,
-        });
+        .unwrap()
+        .function(function)
+        .unwrap();
+    if !caller.private_inline_receipts.is_empty() {
+        assert_eq!(caller.private_inline_receipts.len(), 1);
+        assert!(
+            routes.contains(&caller.name),
+            "selected VPL caller did not use actual Refine: {routes:?}"
+        );
     }
     Ok((program, function))
 }
@@ -96,6 +89,11 @@ fn vpl01_actual_ordinary_builder_and_llvm_are_exact() {
                 .unwrap()
                 .function(function_id)
                 .unwrap();
+            assert_eq!(
+                function.private_inline_receipts.len(),
+                1,
+                "actual normal route omitted VPL receipt"
+            );
             let (&child, row) = function.private_inline_receipts.iter().next().unwrap();
             let receipt = row.receipt;
             assert_eq!(receipt.field_index, 0);
@@ -239,17 +237,29 @@ fn vpl01_actual_ordinary_builder_and_llvm_are_exact() {
     }
 }
 
-/// The source must already have passed all three ordinary frontend stages in
-/// lower(). Accept only our expected narrow codegen rejection, not an internal
-/// error, malformed fixture, or the fallback artifact guard's missing span.
+/// A neighbor may already be supported by an existing lowering family (for
+/// example, a value with a vacatable String sibling). No new VPL capability
+/// may be issued, and any successful legacy artifact must still independently
+/// verify. Internal errors are never accepted as expected rejections.
 fn expect_source_rejection(source: &str, rooted: bool, sibling: Option<&str>) {
-    let Err(error) = lower(source, rooted, sibling) else {
-        panic!("unapproved source admitted rooted={rooted}: {source}");
-    };
-    assert!(
-        matches!(error.kind, LoweringErrorKind::UnsupportedNode) && error.span.is_some(),
-        "unexpected rejection rooted={rooted}: {source}: {error:?}"
-    );
+    match lower(source, rooted, sibling) {
+        Ok((program, _)) => {
+            assert!(
+                program
+                    .modules
+                    .iter()
+                    .flat_map(|module| &module.functions)
+                    .all(|function| function.private_inline_receipts.is_empty()),
+                "unapproved VPL source admitted: {source}"
+            );
+            verify_program(&program).expect("neighbor ordinary SSA");
+            crate::llvm::render_verified_program(&program).expect("neighbor ordinary LLVM");
+        }
+        Err(error) => assert!(
+            matches!(error.kind, LoweringErrorKind::UnsupportedNode) && error.span.is_some(),
+            "unexpected rejection rooted={rooted}: {source}: {error:?}"
+        ),
+    }
 }
 
 #[test]
@@ -259,6 +269,8 @@ fn vpl01_actual_ordinary_builder_rejects_unapproved_sources() {
             "fun f(inout x: W) { x.xs.add(2) }",
             "fun f(inout x: V) { x.xs.add(2); x.xs.add(3) }",
             r#"fun f(inout x: V) { println("prefix"); x.xs.add(2) }"#,
+            r#"fun f() { val cb: () -> Unit = { val vs = mutableListOf(V(mutableListOf(1), R(8))); vs[0].xs.add(9); println("${vs.size}") }; cb() }"#,
+            r#"fun f() { var vs = mutableListOf(V(mutableListOf(1), R(8))); vs = mutableListOf(V(mutableListOf(2), R(9))); vs[0].xs.add(9); println("${vs.size}") }"#,
         ] {
             let source = format!("{PREFIX}{body}");
             expect_source_rejection(&source, rooted, None);
@@ -268,4 +280,109 @@ fn vpl01_actual_ordinary_builder_rejects_unapproved_sources() {
     // cross-source dispatch using two genuine rooted authored source files.
     let source = format!("{PREFIX}fun f(inout vs: MutableList<V>) {{ push(&vs[0].xs, other()) }}");
     expect_source_rejection(&source, true, Some("package p\nfun other(): Int = 4"));
+}
+
+/// Actual ordinary formed source-to-physical identities, not synthetic IDs.
+/// An additional independent owned list is only read in the suffix; the
+/// selected local list is the sole mutated root, with exactly one child loan.
+#[test]
+fn vpl01_ordinary_issued_root_index_and_append_identity_reject_swaps() {
+    let source = format!(
+        r#"{PREFIX}fun f(i: Int, n: Int, own spare: MutableList<V>) {{
+        val vs = mutableListOf(V(mutableListOf(1), R(8)))
+        vs[i].xs.add(n)
+        println("${{vs.size}}")
+        println("${{spare.size}}")
+    }}"#
+    );
+    for rooted in [false, true] {
+        for mutation in 0..3 {
+            let (mut program, id) =
+                lower(&source, rooted, None).expect("ordinary VPL selected root");
+            let function = program
+                .module_mut(id.module())
+                .unwrap()
+                .function_mut(id)
+                .unwrap();
+            assert_eq!(function.private_inline_receipts.len(), 1);
+            let (&child, authorization) = function.private_inline_receipts.iter().next().unwrap();
+            let receipt = authorization.receipt;
+            let PrivateInlineParent::Element {
+                owner,
+                place,
+                index,
+            } = receipt.parent_origin
+            else {
+                panic!("ordinary element")
+            };
+            let PrivateInlineConsumer::Append { element } = receipt.use_ else {
+                panic!("append")
+            };
+            let spare = function.blocks[0].parameters[2];
+            assert!(matches!(spare, EntityId::Value(_)) && owner != spare);
+            assert_eq!(
+                function.entity(spare).unwrap().ty,
+                function.entity(owner).unwrap().ty
+            );
+            assert_ne!(index, element);
+            assert_eq!(
+                function.entity(EntityId::Value(index)).unwrap().ty,
+                function.entity(EntityId::Value(element)).unwrap().ty
+            );
+            let Definition::InstructionResult {
+                instruction: place_instruction,
+                ..
+            } = function.entity(EntityId::Place(place)).unwrap().definition
+            else {
+                panic!("actual element place")
+            };
+            let row = &mut function
+                .private_inline_receipts
+                .get_mut(&child)
+                .unwrap()
+                .receipt;
+            match mutation {
+                0 => {
+                    let Operation::ContainerElementPlace { owner: actual, .. } =
+                        &mut function.instructions[place_instruction.index()].operation
+                    else {
+                        panic!("actual place")
+                    };
+                    *actual = spare;
+                    row.parent_origin = PrivateInlineParent::Element {
+                        owner: spare,
+                        place,
+                        index,
+                    };
+                }
+                1 => {
+                    let Operation::ContainerElementPlace { index: actual, .. } =
+                        &mut function.instructions[place_instruction.index()].operation
+                    else {
+                        panic!("actual index")
+                    };
+                    *actual = element;
+                    row.parent_origin = PrivateInlineParent::Element {
+                        owner,
+                        place,
+                        index: element,
+                    };
+                }
+                _ => {
+                    let Operation::ContainerAppendInout {
+                        element: actual, ..
+                    } = &mut function.instructions[receipt.consumer.index()].operation
+                    else {
+                        panic!("actual append")
+                    };
+                    *actual = index;
+                    row.use_ = PrivateInlineConsumer::Append { element: index };
+                }
+            }
+            let error = verify_program(&program).expect_err("actual issued identity substitution");
+            assert!(error.errors.iter().any(|error| error.location == VerifyLocation::Instruction(receipt.formation)
+                && matches!(error.kind, VerifyErrorKind::OperationContract { reason: "private inline field projection must match its frozen exact receipt" })), "{error:?}");
+            assert!(crate::llvm::render_verified_program(&program).is_err());
+        }
+    }
 }

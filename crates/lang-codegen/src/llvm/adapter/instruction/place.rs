@@ -49,7 +49,6 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 )?;
                 self.loans.insert(*result, pointer);
             }
-            #[cfg(test)]
             Operation::PrivateExclusiveInlineFieldLoan(projection) => {
                 let base = &projection.base;
                 let field = &projection.field;

@@ -522,7 +522,6 @@ pub(crate) enum Operation {
         base: LoanId,
         field: usize,
     },
-    #[cfg(test)]
     PrivateExclusiveInlineFieldLoan(definition::PrivateInlineProjection),
     /// Project a shared heap-owner loan, or the current Inout receiver, to a shared field.
     SharedHeapFieldLoan {
@@ -904,7 +903,6 @@ impl Operation {
             | Self::ExclusiveHeapFieldLoan { base, .. } => {
                 vec![EntityId::Loan(*base)]
             }
-            #[cfg(test)]
             Self::PrivateExclusiveInlineFieldLoan(projection) => projection.entities(),
             Self::SharedLoanRebase { root, source } => {
                 vec![EntityId::Loan(*root), EntityId::Loan(*source)]

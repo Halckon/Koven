@@ -1,29 +1,39 @@
-//! VPL-01 private source authority experiment. This is not a production Refine admission.
-//! The physical loan, operation and its only consumer require independent verification before
-//! the existing SPEC-1575 negative can be opened.
+//! VPL-01 exact ordinary source authority and independently verified physical receipt.
+//! Only the bounded non-vacant inline projection is admitted; test-only method fixtures
+//! cannot issue production authorization.
 use lang_frontend::{
-    name_resolution::{DeclarationId, SourceUnitId, SymbolKind, UnitReferenceTarget, UnitSymbolId},
+    name_resolution::{DeclarationId, UnitSymbolId},
+    parser::{Expression, LiteralKind},
+    source::Span,
+    type_checking::{
+        BuiltinType, IntrinsicTypeConstructor, NominalKind, ParameterMode, UnitCallTarget,
+        UnitExpressionId, UnitTypeId, UnitTypeKind,
+    },
+};
+#[cfg(test)]
+use lang_frontend::{
+    name_resolution::{SourceUnitId, SymbolKind, UnitReferenceTarget},
     ownership_checking::{
         ElementIndexIdentity, LoanKind, OwnedCompilationUnitView, OwnershipBindingKind,
         UnitCallArgumentOwnershipContract, UnitLoanFact, UnitLoanTarget, UnitOwnershipPlace,
         UnitReceiverOwnershipFact, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
     },
-    parser::{Expression, LiteralKind, ParsedFile, PrefixOperator},
-    source::Span,
+    parser::{ParsedFile, PrefixOperator},
     type_checking::{
-        BuiltinType, Copyability, IntrinsicTypeConstructor, NominalKind, ParameterMode,
-        SequentialContainerKind, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
-        UnitCallReceiverOrigin, UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
-        integer_literal_magnitude,
+        Copyability, SequentialContainerKind, UnitAggregateProjectionKind,
+        UnitAggregateProjectionReceiver, UnitCallReceiverOrigin, integer_literal_magnitude,
     },
 };
+#[cfg(test)]
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod ordinary;
 pub(super) mod source_gate;
+#[cfg(test)]
 pub(in crate::ssa) use ordinary::attach_test_issued_local;
 pub(in crate::ssa::refine) use ordinary::{IssuedPhysical, OrdinaryConsumer, OrdinaryPlan};
 
+#[cfg(test)]
 struct Evidence<'v, 'p: 'v> {
     view: &'v OwnedCompilationUnitView<'v, 'p>,
     references: HashMap<(SourceUnitId, Span), Option<UnitSymbolId>>,
@@ -37,6 +47,7 @@ struct Evidence<'v, 'p: 'v> {
     formed: BTreeSet<UnitSymbolId>,
 }
 
+#[cfg(test)]
 impl<'v, 'p: 'v> Evidence<'v, 'p> {
     fn new(view: &'v OwnedCompilationUnitView<'v, 'p>) -> Self {
         let owned = view.ownership();
@@ -170,6 +181,7 @@ struct Authority {
 
 /// Query the actual typed projection and mutually matching ownership facts.
 /// No field names, aggregate shapes or LLVM addresses participate as source authority.
+#[cfg(test)]
 fn nominate(
     evidence: &Evidence<'_, '_>,
     call: UnitExpressionId,
@@ -474,6 +486,7 @@ pub(in crate::ssa) struct PrivateSourceIdentity {
     ordinary: Option<ordinary::FrozenOrdinaryIdentity>,
 }
 
+#[cfg(test)]
 pub(in crate::ssa) fn freeze_source_identity(
     view: &OwnedCompilationUnitView<'_, '_>,
     call: UnitExpressionId,
@@ -514,6 +527,11 @@ pub(in crate::ssa) fn freeze_source_identity(
 }
 
 impl PrivateSourceIdentity {
+    pub(in crate::ssa) fn has_ordinary_issuance(&self) -> bool {
+        self.ordinary
+            .is_some_and(ordinary::FrozenOrdinaryIdentity::is_issued)
+    }
+
     pub(in crate::ssa) fn matches(
         self,
         receipt: &crate::ssa::model::definition::PrivateInlineReceipt,
@@ -522,7 +540,7 @@ impl PrivateSourceIdentity {
     ) -> bool {
         use crate::ssa::model::definition::{PrivateInlineConsumer, PrivateInlineParent};
         self.ordinary
-            .is_none_or(|ordinary| ordinary.matches(receipt, function))
+            .map_or(cfg!(test), |ordinary| ordinary.matches(receipt, function))
             && receipt.declaration == self.authority.declaration
             && receipt.field_symbol == self.authority.field
             && receipt.field_index == self.authority.field_index
@@ -563,6 +581,7 @@ fn concrete_value_field_authority_is_exact_and_excludes_unapproved_neighbors() {
     }
 }
 
+#[cfg(test)]
 fn check_concrete_value_field_authority(rooted: bool) {
     use crate::ssa::unit_lower_test_support::{analyze, parsed};
     use lang_frontend::{

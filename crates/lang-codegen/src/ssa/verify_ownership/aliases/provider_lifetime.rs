@@ -205,10 +205,7 @@ pub(in crate::ssa) fn verify(function: &Function, errors: &mut Vec<VerifyError>)
             Some(TerminatorKind::NullableLoanBranch { .. })
         )
     });
-    #[cfg(test)]
     let private_projection = !function.private_inline_receipts.is_empty();
-    #[cfg(not(test))]
-    let private_projection = false;
     if !has_nullable_borrow
         && !private_projection
         && !function.instructions.iter().any(|instruction| {
@@ -359,7 +356,6 @@ pub(in crate::ssa) fn verify(function: &Function, errors: &mut Vec<VerifyError>)
                     }
                     reference
                 }
-                #[cfg(test)]
                 Operation::PrivateExclusiveInlineFieldLoan(projection) => {
                     let loan = projection.base;
                     let reference = state.loans.get(&loan).cloned();

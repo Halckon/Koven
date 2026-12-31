@@ -1,5 +1,5 @@
 //! Ordinary VPL-01 source evaluation and exact Slot mapping. This is the
-//! real Builder path, held closed at dispatch pending receipt parity.
+//! real Builder path for the bounded independently verified source receipt.
 use super::*;
 use crate::ssa::model::LoanKind;
 use crate::ssa::refine::{
@@ -298,18 +298,4 @@ impl Builder<'_, '_> {
         self.drops(UnitDropPoint::CallReturn(plan.call))?;
         Ok(Some(Lowered::Unit))
     }
-}
-
-/// Explicit test-only real Builder invocation; all normal binding, statement,
-/// cleanup and receipt finalization logic remains in build_inner.
-pub(in crate::ssa::refine) fn build_selected(
-    inputs: &RefineInputs<'_>,
-    entities: &[crate::ssa::model::EntityId],
-    types: &RefineTypes<'_>,
-    call: UnitExpressionId,
-) -> Result<RefinedBody, LoweringError> {
-    if OrdinaryPlan::select(inputs, types).is_none_or(|plan| plan.call != call) {
-        return Err(error(LoweringErrorKind::UnsupportedNode, inputs.span));
-    }
-    super::build_inner(inputs, entities, types, None, &[], None, None, Some(call))
 }

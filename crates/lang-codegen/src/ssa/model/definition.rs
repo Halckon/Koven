@@ -34,22 +34,19 @@ pub(crate) struct ScopedSnapshotOrigin {
     pub(crate) thunk: FunctionId,
 }
 
-#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PrivateInlineProjection {
     pub(crate) base: super::LoanId,
     pub(crate) field: usize,
 }
-#[cfg(test)]
 impl PrivateInlineProjection {
     pub(super) fn entities(self) -> Vec<super::EntityId> {
         vec![super::EntityId::Loan(self.base)]
     }
 }
 
-// Private physical VPL-01 fixture only. A later source emitter must freeze these
-// identities independently from the projection instruction and its consumer.
-#[cfg(test)]
+// Bounded VPL-01 physical identities: source emission freezes these independently
+// of the projection instruction and its consumer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PrivateInlineParent {
     Parameter {
@@ -62,7 +59,6 @@ pub(crate) enum PrivateInlineParent {
     },
 }
 
-#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PrivateInlineConsumer {
     Append {
@@ -74,7 +70,6 @@ pub(crate) enum PrivateInlineConsumer {
     },
 }
 
-#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PrivateInlineReceipt {
     pub(crate) parent: super::LoanId,
@@ -96,17 +91,26 @@ pub(crate) struct PrivateInlineReceipt {
 }
 
 /// Per-loan table row: the frozen source view is independent from the mutable
-/// synthetic physical receipt and is never authored by reading instructions.
-#[cfg(test)]
+/// physical receipt and is never authored by reading instructions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PrivateInlineAuthorization {
     source_identity: crate::ssa::refine::inline_projection_authority::PrivateSourceIdentity,
     pub(crate) receipt: PrivateInlineReceipt,
 }
 
-#[cfg(test)]
 impl PrivateInlineAuthorization {
     pub(in crate::ssa) fn new(
+        source_identity: crate::ssa::refine::inline_projection_authority::PrivateSourceIdentity,
+        receipt: PrivateInlineReceipt,
+    ) -> Option<Self> {
+        source_identity.has_ordinary_issuance().then_some(Self {
+            source_identity,
+            receipt,
+        })
+    }
+
+    #[cfg(test)]
+    pub(in crate::ssa) fn new_synthetic(
         source_identity: crate::ssa::refine::inline_projection_authority::PrivateSourceIdentity,
         receipt: PrivateInlineReceipt,
     ) -> Self {

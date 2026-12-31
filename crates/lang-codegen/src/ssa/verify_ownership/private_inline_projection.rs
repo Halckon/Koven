@@ -1,6 +1,5 @@
-//! VPL-01 private physical contract. The source-to-slot emitter is deliberately absent.
-//! Positive synthetic receipts test an independent physical gate only; they do not establish
-//! an ordinary Unit admission or a frontend-issued source-to-SSA proof.
+//! VPL-01 independent physical contract for a bounded ordinary source-issued
+//! inline projection. Synthetic construction remains confined to method tests.
 use super::*;
 use crate::ssa::model::{
     Instruction, InstructionId, Ownership, SequentialContainerKind, SsaTypeKind,
@@ -308,7 +307,7 @@ pub(super) fn verify(function: &Function, module: &Module, errors: &mut Vec<Veri
     if projections.is_empty() && function.private_inline_receipts.is_empty() {
         return;
     }
-    // This experimental slice proves one formation per function only.
+    // This bounded slice proves one formation per function only.
     let mut uses = BTreeMap::<_, Vec<_>>::new();
     for instruction in &function.instructions {
         for entity in instruction.operation.entities() {
@@ -407,5 +406,6 @@ pub(super) fn selected_direct(
     })
 }
 
+#[cfg(test)]
 #[path = "private_inline_projection/tests.rs"]
 mod tests;

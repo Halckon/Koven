@@ -23,7 +23,6 @@ mod loan_rebase;
 pub(in crate::ssa) use loan_rebase::projection_returns;
 mod range;
 mod receiver_field_exchange;
-#[cfg(test)]
 #[path = "verify_ownership/private_inline_projection.rs"]
 pub(super) mod vpl;
 use range::borrow_result;
@@ -72,7 +71,6 @@ pub(super) fn verify_ownership(
     projected_returns: &BTreeSet<FunctionId>,
     errors: &mut Vec<VerifyError>,
 ) {
-    #[cfg(test)]
     vpl::verify(function, module, errors);
     provider_lifetime::verify(function, errors);
     super::verify_operation::range_verify_signature(module, function, errors);
@@ -112,7 +110,6 @@ pub(super) fn verify_ownership(
                 &state,
                 errors,
             );
-            #[cfg(test)]
             vpl::apply(function, instruction, &aliases, &reborrows, &state, errors);
             apply_operation(
                 module,

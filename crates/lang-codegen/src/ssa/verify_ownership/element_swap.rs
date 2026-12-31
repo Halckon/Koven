@@ -443,7 +443,6 @@ pub(super) fn loan_parameter_requirement(
     loan: LoanId,
     operation: &Operation,
 ) -> Option<&'static str> {
-    #[cfg(test)]
     if vpl::selected_append(function, loan, operation) {
         return None;
     }

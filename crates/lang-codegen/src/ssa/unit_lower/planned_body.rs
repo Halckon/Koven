@@ -10,12 +10,8 @@ mod private_factory;
 use completion::record_completed_legacy;
 #[cfg(any(test, feature = "project-route-observation-test-support"))]
 mod completion;
-#[cfg(test)]
-mod vpl01_selected;
 pub(super) use non_null_use::non_null_use_spans;
 pub(super) struct PlannedBodyContext<'a> {
-    #[cfg(test)]
-    pub(super) vpl_selected: Option<UnitItemId>,
     pub(super) indexed_route:
         Option<&'a crate::ssa::unit_plan::indexed_borrow_route::IndexedBorrowRoute<'a>>,
     pub(super) mixed_loop: Option<super::orchestrate::mixed_loop::Selection<'a>>,
@@ -360,13 +356,6 @@ impl PlannedBodyContext<'_> {
                 plan.instance.span(),
             ));
         }
-        #[cfg(test)]
-        if self.vpl_selected == Some(item) && refine_entry.is_none() {
-            return Err(lowering_error(
-                LoweringErrorKind::UnsupportedNode,
-                plan.instance.span(),
-            ));
-        }
         let mut compatibility = false;
         if let Some((entry, entities, modes, borrow_return, carrier_return)) = refine_entry {
             let refine_body = match &plan.body {
@@ -582,18 +571,6 @@ impl PlannedBodyContext<'_> {
                 borrow_return,
                 carrier_return,
             };
-            #[cfg(test)]
-            if self.vpl_selected == Some(item) {
-                return vpl01_selected::emit(
-                    &inputs,
-                    module,
-                    types,
-                    plan.id,
-                    entry,
-                    &entities,
-                    scoped_owner_type,
-                );
-            }
             if let Some(receipt) = scoped {
                 crate::ssa::refine::prepare_types(&inputs, types, module)?;
                 let refine_types = crate::ssa::refine::RefineTypes {

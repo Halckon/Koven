@@ -375,7 +375,6 @@ pub(super) fn apply_operation(
                 errors,
             );
         }
-        #[cfg(test)]
         Operation::PrivateExclusiveInlineFieldLoan(_) => {}
         Operation::ExclusiveHeapFieldLoan { .. }
         | Operation::SharedHeapFieldLoan { .. }

@@ -91,8 +91,7 @@ mod temporary_delivery;
 mod tested_field;
 mod thread;
 mod value;
-#[cfg(test)]
-pub(super) mod vpl01;
+mod vpl01;
 mod when;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -231,8 +230,7 @@ pub(super) struct Builder<'i, 'a> {
     nested_borrowed_rebind: first_borrowed_rebind::State,
     selected_list: Option<super::OwnedNestedSite>,
     scoped_rhs: Option<(UnitSymbolId, crate::ssa::unit_plan::scoped_owned::Rhs)>,
-    #[cfg(test)]
-    test_vpl_call: Option<UnitExpressionId>,
+    vpl_call: Option<UnitExpressionId>,
 }
 
 pub(super) fn build(
@@ -250,8 +248,6 @@ pub(super) fn build(
         selected_list,
         pending_owned_formals,
         scoped_rhs,
-        None,
-        #[cfg(test)]
         None,
     )
 }
@@ -283,17 +279,7 @@ pub(super) fn build_with_mixed_loop_cleanup<'a>(
         jump,
     )?;
     inputs.loop_resource = Some(plan.carrier());
-    let built = build_inner(
-        inputs,
-        entities,
-        types,
-        None,
-        &[],
-        None,
-        Some(plan),
-        #[cfg(test)]
-        None,
-    );
+    let built = build_inner(inputs, entities, types, None, &[], None, Some(plan));
     inputs.loop_resource = None;
     built
 }

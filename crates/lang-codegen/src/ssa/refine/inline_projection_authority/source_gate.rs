@@ -22,6 +22,18 @@ pub(in crate::ssa::refine) fn select<'a>(
         || inputs.static_self.is_some()
         || inputs.borrow_return.is_some()
         || inputs.carrier_return.is_some()
+        || inputs.nullable_lexical_resource.is_some()
+        || inputs.when_resource.is_some()
+        || inputs.partial_resource.is_some()
+        || inputs.loop_resource.is_some()
+        || inputs.indexed_borrow_preparation.is_some()
+        || inputs.direct_capture_worker.is_some()
+        || inputs.direct_field_view.is_some()
+        || inputs.rotating.is_some()
+        || inputs.mixed_owned_break.is_some()
+        || inputs.mixed_owned_wrapper.is_some()
+        || inputs.alternative_owned.is_some()
+        || !inputs.callables.is_empty()
     {
         return None;
     }

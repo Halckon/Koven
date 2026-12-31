@@ -9,7 +9,6 @@ pub(super) fn build_inner<'a>(
     pending_owned_formals: &[(UnitSymbolId, SsaTypeId)],
     scoped_rhs: Option<(UnitSymbolId, crate::ssa::unit_plan::scoped_owned::Rhs)>,
     mixed_loop_cleanup: Option<partial_resource::mixed_loop_input::MixedLoopInput<'a>>,
-    #[cfg(test)] test_vpl_call: Option<UnitExpressionId>,
 ) -> Result<RefinedBody, LoweringError> {
     if inputs.nullable_lexical_resource.is_some()
         && (selected_list.is_some()
@@ -30,6 +29,8 @@ pub(super) fn build_inner<'a>(
     {
         return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
     }
+    let vpl_call = super::super::inline_projection_authority::source_gate::select(inputs)
+        .map(|proof| proof.site().call);
     let mut builder = Builder {
         inputs,
         owner_plan: owner_consumer::OwnerPlan::new(inputs)?,
@@ -135,8 +136,7 @@ pub(super) fn build_inner<'a>(
         nested_borrowed_rebind: first_borrowed_rebind::State::new(inputs),
         selected_list,
         scoped_rhs,
-        #[cfg(test)]
-        test_vpl_call,
+        vpl_call,
     };
     if inputs.when_resource.is_some()
         && (inputs.partial_resource.is_some()
@@ -293,9 +293,8 @@ pub(super) fn build_inner<'a>(
     if builder.selected_list.is_some() {
         return Err(error(LoweringErrorKind::MissingFact, inputs.span));
     }
-    #[cfg(test)]
-    if test_vpl_call.is_some()
-        && (builder.test_vpl_call.is_some()
+    if vpl_call.is_some()
+        && (builder.vpl_call.is_some()
             || builder.body.vpl_formations.len() != 1
             || builder.body.vpl_issued.len() != 1)
     {

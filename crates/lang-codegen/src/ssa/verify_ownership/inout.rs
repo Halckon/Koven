@@ -130,7 +130,6 @@ pub(super) fn record_call(
             );
             continue;
         }
-        #[cfg(test)]
         if vpl::selected_direct(function, *loan, instruction, index) {
             // Exact validated private inline storage is not a local SSA snapshot;
             // this does not classify it as a generic heap/parameter loan.

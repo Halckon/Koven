@@ -1,6 +1,5 @@
-//! Actual ordinary Refine source-to-physical plan. The entry remains closed
-//! until the preceding production ownership receipt has completed dual-mode
-//! validation. No synthetic construction serves as ordinary source authority.
+//! Actual ordinary Refine source-to-physical plan. No synthetic construction
+//! serves as ordinary source authority.
 use super::*;
 use crate::ssa::{
     model::{
@@ -48,6 +47,10 @@ pub(in crate::ssa::refine) struct IssuedPhysical {
     pub(in crate::ssa::refine) append: Option<ValueId>,
 }
 impl FrozenOrdinaryIdentity {
+    pub(super) fn is_issued(self) -> bool {
+        self.issued.is_some()
+    }
+
     pub(super) fn matches(self, receipt: &PrivateInlineReceipt, function: &Function) -> bool {
         if function.id() != self.caller
             || function.origin.span() != self.caller_span
@@ -177,7 +180,7 @@ impl OrdinaryPlan {
             use_,
             end,
         };
-        Some(PrivateInlineAuthorization::new(self.source, receipt))
+        PrivateInlineAuthorization::new(self.source, receipt)
     }
 
     /// Select the actual routine and exact source receipt using the already-
@@ -500,6 +503,7 @@ impl OrdinaryPlan {
 /// FE receipt, while the deliberately hand-emitted SSA tests that replacing
 /// both the mutable physical receipt and operation cannot change issued IDs.
 /// This does not certify the ordinary Builder or open the ordinary selector.
+#[cfg(test)]
 pub(in crate::ssa) fn attach_test_issued_local(
     mut source: PrivateSourceIdentity,
     proof: &lang_frontend::ownership_checking::UnitVpl01Receipt,

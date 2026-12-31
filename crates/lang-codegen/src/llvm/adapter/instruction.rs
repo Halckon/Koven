@@ -36,7 +36,6 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 "scoped packs must immediately feed a direct call",
             ));
         }
-        #[cfg(test)]
         if matches!(
             instruction.operation,
             Operation::PrivateExclusiveInlineFieldLoan(_)
@@ -233,7 +232,6 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 self.lower_instruction_container(instruction, results)?
             }
             Operation::CaptureSlot(slot) => self.lower_capture_slot(instruction, *slot)?,
-            #[cfg(test)]
             Operation::PrivateExclusiveInlineFieldLoan(_) => {
                 unreachable!("private inline loan dispatched above")
             }

@@ -508,7 +508,10 @@ fn synthetic_fixture_kind(element: bool, direct: bool, local: bool) -> Fixture {
     };
     function.private_inline_receipts.insert(
         child,
-        crate::ssa::model::definition::PrivateInlineAuthorization::new(source_identity, receipt),
+        crate::ssa::model::definition::PrivateInlineAuthorization::new_synthetic(
+            source_identity,
+            receipt,
+        ),
     );
     Fixture {
         program,

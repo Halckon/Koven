@@ -65,8 +65,6 @@ pub(crate) fn lower_prepared_resource_unit(
         None,
         #[cfg(test)]
         None,
-        #[cfg(test)]
-        None,
         None,
         None,
     )?;
@@ -215,8 +213,6 @@ fn lower_unit_roots_with_partial(
         indexed,
         #[cfg(test)]
         capture,
-        #[cfg(test)]
-        None,
         None,
         None,
     )?;
@@ -247,7 +243,6 @@ fn lower_unit_roots_with_display(
         &lang_frontend::ownership_checking::ValidatedCompilationUnitOwnership,
     )>,
     #[cfg(test)] capture: Option<&mut pr120_verifier_diagnostics::Capture>,
-    #[cfg(test)] vpl_selected: Option<UnitItemId>,
     identity: Option<crate::ssa::unit_plan::ordinary_identity_candidate::WorklistRequest>,
     direct_field: Option<crate::ssa::unit_plan::UnitInstancePlan>,
 ) -> Result<LoweredRoots, LoweringError> {
@@ -621,8 +616,6 @@ fn lower_unit_roots_with_display(
         selection.validate_instances(&plans)?;
     }
     let body_context = super::planned_body::PlannedBodyContext {
-        #[cfg(test)]
-        vpl_selected,
         indexed_route: indexed_route.as_ref(),
         mixed_loop,
         nullable_lexical_resource: partial_resource
