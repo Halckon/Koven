@@ -433,12 +433,10 @@ fn classifier_accepts_nested_numeric_pod_structs_and_rejects_invalid_aggregates(
         let pt_pos = header.find("} Point;").expect("Point typedef");
         let seg_pos = header.find("} Segment;").expect("Segment typedef");
         assert!(pt_pos < seg_pos, "{header}");
-        assert!(
-            header.contains(
-                "KOVEN_API void c_transform(const Segment *arg0, Point *arg1, Point *out_val);"
-            ),
-            "{header}"
-        );
+        let expected_proto =
+            "KOVEN_API void c_transform(const Segment *arg0, Point *arg1, Point *out_val);";
+        assert!(header.contains(expected_proto), "{header}");
+        assert_eq!(export.render_c_prototype(&plan.pod_structs), expected_proto);
     }
 
     // Export function name colliding with a typedef struct name must be rejected.
@@ -464,4 +462,119 @@ fn classifier_accepts_nested_numeric_pod_structs_and_rejects_invalid_aggregates(
             "unexpected error for {bad}: {err:?}"
         );
     }
+}
+
+#[test]
+fn rendered_header_avoids_parameter_names_shadowing_pod_typedefs() {
+    use std::process::Command;
+
+    let mut program = Program::default();
+    let module_id = program.add_module("v03_pod_shadow");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let arg0_ty = module
+        .add_aggregate_type("arg0", vec![i32_ty])
+        .expect("arg0");
+    let out_val_ty = module
+        .add_aggregate_type("out_val", vec![i32_ty])
+        .expect("out_val");
+
+    let f_id = module
+        .add_function("make_arg0", vec![arg0_ty], dummy_origin())
+        .expect("make_arg0");
+    {
+        let f = module.function_mut(f_id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(i32_ty)], dummy_origin())
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let g_id = module
+        .add_function("make_out_val", vec![out_val_ty], dummy_origin())
+        .expect("make_out_val");
+    {
+        let f = module.function_mut(g_id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(i32_ty)], dummy_origin())
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[
+            CExportSpec::renamed("make_arg0", "f"),
+            CExportSpec::renamed("make_out_val", "g"),
+        ],
+    )
+    .expect("plan should succeed");
+
+    assert_eq!(
+        plan.exports[0].render_c_prototype(&plan.pod_structs),
+        "KOVEN_API void f(int32_t arg0_p, arg0 *out_val_p);"
+    );
+    assert_eq!(
+        plan.exports[1].render_c_prototype(&plan.pod_structs),
+        "KOVEN_API void g(int32_t arg0_p, out_val *out_val_p);"
+    );
+
+    let header = plan.render_c_header("KOVEN_V03_SHADOW_H");
+    let unique = std::process::id();
+    let dir = std::env::temp_dir().join(format!("koven_c_abi_shadow_{unique}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let header_path = dir.join("shadow.h");
+    std::fs::write(&header_path, &header).expect("write header");
+
+    let c_src = dir.join("check.c");
+    std::fs::write(
+        &c_src,
+        "#include \"shadow.h\"\nint check(void) { arg0 a; out_val b; (void)a; (void)b; return 0; }\n",
+    )
+    .expect("write c src");
+    let c_out = Command::new("cc")
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-fsyntax-only"])
+        .arg(&c_src)
+        .output()
+        .expect("run cc");
+    assert!(
+        c_out.status.success(),
+        "C11 header compile failed:\n{}\n{}",
+        String::from_utf8_lossy(&c_out.stdout),
+        String::from_utf8_lossy(&c_out.stderr)
+    );
+
+    let cpp_src = dir.join("check.cpp");
+    std::fs::write(
+        &cpp_src,
+        "#include \"shadow.h\"\nint check() { arg0 a{}; out_val b{}; (void)a; (void)b; return 0; }\n",
+    )
+    .expect("write cpp src");
+    let cpp_out = Command::new("c++")
+        .args(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-fsyntax-only"])
+        .arg(&cpp_src)
+        .output()
+        .expect("run c++");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        cpp_out.status.success(),
+        "C++17 header compile failed:\n{}\n{}",
+        String::from_utf8_lossy(&cpp_out.stdout),
+        String::from_utf8_lossy(&cpp_out.stderr)
+    );
 }

@@ -1,66 +1,130 @@
 //! Public C11/C++17 header and linker symbol-script rendering for `CLibraryExportPlan`.
 
+use std::collections::BTreeSet;
+
 use super::{
     CFnAbiPlan, CLibraryExportPlan, CParamPassing, CPodFieldType, CPodStructDef, CResultPlan,
     symbols,
 };
 
-impl CFnAbiPlan {
-    /// Renders a single C11 prototype declaration for this function.
-    #[must_use]
-    pub fn render_c_prototype(&self) -> String {
-        self.render_c_prototype_with_structs(&[])
+fn fresh_c_param_name(
+    base: &str,
+    typedef_names: &BTreeSet<&str>,
+    used: &mut BTreeSet<String>,
+) -> String {
+    if !typedef_names.contains(base) && used.insert(base.to_owned()) {
+        return base.to_owned();
     }
+    let mut suffix = 0usize;
+    loop {
+        let candidate = if suffix == 0 {
+            format!("{base}_p")
+        } else {
+            format!("{base}_p{suffix}")
+        };
+        if !typedef_names.contains(candidate.as_str()) && used.insert(candidate.clone()) {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
 
-    /// Renders a single C11 prototype declaration resolving POD struct names from `pod_structs`.
+fn fresh_c_slice_names(
+    stem: &str,
+    typedef_names: &BTreeSet<&str>,
+    used: &mut BTreeSet<String>,
+) -> (String, String) {
+    let mut suffix = 0usize;
+    loop {
+        let (ptr_name, len_name) = if suffix == 0 {
+            (format!("{stem}_ptr"), format!("{stem}_len"))
+        } else {
+            (
+                format!("{stem}_p{suffix}_ptr"),
+                format!("{stem}_p{suffix}_len"),
+            )
+        };
+        if !typedef_names.contains(ptr_name.as_str())
+            && !typedef_names.contains(len_name.as_str())
+            && !used.contains(&ptr_name)
+            && !used.contains(&len_name)
+        {
+            used.insert(ptr_name.clone());
+            used.insert(len_name.clone());
+            return (ptr_name, len_name);
+        }
+        suffix += 1;
+    }
+}
+
+impl CFnAbiPlan {
+    /// Renders a single C11 prototype declaration, resolving POD struct names from `pod_structs`
+    /// and disambiguating parameter names so they never shadow any emitted POD `typedef`.
     #[must_use]
-    pub(crate) fn render_c_prototype_with_structs(&self, pod_structs: &[CPodStructDef]) -> String {
+    pub fn render_c_prototype(&self, pod_structs: &[CPodStructDef]) -> String {
+        let typedef_names: BTreeSet<&str> = pod_structs.iter().map(|s| s.name.as_str()).collect();
+        let mut used_names = BTreeSet::new();
         let mut parts: Vec<String> = self
             .parameters
             .iter()
             .map(|param| match param.passing {
-                CParamPassing::ByValue => format!(
-                    "{} {}",
-                    param.ty.expect("scalar param").c_type_name(),
-                    param.name
-                ),
-                CParamPassing::InOutPointer => format!(
-                    "{} *{}",
-                    param.ty.expect("scalar inout param").c_type_name(),
-                    param.name
-                ),
-                CParamPassing::NullableScalarPtr => format!(
-                    "const {} *{}",
-                    param.ty.expect("nullable scalar param").c_type_name(),
-                    param.name
-                ),
-                CParamPassing::StringView => {
-                    format!("const uint8_t *{0}_ptr, size_t {0}_len", param.name)
+                CParamPassing::ByValue => {
+                    let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
+                    format!("{} {name}", param.ty.expect("scalar param").c_type_name())
                 }
-                CParamPassing::ScalarSliceView => format!(
-                    "const {} *{1}_ptr, size_t {1}_len",
-                    param.ty.expect("slice scalar param").c_type_name(),
-                    param.name
-                ),
+                CParamPassing::InOutPointer => {
+                    let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
+                    format!(
+                        "{} *{name}",
+                        param.ty.expect("scalar inout param").c_type_name()
+                    )
+                }
+                CParamPassing::NullableScalarPtr => {
+                    let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
+                    format!(
+                        "const {} *{name}",
+                        param.ty.expect("nullable scalar param").c_type_name()
+                    )
+                }
+                CParamPassing::StringView => {
+                    let (ptr_name, len_name) =
+                        fresh_c_slice_names(&param.name, &typedef_names, &mut used_names);
+                    format!("const uint8_t *{ptr_name}, size_t {len_name}")
+                }
+                CParamPassing::ScalarSliceView => {
+                    let (ptr_name, len_name) =
+                        fresh_c_slice_names(&param.name, &typedef_names, &mut used_names);
+                    format!(
+                        "const {} *{ptr_name}, size_t {len_name}",
+                        param.ty.expect("slice scalar param").c_type_name()
+                    )
+                }
                 CParamPassing::PodStructConstPtr(idx) => {
-                    format!("const {} *{}", pod_structs[idx].name, param.name)
+                    let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
+                    format!("const {} *{name}", pod_structs[idx].name)
                 }
                 CParamPassing::PodStructInOutPtr(idx) => {
-                    format!("{} *{}", pod_structs[idx].name, param.name)
+                    let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
+                    format!("{} *{name}", pod_structs[idx].name)
                 }
             })
             .collect();
         match self.result {
             CResultPlan::StringBuffer => {
-                parts.push("uint8_t *out_ptr".to_owned());
-                parts.push("size_t out_cap".to_owned());
-                parts.push("size_t *out_len".to_owned());
+                let out_ptr = fresh_c_param_name("out_ptr", &typedef_names, &mut used_names);
+                let out_cap = fresh_c_param_name("out_cap", &typedef_names, &mut used_names);
+                let out_len = fresh_c_param_name("out_len", &typedef_names, &mut used_names);
+                parts.push(format!("uint8_t *{out_ptr}"));
+                parts.push(format!("size_t {out_cap}"));
+                parts.push(format!("size_t *{out_len}"));
             }
             CResultPlan::NullableScalarOut { ty } => {
-                parts.push(format!("{} *out_val", ty.c_type_name()));
+                let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
+                parts.push(format!("{} *{out_val}", ty.c_type_name()));
             }
             CResultPlan::PodStructOut { struct_index } => {
-                parts.push(format!("{} *out_val", pod_structs[struct_index].name));
+                let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
+                parts.push(format!("{} *{out_val}", pod_structs[struct_index].name));
             }
             CResultPlan::Void | CResultPlan::Direct { .. } => {}
         }
@@ -113,7 +177,7 @@ impl CLibraryExportPlan {
             out.push_str(&format!("}} {};\n\n", pod.name));
         }
         for export in &self.exports {
-            out.push_str(&export.render_c_prototype_with_structs(&self.pod_structs));
+            out.push_str(&export.render_c_prototype(&self.pod_structs));
             out.push('\n');
         }
         out.push_str("\n#ifdef __cplusplus\n}\n#endif\n\n");

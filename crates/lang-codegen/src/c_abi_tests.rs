@@ -455,7 +455,7 @@ fn classifier_accepts_shared_and_exclusive_scalar_loans_and_rejects_place_and_no
         assert_eq!(excl_i32.parameters[0].extension, CArgExtension::None);
         assert!(!excl_i32.parameters[0].internal_shared_slot);
         assert_eq!(
-            excl_i32.render_c_prototype(),
+            excl_i32.render_c_prototype(&[]),
             "KOVEN_API int32_t excl_i32_ok(int32_t *arg0);"
         );
 
@@ -469,7 +469,7 @@ fn classifier_accepts_shared_and_exclusive_scalar_loans_and_rejects_place_and_no
         assert_eq!(excl_i8.parameters[0].passing, CParamPassing::InOutPointer);
         assert_eq!(excl_i8.parameters[0].extension, CArgExtension::None);
         assert_eq!(
-            excl_i8.render_c_prototype(),
+            excl_i8.render_c_prototype(&[]),
             "KOVEN_API int32_t excl_i8_ok(int8_t *arg0);"
         );
 
