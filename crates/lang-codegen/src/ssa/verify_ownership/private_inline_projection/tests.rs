@@ -426,28 +426,34 @@ fn synthetic_fixture(element: bool, direct: bool) -> Fixture {
     }
 }
 
-fn reject(fixture: &Fixture, mutate: impl FnOnce(&mut Function)) {
-    let mut program = fixture.program.clone();
+// Each mutation receives the identities from its own freshly validated source
+// view and the exact Program it produced, never another fixture's map or IDs.
+fn mutated_program(
+    element: bool,
+    direct: bool,
+    mutate: impl FnOnce(&Fixture, &mut Function),
+) -> Program {
+    let mut fixture = synthetic_fixture(element, direct);
+    let mut program = std::mem::take(&mut fixture.program);
     mutate(
+        &fixture,
         program
             .module_mut(fixture.module)
             .unwrap()
             .function_mut(fixture.function)
             .unwrap(),
     );
+    program
+}
+
+fn reject(element: bool, direct: bool, mutate: impl FnOnce(&Fixture, &mut Function)) {
+    let program = mutated_program(element, direct, mutate);
     assert!(verify_program(&program).is_err());
     assert!(crate::llvm::render_verified_program(&program).is_err());
 }
 
-fn reject_contract(fixture: &Fixture, mutate: impl FnOnce(&mut Function)) {
-    let mut program = fixture.program.clone();
-    mutate(
-        program
-            .module_mut(fixture.module)
-            .unwrap()
-            .function_mut(fixture.function)
-            .unwrap(),
-    );
+fn reject_contract(element: bool, direct: bool, mutate: impl FnOnce(&Fixture, &mut Function)) {
+    let program = mutated_program(element, direct, mutate);
     let errors = verify_program(&program).unwrap_err();
     assert!(
         errors.errors.iter().any(|error| matches!(
@@ -523,7 +529,7 @@ fn private_inline_projection_exact_loan_receipt_and_inline_gep() {
                 }
             }
             for mutate in [0, 1, 2, 3] {
-                reject_contract(&fixture, |function| {
+                reject_contract(element, direct, |fixture, function| {
                     let receipt = &mut function
                         .private_inline_receipts
                         .get_mut(&fixture.child)
@@ -537,10 +543,10 @@ fn private_inline_projection_exact_loan_receipt_and_inline_gep() {
                     }
                 });
             }
-            reject_contract(&fixture, |function| {
+            reject_contract(element, direct, |_, function| {
                 function.private_inline_receipts.clear();
             });
-            reject(&fixture, |function| {
+            reject(element, direct, |fixture, function| {
                 let projection = &mut function.instructions[fixture.receipt.formation.index()];
                 projection.operation =
                     Operation::PrivateExclusiveInlineFieldLoan(PrivateInlineProjection {
@@ -548,7 +554,7 @@ fn private_inline_projection_exact_loan_receipt_and_inline_gep() {
                         field: 1,
                     });
             });
-            reject_contract(&fixture, |function| {
+            reject_contract(element, direct, |fixture, function| {
                 let receipt = &mut function
                     .private_inline_receipts
                     .get_mut(&fixture.child)
@@ -556,7 +562,7 @@ fn private_inline_projection_exact_loan_receipt_and_inline_gep() {
                     .receipt;
                 receipt.call_span = receipt.field_span;
             });
-            reject_contract(&fixture, |function| {
+            reject_contract(element, direct, |fixture, function| {
                 let receipt = &mut function
                     .private_inline_receipts
                     .get_mut(&fixture.child)
@@ -564,13 +570,13 @@ fn private_inline_projection_exact_loan_receipt_and_inline_gep() {
                     .receipt;
                 receipt.consumer = receipt.end;
             });
-            reject(&fixture, |function| {
+            reject(element, direct, |fixture, function| {
                 function.instructions[fixture.receipt.end.index()].operation =
                     Operation::BorrowEnd {
                         loan: fixture.receipt.parent,
                     };
             });
-            reject(&fixture, |function| {
+            reject(element, direct, |fixture, function| {
                 let entry = function.blocks.first_mut().unwrap();
                 let index = entry
                     .instructions
@@ -579,8 +585,9 @@ fn private_inline_projection_exact_loan_receipt_and_inline_gep() {
                     .unwrap();
                 entry.instructions.swap(index, index + 1);
             });
-            if let Some(other) = fixture.alternate {
-                reject_contract(&fixture, |function| {
+            if fixture.alternate.is_some() {
+                reject_contract(element, direct, |fixture, function| {
+                    let other = fixture.alternate.expect("fresh alternate parent");
                     function.instructions[fixture.receipt.formation.index()].operation =
                         Operation::PrivateExclusiveInlineFieldLoan(PrivateInlineProjection {
                             base: other,
@@ -588,8 +595,15 @@ fn private_inline_projection_exact_loan_receipt_and_inline_gep() {
                         });
                 });
             }
-            if let PrivateInlineParent::Element { place, .. } = fixture.receipt.parent_origin {
-                reject_contract(&fixture, |function| {
+            if matches!(
+                fixture.receipt.parent_origin,
+                PrivateInlineParent::Element { .. }
+            ) {
+                reject_contract(element, direct, |fixture, function| {
+                    let PrivateInlineParent::Element { place, .. } = fixture.receipt.parent_origin
+                    else {
+                        panic!("fresh element parent")
+                    };
                     let Definition::InstructionResult { instruction, .. } =
                         function.entity(EntityId::Place(place)).unwrap().definition
                     else {
@@ -607,7 +621,7 @@ fn private_inline_projection_exact_loan_receipt_and_inline_gep() {
                 });
             }
             if matches!(fixture.receipt.use_, PrivateInlineConsumer::Direct { .. }) {
-                reject_contract(&fixture, |function| {
+                reject_contract(element, direct, |fixture, function| {
                     let Operation::DirectCall { callee, .. } =
                         &mut function.instructions[fixture.receipt.consumer.index()].operation
                     else {
@@ -615,7 +629,7 @@ fn private_inline_projection_exact_loan_receipt_and_inline_gep() {
                     };
                     *callee = fixture.alternate_callee;
                 });
-                reject(&fixture, |function| {
+                reject(element, direct, |fixture, function| {
                     let Operation::DirectCall { arguments, .. } =
                         &mut function.instructions[fixture.receipt.consumer.index()].operation
                     else {
