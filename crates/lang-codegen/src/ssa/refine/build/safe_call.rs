@@ -92,6 +92,14 @@ impl Builder<'_, '_> {
         let borrowed_loan = if narrowed_receiver.is_some() {
             narrowed_receiver
         } else if self.move_only(receiver_ty)
+            && let Some((rc_root, _)) = self.inputs.rc_value_access(root)
+        {
+            let (loan, created, reads) = self.rc_payload_loan(rc_root, span)?;
+            self.pending_call_loans.extend(&created);
+            receiver_field_loans = created;
+            receiver_field_reads = reads;
+            Some(loan)
+        } else if self.move_only(receiver_ty)
             && self
                 .inputs
                 .typed

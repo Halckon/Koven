@@ -181,6 +181,7 @@ impl Builder<'_, '_> {
         let outer_pending_views = subjectless.then(|| std::mem::take(&mut self.pending_views));
         let outer_case_mark = self.borrowed_cases.len();
         let nullable_drops = self.nullable_when_operand_drops(subject)?;
+        let field_drops = self.string_when_field_drops(&field_loans, subject_expression);
         let join = self.body.block();
         self.body.blocks[join.0].origin = Some(span);
         let outer_views = self.active_views.clone();
@@ -340,6 +341,7 @@ impl Builder<'_, '_> {
                         self.end_string_view(incoming_view, entry.span)?;
                     }
                     self.end_field_loans(&field_loans, entry.span)?;
+                    self.emit_drops(&field_drops)?;
                     self.drops(match_point)?;
                     joins::intersect_temporaries(&mut matched_temporaries, &self.temporaries);
                     if selector_count == 1
@@ -398,6 +400,7 @@ impl Builder<'_, '_> {
                 self.temporaries = selector_temporaries;
                 if string::last_selector(entries) == Some((index, alternative)) {
                     self.end_field_loans(&field_loans, entry.span)?;
+                    self.emit_drops(&field_drops)?;
                 }
                 // 其后没有分支再读主体：先归还视图，落空边才能析构主体。
                 if alternative + 1 == selector_count && last_narrowed <= Some(index) {
@@ -503,6 +506,7 @@ impl Builder<'_, '_> {
             self.temporaries = unmatched_temporaries;
         }
         self.finish_drops(&nullable_drops);
+        self.finish_drops(&field_drops);
         if falls_through
             && (closed_after.is_some()
                 || root.is_some()
@@ -815,7 +819,7 @@ impl Builder<'_, '_> {
             let candidate = if completed.is_some()
                 && self.inputs.string_field_subject(condition).is_some()
             {
-                let (loan, loans, _) = self.field_projection_loan(condition, condition_span)?;
+                let (loan, loans) = self.string_when_field_candidate(condition, condition_span)?;
                 candidate_loans = loans;
                 loan
             } else if completed.is_some() && matches!(self.node(condition)?.0, Expression::Name) {

@@ -22,8 +22,10 @@ use crate::{
 /// 磁盘工作区的成员选择与尚未完成的重载。
 pub(super) struct WorkspaceSelection {
     pub(super) member: Value,
-    /// 磁盘已变化，但新配置因分析失败未能提交；每次文本或文件变化后重试。
+    /// 磁盘已变化，但新配置因分析失败未能提交；文本恢复或相关变更后重试。
     reload_pending: bool,
+    /// 当前通知已尝试过完整重载，避免在同一次通知尾部再次重试。
+    attempted_in_notification: bool,
 }
 
 impl WorkspaceSelection {
@@ -31,6 +33,7 @@ impl WorkspaceSelection {
         Self {
             member,
             reload_pending: false,
+            attempted_in_notification: false,
         }
     }
 
@@ -126,8 +129,15 @@ pub(super) fn handle_workspace(
             return Ok(());
         };
         // 仅在新成员的分析快照就绪后提交选择，失败后文件事件继续使用原成员。
-        match reload(connection, state, options, initialize_params, candidate) {
-            Ok(()) => *selection = WorkspaceSelection::new(candidate.clone()),
+        match reload(
+            connection,
+            state,
+            options,
+            initialize_params,
+            candidate,
+            false,
+        ) {
+            Ok(_) => *selection = WorkspaceSelection::new(candidate.clone()),
             Err(error) => show_error(connection, error.to_string())?,
         }
         return Ok(());
@@ -138,6 +148,7 @@ pub(super) fn handle_workspace(
         .iter()
         .any(|ev| is_workspace_reload_event(ev, state));
     if needs_full_reload {
+        selection.attempted_in_notification = true;
         match reload_selected(connection, state, options, initialize_params, selection) {
             Ok(()) => return Ok(()),
             // 新配置未生效，同批的普通文件变更仍须进入现有会话。
@@ -181,7 +192,10 @@ pub(super) fn retry_reload(
     initialize_params: &InitializeParams,
     selection: &mut WorkspaceSelection,
 ) -> Result<(), super::ServerError> {
+    let already_attempted = std::mem::take(&mut selection.attempted_in_notification);
     if !selection.reload_pending
+        || already_attempted
+        || state.has_out_of_sync_unit_doc()
         || !(method.starts_with("textDocument/did") || method == DidChangeWatchedFiles::METHOD)
     {
         return Ok(());
@@ -206,10 +220,14 @@ fn reload_selected(
         options,
         initialize_params,
         &selection.member,
+        true,
     );
-    selection.reload_pending =
-        matches!(&result, Err(error) if !matches!(error, NotificationError::Discovery(_)));
-    result
+    selection.reload_pending = match &result {
+        Ok(false) => true,
+        Ok(true) => false,
+        Err(error) => !matches!(error, NotificationError::Discovery(_)),
+    };
+    result.map(|_| ())
 }
 
 fn report_reload_error(
@@ -244,7 +262,8 @@ fn reload(
     options: ServerOptions,
     initialize_params: &InitializeParams,
     member: &Value,
-) -> Result<(), NotificationError> {
+    defer_if_out_of_sync: bool,
+) -> Result<bool, NotificationError> {
     let discovered = discover(initialize_params, member).map_err(NotificationError::Discovery)?;
     let Some(mut new_config) = discovered else {
         if let SessionState::Unit { session, fallback } = state {
@@ -263,11 +282,14 @@ fn reload(
             );
             *state = SessionState::SingleDocument(std::mem::take(fallback));
         }
-        return Ok(());
+        return Ok(true);
     };
     // 重新发现得到的是默认拼写，打开的文档继续使用客户端的 URI。
     for uri in state.open_uris() {
         new_config.adopt_uri(&uri);
+    }
+    if defer_if_out_of_sync && state.has_out_of_sync_open_doc_in(&new_config) {
+        return Ok(false);
     }
     match state {
         SessionState::Unit { session, fallback } => {
@@ -316,5 +338,5 @@ fn reload(
             };
         }
     }
-    Ok(())
+    Ok(true)
 }

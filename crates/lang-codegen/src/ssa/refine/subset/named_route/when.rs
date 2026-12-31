@@ -93,6 +93,10 @@ impl Checker<'_, '_> {
                 && self.inputs.typed.expression_falls_through(value) == Some(false)
                 && self.expression(value.expression());
         }
+        let value_ty = self.expression_type(value.expression());
+        let payload_compatible = value_ty == Some(payload)
+            || value_ty
+                .is_some_and(|actual| self.kind(payload) == Some(&UnitTypeKind::Nullable(actual)));
         plan.deliveries().len() == 1
             && plan.deliveries()[0].argument() == value
             && plan.root_obligation().is_some_and(|root| {
@@ -100,7 +104,7 @@ impl Checker<'_, '_> {
                     && self.c(root.result_type()) == result
                     && root.kind() == ConstructionRootKind::SharedOwner
             })
-            && self.expression_type(value.expression()) == Some(payload)
+            && payload_compatible
             && self.delivered(value.expression())
     }
 
@@ -170,6 +174,19 @@ impl Checker<'_, '_> {
             self.migrated = true;
             return Some(descriptor);
         }
+        if category == Some(ExpressionCategory::Place)
+            && self
+                .inputs
+                .move_only_element(root)
+                .is_some_and(|element| self.element_operand_place(&element, None))
+            && self
+                .expression_type(root)
+                .and_then(|ty| self.rc_payload(ty))
+                == Some(payload_ty)
+        {
+            self.migrated = true;
+            return Some(descriptor);
+        }
         let owner = category == Some(ExpressionCategory::Place)
             && matches!(node.payload(), Expression::Name)
             && self.reference(root).is_some_and(|symbol| {
@@ -229,8 +246,8 @@ impl Checker<'_, '_> {
     }
 
     fn rc_inline_payload_signature(&self, payload: UnitTypeId) -> Option<&UnitNominalSignature> {
-        let (nominal, arguments) = self.value_signature(payload)?;
-        (arguments.is_empty() && self.move_value_class(payload)).then_some(nominal)
+        let (nominal, _arguments) = self.value_signature(payload)?;
+        self.move_value_class(payload).then_some(nominal)
     }
 
     pub(in crate::ssa::refine::subset) fn rc_inline_payload_field(
@@ -268,6 +285,15 @@ impl Checker<'_, '_> {
                 loan.call() == self.id(call)
                     && (loan.argument() == self.id(value) || loan.argument() == self.id(root))
                     && loan.kind() == LoanKind::Shared
+            }) || self.inputs.owned.receiver_facts().iter().any(|fact| {
+                fact.call() == self.id(call)
+                    && matches!(
+                        fact.source(),
+                        lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(expr)
+                            if expr == self.id(value) || expr == self.id(root)
+                    )
+                    && fact.kind()
+                        == lang_frontend::ownership_checking::UnitReceiverOwnershipKind::SharedLoan
             }) || self
                 .inputs
                 .shared_display_receiver(self.id(call), self.id(value))
@@ -340,7 +366,7 @@ impl Checker<'_, '_> {
             .inputs
             .tested_when_subject(control.expression(), subject);
         let borrowed_subject = move_enum
-            .then(|| self.inputs.borrowed_enum_subject(subject, subject_type))
+            .then(|| self.borrowed_enum_subject_active(subject, subject_type))
             .flatten();
         let subject_ok = if let Some(field) = tested {
             self.tested_field_read(subject, field.ty)

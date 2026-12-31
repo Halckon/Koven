@@ -708,8 +708,9 @@ impl Builder<'_, '_> {
             }
             evaluated_edges.push(path);
             self.active_views.clone_from(&inherited_views);
-            let mark = self.enter(path);
+            let mark = self.active_views.len();
             self.active_views.extend(left_views.iter().copied());
+            let _ = self.enter(path);
             self.emit_drops(&evaluated)?;
             if let Some(edge) = UnitConditionalOwnerEdge::at(rhs_point) {
                 self.conditional_owner_edge(edge, span)?;
@@ -979,12 +980,12 @@ impl Builder<'_, '_> {
                 .partition(|view| carry_ordinary || view.borrowed_source.is_some());
             self.pending_views
                 .extend(carried.into_iter().map(|view| View { target, ..view }));
-            for view in ended {
+            for view in ended.into_iter().rev() {
                 self.push(ROp::BorrowEnd { loan: view.slot }, Vec::new(), span)?;
             }
             return Ok(());
         }
-        for view in views {
+        for view in views.into_iter().rev() {
             self.push(ROp::BorrowEnd { loan: view.slot }, Vec::new(), span)?;
         }
         Ok(())

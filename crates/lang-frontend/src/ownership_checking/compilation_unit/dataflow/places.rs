@@ -586,31 +586,37 @@ impl Checker<'_> {
             let receiver = operation.receiver().expression();
             return Ok(Some(self.rc_value_receiver(receiver)?.unwrap_or(receiver)));
         }
-        match self.parsed.ast().expressions().get(expression)?.payload() {
-            Expression::Group { expression } => self.rc_value_receiver(*expression),
+        let next = match self.parsed.ast().expressions().get(expression)?.payload() {
+            Expression::Group { expression } => return self.rc_value_receiver(*expression),
             Expression::Member { .. } => {
                 let id = self.unit_expression(expression);
-                let Some(projection) = self.typed.aggregate_projection(id).filter(|projection| {
-                    projection.expression() == id
-                        && projection.kind() == UnitAggregateProjectionKind::Field
+                let Some(projection) = self.typed.aggregate_projection(id).filter(|p| {
+                    p.expression() == id && p.kind() == UnitAggregateProjectionKind::Field
                 }) else {
                     return Ok(None);
                 };
-                let crate::type_checking::UnitAggregateProjectionReceiver::Expression(receiver) =
-                    projection.receiver()
-                else {
+                match projection.receiver() {
+                    crate::type_checking::UnitAggregateProjectionReceiver::Expression(r) => r,
+                    crate::type_checking::UnitAggregateProjectionReceiver::This(_) => {
+                        return Ok(None);
+                    }
+                }
+            }
+            Expression::Index { .. } => {
+                let Some(p) = self.typed.element_place(self.unit_expression(expression)) else {
                     return Ok(None);
                 };
-                if receiver.source_unit() != self.source_unit {
-                    return Err(OwnershipCheckingError::InvalidUnitArgumentPlace {
-                        source_unit: self.source_unit.index(),
-                        expression: expression.index(),
-                    });
-                }
-                self.rc_value_receiver(receiver.expression())
+                p.receiver()
             }
-            _ => Ok(None),
+            _ => return Ok(None),
+        };
+        if next.source_unit() != self.source_unit {
+            return Err(OwnershipCheckingError::InvalidUnitArgumentPlace {
+                source_unit: self.source_unit.index(),
+                expression: expression.index(),
+            });
         }
+        self.rc_value_receiver(next.expression())
     }
 
     pub(super) fn element_place_descriptor(

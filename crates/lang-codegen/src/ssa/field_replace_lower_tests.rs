@@ -369,7 +369,7 @@ fn field_replace_accepts_nullable_heap_intrinsic_fields() {
 #[test]
 fn field_replace_single_nullable_layout_keeps_generic_boundaries() {
     for (declarations, owner) in [
-        // 以外层类型参数代入的值类与枚举：非空字段 `state: Node<T>` 同样没有布局。
+        // 泛型值类与枚举作为可空字段现已支持（SPEC-1335 G5）。
         (
             "value class Node<T>(val id: T)\nclass Holder<T>(val state: Node<T>?)",
             "Holder<Int>",
@@ -381,17 +381,8 @@ fn field_replace_single_nullable_layout_keeps_generic_boundaries() {
     ] {
         let source = format!("{declarations}\nfun test(own input: {owner}): Unit {{}}");
         let analysis = analyze_field(&source);
-        let error = lower_field(&analysis)
-            .err()
-            .expect("unapproved nullable field recipe");
-        assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode, "{source}");
-        assert_eq!(
-            analysis
-                .sources()
-                .slice(error.span.expect("source-qualified field rejection")),
-            Ok("state"),
-            "{source}"
-        );
+        let program = lower_field(&analysis).expect("generic nullable field recipe lowers");
+        render_verified_program(&program).expect("generic nullable field layout reaches LLVM");
     }
     let source = "class Holder(val state: String?)\nfun test(own input: Holder): Unit {}";
     let program =

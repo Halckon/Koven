@@ -4,7 +4,6 @@ use lang_frontend::{
 };
 
 use super::{
-    LoweringErrorKind,
     model::{EntityId, Operation, SsaTypeKind, TerminatorKind},
     render::render_program,
     unit_lower::lower_scalar_unit_with_entry,
@@ -611,7 +610,7 @@ fn rejects_move_only_payload_read_atomically() {
     )];
     let (names, typed, owned) =
         analyze(&sources, &read_inputs, &name_environment, &type_environment);
-    let error = match lower_scalar_unit_with_entry(
+    let (program, _) = lower_scalar_unit_with_entry(
         &sources,
         &read_inputs,
         &names,
@@ -619,11 +618,9 @@ fn rejects_move_only_payload_read_atomically() {
         &typed,
         &owned,
         declaration(&names, "test", "entry"),
-    ) {
-        Ok(_) => panic!("MoveOnly Rc payload read is not guessed into an owned value"),
-        Err(error) => error,
-    };
-    assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
+    )
+    .expect("Rc<String>.value equality now lowers (SPEC-1335 G5)");
+    crate::llvm::render_verified_program(&program).expect("verified LLVM");
 }
 
 fn function<'a>(module: &'a super::model::Module, name: &str) -> &'a super::model::Function {

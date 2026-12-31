@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use lang_frontend::{
     ast::ItemId,
-    name_resolution::{CompilationUnitNames, SourceUnitId, UnitSymbolId},
+    name_resolution::{
+        CompilationUnitNames, SourceUnit, SourceUnitId, UnitDeclaration, UnitSymbolId,
+    },
     parser::{Expression, Item, NameMarker, ParsedFile, VariableKind},
     source::Span,
     type_checking::{
@@ -14,7 +16,7 @@ use lang_frontend::{
     },
 };
 
-use super::{format_unit_type_with_substitutions, nominal_type_substitutions};
+use super::{format_unit_type_for_hover_with_substitutions, nominal_type_substitutions};
 
 pub(super) fn call_type_arguments_at_ref<'a>(
     typed: &'a CompilationUnitTypes,
@@ -125,7 +127,7 @@ pub(super) fn format_substituted_nominal_construction_hover(
         .fields()
         .iter()
         .map(|f| {
-            let ty = format_unit_type_with_substitutions(f.ty(), typed, names, &subst)
+            let ty = format_unit_type_for_hover_with_substitutions(f.ty(), typed, names, &subst)
                 .unwrap_or_else(|| "?".to_owned());
             let field_kw = primary_fields
                 .and_then(|fs| {
@@ -316,7 +318,7 @@ fn format_callable_with_subst(
                     .to_owned();
                 match typed.signatures().type_parameter(tp).map(|d| d.bound()) {
                     Some(UnitTypeParameterBound::Interface(b)) => {
-                        format_unit_type_with_substitutions(b, typed, names, subst)
+                        format_unit_type_for_hover_with_substitutions(b, typed, names, subst)
                             .map_or_else(|| tp_name.clone(), |s| format!("{tp_name} : {s}"))
                     }
                     Some(UnitTypeParameterBound::Capability(c)) => format!("{tp_name} : {c:?}"),
@@ -331,7 +333,7 @@ fn format_callable_with_subst(
         .iter()
         .map(|p| {
             let name = p.name().unwrap_or("_");
-            let ty = format_unit_type_with_substitutions(p.ty(), typed, names, subst)
+            let ty = format_unit_type_for_hover_with_substitutions(p.ty(), typed, names, subst)
                 .unwrap_or_else(|| "?".to_owned());
             let mode = match p.mode() {
                 ParameterMode::Value => "own ",
@@ -341,8 +343,9 @@ fn format_callable_with_subst(
             format!("{mode}{name}: {ty}")
         })
         .collect();
-    let ret = format_unit_type_with_substitutions(callable.return_type(), typed, names, subst)
-        .unwrap_or_else(|| "Unit".to_owned());
+    let ret =
+        format_unit_type_for_hover_with_substitutions(callable.return_type(), typed, names, subst)
+            .unwrap_or_else(|| "Unit".to_owned());
     let ret_clause = match callable.result_source() {
         CallableResultSource::Borrow(contract) => {
             let origin = match contract.origin() {
@@ -471,7 +474,9 @@ pub(super) fn intrinsic_member_hover_at(
             Some(UnitTypeKind::StaticSelf(inner)) => *inner,
             _ => raw_ty,
         };
-        if let Some(ty_text) = format_unit_type_with_substitutions(display_ty, typed, names, &[]) {
+        if let Some(ty_text) =
+            format_unit_type_for_hover_with_substitutions(display_ty, typed, names, &[])
+        {
             let range = crate::position_adapter::span_range(sources, this_span)?;
             let value = format_receiver_keyword_markdown(
                 "this",
@@ -527,7 +532,8 @@ pub(super) fn intrinsic_member_hover_at(
                         lang_frontend::type_checking::UnitTypeRefId::new(source_unit, iface_ref),
                     )
                 })
-        && let Some(ty_text) = format_unit_type_with_substitutions(iface_ty, typed, names, &[])
+        && let Some(ty_text) =
+            format_unit_type_for_hover_with_substitutions(iface_ty, typed, names, &[])
     {
         let range = lsp_types::Range::new(
             crate::position_adapter::utf16_position(sources, source_id, super_start)?,
@@ -665,4 +671,101 @@ pub(super) fn hover_ref_type_context<'a>(
             Some((expr_ty, recv_ty, call_type_args))
         })
         .unwrap_or((None, None, None))
+}
+
+/// 当同包其他文件存在同名顶层声明（例如同名 `private interface`）时，返回用于区分文件的逻辑路径标签。
+pub(super) fn same_package_declaration_file_label(
+    names: &CompilationUnitNames,
+    decl: &UnitDeclaration,
+) -> Option<String> {
+    let index = names.index();
+    let key = |unit: SourceUnitId| index.source_units()[unit.index()].key();
+    let namesakes: Vec<_> = index
+        .declarations()
+        .iter()
+        .filter(|other| {
+            other.package() == decl.package()
+                && other.name() == decl.name()
+                && other.source_unit() != decl.source_unit()
+        })
+        .map(|other| key(other.source_unit()).logical_path())
+        .collect();
+    if namesakes.is_empty() {
+        return None;
+    }
+    let own = key(decl.source_unit());
+    let path = own.logical_path()?;
+    match own.root() {
+        Some(root) if namesakes.contains(&Some(path)) => {
+            Some(format!("{}:{}", root.as_str(), path.as_str()))
+        }
+        _ => Some(path.as_str().to_owned()),
+    }
+}
+
+/// 构造 hover 顶部的包/文件来源行；当目标声明自身或泛型上界涉及同包不同文件的同名声明时附加逻辑路径。
+pub(super) fn hover_origin_header(
+    names: &CompilationUnitNames,
+    typed: Option<&CompilationUnitTypes>,
+    target_source: &SourceUnit,
+    target_span: Span,
+) -> Option<String> {
+    let pkg = names
+        .index()
+        .packages()
+        .get(target_source.package().index())
+        .and_then(|pkg| pkg.name())
+        .filter(|name| !name.is_default())
+        .map(|name| name.segments().join("."));
+
+    let file = names
+        .index()
+        .declarations()
+        .iter()
+        .find(|d| d.source_unit() == target_source.id() && d.name_span() == target_span)
+        .and_then(|decl| {
+            if let Some(label) = same_package_declaration_file_label(names, decl) {
+                return Some(label);
+            }
+            let typed = typed?;
+            let sig = typed.signatures().declaration(decl.id())?;
+            let type_params: &[UnitSymbolId] = if let Some(callable) = sig.callable() {
+                callable.type_parameters()
+            } else if let Some(nominal) = sig.nominal() {
+                nominal.type_parameters()
+            } else {
+                return None;
+            };
+            let has_ambiguous_bound = type_params.iter().any(|&tp| {
+                let Some(UnitTypeParameterBound::Interface(iface_ty)) =
+                    typed.signatures().type_parameter(tp).map(|d| d.bound())
+                else {
+                    return false;
+                };
+                let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(iface_ty)
+                else {
+                    return false;
+                };
+                names
+                    .index()
+                    .declarations()
+                    .get(declaration.index())
+                    .and_then(|bound_decl| same_package_declaration_file_label(names, bound_decl))
+                    .is_some()
+            });
+            if !has_ambiguous_bound {
+                return None;
+            }
+            target_source
+                .key()
+                .logical_path()
+                .map(|path| path.as_str().to_owned())
+        });
+
+    match (pkg, file) {
+        (Some(pkg), Some(file)) => Some(format!("`package {pkg}` (`{file}`)")),
+        (Some(pkg), None) => Some(format!("`package {pkg}`")),
+        (None, Some(file)) => Some(format!("`{file}`")),
+        (None, None) => None,
+    }
 }

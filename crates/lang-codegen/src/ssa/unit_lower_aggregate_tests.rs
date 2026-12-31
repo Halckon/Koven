@@ -532,12 +532,7 @@ fn rejects_unauthorized_nested_generic_class_field_layouts() {
     for (name, declarations, actual) in [
         (
             "other-intrinsic",
-            "class Dependent<T>(val item: Array<T>)",
-            "Int",
-        ),
-        (
-            "value-wrapper",
-            "value class Wrapper<T>(val item: T)\nclass Dependent<T>(val item: Wrapper<T>)",
+            "class Dependent<T>(val item: () -> T)",
             "Int",
         ),
         (

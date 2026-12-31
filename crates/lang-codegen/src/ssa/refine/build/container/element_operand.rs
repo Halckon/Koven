@@ -241,6 +241,11 @@ impl Builder<'_, '_> {
             };
             self.note_index_receiver(receiver, &loan.1)?;
             loan
+        } else if let Some((rc_root, _)) = self.inputs.rc_value_access(receiver) {
+            let (loan, created, mut reads) = self.rc_payload_loan(rc_root, self.span(receiver))?;
+            self.note_index_receiver(receiver, &created)?;
+            reads.push(receiver);
+            (loan, created, reads)
         } else if projected {
             let container_ty = self.expression_type(receiver)?;
             let (loan, created, mut reads) = self

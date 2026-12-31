@@ -112,6 +112,10 @@ impl RefineInputs<'_> {
                     }
                     // 容器元素在读取字段期间就地借用，容器来源由准入检查器确认（SPEC-1380）。
                     _ if self.typed.element_place(root_id).is_some() => {}
+                    // Box.value 的只读字段借用由准入检查器通过 box_field_read_type 确认。
+                    _ if self.box_value_access(root).is_some() => {}
+                    // Rc.value 的只读字段借用由准入检查器通过 rc_value_owner 确认。
+                    _ if self.rc_value_access(root).is_some() => {}
                     // 临时父对象只求值一次，由前端登记的清理点在片段追加后退役。
                     _ if self.is_retired_parent(root)
                         && self.typed.expression_category(root_id)

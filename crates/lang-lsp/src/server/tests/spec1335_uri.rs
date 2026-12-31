@@ -2,6 +2,7 @@
 
 use super::spec1335_sync::{MAIN, MATH, Project, ask, open, start, stop};
 use super::*;
+use lsp_types::{NumberOrString, request::HoverRequest};
 
 /// 打开 main 后零诊断，且跨文件定义以客户端根 URI 的拼写返回。
 fn assert_project_opens_under(root: &str) {
@@ -38,6 +39,17 @@ fn symlinked_project_root_matches_the_source_set() {
     let link = project.dir.with_file_name("link");
     std::os::unix::fs::symlink(&project.dir, &link).expect("symlink");
     assert_project_opens_under(&format!("file://{}", link.display()));
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_source_root_keeps_client_spelling() {
+    let project = Project::new("src-link", "real");
+    let real_src = project.dir.join("real_src");
+    let src_link = project.dir.join("src");
+    std::fs::rename(&src_link, &real_src).expect("rename src");
+    std::os::unix::fs::symlink(&real_src, &src_link).expect("symlink src");
+    assert_project_opens_under(&format!("file://{}", project.dir.display()));
 }
 
 #[test]
@@ -213,5 +225,79 @@ fn retargeted_symlink_after_close_does_not_pollute_original_source() {
     )
     .expect("definition");
     assert_eq!(target["uri"], serde_json::json!(math_uri));
+    stop(&client, handle);
+}
+
+#[test]
+fn same_package_private_interface_l0093_and_hover_distinguish_files() {
+    let project = Project::new("private_iface", "p");
+    let a_src = "package demo\n\
+                 private interface Tag\n\
+                 fun <T : Tag> useTag(x: T): Unit {}\n";
+    let b_src = "package demo\n\
+                 private interface Tag\n\
+                 class B : Tag\n\
+                 fun f(b: B): Unit {\n\
+                     useTag(b)\n\
+                 }\n";
+    std::fs::write(project.dir.join("src/demo/main.ko"), a_src).expect("write a");
+    std::fs::write(project.dir.join("src/demo/math.ko"), b_src).expect("write b");
+
+    let root = format!("file://{}", project.dir.display());
+    let a_uri = format!("{root}/src/demo/main.ko");
+    let b_uri = format!("{root}/src/demo/math.ko");
+    let (client, handle) = start(Some(&root));
+    let published = receive_publications(&client, 2);
+
+    // 1. L0093 in math.ko must distinguish demo/main.ko's private interface Tag.
+    let b_diags = published
+        .iter()
+        .find(|p| p.uri.as_str() == b_uri)
+        .expect("math.ko diagnostics");
+    let l0093 = b_diags
+        .diagnostics
+        .iter()
+        .find(|d| d.code == Some(NumberOrString::String("L0093".to_owned())))
+        .expect("expected L0093 diagnostic");
+    assert!(
+        l0093.message.contains("demo.Tag (demo/main.ko)"),
+        "expected L0093 to distinguish file, got: {}",
+        l0093.message
+    );
+
+    // 2. Hover on `Tag` in main.ko vs math.ko must distinguish their files.
+    let hover_a =
+        ask(&client, HoverRequest::METHOD, &a_uri, Position::new(1, 19)).expect("hover Tag a");
+    let hover_b =
+        ask(&client, HoverRequest::METHOD, &b_uri, Position::new(1, 19)).expect("hover Tag b");
+    let hover_a_text = hover_a["contents"]["value"].as_str().unwrap_or("");
+    let hover_b_text = hover_b["contents"]["value"].as_str().unwrap_or("");
+    assert!(
+        hover_a_text.contains("`package demo` (`demo/main.ko`)"),
+        "expected main.ko Tag hover to include file: {hover_a_text}"
+    );
+    assert!(
+        hover_b_text.contains("`package demo` (`demo/math.ko`)"),
+        "expected math.ko Tag hover to include file: {hover_b_text}"
+    );
+
+    // 3. Hover on type parameter `T` in main.ko must distinguish `Tag (demo/main.ko)`.
+    let hover_tp =
+        ask(&client, HoverRequest::METHOD, &a_uri, Position::new(2, 5)).expect("hover T");
+    let hover_tp_text = hover_tp["contents"]["value"].as_str().unwrap_or("");
+    assert!(
+        hover_tp_text.contains("Tag (demo/main.ko)"),
+        "expected type param hover to distinguish Tag file: {hover_tp_text}"
+    );
+
+    // 4. Hover on `useTag` in math.ko must show its origin file `demo/main.ko`.
+    let hover_call =
+        ask(&client, HoverRequest::METHOD, &b_uri, Position::new(4, 6)).expect("hover useTag");
+    let hover_call_text = hover_call["contents"]["value"].as_str().unwrap_or("");
+    assert!(
+        hover_call_text.contains("`package demo` (`demo/main.ko`)"),
+        "expected useTag hover to include origin file: {hover_call_text}"
+    );
+
     stop(&client, handle);
 }

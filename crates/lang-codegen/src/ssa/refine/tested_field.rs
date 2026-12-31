@@ -59,11 +59,29 @@ impl RefineInputs<'_> {
             .flatten()
     }
 
+    pub(super) fn rc_value_access(
+        &self,
+        operand: ExpressionId,
+    ) -> Option<(ExpressionId, UnitTypeId)> {
+        let root =
+            crate::ssa::borrow_result_support::ungroup(self.parsed, operand, self.span).ok()?;
+        let descriptor = self
+            .typed
+            .rc_operation(UnitExpressionId::new(self.source_unit, root))
+            .filter(|descriptor| {
+                descriptor.kind() == lang_frontend::type_checking::RcOperationKind::Value
+            })?;
+        let payload = self.concrete(descriptor.payload_type())?;
+        Some((root, payload))
+    }
+
     fn tested_place(&self, operand: ExpressionId) -> Option<TestedField> {
         let ty = self.concrete_expression_type(UnitExpressionId::new(self.source_unit, operand))?;
         let copied_element =
             self.typed.copyability(ty) == Copyability::Copyable && self.is_element(operand);
-        if !self.is_field_projection(operand) && !copied_element {
+        let box_value = self.box_value_access(operand).is_some();
+        let rc_value = self.rc_value_access(operand).is_some();
+        if !self.is_field_projection(operand) && !copied_element && !box_value && !rc_value {
             return None;
         }
         self.tested_type(ty)

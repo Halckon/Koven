@@ -528,6 +528,13 @@ impl Checker<'_, '_> {
             if let Some(ok) = self.shared_field_operand(binary, expression, Self::string) {
                 return ok;
             }
+            if let Some((root, payload)) = self.inputs.rc_value_access(expression) {
+                let ok = self.string(payload)
+                    && self.storage_type(payload)
+                    && self.rc_operation_on_owner(root).is_some();
+                self.migrated |= ok;
+                return ok;
+            }
         }
         self.expression(expression)
     }

@@ -41,6 +41,10 @@ impl Builder<'_, '_> {
                     return Ok(None);
                 };
                 loan
+            } else if let Some(access) = self.box_value_access(operand) {
+                self.box_value_call_loan(access, span)?
+            } else if let Some((root, _)) = self.inputs.rc_value_access(operand) {
+                self.rc_payload_loan(root, span)?
             } else {
                 let field = self.ungrouped_expr(operand)?;
                 self.field_projection_loan(field, span)?
@@ -138,14 +142,19 @@ impl Builder<'_, '_> {
         field: TestedField,
         span: Span,
     ) -> Result<Option<FieldTest>, LoweringError> {
-        let integer = self
-            .inputs
-            .typed
-            .types()
-            .builtin(BuiltinType::Int)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
-            .and_then(|ty| self.ssa_type(ty, span))
-            .map(EntityType::Value)?;
+        let integer = if field.root.is_some() {
+            Some(
+                self.inputs
+                    .typed
+                    .types()
+                    .builtin(BuiltinType::Int)
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
+                    .and_then(|ty| self.ssa_type(ty, span))
+                    .map(EntityType::Value)?,
+            )
+        } else {
+            None
+        };
         let boolean = EntityType::Value(self.boolean_type(span)?);
         let root = field.root;
         if !self.move_only(field.ty) {
@@ -159,6 +168,7 @@ impl Builder<'_, '_> {
         }
         self.with_field_loan(operand, span, |builder, source| {
             if !field.nullable {
+                let integer = integer.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
                 let tag =
                     builder.value(ROp::TaggedDiscriminant { owner: source }, integer, span)?;
                 return Ok(FieldTest {
@@ -168,9 +178,11 @@ impl Builder<'_, '_> {
                 });
             }
             let is_null = builder.value(ROp::NullableLoanIsNull { source }, boolean, span)?;
-            let tag = match root {
-                Some(root) => Some(builder.nullable_field_tag(source, root, integer, span)?),
-                None => None,
+            let tag = match (root, integer) {
+                (Some(root), Some(integer)) => {
+                    Some(builder.nullable_field_tag(source, root, integer, span)?)
+                }
+                _ => None,
             };
             Ok(FieldTest {
                 root,
@@ -185,12 +197,12 @@ impl Builder<'_, '_> {
         &mut self,
         owner: Slot,
         field: TestedField,
-        (integer, boolean): (EntityType, EntityType),
+        (integer, boolean): (Option<EntityType>, EntityType),
         span: Span,
     ) -> Result<FieldTest, LoweringError> {
         let inner = self.ssa_type(field.value, span)?;
         let is_null = self.body.slot(boolean);
-        let tag = field.root.map(|_| self.body.slot(integer));
+        let tag = integer.map(|integer| (integer, self.body.slot(integer)));
         let [absent, join] = [self.body.block(), self.body.block()];
         let payload = self.unwrap_copyable_nullable(owner, inner, absent, span)?;
         for null in [false, true] {
@@ -199,7 +211,7 @@ impl Builder<'_, '_> {
             }
             let known = self.value(ROp::Constant(ScalarConstant::Boolean(null)), boolean, span)?;
             self.push(ROp::Alias { source: known }, vec![is_null], span)?;
-            if let Some(tag) = tag {
+            if let Some((integer, tag)) = tag {
                 let case = if null {
                     ROp::Constant(ScalarConstant::Integer(-1))
                 } else {
@@ -214,7 +226,7 @@ impl Builder<'_, '_> {
         Ok(FieldTest {
             root: field.root,
             is_null: Some(is_null),
-            tag,
+            tag: tag.map(|(_, tag)| tag),
         })
     }
 
@@ -270,6 +282,17 @@ impl Builder<'_, '_> {
                     ..
                 },
             ) if is_null_literal(self.inputs.parsed, *value) => is_null,
+            (
+                WhenCondition::Expression(value),
+                FieldTest {
+                    root: Some(root),
+                    tag: Some(tag),
+                    ..
+                },
+            ) => {
+                let variant = self.case_value_variant(root, *value, span)?;
+                self.variant_tag_test(tag, variant, false, span)?
+            }
             (
                 WhenCondition::TypeTest {
                     negated, type_ref, ..

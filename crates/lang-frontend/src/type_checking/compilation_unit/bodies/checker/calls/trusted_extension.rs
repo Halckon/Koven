@@ -166,7 +166,7 @@ impl BodyChecker<'_> {
         }
         if matched.is_empty() {
             if let [failure] = non_inference_failures.as_slice() {
-                self.emit_unit_instantiation_failure(*failure)?;
+                self.emit_unit_instantiation_failure(failure.clone())?;
                 return Ok(Some(self.error_type()));
             }
             return Ok(None);

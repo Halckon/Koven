@@ -121,8 +121,16 @@ impl Checker<'_, '_> {
             && (self.shared_field_read_type(receiver, self.safe_field_parent(fact.receiver()))
                 == Some(receiver_type)
                 || self.box_field_read_type(receiver) == Some(receiver_type));
+        let rc_projected =
+            self.inputs
+                .rc_value_access(receiver)
+                .is_some_and(|(rc_root, payload)| {
+                    payload == receiver_type
+                        && self.class(inner_type)
+                        && self.rc_operation_on_owner(rc_root).is_some()
+                });
         let field_type = self.c(fact.field_type());
-        let shape = (narrowed || named || temporary || copyable_expr || projected)
+        let shape = (narrowed || named || temporary || copyable_expr || projected || rc_projected)
             && matches!(self.kind(inner_type), Some(UnitTypeKind::Nominal { .. }))
             && self.copyability_of(field_type) == Copyability::Copyable
             && self.storage_type(field_type);
@@ -131,7 +139,8 @@ impl Checker<'_, '_> {
         }
         self.note_nullable(receiver_type);
         self.note_nullable(self.c(fact.result_type()));
-        if projected {
+        if projected || rc_projected {
+            self.migrated |= rc_projected;
             return true;
         }
         if narrowed {
@@ -187,6 +196,19 @@ impl Checker<'_, '_> {
             let admitted = self
                 .shared_field_read_type(receiver, self.safe_field_parent(fact.receiver()))
                 == Some(receiver_type);
+            if admitted {
+                self.note_nullable(receiver_type);
+                self.note_nullable(self.c(fact.result_type()));
+                self.migrated = true;
+            }
+            return admitted;
+        }
+        if let Some((rc_root, payload)) = self.inputs.rc_value_access(receiver)
+            && self.copyability_of(receiver_type) == Copyability::MoveOnly
+        {
+            let admitted = payload == receiver_type
+                && self.storage_type(payload)
+                && self.rc_operation_on_owner(rc_root).is_some();
             if admitted {
                 self.note_nullable(receiver_type);
                 self.note_nullable(self.c(fact.result_type()));

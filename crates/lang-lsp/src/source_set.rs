@@ -184,13 +184,23 @@ impl SourceSetConfig {
 impl SourceSetConfig {
     /// 登记各源的规范路径，并把客户端根目录下的 URI 换成客户端的拼写。
     pub(crate) fn bind_disk_paths(&mut self, root: &Path, client_root: &Uri) {
+        let single_root = matches!(self.membership, SourceSetMembership::Roots(_));
         for index in 0..self.sources.len() {
             // 发现阶段由规范路径生成 URI，解码即得规范路径。
             let Some(path) = file_uri_to_path(&self.sources[index].uri) else {
                 continue;
             };
-            if let Ok(relative) = path.strip_prefix(root)
-                && let Some(uri) = client_file_uri(client_root, relative)
+            let relative = single_root
+                .then(|| {
+                    client_source_relative(
+                        &self.sources[index].root,
+                        &self.sources[index].logical_path,
+                    )
+                })
+                .flatten()
+                .or_else(|| path.strip_prefix(root).ok().map(Path::to_path_buf));
+            if let Some(relative) = relative
+                && let Some(uri) = client_file_uri(client_root, &relative)
             {
                 self.set_uri(index, uri);
             }
@@ -257,6 +267,22 @@ impl SourceSetConfig {
         }
         std::mem::replace(&mut self.sources[index].uri, uri)
     }
+}
+
+/// 将单项目 `project.toml` 中的相对源根与逻辑路径拼成客户端根目录下的相对路径。
+/// 含 `..` 或绝对前缀时返回 `None`，回退到规范路径裁剪。
+fn client_source_relative(root_rel: &str, logical_path: &str) -> Option<PathBuf> {
+    use std::path::Component;
+    let mut relative = PathBuf::new();
+    for component in Path::new(root_rel).components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(segment) => relative.push(segment),
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    relative.push(logical_path);
+    Some(relative)
 }
 
 /// source-set 中一份不可变 base source。

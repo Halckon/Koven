@@ -39,6 +39,16 @@ impl Checker<'_, '_> {
                             .borrowed_case_field(self.id(self.ungrouped(expression)))
                             .is_some())
                     || self
+                        .inputs
+                        .rc_value_access(expression)
+                        .is_some_and(|(root, payload)| {
+                            let ok = self.string(payload)
+                                && self.storage_type(payload)
+                                && self.rc_operation_on_owner(root).is_some();
+                            self.migrated |= ok;
+                            ok
+                        })
+                    || self
                         .string_proof_operand(expression)
                         .unwrap_or_else(|| self.expression(expression))
             }

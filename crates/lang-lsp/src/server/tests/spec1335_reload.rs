@@ -191,3 +191,61 @@ fn startup_survives_a_source_that_fails_analysis() {
         stop(&client, handle);
     }
 }
+
+/// 失步期间的增量编辑不会触发无意义的完整磁盘重载（也不清除待重载标记），
+/// 直到客户端以全文替换恢复同步后才执行重载。
+#[test]
+fn out_of_sync_edits_defer_pending_reload_until_full_replacement() {
+    let fixture = Fixture::new("reload-defer-out-of-sync");
+    let (client, handle) = fixture.open_main();
+    let manifest = fixture.project.dir.join("project.toml");
+    let valid = std::fs::read_to_string(&manifest).expect("manifest");
+
+    // 制造失步并触发一次待补重载。
+    replace(&client, &fixture.main, 2, at(99, 0, 0), "x");
+    fixture.write("extra.ko", EXTRA);
+    watch(&client, &[(fixture.extra.clone(), 1)]);
+    settled(&client);
+
+    // 失步期间暂时写坏 project.toml；若增量编辑错误地重试了 discover()，会命中 Discovery 错误并清掉 reload_pending。
+    std::fs::write(&manifest, "not a manifest").expect("corrupt manifest");
+    replace(&client, &fixture.main, 3, at(0, 0, 0), "x");
+    settled(&client);
+
+    // 恢复 manifest 并以全文替换结束失步，此时应补齐重载并纳入 extra.ko。
+    std::fs::write(&manifest, valid).expect("restore manifest");
+    let text = MAIN.replace("helper()", "extra()");
+    replace(&client, &fixture.main, 4, None, &text);
+    let latest = settled(&client);
+    assert_eq!(latest.get(&fixture.main), Some(&Vec::new()));
+    assert_eq!(latest.get(&fixture.extra), Some(&Vec::new()));
+    stop(&client, handle);
+}
+
+/// 不属于新源集的 fallback 文档失步时，不应阻塞已恢复的项目重载。
+#[test]
+fn unrelated_out_of_sync_fallback_doc_does_not_block_reload() {
+    let fixture = Fixture::new("reload-unrelated-fallback-out-of-sync");
+    let (client, handle) = fixture.open_main();
+
+    // 打开一个不属于项目源集的 fallback 文档并制造失步。
+    let outside = fixture.project.dir.join("outside.ko");
+    let outside_uri = format!("file://{}", outside.display());
+    let outside_text = "fun outside(): Int = 1\n";
+    open(&client, &outside_uri, 1, outside_text);
+    replace(&client, &outside_uri, 2, at(99, 0, 0), "x");
+    settled(&client);
+
+    // 制造项目内的待补重载：项目文档失步期间新增 extra.ko 并触发 watch，再恢复项目文档（outside 仍保持失步）。
+    replace(&client, &fixture.main, 2, at(99, 0, 0), "x");
+    fixture.write("extra.ko", EXTRA);
+    watch(&client, &[(fixture.extra.clone(), 1)]);
+    settled(&client);
+
+    let text = MAIN.replace("helper()", "extra()");
+    replace(&client, &fixture.main, 3, None, &text);
+    let latest = settled(&client);
+    assert_eq!(latest.get(&fixture.main), Some(&Vec::new()));
+    assert_eq!(latest.get(&fixture.extra), Some(&Vec::new()));
+    stop(&client, handle);
+}

@@ -697,59 +697,81 @@ impl BodyChecker<'_> {
             let Some(descriptor) = self.signatures.type_parameter(parameter) else {
                 return Err(CompilationUnitTypeError::MissingDeclarationSymbol);
             };
-            let (failed, code, message, label) = match descriptor.bound() {
-                UnitTypeParameterBound::Interface(bound) => {
-                    let bound = self.substitute_type(bound, &substitutions)?;
-                    (
-                        !self.satisfies_interface(argument, bound)?,
-                        codes::TYPE_ARGUMENT_BOUND,
-                        "type argument does not satisfy its interface bound",
-                        "interface bound declared here",
-                    )
-                }
-                UnitTypeParameterBound::Capability(Capability::Copyable) => (
-                    self.copyability_of(argument) == Copyability::MoveOnly,
-                    codes::COPYABLE_TYPE_ARGUMENT_BOUND,
-                    "type argument does not satisfy its Copyable bound",
-                    "Copyable bound declared here",
-                ),
-                UnitTypeParameterBound::Capability(Capability::Transferable) => (
-                    self.transferability_of(argument) == UnitTransferability::NotTransferable,
-                    codes::TRANSFERABLE_TYPE_ARGUMENT_BOUND,
-                    "type argument does not satisfy its Transferable bound",
-                    "Transferable bound declared here",
-                ),
-                UnitTypeParameterBound::Capability(Capability::Hashable) => (
-                    !self.is_hashable_type(argument),
-                    codes::HASHABLE_TYPE_ARGUMENT_BOUND,
-                    "type argument does not satisfy its Hashable bound",
-                    "Hashable bound declared here",
-                ),
-                UnitTypeParameterBound::Capability(Capability::Equatable) => (
-                    !self.is_equatable_type(argument),
-                    codes::HASHABLE_TYPE_ARGUMENT_BOUND,
-                    "type argument does not satisfy its Equatable bound",
-                    "Equatable bound declared here",
-                ),
-                UnitTypeParameterBound::Capability(Capability::Comparable) => (
-                    !self.is_comparable_type(argument),
-                    codes::HASHABLE_TYPE_ARGUMENT_BOUND,
-                    "type argument does not satisfy its Comparable bound",
-                    "Comparable bound declared here",
-                ),
-                UnitTypeParameterBound::Any | UnitTypeParameterBound::Error => continue,
-            };
+            let primary = self
+                .file(source)
+                .ast()
+                .type_refs()
+                .get(segment.arguments[index])
+                .map_err(TypeCheckingError::from)?
+                .span();
+            let (failed, code, message, label): (bool, &str, std::borrow::Cow<'static, str>, &str) =
+                match descriptor.bound() {
+                    UnitTypeParameterBound::Interface(bound) => {
+                        let bound = self.substitute_type(bound, &substitutions)?;
+                        let failed = !self.satisfies_interface(argument, bound)?;
+                        let message = if failed {
+                            std::borrow::Cow::Owned(self.interface_bound_message(
+                                "type argument",
+                                argument,
+                                bound,
+                                primary,
+                            ))
+                        } else {
+                            std::borrow::Cow::Borrowed("")
+                        };
+                        (
+                            failed,
+                            codes::TYPE_ARGUMENT_BOUND,
+                            message,
+                            "interface bound declared here",
+                        )
+                    }
+                    UnitTypeParameterBound::Capability(Capability::Copyable) => (
+                        self.copyability_of(argument) == Copyability::MoveOnly,
+                        codes::COPYABLE_TYPE_ARGUMENT_BOUND,
+                        std::borrow::Cow::Borrowed(
+                            "type argument does not satisfy its Copyable bound",
+                        ),
+                        "Copyable bound declared here",
+                    ),
+                    UnitTypeParameterBound::Capability(Capability::Transferable) => (
+                        self.transferability_of(argument) == UnitTransferability::NotTransferable,
+                        codes::TRANSFERABLE_TYPE_ARGUMENT_BOUND,
+                        std::borrow::Cow::Borrowed(
+                            "type argument does not satisfy its Transferable bound",
+                        ),
+                        "Transferable bound declared here",
+                    ),
+                    UnitTypeParameterBound::Capability(Capability::Hashable) => (
+                        !self.is_hashable_type(argument),
+                        codes::HASHABLE_TYPE_ARGUMENT_BOUND,
+                        std::borrow::Cow::Borrowed(
+                            "type argument does not satisfy its Hashable bound",
+                        ),
+                        "Hashable bound declared here",
+                    ),
+                    UnitTypeParameterBound::Capability(Capability::Equatable) => (
+                        !self.is_equatable_type(argument),
+                        codes::HASHABLE_TYPE_ARGUMENT_BOUND,
+                        std::borrow::Cow::Borrowed(
+                            "type argument does not satisfy its Equatable bound",
+                        ),
+                        "Equatable bound declared here",
+                    ),
+                    UnitTypeParameterBound::Capability(Capability::Comparable) => (
+                        !self.is_comparable_type(argument),
+                        codes::HASHABLE_TYPE_ARGUMENT_BOUND,
+                        std::borrow::Cow::Borrowed(
+                            "type argument does not satisfy its Comparable bound",
+                        ),
+                        "Comparable bound declared here",
+                    ),
+                    UnitTypeParameterBound::Any | UnitTypeParameterBound::Error => continue,
+                };
             if failed {
-                let primary = self
-                    .file(source)
-                    .ast()
-                    .type_refs()
-                    .get(segment.arguments[index])
-                    .map_err(TypeCheckingError::from)?
-                    .span();
                 self.emit_maybe_label(
                     code,
-                    message,
+                    &message,
                     primary,
                     Some(self.unit_symbol_span(parameter)?),
                     label,

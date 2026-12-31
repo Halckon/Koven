@@ -823,7 +823,7 @@ pub(in crate::ssa) mod recipe_cycles {
             "p/main.ko",
             "package p\n\
          interface Base<A> { fun read(): Int = 7 }\n\
-         class Holder<T>(val item: Array<T>)\n\
+         class Holder<T>(val item: () -> T)\n\
          class Outer<T>(val passthrough: T, val fixed: Holder<Int>)\n\
          class Host<T>: Base<T> {}\n\
          fun seed(holder: Holder<Int>): Unit {}\n\
