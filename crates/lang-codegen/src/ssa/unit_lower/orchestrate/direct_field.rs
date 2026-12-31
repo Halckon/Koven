@@ -16,11 +16,8 @@ pub(super) fn accept_plan(
         kind: LoweringErrorKind::InvalidModel,
         span: None,
     };
-    let field = plan
-        .callable_plan()
-        .direct_owned_field_probe()
-        .ok_or_else(invalid)?;
-    if other_route || top_level_only || entries != [field.source.caller] {
+    let caller = plan.direct_owned_field_caller().ok_or_else(invalid)?;
+    if other_route || top_level_only || entries != [caller] {
         return Err(invalid());
     }
     Ok(plan)

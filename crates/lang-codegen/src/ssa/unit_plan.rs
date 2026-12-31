@@ -182,6 +182,14 @@ impl UnitInstancePlan {
         (self.instances, self.runtime_type_demands, self.callables)
     }
 
+    /// Only the caller identity of an already frozen direct-field plan is
+    /// needed by the ordinary root-set admission guard.
+    pub(super) fn direct_owned_field_caller(&self) -> Option<DeclarationId> {
+        self.callables
+            .direct_owned_field_probe()
+            .map(|field| field.source.caller)
+    }
+
     #[cfg(test)]
     pub(super) fn callable_plan(&self) -> &UnitCallablePlan {
         &self.callables

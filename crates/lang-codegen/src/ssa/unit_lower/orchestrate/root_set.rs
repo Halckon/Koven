@@ -18,6 +18,7 @@ pub(in crate::ssa) fn lower_unit_from_facts(
         owned,
         constant_owned,
         entry,
+        #[cfg(test)]
         None,
     )
 }
