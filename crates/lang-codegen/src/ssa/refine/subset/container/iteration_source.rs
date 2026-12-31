@@ -33,8 +33,31 @@ impl Checker<'_, '_> {
                     .typed
                     .rc_operation(self.id(rc_root))
                     .is_some_and(|op| {
-                        self.reference(self.ungrouped(op.receiver().expression()))
-                            == Some(place.root())
+                        let mut root = self.ungrouped(op.receiver().expression());
+                        let mut fields = Vec::new();
+                        while let Some(proj) = self.inputs.typed.aggregate_projection(self.id(root))
+                        {
+                            fields.push(proj.field());
+                            match proj.receiver() {
+                                lang_frontend::type_checking::UnitAggregateProjectionReceiver::Expression(r) => {
+                                    root = self.ungrouped(r.expression());
+                                }
+                                lang_frontend::type_checking::UnitAggregateProjectionReceiver::This(_) => {
+                                    fields.reverse();
+                                    return place.fields() == &fields[..fields.len().saturating_sub(1)]
+                                        || place.fields().last() == fields.last();
+                                }
+                            }
+                        }
+                        fields.reverse();
+                        place.elements().is_empty()
+                            && ((self.reference(root) == Some(place.root())
+                                && place.fields() == fields.as_slice())
+                                || (matches!(
+                                    self.inputs.parsed.ast().expressions().get(root).map(|n| n.payload()),
+                                    Ok(Expression::This)
+                                ) && fields.first() == Some(&place.root())
+                                    && place.fields() == &fields[1..]))
                     });
         }
         let Some(field) = self

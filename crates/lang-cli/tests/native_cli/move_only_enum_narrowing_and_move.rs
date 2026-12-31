@@ -850,3 +850,35 @@ fun main() {
 "#;
     assert_both_native_entries(source, b"hello world 60\n");
 }
+
+#[test]
+fn rc_container_in_class_field_iteration() {
+    let source = r#"
+class Holder(val data: Rc<List<Int>>) {
+    fun total(): Int {
+        var sum = 0
+        for (x in this.data.value) {
+            sum = sum + x
+        }
+        return sum
+    }
+}
+
+class Cache(val m: Rc<Map<String, Int>>)
+
+fun main() {
+    val h = Holder(Rc(listOf(5, 10, 15)))
+    var sum = 0
+    for (x in h.data.value) {
+        sum = sum + x
+    }
+    val c = Cache(Rc(mapOf(Pair("a", 7), Pair("b", 3))))
+    var mapSum = 0
+    for ((k, v) in c.m.value) {
+        mapSum = mapSum + v + k.length
+    }
+    println((h.data.value.size + h.data.value[1] + sum + h.total() + mapSum).toString())
+}
+"#;
+    assert_both_native_entries(source, b"85\n");
+}
