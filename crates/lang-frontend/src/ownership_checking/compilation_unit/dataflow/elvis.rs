@@ -209,6 +209,29 @@ impl Checker<'_> {
                 == Some(ExpressionCategory::Temporary))
     }
 
+    /// `BorrowedProjection` 的左侧若是收窄 case 的单层 MoveOnly 载荷（Guide 10 enum payload
+    /// 消费式匹配），取出载荷即整体消费 subject，而不是在字段上留下部分移动。
+    pub(super) fn elvis_consumes_case_payload(
+        &self,
+        mut left: ExpressionId,
+    ) -> Result<bool, OwnershipCheckingError> {
+        while let Expression::Group { expression } =
+            self.parsed.ast().expressions().get(left)?.payload()
+        {
+            left = *expression;
+        }
+        if !matches!(
+            self.parsed.ast().expressions().get(left)?.payload(),
+            Expression::Member { .. }
+        ) {
+            return Ok(false);
+        }
+        let Some(place) = self.place(left)? else {
+            return Ok(false);
+        };
+        Ok(!place.is_root() && self.consumes_narrowed_case_subject(&place, left))
+    }
+
     /// Classify only operands whose selection and owner cleanup are known.
     pub(super) fn elvis_selection(
         &self,

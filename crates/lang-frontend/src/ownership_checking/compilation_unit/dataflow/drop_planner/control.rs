@@ -135,11 +135,15 @@ impl DropPlanner<'_, '_> {
             return Ok(self.expression(left, DropExpressionUse::Read, state)?
                 && self.expression(right, DropExpressionUse::Consume, state)?);
         }
-        if matches!(selection, ElvisSelection::BorrowedProjection) {
+        // Guide 10 enum payload 消费：收窄 case 的单层 MoveOnly 载荷整体取走 subject，
+        // 左侧求值即完成取走；两条后继都不再持有 subject，没有部分移动的合流。
+        let case_payload = matches!(selection, ElvisSelection::BorrowedProjection)
+            && self.checker.elvis_consumes_case_payload(left)?;
+        if matches!(selection, ElvisSelection::BorrowedProjection) && !case_payload {
             // Recovery must never publish an owned projected Elvis transfer.
             self.defer_resource(id);
         }
-        let moves = matches!(selection, ElvisSelection::Move { .. });
+        let moves = matches!(selection, ElvisSelection::Move { .. }) || case_payload;
         let temporary_move = match selection {
             ElvisSelection::MoveFromTemporary { owner } => Some(owner),
             _ => None,
@@ -148,7 +152,9 @@ impl DropPlanner<'_, '_> {
             ElvisSelection::CopyFromTemporary { owner } => Some(owner),
             _ => None,
         };
-        let left_use = if moves || backing_owner.is_some() {
+        let left_use = if case_payload {
+            DropExpressionUse::Consume
+        } else if moves || backing_owner.is_some() {
             DropExpressionUse::Place
         } else {
             DropExpressionUse::Read

@@ -811,6 +811,8 @@ pub(super) fn is_first_class(module: &Module, ty: SsaTypeId) -> bool {
                 | SsaTypeKind::ChannelEndpoint { .. }
                 // SPEC-0927: an owned host socket descriptor.
                 | SsaTypeKind::NetHandle
+                // SPEC-1593: an owned host file descriptor.
+                | SsaTypeKind::FileHandle
                 // Admitted only as a shared loan target; entity rules reject view values.
                 | SsaTypeKind::CallableView { .. }
         )

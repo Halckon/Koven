@@ -184,7 +184,9 @@ impl TypedFile {
             }) => ResourceType::Pure,
             Some(TypeKind::Intrinsic {
                 constructor:
-                    super::IntrinsicTypeConstructor::Thread | super::IntrinsicTypeConstructor::NetHandle,
+                    super::IntrinsicTypeConstructor::Thread
+                    | super::IntrinsicTypeConstructor::NetHandle
+                    | super::IntrinsicTypeConstructor::FileHandle,
                 ..
             }) => ResourceType::Resource,
             Some(TypeKind::Intrinsic {
@@ -283,7 +285,9 @@ impl CompilationUnitTypes {
             }) => ResourceType::Pure,
             Some(UnitTypeKind::Intrinsic {
                 constructor:
-                    super::IntrinsicTypeConstructor::Thread | super::IntrinsicTypeConstructor::NetHandle,
+                    super::IntrinsicTypeConstructor::Thread
+                    | super::IntrinsicTypeConstructor::NetHandle
+                    | super::IntrinsicTypeConstructor::FileHandle,
                 ..
             }) => ResourceType::Resource,
             Some(UnitTypeKind::Intrinsic {

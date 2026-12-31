@@ -15,6 +15,12 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             return Err(invalid_result_count("file primitive", 1, results.len()));
         };
         let name = value_name(*result);
+        // SPEC-1593：包装描述符不调用宿主，结果即同一 i64。
+        if let FileCall::Adopt { descriptor } = call {
+            let value = self.int_value(descriptor)?;
+            self.values.insert(*result, value.into());
+            return Ok(());
+        }
         let files = self.dependencies.runtime.files()?;
         let (helper, arguments): (_, Vec<BasicMetadataValueEnum<'ctx>>) = match call {
             FileCall::Load { path, limit } | FileCall::DirectoryLoad { path, limit } => {
@@ -101,6 +107,35 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     (files.write, args)
                 }
             }
+            FileCall::SinkOpen { path, append } => {
+                let view = self.string_view(EntityId::Loan(path))?;
+                (
+                    files.sink_open,
+                    vec![
+                        view.bytes().into(),
+                        view.length().into(),
+                        self.int_value(append)?.into(),
+                    ],
+                )
+            }
+            // 描述符经凭据 loan 读出，不转移凭据；字节数组按数据指针与 i64 长度交付。
+            FileCall::SinkWrite { handle, bytes } => {
+                let descriptor = self.loaned_descriptor(handle, &name)?;
+                let (data, length) = self.byte_array_parts(bytes, &name)?;
+                let length = self.builder.build_int_z_extend_or_bit_cast(
+                    length,
+                    self.context.i64_type(),
+                    &format!("{name}.length"),
+                )?;
+                (
+                    files.sink_write,
+                    vec![descriptor.into(), data.into(), length.into()],
+                )
+            }
+            FileCall::Close { handle } => (files.close, vec![self.int_value(handle)?.into()]),
+            FileCall::Adopt { .. } => {
+                return Err(LlvmAdapterError::Build("file.adopt lowered twice".into()));
+            }
         };
         let value = self.call_integer(helper, &arguments, &name)?;
         if matches!(
@@ -112,6 +147,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 | FileCall::DirectorySync { .. }
                 | FileCall::ReadLine { .. }
                 | FileCall::DirectoryLoad { .. }
+                | FileCall::SinkOpen { .. }
         ) {
             self.abort_on_file_allocation_failure(value, &name)?;
         }

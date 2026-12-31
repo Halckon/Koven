@@ -610,7 +610,8 @@ impl BodyChecker<'_> {
             (
                 IntrinsicTypeConstructor::Map
                 | IntrinsicTypeConstructor::MutableMap
-                | IntrinsicTypeConstructor::NetHandle,
+                | IntrinsicTypeConstructor::NetHandle
+                | IntrinsicTypeConstructor::FileHandle,
                 _,
             ) => false,
         };

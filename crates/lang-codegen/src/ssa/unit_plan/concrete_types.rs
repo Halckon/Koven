@@ -503,7 +503,7 @@ pub(in crate::ssa::unit_plan) mod deinit {
         }
         // SPEC-0927：`NetHandle` 的析构是宿主 close helper，没有要调度的源码 drop 体。
         if let Some(UnitTypeKind::Intrinsic {
-            constructor: IntrinsicTypeConstructor::NetHandle,
+            constructor: IntrinsicTypeConstructor::NetHandle | IntrinsicTypeConstructor::FileHandle,
             ..
         }) = typed.types().get(ty)
         {

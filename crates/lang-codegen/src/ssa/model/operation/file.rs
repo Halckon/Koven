@@ -1,7 +1,8 @@
 //! SPEC-0926：`koven.io.File` 宿主原语在 SSA 中的操作数形态。
 //!
 //! `L` 是借用（refine 阶段为 slot，SSA 为 `LoanId`），`V` 是标量值。路径与写入字节
-//! 只以 shared loan 读取；句柄是 Koven `Long`，上限与索引是 Koven `Int`。
+//! 只以 shared loan 读取；句柄是 Koven `Long`，上限与索引是 Koven `Int`。SPEC-1593 的
+//! `FileHandle` 只由 `Adopt` 产出、由 `Close` 按值消费，`SinkWrite` 以 shared loan 借用它。
 
 /// 一次文件原语调用；每种形态对应 `koven/io/file.ko` 的一个宿主原语。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +66,24 @@ pub(crate) enum FileCall<L, V> {
     TimeSleepNanos {
         nanos: V,
     },
+    /// SPEC-1593：`fileSinkOpen(path, append)`：打开写入目标，返回描述符或负分类码（Long）。
+    SinkOpen {
+        path: L,
+        append: V,
+    },
+    /// SPEC-1593：`fileAdopt(fd)`：把非负描述符包装为 `FileHandle`，不做系统调用。
+    Adopt {
+        descriptor: V,
+    },
+    /// SPEC-1593：`fileSinkWrite(handle, bytes)`：借用凭据与数组写尽全部字节，返回 0 或负分类码。
+    SinkWrite {
+        handle: L,
+        bytes: L,
+    },
+    /// SPEC-1593：`fileClose(own handle)`：消费凭据，宿主 close 一次，返回 0 或负分类码。
+    Close {
+        handle: V,
+    },
 }
 
 impl<L: Copy, V: Copy> FileCall<L, V> {
@@ -123,6 +142,20 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::TimeSleepNanos { nanos } => FileCall::TimeSleepNanos {
                 nanos: value(nanos)?,
             },
+            Self::SinkOpen { path, append } => FileCall::SinkOpen {
+                path: loan(path)?,
+                append: value(append)?,
+            },
+            Self::Adopt { descriptor } => FileCall::Adopt {
+                descriptor: value(descriptor)?,
+            },
+            Self::SinkWrite { handle, bytes } => FileCall::SinkWrite {
+                handle: loan(handle)?,
+                bytes: loan(bytes)?,
+            },
+            Self::Close { handle } => FileCall::Close {
+                handle: value(handle)?,
+            },
         })
     }
 
@@ -134,7 +167,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::WriteAt { path, .. }
             | Self::Sync { path }
             | Self::DirectorySync { path }
-            | Self::DirectoryLoad { path, .. } => Some(path),
+            | Self::DirectoryLoad { path, .. }
+            | Self::SinkOpen { path, .. } => Some(path),
             _ => None,
         }
     }
@@ -142,12 +176,39 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
     /// 被读取的 `Array<UByte>` 借用（若有）。
     pub(crate) const fn bytes(self) -> Option<L> {
         match self {
-            Self::Write { bytes, .. } | Self::WriteAt { bytes, .. } => Some(bytes),
+            Self::Write { bytes, .. }
+            | Self::WriteAt { bytes, .. }
+            | Self::SinkWrite { bytes, .. } => Some(bytes),
             _ => None,
         }
     }
 
-    /// 标量操作数，按源码实参顺序。
+    /// SPEC-1593：共享借用的 `FileHandle`（若有）。
+    pub(crate) const fn handle_loan(self) -> Option<L> {
+        match self {
+            Self::SinkWrite { handle, .. } => Some(handle),
+            _ => None,
+        }
+    }
+
+    /// 按 path、bytes、凭据的顺序列出全部借用操作数。
+    pub(crate) fn loans(self) -> Vec<L> {
+        self.path()
+            .into_iter()
+            .chain(self.bytes())
+            .chain(self.handle_loan())
+            .collect()
+    }
+
+    /// SPEC-1593：被按值消费的 `FileHandle`（若有）。
+    pub(crate) const fn consumed_handle(self) -> Option<V> {
+        match self {
+            Self::Close { handle } => Some(handle),
+            _ => None,
+        }
+    }
+
+    /// 值操作数，按源码实参顺序（含被消费的凭据）。
     pub(crate) fn values(self) -> Vec<V> {
         match self {
             Self::Load { limit, .. }
@@ -159,7 +220,13 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::TimeSleepNanos { nanos } => vec![nanos],
             Self::LoadedByte { handle, index } => vec![handle, index],
             Self::WriteAt { offset, .. } => vec![offset],
-            Self::Write { .. } | Self::Sync { .. } | Self::DirectorySync { .. } => Vec::new(),
+            Self::SinkOpen { append, .. } => vec![append],
+            Self::Adopt { descriptor } => vec![descriptor],
+            Self::Close { handle } => vec![handle],
+            Self::Write { .. }
+            | Self::Sync { .. }
+            | Self::DirectorySync { .. }
+            | Self::SinkWrite { .. } => Vec::new(),
         }
     }
 
@@ -180,6 +247,10 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::WriteAt { .. } => "file.write_at ",
             Self::Sync { .. } => "file.sync ",
             Self::DirectorySync { .. } => "file.directory_sync ",
+            Self::SinkOpen { .. } => "file.sink_open ",
+            Self::Adopt { .. } => "file.adopt ",
+            Self::SinkWrite { .. } => "file.sink_write ",
+            Self::Close { .. } => "file.close ",
         }
     }
 
@@ -197,6 +268,12 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 | Self::DirectoryLoad { .. }
                 | Self::TimeMonotonicNanos { .. }
                 | Self::TimeWallNanos { .. }
+                | Self::SinkOpen { .. }
         )
+    }
+
+    /// 结果是否为 `FileHandle`（只有 `Adopt`）。
+    pub(crate) const fn returns_file_handle(self) -> bool {
+        matches!(self, Self::Adopt { .. })
     }
 }

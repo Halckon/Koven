@@ -144,6 +144,10 @@ impl Checker<'_> {
                 constructor: IntrinsicTypeConstructor::NetHandle,
                 arguments: Vec::new(),
             }),
+            PrimitiveOperandType::FileHandle => self.types.intern(TypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::FileHandle,
+                arguments: Vec::new(),
+            }),
         }
     }
 }

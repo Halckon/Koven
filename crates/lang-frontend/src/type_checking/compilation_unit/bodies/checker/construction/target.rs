@@ -90,7 +90,8 @@ impl BodyChecker<'_> {
                             IntrinsicTypeConstructor::Thread
                             | IntrinsicTypeConstructor::Sender
                             | IntrinsicTypeConstructor::Receiver
-                            | IntrinsicTypeConstructor::NetHandle,
+                            | IntrinsicTypeConstructor::NetHandle
+                            | IntrinsicTypeConstructor::FileHandle,
                         ),
                     ) => Some(Target::Invalid),
                     _ => None,

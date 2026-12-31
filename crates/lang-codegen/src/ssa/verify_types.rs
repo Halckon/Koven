@@ -278,7 +278,7 @@ fn verify_type_definition(
         );
     }
     match kind {
-        SsaTypeKind::ScopedOwningCallable | SsaTypeKind::NetHandle => {}
+        SsaTypeKind::ScopedOwningCallable | SsaTypeKind::NetHandle | SsaTypeKind::FileHandle => {}
         SsaTypeKind::Thread { result: payload }
         | SsaTypeKind::ChannelEndpoint {
             element: payload, ..

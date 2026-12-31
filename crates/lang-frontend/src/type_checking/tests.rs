@@ -116,6 +116,12 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
         "fileWriteAt",
         "fileSync",
         "directorySync",
+        // SPEC-1593：文件输出流的释放凭据与四个原语。
+        "FileHandle",
+        "fileSinkOpen",
+        "fileAdopt",
+        "fileSinkWrite",
+        "fileClose",
     ]);
     let actual = first_names
         .symbols()

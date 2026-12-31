@@ -1,7 +1,8 @@
 //! 文件、目录、进程与时间调用的操作数和结果类型。
 use super::{integer, is_koven_int, shared_string_loan_type, single_value_result, value_type};
 use crate::ssa::model::{
-    EntityType, FileCall, Function, LoanId, Module, SsaTypeId, SsaTypeKind, ValueId,
+    EntityId, EntityType, FileCall, Function, LoanId, LoanKind, Module, SsaTypeId, SsaTypeKind,
+    ValueId,
 };
 
 /// SPEC-0926：路径为 shared String loan、写入字节为 shared `Array<UByte>` loan；
@@ -30,6 +31,17 @@ pub(super) fn file_call_contract(
             }
         })
     };
+    let is_file_handle =
+        |ty: SsaTypeId| matches!(module.type_kind(ty), Some(SsaTypeKind::FileHandle));
+    let shared_handle = |loan: LoanId| {
+        matches!(
+            super::entity_type(function, EntityId::Loan(loan)),
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target,
+            } if is_file_handle(target)
+        )
+    };
     let operands = match call {
         FileCall::Load { limit, .. }
         | FileCall::ReadLine { limit }
@@ -46,12 +58,21 @@ pub(super) fn file_call_contract(
             value_is(offset, true) && integer::shared_byte_array(module, function, bytes)
         }
         FileCall::Sync { .. } | FileCall::DirectorySync { .. } => true,
+        // SPEC-1593：append 为 Koven Int，描述符为 Long；凭据只能是 `FileHandle`（不接受 `NetHandle`）。
+        FileCall::SinkOpen { append, .. } => value_is(append, false),
+        FileCall::Adopt { descriptor } => value_is(descriptor, true),
+        FileCall::SinkWrite { handle, bytes } => {
+            shared_handle(handle) && integer::shared_byte_array(module, function, bytes)
+        }
+        FileCall::Close { handle } => value_type(function, handle).is_some_and(is_file_handle),
     };
     let path = call
         .path()
         .is_none_or(|path| shared_string_loan_type(module, function, path).is_some());
     let result = single_value_result(results).is_some_and(|ty| {
-        if call.returns_byte() {
+        if call.returns_file_handle() {
+            is_file_handle(ty)
+        } else if call.returns_byte() {
             matches!(
                 module.type_kind(ty),
                 Some(SsaTypeKind::Integer {

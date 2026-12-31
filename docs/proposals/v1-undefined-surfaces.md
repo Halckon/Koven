@@ -267,6 +267,8 @@ fun main(args: Array<String>): Unit {
 
 ### 3.6 显式流 owner 与 close（L6，Z5）
 
+> **进展**：写入一侧 `File.sink`／`FileSink` 已由 Guide v0.106 启用（[SPEC-1593](../archive/specs/1593-file-sink.md)），合同以 Guide 13 为准；`File.source`／`FileSource` 仍是候选。
+
 **现状**：[Guide 13 §同步 IO 与资源责任](../guide/13-program-runtime-standard-library.md#同步-io-与资源责任)：
 “显式流 owner 与 close 仍是后继合同”；[§标准流与便利文件](../guide/13-program-runtime-standard-library.md#标准流与便利文件)
 要求后继合同“定义 close 幂等性、drop 的尽力清理及不可观测错误；不从 RAII 推导 close 必成功”。

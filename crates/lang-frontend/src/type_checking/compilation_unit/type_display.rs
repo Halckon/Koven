@@ -259,6 +259,7 @@ const fn intrinsic_name(constructor: IntrinsicTypeConstructor) -> &'static str {
         IntrinsicTypeConstructor::Sender => "Sender",
         IntrinsicTypeConstructor::Receiver => "Receiver",
         IntrinsicTypeConstructor::NetHandle => "NetHandle",
+        IntrinsicTypeConstructor::FileHandle => "FileHandle",
     }
 }
 

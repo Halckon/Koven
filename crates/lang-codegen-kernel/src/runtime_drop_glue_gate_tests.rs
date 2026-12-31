@@ -47,4 +47,10 @@ fn drop_glue_classification_covers_all_categories() {
         DropGlueAction::NoOp
     );
     assert!(!drop_glue_needs_free(DropGlueTypeKind::NetHandle));
+    // SPEC-1593: a file handle closes its descriptor the same way.
+    assert_eq!(
+        classify_drop_glue_action(DropGlueTypeKind::FileHandle),
+        DropGlueAction::NoOp
+    );
+    assert!(!drop_glue_needs_free(DropGlueTypeKind::FileHandle));
 }

@@ -680,6 +680,20 @@ impl Builder<'_, '_> {
             (FileOperation::TimeSleepNanos, [nanos]) => FileCall::TimeSleepNanos {
                 nanos: self.text_index_slot(*nanos, span)?,
             },
+            // SPEC-1593：append 与描述符读出为值；凭据以 shared loan 借给写入，`fileClose` 的凭据
+            // 与 `netClose` 一样是按值交付的 owned slot。
+            (FileOperation::SinkOpen, [path, append]) => FileCall::SinkOpen {
+                path: *path,
+                append: self.text_index_slot(*append, span)?,
+            },
+            (FileOperation::Adopt, [descriptor]) => FileCall::Adopt {
+                descriptor: self.text_index_slot(*descriptor, span)?,
+            },
+            (FileOperation::SinkWrite, [handle, bytes]) => FileCall::SinkWrite {
+                handle: *handle,
+                bytes: *bytes,
+            },
+            (FileOperation::Close, [handle]) => FileCall::Close { handle: *handle },
             _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
         })
     }

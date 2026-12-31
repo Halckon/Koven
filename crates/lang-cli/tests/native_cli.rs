@@ -318,6 +318,9 @@ mod guide_box_case;
 mod io_directory;
 #[path = "native_cli/io_file.rs"]
 mod io_file;
+#[cfg(unix)]
+#[path = "native_cli/io_file_sink.rs"]
+mod io_file_sink;
 #[path = "native_cli/io_path.rs"]
 mod io_path;
 #[path = "native_cli/io_stderr.rs"]
@@ -474,6 +477,8 @@ mod collection_algorithms_value_class;
 mod concurrent_output;
 #[path = "native_cli/enum_payload_consume.rs"]
 mod enum_payload_consume;
+#[path = "native_cli/enum_payload_elvis_borrow.rs"]
+mod enum_payload_elvis_borrow;
 #[path = "native_cli/enum_unit_case_when.rs"]
 mod enum_unit_case_when;
 #[path = "native_cli/lambda_return_inference.rs"]
