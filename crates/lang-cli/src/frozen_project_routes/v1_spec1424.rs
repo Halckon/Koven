@@ -55,14 +55,17 @@ fn observe_from(original: Original, source_identity: &str) {
         "spec1424-project",
     );
     assert_eq!(receipt.entry_source_text.as_bytes(), source);
-    if original.name == "spec1424-nested-key" {
+    if matches!(
+        original.name,
+        "spec1424-nested-key" | "spec1424-nested-key-parenthesized-adjacent"
+    ) {
         assert_eq!(inventory.by_id.len(), 3);
         assert!(
             inventory
                 .by_id
                 .values()
                 .all(|route| *route == Route::Refine),
-            "all three actual original actors must use Refine: {:?}",
+            "all three actual nested-key actors must use Refine: {:?}",
             inventory.by_id
         );
     }
@@ -250,13 +253,11 @@ fn frozen_nested_key_actual_project_routes() {
     });
 }
 
-// Exact adjacent program already covered by the CG gate-only control in
-// spec1424_nested_key::expression_field_output_adjacent_sources_do_not_use_the_new_lane.
-// It differs from the frozen original only by the two authored parentheses.
-// This is an ordinary same-object Project observation, not a strict Refine
-// expectation: an old Compatibility observation is not a current route result.
+// Exact adjacent program previously observed in Compatibility at read.
+// Its two authored parentheses are now carried through the same field-loan
+// contract, with a separate strict CG proof and actual same-object Project gate.
 #[test]
-#[ignore = "D10-R07 existing parenthesized nested_key neighbor actual Project route observation"]
+#[ignore = "D10-R07 existing parenthesized nested_key strict same-object Refine routing"]
 fn frozen_nested_key_parenthesized_adjacent_actual_project_routes() {
     let raw = include_bytes!("v1_spec1424/nested_key_parenthesized.ko.in");
     let original = std::str::from_utf8(include_bytes!("v1_spec1424/nested_key.ko.in")).unwrap();

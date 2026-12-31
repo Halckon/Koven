@@ -10,16 +10,19 @@ use crate::ssa::{
 };
 use lang_frontend::{
     name_resolution::{SymbolKind, UnitReferenceTarget},
-    ownership_checking::OwnershipBindingKind,
+    ownership_checking::{LoanKind, OwnershipBindingKind, UnitDropPoint, UnitLoanTarget},
     parser::Expression,
     type_checking::{
-        BuiltinType, ParameterMode, UnitAggregateProjectionReceiver, UnitCallTarget,
-        UnitExpressionId,
+        BuiltinType, ExpressionCategory, ParameterMode, UnitAggregateProjectionReceiver,
+        UnitCallTarget, UnitExpressionId,
     },
 };
 
 const RAW: &str =
     include_str!("../../../../../lang-cli/src/frozen_project_routes/v1_spec1424/nested_key.ko.in");
+const GROUPED: &str = include_str!(
+    "../../../../../lang-cli/src/frozen_project_routes/v1_spec1424/nested_key_parenthesized.ko.in"
+);
 
 #[test]
 #[ignore = "D10-R07 SPEC-1424 nested_key original strict exact ordinary Refine routes and physical field borrow"]
@@ -35,25 +38,53 @@ fn frozen_nested_key_reports_actual_read_route_and_field_loan() {
     println!(
         "spec1424 nested_key raw SHA=5dd346ce58b21638b51f84398821bd608d173376724e5e34b7d02f41cbaef021 project SHA=27dd4a614f697fb7fb1c387897412258b4d3fdcd9ca33a3df4f18912ba7af62e source={source:?}"
     );
+    strict_field_output(&source, false);
+}
+
+#[test]
+#[ignore = "D10-R07 exact parenthesized nested_key strict ordinary Refine routes and physical field borrow"]
+fn frozen_nested_key_parenthesized_reports_actual_read_route_and_field_loan() {
+    assert_eq!(GROUPED.len(), 242);
+    assert_eq!(RAW.matches("println(p.value)").count(), 1);
+    assert_eq!(
+        GROUPED,
+        RAW.replace("println(p.value)", "println((p.value))")
+    );
+    let source = format!("package app\n{GROUPED}");
+    assert_eq!(source.len(), 254);
+    assert_eq!(
+        &source[83..127],
+        "fun read(p: Part): Unit = println((p.value))"
+    );
+    println!(
+        "spec1424 grouped adjacent raw SHA=90121ea99d9348cb59d809161ed19085ca9f44b5103bcf226147b51dd33c572e project SHA=ac9c934833329a93d65677f653b46cb90563474081724d67099f984a63bfabfd source={source:?}"
+    );
+    strict_field_output(&source, true);
+}
+
+fn strict_field_output(source: &str, grouped: bool) {
     for (layout, analyze) in [UnitSource::analyze_rooted, UnitSource::analyze]
         .into_iter()
         .enumerate()
     {
-        let unit = analyze("app/main.ko", &source).expect("frozen legal Unit source");
+        let unit = analyze("app/main.ko", source).expect("frozen legal Unit source");
         unit.assert_frontend_clean();
         assert_eq!(
             unit.sources().source_text(unit.parsed().source_id()),
-            Ok(source.as_str())
+            Ok(source)
         );
-        let actors = [("read", 83, 125), ("show", 126, 171), ("main", 173, 251)].map(
-            |(name, start, end)| {
-                let decl = unit.declaration(name, SymbolKind::Function);
-                let span = unit.declaration_span(decl);
-                assert_eq!(span.source_id(), unit.parsed().source_id());
-                assert_eq!((span.start(), span.end()), (start, end));
-                (name, decl, span)
-            },
-        );
+        let authored = if grouped {
+            [("read", 83, 127), ("show", 128, 173), ("main", 175, 253)]
+        } else {
+            [("read", 83, 125), ("show", 126, 171), ("main", 173, 251)]
+        };
+        let actors = authored.map(|(name, start, end)| {
+            let decl = unit.declaration(name, SymbolKind::Function);
+            let span = unit.declaration_span(decl);
+            assert_eq!(span.source_id(), unit.parsed().source_id());
+            assert_eq!((span.start(), span.end()), (start, end));
+            (name, decl, span)
+        });
         let (_, read, scope) = actors[0];
         let (_, main, _) = actors[2];
         let names = unit.names().names();
@@ -98,9 +129,28 @@ fn frozen_nested_key_reports_actual_read_route_and_field_loan() {
             };
             UnitExpressionId::new(source_unit, id)
         };
-        let call = exact("println(p.value)");
-        let argument = exact("p.value");
+        let call = exact(if grouped {
+            "println((p.value))"
+        } else {
+            "println(p.value)"
+        });
+        let argument = exact(if grouped { "(p.value)" } else { "p.value" });
+        let leaf = exact("p.value");
         let receiver = exact("p");
+        if grouped {
+            assert!(
+                matches!(ast.expressions().get(argument.expression()).unwrap().payload(), Expression::Group { expression } if *expression == leaf.expression())
+            );
+            let Expression::Call { arguments, .. } =
+                ast.expressions().get(call.expression()).unwrap().payload()
+            else {
+                panic!("actual authored print call")
+            };
+            assert!(
+                matches!(arguments.as_slice(), [actual] if actual.value == argument.expression())
+            );
+            assert_ne!(argument, leaf);
+        }
         let descriptor = typed.call(call).expect("actual print descriptor");
         assert!(
             matches!(descriptor.target(), UnitCallTarget::External(_)) && descriptor.prints_line()
@@ -119,9 +169,9 @@ fn frozen_nested_key_reports_actual_read_route_and_field_loan() {
             (0, 0, ParameterMode::Borrow, string)
         );
         let projection = typed
-            .aggregate_projection(argument)
+            .aggregate_projection(leaf)
             .expect("actual typed field projection");
-        assert_eq!(projection.expression(), argument);
+        assert_eq!(projection.expression(), leaf);
         assert_eq!(
             projection.receiver(),
             UnitAggregateProjectionReceiver::Expression(receiver)
@@ -145,6 +195,62 @@ fn frozen_nested_key_reports_actual_read_route_and_field_loan() {
             .symbols()[field.symbol().index()];
         assert_eq!(field_symbol.id(), field.symbol());
         assert_eq!(unit.sources().slice(field_symbol.span()), Ok("value"));
+        if grouped {
+            // The leaf is only the projection identity. The authored group
+            // must remain the actual completed synchronous loan operand.
+            assert!(typed.aggregate_projection(argument).is_none());
+            for id in [argument, leaf] {
+                assert_eq!(typed.expression_type(id), Some(string));
+                assert_eq!(
+                    typed.expression_category(id),
+                    Some(ExpressionCategory::Place)
+                );
+                assert_eq!(typed.expression_falls_through(id), Some(true));
+                assert!(
+                    !owned
+                        .drops()
+                        .iter()
+                        .any(|row| row.point() == UnitDropPoint::AfterExpression(id))
+                );
+            }
+            assert!(owned.call_argument_completed(argument) && owned.call_site_was_entered(call));
+            assert_eq!(owned.call_may_dispatch(call), Some(true));
+            let [loan] = owned
+                .loans()
+                .iter()
+                .filter(|row| row.call() == call)
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual grouped call loan")
+            };
+            assert_eq!(loan.argument(), argument);
+            assert_eq!(loan.kind(), LoanKind::Shared);
+            assert!(
+                matches!(loan.target(), UnitLoanTarget::Place(place) if place.root() == root && place.as_field_path() == Some(&[field][..]))
+            );
+            assert_eq!(
+                loan.begin_span(),
+                ast.expressions().get(argument.expression()).unwrap().span()
+            );
+            assert_eq!(
+                loan.end_span(),
+                ast.expressions().get(call.expression()).unwrap().span()
+            );
+            let [end] = owned
+                .direct_call_loan_ends()
+                .iter()
+                .filter(|row| row.loan().call() == call)
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual grouped call end")
+            };
+            assert_eq!(end.loan(), loan);
+            assert_eq!(end.point(), UnitDropPoint::CallReturn(call));
+            assert_eq!(
+                (end.preceding_drops(), end.preceding_call_loan_ends()),
+                (0, 0)
+            );
+        }
         // Log actual FE contracts, projection/loan/ends/drop and later
         // physical source identity. A missing loan or End remains evidence,
         // not an inferred synthetic receipt or a migration claim.
@@ -248,27 +354,26 @@ fn frozen_nested_key_reports_actual_read_route_and_field_loan() {
 fn expression_field_output_adjacent_sources_do_not_use_the_new_lane() {
     let source = format!("package app\n{RAW}");
     let original = "fun read(p: Part): Unit = println(p.value)";
-    for replacement in [
-        "fun read(p: Part): Unit { println(p.value) }",
-        "fun read(p: Part): Unit = println((p.value))",
-    ] {
-        let source = source.replace(original, replacement);
-        for analyze in [UnitSource::analyze_rooted, UnitSource::analyze] {
-            let unit = analyze("app/main.ko", &source).expect("legal adjacent field-print source");
-            unit.assert_frontend_clean();
-            let read = unit.declaration("read", SymbolKind::Function);
-            let span = unit.declaration_span(read);
-            assert_eq!(unit.sources().slice(span), Ok(replacement));
-            let main = unit.declaration("main", SymbolKind::Function);
-            let ((program, entry), _) = route_gate_trace::observe_partial(&[span], || {
-                let result = unit
-                    .lower_entry(main)
-                    .expect("previously legal adjacent lowering");
-                route_gate_trace::assert_expression_field_output(span, false);
-                result
-            });
-            verify_program(&program).unwrap();
-            crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
-        }
+    // The Block lane is a distinct existing positive; only the expression
+    // field-output nomination must remain unavailable for it. The exact
+    // parenthesized expression is now the separate strict selector above.
+    let replacement = "fun read(p: Part): Unit { println(p.value) }";
+    let source = source.replace(original, replacement);
+    for analyze in [UnitSource::analyze_rooted, UnitSource::analyze] {
+        let unit = analyze("app/main.ko", &source).expect("legal adjacent field-print source");
+        unit.assert_frontend_clean();
+        let read = unit.declaration("read", SymbolKind::Function);
+        let span = unit.declaration_span(read);
+        assert_eq!(unit.sources().slice(span), Ok(replacement));
+        let main = unit.declaration("main", SymbolKind::Function);
+        let ((program, entry), _) = route_gate_trace::observe_partial(&[span], || {
+            let result = unit
+                .lower_entry(main)
+                .expect("previously legal adjacent lowering");
+            route_gate_trace::assert_expression_field_output(span, false);
+            result
+        });
+        verify_program(&program).unwrap();
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     }
 }
