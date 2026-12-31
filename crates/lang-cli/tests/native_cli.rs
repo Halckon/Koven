@@ -157,6 +157,8 @@ mod loop_stack_slots;
 mod map_membership;
 #[path = "native_cli/move_only_enum_narrowing_and_move.rs"]
 mod move_only_enum_narrowing_and_move;
+#[path = "native_cli/rc_value_field_iteration.rs"]
+mod rc_value_field_iteration;
 // SPEC-0973：顺序容器包含性 `in` / `!in`。
 #[path = "native_cli/numeric_iteration.rs"]
 mod numeric_iteration;

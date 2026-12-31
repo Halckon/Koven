@@ -84,7 +84,7 @@ impl Checker<'_, '_> {
                 .is_none_or(|&last| last == field.field())
             && (borrowed_case
                 || self.borrowed_enum_payload(field) == Some(true)
-                || self.stable_index_field_type(source) == Some(container_ty))
+                || self.shared_field_read_type(source, None) == Some(container_ty))
     }
 
     /// 来源是声明函数的调用结果，且所在函数含字符串插值或 lambda：旧路径两者都不能降级，
