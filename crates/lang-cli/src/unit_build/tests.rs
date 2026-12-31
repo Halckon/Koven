@@ -172,6 +172,7 @@ fn unit_single_entry_uses_original_user_source_after_standard_sorting() {
                 "koven-std/koven/math/big.ko",
                 "koven-std/koven/math/math.ko",
                 "koven-std/koven/net/net.ko",
+                "koven-std/koven/system/environment.ko",
                 "koven-std/koven/system/system.ko",
                 "koven-std/koven/text/text.ko",
                 "koven-std/koven/time/time.ko",

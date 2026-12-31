@@ -13,6 +13,7 @@ Proposal 本身不修改[现行 Guide](../guide/README.md)、不批准 Spec，�
 - [unsafe 与 FFI 边界](unsafe-and-ffi-boundary.md)：v0.46 从 Guide 13 移出的 `extern`/`RawPtr`/`unsafe` 草图，v2 再议
 - [文本输入与 IO（M1B-b）](text-input-and-io.md)
 - [V1 真实程序的字节输出、持久化与空白分类](v1-survey-io.md)
+- [IO-S3 文件元数据与目录创建](io-s3-metadata-and-directories.md)：接口与宿主映射论证，5 项待裁定，未启用
 - [集合剩余 API 与迭代](collection-api-followups.md)
 - [LP-X01/X02 两外层 owner 共用尾部组合](lp-common-tail-root-transfer-increment.md)：窄实现范围获批准，真实验收待办
 - [RCB-03 同布局 owned capture 的 Result 返回](rcb03-result-owned-capture-choice.md)：窄实施范围获批准，真实验收待办

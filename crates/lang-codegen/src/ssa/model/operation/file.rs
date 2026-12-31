@@ -2,7 +2,8 @@
 //!
 //! `L` 是借用（refine 阶段为 slot，SSA 为 `LoanId`），`V` 是标量值。路径与写入字节
 //! 只以 shared loan 读取；句柄是 Koven `Long`，上限与索引是 Koven `Int`。SPEC-1593 的
-//! `FileHandle` 只由 `Adopt` 产出、由 `Close` 按值消费，`SinkWrite` 以 shared loan 借用它。
+//! `FileHandle` 只由 `Adopt` 产出、由 `Close` 按值消费，`SinkWrite` 与 SPEC-1594 的 `SourceRead`
+//! 以 shared loan 借用它。
 
 /// 一次文件原语调用；每种形态对应 `koven/io/file.ko` 的一个宿主原语。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +85,31 @@ pub(crate) enum FileCall<L, V> {
     Close {
         handle: V,
     },
+    /// SPEC-1594：`fileSourceOpen(path)`：只读打开并拒绝目录，返回描述符或负分类码（Long）。
+    SourceOpen {
+        path: L,
+    },
+    /// SPEC-1594：`fileSourceRead(handle, maxBytes)`：借用凭据读一次到同布局句柄，EOF 为 -7。
+    SourceRead {
+        handle: L,
+        limit: V,
+    },
+    /// SPEC-1594：`stdinReadBytes(maxBytes)`：读一次标准输入到同布局句柄，EOF 为 -7。
+    StdinReadBytes {
+        limit: V,
+    },
+    /// SPEC-1594：`streamInfo(stream)`：标准流 fstat 快照，打包到同布局句柄或返回负分类码。
+    StreamInfo {
+        stream: V,
+    },
+    /// SPEC-1594：`streamIsTerminal(stream)`：宿主 isatty，返回 1 或 0。
+    StreamIsTerminal {
+        stream: V,
+    },
+    /// SPEC-1594：`environmentRead(name)`：环境变量值到同布局句柄，不存在为 -7。
+    EnvironmentRead {
+        name: L,
+    },
 }
 
 impl<L: Copy, V: Copy> FileCall<L, V> {
@@ -156,10 +182,25 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::Close { handle } => FileCall::Close {
                 handle: value(handle)?,
             },
+            Self::SourceOpen { path } => FileCall::SourceOpen { path: loan(path)? },
+            Self::SourceRead { handle, limit } => FileCall::SourceRead {
+                handle: loan(handle)?,
+                limit: value(limit)?,
+            },
+            Self::StdinReadBytes { limit } => FileCall::StdinReadBytes {
+                limit: value(limit)?,
+            },
+            Self::StreamInfo { stream } => FileCall::StreamInfo {
+                stream: value(stream)?,
+            },
+            Self::StreamIsTerminal { stream } => FileCall::StreamIsTerminal {
+                stream: value(stream)?,
+            },
+            Self::EnvironmentRead { name } => FileCall::EnvironmentRead { name: loan(name)? },
         })
     }
 
-    /// 被读取的 String 路径借用（若有）。
+    /// 被读取的 String 路径借用（若有；SPEC-1594 的环境变量名同样是 shared String loan）。
     pub(crate) const fn path(self) -> Option<L> {
         match self {
             Self::Load { path, .. }
@@ -168,7 +209,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::Sync { path }
             | Self::DirectorySync { path }
             | Self::DirectoryLoad { path, .. }
-            | Self::SinkOpen { path, .. } => Some(path),
+            | Self::SinkOpen { path, .. }
+            | Self::SourceOpen { path }
+            | Self::EnvironmentRead { name: path } => Some(path),
             _ => None,
         }
     }
@@ -186,7 +229,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
     /// SPEC-1593：共享借用的 `FileHandle`（若有）。
     pub(crate) const fn handle_loan(self) -> Option<L> {
         match self {
-            Self::SinkWrite { handle, .. } => Some(handle),
+            Self::SinkWrite { handle, .. } | Self::SourceRead { handle, .. } => Some(handle),
             _ => None,
         }
     }
@@ -213,7 +256,10 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
         match self {
             Self::Load { limit, .. }
             | Self::ReadLine { limit }
-            | Self::DirectoryLoad { limit, .. } => vec![limit],
+            | Self::DirectoryLoad { limit, .. }
+            | Self::SourceRead { limit, .. }
+            | Self::StdinReadBytes { limit } => vec![limit],
+            Self::StreamInfo { stream } | Self::StreamIsTerminal { stream } => vec![stream],
             Self::LoadedSize { handle } | Self::Release { handle } => vec![handle],
             Self::ProcessExit { status } => vec![status],
             Self::TimeMonotonicNanos { unused } | Self::TimeWallNanos { unused } => vec![unused],
@@ -226,7 +272,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::Write { .. }
             | Self::Sync { .. }
             | Self::DirectorySync { .. }
-            | Self::SinkWrite { .. } => Vec::new(),
+            | Self::SinkWrite { .. }
+            | Self::SourceOpen { .. }
+            | Self::EnvironmentRead { .. } => Vec::new(),
         }
     }
 
@@ -251,6 +299,12 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::Adopt { .. } => "file.adopt ",
             Self::SinkWrite { .. } => "file.sink_write ",
             Self::Close { .. } => "file.close ",
+            Self::SourceOpen { .. } => "file.source_open ",
+            Self::SourceRead { .. } => "file.source_read ",
+            Self::StdinReadBytes { .. } => "file.stdin_read_bytes ",
+            Self::StreamInfo { .. } => "file.stream_info ",
+            Self::StreamIsTerminal { .. } => "file.stream_is_terminal ",
+            Self::EnvironmentRead { .. } => "system.environment_read ",
         }
     }
 
@@ -269,6 +323,11 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 | Self::TimeMonotonicNanos { .. }
                 | Self::TimeWallNanos { .. }
                 | Self::SinkOpen { .. }
+                | Self::SourceOpen { .. }
+                | Self::SourceRead { .. }
+                | Self::StdinReadBytes { .. }
+                | Self::StreamInfo { .. }
+                | Self::EnvironmentRead { .. }
         )
     }
 

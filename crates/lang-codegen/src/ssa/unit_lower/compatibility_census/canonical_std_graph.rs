@@ -98,7 +98,7 @@ macro_rules! asset {
 }
 // The current CLI appends Display after text, followed by the remaining
 // canonical assets. Include exactly the real shared files, not fixture copies.
-const STANDARD: [(&str, &str); 18] = [
+const STANDARD: [(&str, &str); 19] = [
     asset!("koven/algorithms/ranges.ko"),
     asset!("koven/core/result.ko"),
     asset!("koven/text/text.ko"),
@@ -117,7 +117,10 @@ const STANDARD: [(&str, &str); 18] = [
     asset!("koven/time/time.ko"),
     asset!("koven/builtin/members.ko"),
     asset!("koven/math/big.ko"),
+    asset!("koven/system/environment.ko"),
 ];
+// 按需源：只在用户源引用时加载，include_big 为假时两者都不登记。
+const ON_DEMAND: [&str; 2] = ["koven/math/big.ko", "koven/system/environment.ko"];
 
 pub(in crate::ssa) fn register_standard(
     sources: &mut SourceMap,
@@ -160,7 +163,7 @@ fn register_standard_roster(
     }
     for (ordinal, (path, text)) in STANDARD
         .into_iter()
-        .filter(|(path, _)| include_big || *path != "koven/math/big.ko")
+        .filter(|(path, _)| include_big || !ON_DEMAND.contains(path))
         .enumerate()
     {
         let id = if path == DISPLAY_PATH {
@@ -221,6 +224,10 @@ fn register_standard_roster(
                     types.authorize_range_extension_source(sources, id).unwrap();
                 }
                 "koven/math/big.ko" => types.authorize_big_number_source(sources, id).unwrap(),
+                "koven/system/environment.ko" => {
+                    types.authorize_text_source(sources, id).unwrap();
+                    types.authorize_environment_source(sources, id).unwrap();
+                }
                 _ => panic!("unexpected canonical standard asset {path}"),
             }
             descriptors.push(UnitSourceDescriptor::new("koven-std", path, id));
@@ -234,7 +241,7 @@ fn register_standard_roster(
     }
     assert_eq!(
         descriptors.len(),
-        STANDARD.len() + user_count - usize::from(!include_big)
+        STANDARD.len() + user_count - 2 * usize::from(!include_big)
     );
     assert_eq!(
         descriptors

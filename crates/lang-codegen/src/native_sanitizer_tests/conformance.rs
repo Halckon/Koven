@@ -53,6 +53,8 @@ const IO_PATH_PATH: &str = "koven/io/path.ko";
 const IO_PATH: &str = include_str!("../../../lang-std/koven/io/path.ko");
 const STDERR_PATH: &str = "koven/io/stderr.ko";
 const STDERR: &str = include_str!("../../../lang-std/koven/io/stderr.ko");
+const FILE_PATH: &str = "koven/io/file.ko";
+const FILE: &str = include_str!("../../../lang-std/koven/io/file.ko");
 const MATH_PATH: &str = "koven/math/math.ko";
 const MATH: &str = include_str!("../../../lang-std/koven/math/math.ko");
 const PAIR_PATH: &str = "koven/core/pair.ko";
@@ -379,6 +381,8 @@ fn export_unit_ir(
         ExportKind::Stderr => &[
             (IO_PATH_PATH, IO_PATH, "path.ko"),
             (STDERR_PATH, STDERR, "stderr.ko"),
+            // SPEC-1594：stderr 的 info() 用 file 源声明的 StreamInfo/StreamKind，次序同 CLI。
+            (FILE_PATH, FILE, "file.ko"),
         ],
         ExportKind::Math => &[(MATH_PATH, MATH, "math.ko")],
         ExportKind::Path => &[(IO_PATH_PATH, IO_PATH, "path.ko")],
@@ -415,6 +419,13 @@ fn export_unit_ir(
             (ExportKind::Stderr | ExportKind::Path, IO_PATH_PATH) => {
                 names.authorize_path_text_source(&sources, source).unwrap();
                 types.authorize_text_source(&sources, source).unwrap();
+            }
+            (ExportKind::Stderr, FILE_PATH) => {
+                types.authorize_text_source(&sources, source).unwrap();
+                types.authorize_file_source(&sources, source).unwrap();
+                names
+                    .authorize_file_handle_source(&sources, source)
+                    .unwrap();
             }
             (ExportKind::Stderr, _) => {
                 names.authorize_stderr_source(&sources, source).unwrap();

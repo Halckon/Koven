@@ -43,13 +43,15 @@ const TIME_PATH: &str = "koven/time/time.ko";
 const TIME_TEXT: &str = include_str!("../../lang-std/koven/time/time.ko");
 const BIG_PATH: &str = "koven/math/big.ko";
 const BIG_TEXT: &str = include_str!("../../lang-std/koven/math/big.ko");
+const ENV_PATH: &str = "koven/system/environment.ko";
+const ENV_TEXT: &str = include_str!("../../lang-std/koven/system/environment.ko");
 const MEMBERS_PATH: &str = "koven/builtin/members.ko";
 const MEMBERS_TEXT: &str = include_str!("../../lang-std/koven/builtin/members.ko");
 const STANDARD_ROOT: &str = "koven-std";
 
 /// 内嵌文本的常驻标准源码（逻辑路径、文本）；`display` 由 frontend 生成，另按 [`DISPLAY_PATH`]
 /// 判断；仅测试模式追加的断言库另行处理。新增常驻标准源码须同时登记于此，[`available_standard_root`] 与 [`user_source_ids`] 共用。
-const EMBEDDED_STANDARD: [(&str, &str); 17] = [
+const EMBEDDED_STANDARD: [(&str, &str); 18] = [
     (RANGE_PATH, RANGE_TEXT),
     (RESULT_PATH, RESULT_TEXT),
     (TEXT_PATH, TEXT_TEXT),
@@ -67,6 +69,7 @@ const EMBEDDED_STANDARD: [(&str, &str); 17] = [
     (TIME_PATH, TIME_TEXT),
     (MEMBERS_PATH, MEMBERS_TEXT),
     (BIG_PATH, BIG_TEXT),
+    (ENV_PATH, ENV_TEXT),
 ];
 
 /// 逻辑路径是否属于 `mode` 下会追加的某份标准源码；断言库只在测试模式追加。
@@ -347,6 +350,18 @@ fn append_demanded_standard_sources(
             .authorize_big_number_source(sources, big)
             .map_err(UnitBuildError::StandardSource)?;
         descriptors.push(UnitSourceDescriptor::new(&root, BIG_PATH, big));
+    }
+    // SPEC-1594：只读环境变量只在用户源引用 `koven.system.getenv` 时追加在末尾，既有标准 descriptor
+    // 位置不变；授予文本原语（按字节检查名字、严格解码值）与环境变量原语。
+    if demand.environment() {
+        let env = register(sources, descriptors.len(), ENV_PATH, ENV_TEXT)?;
+        types
+            .authorize_text_source(sources, env)
+            .map_err(UnitBuildError::StandardSource)?;
+        types
+            .authorize_environment_source(sources, env)
+            .map_err(UnitBuildError::StandardSource)?;
+        descriptors.push(UnitSourceDescriptor::new(&root, ENV_PATH, env));
     }
     if mode == ProjectMode::Test {
         let assertions = register(sources, descriptors.len(), ASSERT_PATH, ASSERT_TEXT)?;

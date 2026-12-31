@@ -133,6 +133,42 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 )
             }
             FileCall::Close { handle } => (files.close, vec![self.int_value(handle)?.into()]),
+            // SPEC-1594：读流与 stdin 共用单次分块读取 helper；标准流编号即继承的描述符 0／1／2。
+            FileCall::SourceOpen { path } => {
+                let view = self.string_view(EntityId::Loan(path))?;
+                (
+                    files.source_open,
+                    vec![view.bytes().into(), view.length().into()],
+                )
+            }
+            FileCall::SourceRead { handle, limit } => {
+                let descriptor = self.loaned_descriptor(handle, &name)?;
+                (
+                    files.read_chunk,
+                    vec![descriptor.into(), self.int_value(limit)?.into()],
+                )
+            }
+            FileCall::StdinReadBytes { limit } => (
+                files.read_chunk,
+                vec![
+                    self.context.i64_type().const_zero().into(),
+                    self.int_value(limit)?.into(),
+                ],
+            ),
+            FileCall::StreamInfo { stream } => {
+                (files.stream_info, vec![self.int_value(stream)?.into()])
+            }
+            FileCall::StreamIsTerminal { stream } => (
+                files.stream_is_terminal,
+                vec![self.int_value(stream)?.into()],
+            ),
+            FileCall::EnvironmentRead { name: variable } => {
+                let view = self.string_view(EntityId::Loan(variable))?;
+                (
+                    files.environment_read,
+                    vec![view.bytes().into(), view.length().into()],
+                )
+            }
             FileCall::Adopt { .. } => {
                 return Err(LlvmAdapterError::Build("file.adopt lowered twice".into()));
             }
@@ -148,6 +184,11 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 | FileCall::ReadLine { .. }
                 | FileCall::DirectoryLoad { .. }
                 | FileCall::SinkOpen { .. }
+                | FileCall::SourceOpen { .. }
+                | FileCall::SourceRead { .. }
+                | FileCall::StdinReadBytes { .. }
+                | FileCall::StreamInfo { .. }
+                | FileCall::EnvironmentRead { .. }
         ) {
             self.abort_on_file_allocation_failure(value, &name)?;
         }

@@ -46,6 +46,11 @@ mod tests {
         assert!(net.is_file(), "koven.net 必须由 Koven 源码声明");
         let system = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/system/system.ko");
         assert!(system.is_file(), "koven.system 必须由 Koven 源码声明");
+        let environment = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/system/environment.ko");
+        assert!(
+            environment.is_file(),
+            "koven.system 的只读环境变量必须由 Koven 源码实现"
+        );
         let assertions = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/test/assert.ko");
         assert!(
             assertions.is_file(),

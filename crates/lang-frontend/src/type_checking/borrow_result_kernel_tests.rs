@@ -101,7 +101,13 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
             | FileOperation::DirectoryLoad
             | FileOperation::SinkOpen
             | FileOperation::TimeMonotonicNanos
-            | FileOperation::TimeWallNanos => BuiltinType::Long,
+            | FileOperation::TimeWallNanos
+            // SPEC-1594：读流打开与四个打包句柄原语同样产出 Long。
+            | FileOperation::SourceOpen
+            | FileOperation::SourceRead
+            | FileOperation::StdinReadBytes
+            | FileOperation::StreamInfo
+            | FileOperation::EnvironmentRead => BuiltinType::Long,
             _ => BuiltinType::Int,
         };
         assert!(matches!(result, B(builtin) if builtin == expected));

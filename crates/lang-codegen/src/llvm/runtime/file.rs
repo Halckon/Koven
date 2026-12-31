@@ -21,6 +21,7 @@ mod persistence;
 mod process_exit;
 mod read_line;
 mod sink;
+mod source;
 mod time;
 #[cfg(test)]
 mod write_tests;
@@ -63,6 +64,13 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) sink_open: FunctionValue<'ctx>,
     pub(in crate::llvm) sink_write: FunctionValue<'ctx>,
     pub(in crate::llvm) close: FunctionValue<'ctx>,
+    /// SPEC-1594：`FileSource` 打开、单次分块读取（读流与 `stdin.readBytes` 共用）、标准流信息与
+    /// 环境变量（见 [`source`]）。
+    pub(in crate::llvm) source_open: FunctionValue<'ctx>,
+    pub(in crate::llvm) read_chunk: FunctionValue<'ctx>,
+    pub(in crate::llvm) stream_info: FunctionValue<'ctx>,
+    pub(in crate::llvm) stream_is_terminal: FunctionValue<'ctx>,
+    pub(in crate::llvm) environment_read: FunctionValue<'ctx>,
 }
 
 /// 构造 helper 时共享的类型与 libc 声明。
@@ -129,6 +137,7 @@ impl<'ctx> FileRuntime<'ctx> {
             close: declare(llvm, "close", int.fn_type(&[int.into()], false))?,
             errno: declare(llvm, ERRNO_ACCESSOR, pointer.fn_type(&[], false))?,
         };
+        let stream_is_terminal = natives.define_stream_is_terminal(llvm)?;
         Ok(Self {
             load: natives.define_load(llvm)?,
             size: natives.define_size(llvm)?,
@@ -148,6 +157,11 @@ impl<'ctx> FileRuntime<'ctx> {
             sink_open: natives.define_sink_open(llvm)?,
             sink_write: natives.define_sink_write(llvm, descriptor_write)?,
             close: natives.define_close(llvm)?,
+            source_open: natives.define_source_open(llvm)?,
+            read_chunk: natives.define_read_chunk(llvm)?,
+            stream_info: natives.define_stream_info(llvm, stream_is_terminal)?,
+            stream_is_terminal,
+            environment_read: natives.define_environment_read(llvm)?,
         })
     }
 }

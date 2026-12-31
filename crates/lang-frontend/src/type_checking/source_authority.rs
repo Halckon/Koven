@@ -21,6 +21,8 @@ pub(super) struct PrimitiveSources {
     pub(super) time: Option<SourceId>,
     /// SPEC-1590：`koven/math/big.ko`；不授予任何原语，只限定 `BigInt`、`BigDecimal` 的构造来源。
     pub(super) big_number: Option<SourceId>,
+    /// SPEC-1594：`koven/system/environment.ko`，只有它可调用环境变量原语。
+    pub(super) environment: Option<SourceId>,
 }
 
 impl TypeEnvironment {
@@ -45,6 +47,7 @@ impl TypeEnvironment {
                     primitive.system,
                     primitive.time,
                     primitive.big_number,
+                    primitive.environment,
                 ]
                 .into_iter()
                 .flatten(),
@@ -175,6 +178,25 @@ impl TypeEnvironment {
             self.advance_snapshot();
         }
         Ok(())
+    }
+
+    /// SPEC-1594：授权实际的 `koven/system/environment.ko`；只有该源可调用环境变量原语。
+    pub fn authorize_environment_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), TypeCheckingError> {
+        sources.source_text(source)?;
+        if self.primitive_sources.environment != Some(source) {
+            self.primitive_sources.environment = Some(source);
+            self.advance_snapshot();
+        }
+        Ok(())
+    }
+
+    /// SPEC-1594：查询实际 SourceId 是否为授权的 `koven/system/environment.ko`。
+    pub fn is_authorized_environment_source(&self, source: SourceId) -> bool {
+        self.primitive_sources.environment == Some(source)
     }
 
     /// 查询实际 SourceId 是否为授权的 `koven/system/system.ko`。
