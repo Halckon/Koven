@@ -327,11 +327,12 @@ pub(super) fn value_or_elvis_chain(
     false
 }
 
-/// SPEC-0964: `expression` is a positional, unmarked actual of a direct call without
-/// type arguments (possibly nested in such calls); a receiver is a named borrow.
-/// Earlier actuals complete before the Elvis (SPEC-1399): their loans and temporaries stay
-/// pending across both edges, and the builder compares them at the join. The Elvis result
-/// is then an ordinary argument temporary whose cleanup the frontend plans at the call.
+/// SPEC-0964: `expression` is an unmarked actual of a direct call (possibly generic,
+/// named/reordered, or nested in such calls); a receiver is a named borrow.
+/// Earlier actuals in source evaluation order complete before the Elvis (SPEC-1399): their
+/// loans and temporaries stay pending across both edges, and the builder compares them at
+/// the join. The Elvis result is then an ordinary argument temporary whose cleanup the
+/// frontend plans at the call.
 pub(super) fn call_argument(
     inputs: &RefineInputs<'_>,
     call: ExpressionId,
@@ -364,26 +365,20 @@ pub(super) fn call_argument(
         descriptor.target(),
         UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_) | UnitCallTarget::External(_)
     ) && super::operand::settled_receiver(inputs, descriptor)
-        && descriptor.instance().type_arguments().is_empty()
         && arguments.len() == descriptor.arguments().len()
-        && actual.named_prefix.is_none()
         && actual.mode_marker.is_none()
-        && descriptor
-            .arguments()
-            .iter()
-            .enumerate()
-            .all(|(index, argument)| {
-                argument.argument_index() == index
-                    && argument.parameter_index() == index
-                    && !argument.crosses_thread()
-                    // 其他位置的 `&` 实参由前端保证与本实参不冲突；它的独占借用同样跨越两条边。
-                    && (index != position || argument.mode() != ParameterMode::Inout)
-                    && (index >= position
-                        || inputs
-                            .typed
-                            .expression_falls_through(at(arguments[index].value))
-                            == Some(true))
-            })
+        && descriptor.arguments().iter().all(|argument| {
+            let arg_index = argument.argument_index();
+            arg_index < arguments.len()
+                && !argument.crosses_thread()
+                // 其他位置的 `&` 实参由前端保证与本实参不冲突；它的独占借用同样跨越两条边。
+                && (arg_index != position || argument.mode() != ParameterMode::Inout)
+                && (arg_index >= position
+                    || inputs
+                        .typed
+                        .expression_falls_through(at(arguments[arg_index].value))
+                        == Some(true))
+        })
 }
 
 /// 实参本身、它的读取来源、多段 Elvis 的后一段，或它内部的准入实参与插值操作数。
