@@ -145,8 +145,7 @@ impl OrdinaryPlan {
     pub(in crate::ssa::refine) fn physical_receipt(
         mut self,
         issued: IssuedPhysical,
-        parent: LoanId,
-        parent_origin: PrivateInlineParent,
+        (parent, parent_origin): (LoanId, PrivateInlineParent),
         formation: InstructionId,
         consumer: InstructionId,
         use_: PrivateInlineConsumer,
@@ -507,8 +506,7 @@ impl OrdinaryPlan {
 pub(in crate::ssa) fn attach_test_issued_local(
     mut source: PrivateSourceIdentity,
     proof: &lang_frontend::ownership_checking::UnitVpl01Receipt,
-    caller: FunctionId,
-    caller_span: Span,
+    (caller, caller_span): (FunctionId, Span),
     types: (SsaTypeId, SsaTypeId, SsaTypeId),
     root: EntityId,
     index: ValueId,

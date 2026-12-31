@@ -360,8 +360,7 @@ fn synthetic_fixture_kind(element: bool, direct: bool, local: bool) -> Fixture {
                 crate::ssa::refine::inline_projection_authority::attach_test_issued_local(
                     source_identity,
                     proof,
-                    function_id,
-                    caller_span,
+                    (function_id, caller_span),
                     (owner_type, list_type, owner_list),
                     EntityId::Value(first),
                     *index,

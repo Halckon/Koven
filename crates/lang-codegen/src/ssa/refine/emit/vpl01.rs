@@ -267,8 +267,7 @@ impl Emitted {
                 .source
                 .physical_receipt(
                     physical.issued,
-                    physical.parent,
-                    physical.origin,
+                    (physical.parent, physical.origin),
                     physical.formation,
                     consumer,
                     physical.use_,
