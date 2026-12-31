@@ -4,6 +4,7 @@
 use super::*;
 
 mod actual_writer_baseline;
+pub(in crate::ssa) mod emission_probe;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::UnitReferenceTarget,

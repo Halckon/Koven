@@ -17,7 +17,7 @@ pub(super) mod indexed_borrow_route;
 mod interpolation;
 use concrete_types::deinit;
 #[cfg(test)]
-mod narrow_writer_wrapper;
+pub(in crate::ssa) mod narrow_writer_wrapper;
 mod recipe_validation;
 mod runtime_layout;
 pub(crate) mod scoped_owned;

@@ -753,14 +753,28 @@ impl Builder<'_, '_> {
                     let source = *self
                         .bindings
                         .get(&capture.symbol)
-                        .filter(|_| {
-                            // 经外层闭包延长的独占使用权没有不重叠的证明（ADR-0036 决策 3）。
-                            !crate::ssa::capture_slot::holds_exclusive_capture(
-                                self.types.ssa_types,
-                                capture.ty,
-                            )
-                        })
                         .ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
+                    // 经外层闭包延长的独占使用权没有不重叠的证明（ADR-0036 决策 3）。
+                    let supported = !crate::ssa::capture_slot::holds_exclusive_capture(
+                        self.types.ssa_types,
+                        capture.ty,
+                    );
+                    // A sealed private test may observe the actual emitted candidate only.
+                    // The normal verifier remains in force and default never opens this gate.
+                    #[cfg(test)]
+                    let supported = supported
+                        || crate::ssa::unit_plan::narrow_writer_wrapper::emission_probe::permit(
+                            self.inputs,
+                            self.unit(lambda),
+                            span,
+                            capture,
+                            &callable,
+                            source.0,
+                            self.types.ssa_types,
+                        );
+                    if !supported {
+                        return Err(error(LoweringErrorKind::UnsupportedNode, span));
+                    }
                     let (view, loan) =
                         self.lend_callable_owner(source, capture.ty, view, span, span)?;
                     parents.push(loan);
@@ -769,6 +783,33 @@ impl Builder<'_, '_> {
                     captures.push(self.capture_operand(capture, span)?);
                 }
             }
+            #[cfg(test)]
+            let observed = crate::ssa::unit_plan::narrow_writer_wrapper::emission_probe::active()
+                .then(|| {
+                    let root = callable
+                        .captures
+                        .first()
+                        .and_then(|capture| self.inout_loan(capture.symbol));
+                    let initializer = root.and_then(|root| {
+                        let mut opens = self
+                            .body
+                            .blocks
+                            .iter()
+                            .flat_map(|block| &block.statements)
+                            .filter_map(|row| match row.op {
+                                ROp::SlotOpen { value } if row.results == [root] => Some(value.0),
+                                _ => None,
+                            });
+                        let first = opens.next()?;
+                        opens.next().is_none().then_some(first)
+                    });
+                    (
+                        root.map(|slot| slot.0),
+                        initializer,
+                        captures.iter().map(|slot| slot.0).collect::<Vec<_>>(),
+                        parents.iter().map(|slot| slot.0).collect::<Vec<_>>(),
+                    )
+                });
             let snapshot =
                 self.scoped_snapshots
                     .formation(self.unit(lambda), span, callable.thunk)?;
@@ -781,6 +822,19 @@ impl Builder<'_, '_> {
                 ty,
                 span,
             )?;
+            #[cfg(test)]
+            if let Some((root, initial, captures, parents)) = observed {
+                crate::ssa::unit_plan::narrow_writer_wrapper::emission_probe::formed(
+                    self.inputs,
+                    self.unit(lambda),
+                    &callable,
+                    wrapper.0,
+                    root,
+                    initial,
+                    &captures,
+                    &parents,
+                );
+            }
             if let Some(snapshot) = snapshot {
                 self.body
                     .scoped_snapshot_formations
