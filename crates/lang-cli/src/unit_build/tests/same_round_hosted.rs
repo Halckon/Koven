@@ -39,7 +39,7 @@ fn hosted(text: &str, split: bool) -> (UnitNameSnapshot, TypeEnvironment, Source
         descriptors.push(UnitSourceDescriptor::new("root", "User.ko", source));
         source
     };
-    crate::standard_sources::append_standard_sources(
+    crate::standard_sources::append_all_standard_sources(
         &mut sources,
         &mut descriptors,
         &mut names,

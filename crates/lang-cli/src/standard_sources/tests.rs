@@ -38,7 +38,7 @@ fn loaded_std_ranges_prove_generic_return_caller_root_continuation_and_end() {
         let application = sources.add_source("src/app/Main.ko", text).unwrap();
         let mut descriptors = vec![UnitSourceDescriptor::new("src", "app/Main.ko", application)];
         let (mut environment, mut types) = standard_environments();
-        append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
+        append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
             .unwrap();
         let standard = descriptors[1].source_id();
         assert!(!types.is_authorized_range_source(application));
@@ -195,7 +195,8 @@ fn a_user_std_path_and_package_do_not_receive_loader_authority() {
         forged,
     )];
     let (mut environment, mut types) = standard_environments();
-    append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types).unwrap();
+    append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
+        .unwrap();
     assert!(!types.is_authorized_range_source(forged));
     assert!(!types.is_authorized_range_extension_source(forged));
     assert!(types.is_authorized_range_extension_source(descriptors[1].source_id()));
@@ -235,7 +236,8 @@ fn a_forged_standard_receiver_cannot_inherit_loader_extension_authority() {
         forged,
     )];
     let (mut environment, mut types) = standard_environments();
-    append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types).unwrap();
+    append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
+        .unwrap();
     assert!(!types.is_authorized_range_source(forged));
     assert!(!types.is_authorized_range_extension_source(forged));
     let standard = descriptors[1].source_id();
@@ -347,8 +349,9 @@ fn standard_display_without_collision_keeps_the_canonical_name() {
     let original = UnitSourceDescriptor::new("single", "koven/algorithms/ranges.ko", user);
     let mut descriptors = vec![original.clone()];
     let (mut environment, mut types) = standard_environments();
-    append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types).unwrap();
-    assert_eq!(descriptors.len(), 18);
+    append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
+        .unwrap();
+    assert_eq!(descriptors.len(), 19);
     assert_eq!(descriptors[0], original);
     let standard = descriptors[1].source_id();
     assert_ne!(standard, user);
@@ -375,8 +378,9 @@ fn standard_display_collision_preserves_the_user_source_and_standard_key() {
     let original = UnitSourceDescriptor::new("single", "koven/algorithms/ranges.ko", user);
     let mut descriptors = vec![original.clone()];
     let (mut environment, mut types) = standard_environments();
-    append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types).unwrap();
-    assert_eq!(descriptors.len(), 18);
+    append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
+        .unwrap();
+    assert_eq!(descriptors.len(), 19);
     assert_eq!(descriptors[0], original);
     let standard = descriptors[1].source_id();
     assert_ne!(standard, user);
@@ -423,9 +427,9 @@ fn standard_display_collision_reaches_the_last_bounded_candidate() {
         }
         let originals = descriptors.clone();
         let (mut environment, mut types) = standard_environments();
-        append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
+        append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
             .unwrap();
-        assert_eq!(descriptors.len(), 20);
+        assert_eq!(descriptors.len(), 21);
         assert_eq!(&descriptors[..3], originals.as_slice());
         let standard = descriptors[3].source_id();
         for (original, index) in originals.iter().zip(order) {
@@ -474,8 +478,9 @@ fn standard_display_collision_uses_the_first_free_candidate() {
     }
     let originals = descriptors.clone();
     let (mut environment, mut types) = standard_environments();
-    append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types).unwrap();
-    assert_eq!(descriptors.len(), 20);
+    append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
+        .unwrap();
+    assert_eq!(descriptors.len(), 21);
     assert_eq!(&descriptors[..3], originals.as_slice());
     let standard = descriptors[3].source_id();
     for (original, (display, text, _)) in originals.iter().zip(users) {
@@ -506,8 +511,9 @@ fn standard_display_collision_keeps_complete_user_diagnostic_locations() {
     let original = UnitSourceDescriptor::new("single", "koven/algorithms/ranges.ko", user);
     let mut descriptors = vec![original.clone()];
     let (mut environment, mut types) = standard_environments();
-    append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types).unwrap();
-    assert_eq!(descriptors.len(), 18);
+    append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
+        .unwrap();
+    assert_eq!(descriptors.len(), 19);
     assert_eq!(descriptors[0], original);
     let standard = descriptors[1].source_id();
     assert_ne!(user, standard);
@@ -583,8 +589,9 @@ fn standard_display_collision_preserves_range_call_source_identities() {
     let original = UnitSourceDescriptor::new("app", "app/Main.ko", user);
     let mut descriptors = vec![original.clone()];
     let (mut environment, mut types) = standard_environments();
-    append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types).unwrap();
-    assert_eq!(descriptors.len(), 18);
+    append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
+        .unwrap();
+    assert_eq!(descriptors.len(), 19);
     assert_eq!(descriptors[0], original);
     let standard = descriptors[1].source_id();
     assert_ne!(user, standard);
@@ -727,8 +734,9 @@ fn loaded_result_source_alone_receives_builtin_name_authority() {
     let original = UnitSourceDescriptor::new("user", "koven/core/forged.ko", forged);
     let mut descriptors = vec![original.clone()];
     let (mut environment, mut types) = standard_environments();
-    append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types).unwrap();
-    assert_eq!(descriptors.len(), 18);
+    append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
+        .unwrap();
+    assert_eq!(descriptors.len(), 19);
     assert_eq!(descriptors[0], original);
     assert_eq!(
         descriptors[1].logical_path().expect("rooted source"),
@@ -762,7 +770,8 @@ fn loaded_text_source_keeps_text_authority_and_owns_its_results() {
         "package app\nimport koven.text.byteLength\nimport koven.text.toBytes\nfun useText(text: String): Int { val bytes = text.toBytes(); return text.byteLength() + bytes.size }\n").unwrap();
     let mut descriptors = vec![UnitSourceDescriptor::new("user", "app/Main.ko", user)];
     let (mut environment, mut types) = standard_environments();
-    append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types).unwrap();
+    append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
+        .unwrap();
     let standard = descriptors[3].source_id();
     assert!(types.is_authorized_text_source(standard));
     assert!(!types.is_authorized_text_source(user));
@@ -803,7 +812,7 @@ fn standard_to_and_constructor_publish_the_same_pending_operand_cleanup() {
         let user = sources.add_source("main.ko", &text).unwrap();
         let mut descriptors = vec![UnitSourceDescriptor::new("app", "main.ko", user)];
         let (mut environment, mut types) = standard_environments();
-        append_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
+        append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
             .unwrap();
         let snapshot = analyze_unit_names(sources, descriptors, environment).unwrap();
         let names = snapshot.validated_names().unwrap();
