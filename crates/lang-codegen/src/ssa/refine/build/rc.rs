@@ -134,9 +134,13 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::MissingFact, span));
         };
         let value = argument.argument().expression();
-        let Some(payload) = self.required(value)? else {
+        let payload_ty = self.c(argument.parameter_type());
+        let Some(supplied) =
+            self.with_expected_nullable(payload_ty, span, |this| this.required(value))?
+        else {
             return Ok(Lowered::Diverged);
         };
+        let payload = self.adapt(supplied, value, payload_ty)?;
         self.deliver(value);
         let owner = self.ssa_type(self.c(descriptor.result_type()), span)?;
         Ok(Lowered::Value(self.value(

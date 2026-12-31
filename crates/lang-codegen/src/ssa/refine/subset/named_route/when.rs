@@ -93,6 +93,10 @@ impl Checker<'_, '_> {
                 && self.inputs.typed.expression_falls_through(value) == Some(false)
                 && self.expression(value.expression());
         }
+        let value_ty = self.expression_type(value.expression());
+        let payload_compatible = value_ty == Some(payload)
+            || value_ty
+                .is_some_and(|actual| self.kind(payload) == Some(&UnitTypeKind::Nullable(actual)));
         plan.deliveries().len() == 1
             && plan.deliveries()[0].argument() == value
             && plan.root_obligation().is_some_and(|root| {
@@ -100,7 +104,7 @@ impl Checker<'_, '_> {
                     && self.c(root.result_type()) == result
                     && root.kind() == ConstructionRootKind::SharedOwner
             })
-            && self.expression_type(value.expression()) == Some(payload)
+            && payload_compatible
             && self.delivered(value.expression())
     }
 

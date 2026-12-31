@@ -313,3 +313,44 @@ fun main(): Unit {
         b"when:a\nis:a\nnot_is:b\nwhen2:b\nparam:a\nparam:b\nparam_is:true\nparam_is:false\nholder:a\nholder_is:a\ndrop:tmp\ntmp:a\nopt:a\nopt:no\ndrop:opt\ndrop:field\ndrop:local1\n",
     );
 }
+
+#[test]
+fn rc_nullable_payload_construction_and_checks() {
+    assert_both_native_entries(
+        r#"
+class Payload(val s: String) {
+    deinit() { println("drop:" + this.s) }
+}
+
+enum class E {
+    A(p: Payload),
+    B
+}
+
+fun main(): Unit {
+    val r1: Rc<E?> = Rc(E.A(Payload("e1")))
+    when (r1.value) {
+        is E.A -> println("r1:a")
+        is E.B -> println("r1:b")
+        null -> println("r1:null")
+    }
+    if (r1.value is E.A) { println("r1:is_a") }
+    if (r1.value !is E.B) { println("r1:not_b") }
+
+    val r2: Rc<E?> = Rc(null)
+    when (r2.value) {
+        is E.A -> println("r2:a")
+        is E.B -> println("r2:b")
+        null -> println("r2:null")
+    }
+
+    val r3: Rc<Payload?> = Rc(Payload("p1"))
+    if (r3.value != null) { println("r3:non_null") }
+
+    val r4: Rc<String?> = Rc("hi")
+    if (r4.value != null) { println("r4:non_null") }
+}
+"#,
+        b"r1:a\nr1:is_a\nr1:not_b\nr2:null\nr3:non_null\nr4:non_null\ndrop:p1\ndrop:e1\n",
+    );
+}
