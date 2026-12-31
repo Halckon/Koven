@@ -222,9 +222,10 @@ impl Builder<'_, '_> {
         let view = self.narrowed_view(receiver)?;
         // 字段与枚举载荷里的 Map 与顺序容器一样，只借用投影，不移出父值。
         let field = if view.is_none()
-            && (self
-                .inputs
-                .has_shared_field_operand_loan(expression, receiver)
+            && (self.inputs.rc_value_access(receiver).is_some()
+                || self
+                    .inputs
+                    .has_shared_field_operand_loan(expression, receiver)
                 || self.inputs.field_chain_temporary(receiver).is_some()
                 || self.inputs.move_only_element(receiver).is_some())
         {
@@ -266,7 +267,7 @@ impl Builder<'_, '_> {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
         }
         self.drops(UnitDropPoint::CallReturn(id))?;
-        if !parents.is_empty() {
+        if !parents.is_empty() || self.inputs.rc_value_access(receiver).is_some() {
             for parent in parents {
                 self.drops(UnitDropPoint::AfterExpression(self.unit(parent)))?;
             }
@@ -302,7 +303,16 @@ impl Builder<'_, '_> {
         let boundary = self.pending_call_loans.len();
         let mut reads = Vec::new();
         let owner = |builder: &mut Self, reads: &mut Vec<_>| {
-            if builder.inputs.is_field_projection(receiver) {
+            if let Some((rc_root, _)) = builder.inputs.rc_value_access(receiver) {
+                let (owner, created, mut rc_reads) =
+                    builder.rc_payload_loan(rc_root, builder.span(receiver))?;
+                for loan in created {
+                    builder.pending_call_loans.push(loan);
+                }
+                reads.append(&mut rc_reads);
+                reads.push(receiver);
+                Ok(Some((owner, false)))
+            } else if builder.inputs.is_field_projection(receiver) {
                 let field = builder.field_projection_loan(receiver, builder.span(receiver))?;
                 let loan = builder.hold_element_loan(field, reads);
                 reads.push(receiver);

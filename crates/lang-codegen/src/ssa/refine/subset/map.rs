@@ -235,6 +235,10 @@ impl Checker<'_, '_> {
                 self.shared_container_size_field(recv_expr, map_ty)
             } else if let Some(ok) = self.temporary_field_operand(recv_expr, map_ty) {
                 ok
+            } else if let Some((rc_root, payload)) = self.inputs.rc_value_access(recv_expr) {
+                payload == map_ty
+                    && self.storage_type(payload)
+                    && self.rc_operation_on_owner(rc_root).is_some()
             } else {
                 self.named_map_owner(recv_expr, map_ty, true).is_some()
                     || self.nested_container(recv_expr)
@@ -260,6 +264,11 @@ impl Checker<'_, '_> {
     fn map_lookup_owner(&mut self, receiver: ExpressionId, map_ty: UnitTypeId) -> bool {
         if let Some(ok) = self.temporary_field_operand(receiver, map_ty) {
             return ok;
+        }
+        if let Some((rc_root, payload)) = self.inputs.rc_value_access(receiver) {
+            return payload == map_ty
+                && self.storage_type(payload)
+                && self.rc_operation_on_owner(rc_root).is_some();
         }
         if self.inputs.is_field_projection(receiver) {
             return !self.inputs.is_case_payload(receiver)

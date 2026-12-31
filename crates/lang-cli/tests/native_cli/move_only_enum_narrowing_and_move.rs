@@ -784,3 +784,23 @@ fun main() {
 "#;
     assert_both_native_entries(source, b"125\n");
 }
+
+#[test]
+fn rc_map_value_size_get_and_contains() {
+    let source = r#"
+fun lookup(m: Rc<Map<String, Int>>): Int {
+    if (m.value.contains("b") && "a" in m.value) {
+        return (m.value.get("b") ?: 0) + m.value.size
+    }
+    return -1
+}
+
+fun main() {
+    val m: Rc<Map<String, Int>> = Rc(mapOf(Pair("a", 1), Pair("b", 20)))
+    val m2 = m.share()
+    val v = m.value.get("b") ?: -1
+    println((v + lookup(m) + lookup(m2)).toString())
+}
+"#;
+    assert_both_native_entries(source, b"64\n");
+}
