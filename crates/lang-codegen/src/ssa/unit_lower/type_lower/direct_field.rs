@@ -29,16 +29,15 @@ impl UnitTypeLowering {
         let [slot] = nominal.fields() else {
             return Err(missing());
         };
-        let int = typed
-            .types()
-            .builtin(BuiltinType::Int)
-            .ok_or_else(missing)?;
+        // The function field's actual typed return is frozen by the same
+        // source-qualified invocation. Layout never substitutes Int for it.
+        let result = field.return_type;
         if nominal.kind() != NominalKind::Class
             || nominal.has_deinit()
             || !nominal.type_parameters().is_empty()
             || slot.symbol() != authored.field
             || !matches!(typed.types().get(authored.holder_type), Some(UnitTypeKind::Nominal{declaration,arguments}) if *declaration==authored.holder_declaration && arguments.is_empty())
-            || !matches!(typed.types().get(slot.ty()), Some(UnitTypeKind::Function{move_only:true,parameters,return_type}) if parameters.is_empty() && *return_type==int)
+            || !matches!(typed.types().get(slot.ty()), Some(UnitTypeKind::Function{move_only:true,parameters,return_type}) if parameters.is_empty() && *return_type==result)
             || typed.expression_type(authored.formation) != Some(slot.ty())
             || plan.source(field.owner)
                 != Some(&UnitFunctionInstanceKey::for_entry(authored.caller))
@@ -50,7 +49,7 @@ impl UnitTypeLowering {
         }
         let callable = abi.token_type(plan, field.callable, span)?;
         let capture = *self.type_ids.get(&field.capture_type).ok_or_else(missing)?;
-        let int = *self.type_ids.get(&int).ok_or_else(missing)?;
+        let result = *self.type_ids.get(&result).ok_or_else(missing)?;
         let Some(SsaTypeKind::ConcreteClosure {
             signature,
             environment,
@@ -66,7 +65,7 @@ impl UnitTypeLowering {
         if capture_field.mode != ClosureCaptureMode::Owned
             || capture_field.ty != capture
             || !signature.parameters.is_empty()
-            || signature.returns != [int]
+            || signature.returns != [result]
             || signature.never_returns
             || !matches!(module.type_kind(*environment), Some(SsaTypeKind::Aggregate{fields,..}) if fields.as_slice()==[capture])
             || module.type_ownership(callable) != Some(Ownership::MoveOnly)

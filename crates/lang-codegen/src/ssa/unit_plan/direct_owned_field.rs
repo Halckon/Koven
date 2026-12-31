@@ -44,6 +44,7 @@ pub(in crate::ssa) struct Receipt {
 
 struct AuthenticatedSource {
     capture_type: UnitTypeId,
+    return_type: UnitTypeId,
     deinit_owner: DeclarationId,
     formation_span: Span,
 }
@@ -283,6 +284,23 @@ fn authenticate_request(
         .aggregate_projection(request.projection)
         .ok_or_else(missing)?;
     let invoke = typed.call(request.invoke).ok_or_else(missing)?;
+    let Some(UnitTypeKind::Function {
+        move_only: true,
+        parameters,
+        return_type,
+    }) = typed.types().get(field.ty())
+    else {
+        return Err(missing());
+    };
+    let return_type = *return_type;
+    if !parameters.is_empty()
+        || typed.expression_type(request.formation) != Some(field.ty())
+        || typed.expression_type(request.invoke) != Some(return_type)
+        || invoke.return_type() != return_type
+        || invoke.result_source() != lang_frontend::type_checking::CallableResultSource::Owned
+    {
+        return Err(missing());
+    }
     if nominal.kind() != NominalKind::Class
         || nominal.has_deinit()
         || !nominal.type_parameters().is_empty()
@@ -410,6 +428,7 @@ fn authenticate_request(
 
     Ok(AuthenticatedSource {
         capture_type: capture.ty(),
+        return_type,
         deinit_owner,
         formation_span: span,
     })
@@ -496,6 +515,7 @@ pub(in crate::ssa) fn probe(
 pub(in crate::ssa) struct WorklistRequest {
     source: Request,
     capture_type: UnitTypeId,
+    return_type: UnitTypeId,
     deinit: UnitFunctionInstanceKey,
 }
 
@@ -505,6 +525,7 @@ pub(in crate::ssa) struct PlannedField {
     pub(in crate::ssa) owner: SourceToken,
     pub(in crate::ssa) callable: CallableToken,
     pub(in crate::ssa) capture_type: UnitTypeId,
+    pub(in crate::ssa) return_type: UnitTypeId,
     pub(in crate::ssa) deinit: UnitFunctionInstanceKey,
 }
 
@@ -527,6 +548,7 @@ impl WorklistRequest {
             owner,
             callable,
             capture_type: self.capture_type,
+            return_type: self.return_type,
             deinit: self.deinit.clone(),
         }
     }
@@ -553,6 +575,7 @@ pub(in crate::ssa) fn complete_plan(
     let request = WorklistRequest {
         source,
         capture_type: auth.capture_type,
+        return_type: auth.return_type,
         deinit: UnitFunctionInstanceKey::for_deinit(auth.deinit_owner),
     };
     let plan = super::plan_unit_root_set_inner(
@@ -573,7 +596,7 @@ pub(in crate::ssa) fn complete_plan(
         span: None,
     })?;
     use crate::ssa::lowering_support::callable_instances::CallableKey;
-    if fact.source != source || fact.capture_type != auth.capture_type
+    if fact.source != source || fact.capture_type != auth.capture_type || fact.return_type != auth.return_type
         || fact.deinit != UnitFunctionInstanceKey::for_deinit(auth.deinit_owner)
         // Compare the actual source key and actual callable in this arena.
         || plan.callables.source(fact.owner) != Some(&UnitFunctionInstanceKey::for_entry(source.caller))
