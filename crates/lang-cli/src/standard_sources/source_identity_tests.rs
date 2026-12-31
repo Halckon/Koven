@@ -40,7 +40,8 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         let original = UnitSourceDescriptor::new("koven-std", path, user);
         let mut descriptors = vec![original.clone()];
         let (mut names, mut types) = standard_environments();
-        append_standard_sources(&mut sources, &mut descriptors, &mut names, &mut types).unwrap();
+        append_all_standard_sources(&mut sources, &mut descriptors, &mut names, &mut types)
+            .unwrap();
         assert_eq!(descriptors[0], original);
         for (standard, (path, text)) in descriptors[1..].iter().zip([
             (RANGE_PATH, RANGE_TEXT),
@@ -75,6 +76,7 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
             iteration,
             time,
             members,
+            _big,
         ] = &descriptors[4..]
         else {
             panic!(
@@ -243,7 +245,8 @@ fn standard_source_root_selection_is_bounded_and_input_order_independent() {
         }
         let originals = descriptors.clone();
         let (mut names, mut types) = standard_environments();
-        append_standard_sources(&mut sources, &mut descriptors, &mut names, &mut types).unwrap();
+        append_all_standard_sources(&mut sources, &mut descriptors, &mut names, &mut types)
+            .unwrap();
         assert_eq!(&descriptors[..3], &originals);
         for standard in &descriptors[3..] {
             assert_eq!(standard.root_identity(), Some("koven-std-2"));
@@ -259,7 +262,7 @@ fn noncolliding_user_path_keeps_original_standard_root() {
     let user = sources.add_source("user", "").unwrap();
     let mut descriptors = vec![UnitSourceDescriptor::new("koven-std", "other.ko", user)];
     let (mut names, mut types) = standard_environments();
-    append_standard_sources(&mut sources, &mut descriptors, &mut names, &mut types).unwrap();
+    append_all_standard_sources(&mut sources, &mut descriptors, &mut names, &mut types).unwrap();
     for standard in &descriptors[1..] {
         assert_eq!(standard.root_identity(), Some("koven-std"));
     }
@@ -276,7 +279,7 @@ fn standard_source_key_avoidance_does_not_repair_duplicate_user_keys() {
         descriptors.push(UnitSourceDescriptor::new("koven-std", RESULT_PATH, user));
     }
     let (mut names, mut types) = standard_environments();
-    append_standard_sources(&mut sources, &mut descriptors, &mut names, &mut types).unwrap();
+    append_all_standard_sources(&mut sources, &mut descriptors, &mut names, &mut types).unwrap();
     assert!(matches!(analyze_unit_names(sources, descriptors, names),
         Err(UnitNameAnalysisError::Input(CompilationUnitInputError::DuplicateSourceKey { root, logical_path }))
         if root == "koven-std" && logical_path == RESULT_PATH));
@@ -332,7 +335,8 @@ fn standard_path_spelling_does_not_grant_the_byte_writer_primitive() {
             .unwrap();
         let mut descriptors = vec![UnitSourceDescriptor::new(STANDARD_ROOT, path, user)];
         let (mut names, mut types) = standard_environments();
-        append_standard_sources(&mut sources, &mut descriptors, &mut names, &mut types).unwrap();
+        append_all_standard_sources(&mut sources, &mut descriptors, &mut names, &mut types)
+            .unwrap();
         let snapshot = analyze_unit_names(sources, descriptors, names).unwrap();
         let [error] = snapshot.names().diagnostics() else {
             panic!("only the hidden byte writer should be unresolved");
@@ -390,7 +394,6 @@ fn big_number_source_is_demanded_by_imports_and_keeps_its_own_identity() {
             .iter()
             .find(|descriptor| descriptor.logical_path() == Some(BIG_PATH));
         assert_eq!(big.is_some(), expected, "{text}");
-        assert_eq!(descriptors.len(), if expected { 19 } else { 18 }, "{text}");
         if let Some(big) = big {
             assert_eq!(descriptors.last(), Some(big));
             assert_eq!(sources.source_text(big.source_id()).unwrap(), BIG_TEXT);
@@ -430,4 +433,126 @@ fn big_number_source_is_demanded_by_imports_and_keeps_its_own_identity() {
     assert!(types.is_authorized_big_number_source(big.source_id()));
     assert!(!types.is_authorized_big_number_source(forged));
     assert!(!types.is_authorized_big_number_source(importer));
+}
+
+/// SPEC-1591：只有内建环境与 ranges 常驻；其余标准 package 在用户源以 import 或绝对限定名引用时追加，
+/// 依赖随之补全（net 带 time，time 带 math，big 带 text）；注释、字符串与 `koven` 之外的前缀不算。
+#[test]
+fn standard_packages_are_demanded_by_imports_and_qualified_names() {
+    let resident = [
+        RANGE_PATH,
+        RESULT_PATH,
+        DISPLAY_PATH,
+        PAIR_PATH,
+        MEMBERS_PATH,
+        TRANSFORMS_PATH,
+    ];
+    let cases: [(&str, &[&str]); 9] = [
+        ("fun main(): Unit {}\n", &[]),
+        (
+            "// koven.net koven.io\nfun main(): Unit { val s = \"koven.text\" }\n",
+            &[],
+        ),
+        (
+            "import koven.io.stdout\nfun main(): Unit {}\n",
+            &[IO_PATH, STDOUT_PATH, STDERR_PATH, FILE_PATH],
+        ),
+        (
+            "fun main(): Unit { println(\"${koven.math.abs(-3)}\") }\n",
+            &[MATH_PATH],
+        ),
+        (
+            "import koven.net.*\nfun main(): Unit {}\n",
+            &[MATH_PATH, NET_PATH, TIME_PATH],
+        ),
+        (
+            "import koven.time.Duration\nfun main(): Unit {}\n",
+            &[MATH_PATH, TIME_PATH],
+        ),
+        (
+            "import koven.math.BigInt\nfun main(): Unit {}\n",
+            &[TEXT_PATH, MATH_PATH, BIG_PATH],
+        ),
+        (
+            "import koven.algorithms.take\nimport koven.concurrent.*\nimport koven.system.exitProcess\n",
+            &[CONCURRENT_PATH, SYSTEM_PATH, ITERATION_PATH],
+        ),
+        ("fun main(): Unit { val x = mykoven.io.y }\n", &[]),
+    ];
+    for (text, demanded) in cases {
+        let mut sources = SourceMap::new();
+        let user = sources.add_source("main.ko", text).unwrap();
+        let mut descriptors = vec![UnitSourceDescriptor::new("single", "main.ko", user)];
+        let (mut names, mut types) = standard_environments();
+        append_standard_sources(&mut sources, &mut descriptors, &mut names, &mut types).unwrap();
+        let mut loaded: Vec<&str> = descriptors[1..]
+            .iter()
+            .filter_map(UnitSourceDescriptor::logical_path)
+            .collect();
+        loaded.sort_unstable();
+        let mut expected: Vec<&str> = resident.iter().chain(demanded).copied().collect();
+        expected.sort_unstable();
+        assert_eq!(loaded, expected, "{text}");
+    }
+}
+
+/// SPEC-1591：静态依赖表与标准源实际引用的 `koven.<package>` 一致，按需追加不会漏掉标准源之间的依赖。
+#[test]
+fn standard_dependencies_match_sources() {
+    let on_demand = [
+        ("text", TEXT_TEXT),
+        ("io", IO_TEXT),
+        ("io", STDOUT_TEXT),
+        ("io", STDERR_TEXT),
+        ("io", FILE_TEXT),
+        ("math", MATH_TEXT),
+        ("concurrent", CONCURRENT_TEXT),
+        ("net", NET_TEXT),
+        ("system", SYSTEM_TEXT),
+        ("algorithms", ITERATION_TEXT),
+        ("time", TIME_TEXT),
+    ];
+    // 常驻源只可引用自身所在 package（ranges 的 `package koven.algorithms`）。
+    let resident = [
+        (RANGE_TEXT, Some("algorithms")),
+        (RESULT_TEXT, None),
+        (PAIR_TEXT, None),
+        (MEMBERS_TEXT, None),
+        (TRANSFORMS_TEXT, Some("algorithms")),
+    ];
+    let references = |text: &str| {
+        let mut sources = SourceMap::new();
+        let id = sources.add_source("std.ko", text).unwrap();
+        demand::demand(&sources, &[id]).unwrap()
+    };
+    for (text, own) in resident {
+        let found = references(text);
+        for other in demand::ON_DEMAND_PACKAGES {
+            assert_eq!(
+                found.package(other),
+                Some(other) == own,
+                "resident source references koven.{other}"
+            );
+        }
+    }
+    // 每份按需源引用到的 package（已按依赖表补全）都必须落在“导入本 package”的闭包内。
+    for (package, text) in on_demand {
+        let found = references(text);
+        let closure = references(&format!("import koven.{package}.*\n"));
+        for other in demand::ON_DEMAND_PACKAGES {
+            assert!(
+                !found.package(other) || closure.package(other),
+                "{package} references koven.{other} without a dependency entry"
+            );
+        }
+    }
+    // big 源只读 koven.text，由 big 的判定直接带上。
+    let big = references(BIG_TEXT);
+    for other in demand::ON_DEMAND_PACKAGES {
+        assert_eq!(
+            big.package(other),
+            other == "text" || other == "math",
+            "{other}"
+        );
+    }
 }
