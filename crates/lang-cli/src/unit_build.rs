@@ -276,7 +276,7 @@ mod process_display;
 pub(crate) use c_library::{emit_c_library_object, emit_project_c_library_object};
 mod resource_intake;
 #[cfg(all(test, feature = "project-route-observation-test-support"))]
-mod route_observation;
+pub(crate) mod route_observation;
 use resource_intake::ResourceIntake;
 pub(crate) use resource_intake::check_single_unit_frontend;
 mod test_discovery;

@@ -2,6 +2,9 @@
 use super::{CheckedProducts, CheckedUnit, NativeUnitEntry, UnitEntrySelection, UnitNameSnapshot};
 use crate::project_route_observation::{self, ProjectAdmission};
 
+mod cf_x03_neighbors;
+pub(crate) use cf_x03_neighbors::observe_cf_x03_neighbor_build;
+
 pub(super) fn selected_entry(
     snapshot: &UnitNameSnapshot,
     checked: &CheckedUnit<'_>,
@@ -18,5 +21,6 @@ pub(super) fn selected_entry(
         CheckedProducts::PreparedLoopResource { .. } => ProjectAdmission::PreparedLoopResource,
         CheckedProducts::PreparedMixedLoop { .. } => ProjectAdmission::PreparedMixedLoop,
     };
+    cf_x03_neighbors::selected_entry(snapshot, checked, selection, entry, admission);
     project_route_observation::selected_entry(snapshot, checked.names, selection, entry, admission);
 }

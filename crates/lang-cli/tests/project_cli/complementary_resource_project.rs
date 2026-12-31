@@ -606,22 +606,52 @@ fn cf_x03_rejected(output: Output, expected: &str, project: &TestProject, execut
     assert_no_build_temporaries(project.path());
 }
 
+fn cf_x03_alternate_checked(output: Output, project: &TestProject, executable: &Path) {
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(
+        output.stdout.is_empty() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    assert!(!executable.exists());
+    assert_no_build_temporaries(project.path());
+}
+
+fn cf_x03_alternate_built(output: Output, project: &TestProject, executable: &Path) {
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(
+        output.stdout.is_empty() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    assert!(executable.is_file());
+    let before = fs::read(executable).unwrap();
+    assert!(!before.is_empty());
+    let actual = Command::new(executable)
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert_eq!(actual.status.code(), Some(0), "{actual:?}");
+    assert!(actual.stderr.is_empty(), "{actual:?}");
+    assert_eq!(actual.stdout, CF_X03_OUTPUT);
+    assert_eq!(fs::read(executable).unwrap(), before);
+    assert_no_build_temporaries(project.path());
+}
+
 #[test]
 fn cf_x03_factory_pair_preserves_exact_narrow_refusal_boundaries() {
-    let deferred = "ownership analysis contains deferred codegen facts";
+    // SPEC-1576 permits the four unchanged neighboring sources through
+    // independently checked conditional ownership, not the CF factory grant.
     let single = TestProject::create("cf-x03-ordinary-single");
     assert_eq!(CF_X03_SINGLE.len(), 524);
     single.write("main.ko", CF_X03_SINGLE);
     let source = single.join("main.ko");
     let exe = single.join("program");
     assert_eq!(fs::read(&source).unwrap(), CF_X03_SINGLE.as_bytes());
-    cf_x03_rejected(
+    cf_x03_alternate_checked(
         run([OsStr::new("check"), source.as_os_str()]),
-        deferred,
         &single,
         &exe,
     );
-    cf_x03_rejected(
+    cf_x03_alternate_built(
         run([
             OsStr::new("build"),
             source.as_os_str(),
@@ -630,7 +660,6 @@ fn cf_x03_factory_pair_preserves_exact_narrow_refusal_boundaries() {
             OsStr::new("-o"),
             exe.as_os_str(),
         ]),
-        deferred,
         &single,
         &exe,
     );
@@ -650,35 +679,23 @@ fn cf_x03_factory_pair_preserves_exact_narrow_refusal_boundaries() {
             CF_X03_MAIN.to_owned(),
             CF_X03_SINK.to_owned(),
             true,
-            deferred,
+            None,
         ),
-        (
-            "cf-x03-second-factory",
-            second,
-            second_sink,
-            false,
-            deferred,
-        ),
-        (
-            "cf-x03-block",
-            CF_X03_MAIN.to_owned(),
-            block,
-            false,
-            deferred,
-        ),
+        ("cf-x03-second-factory", second, second_sink, false, None),
+        ("cf-x03-block", CF_X03_MAIN.to_owned(), block, false, None),
         (
             "cf-x03-moved-first",
             CF_X03_MAIN.replacen("println(\"join\")", "sinkFirst(first)", 1),
             CF_X03_SINK.to_owned(),
             false,
-            "L0131",
+            Some("L0131"),
         ),
         (
             "cf-x03-moved-second",
             CF_X03_MAIN.replacen("println(\"join\")", "sinkSecond(second)", 1),
             CF_X03_SINK.to_owned(),
             false,
-            "L0131",
+            Some("L0131"),
         ),
     ] {
         let project = TestProject::create(label);
@@ -687,21 +704,22 @@ fn cf_x03_factory_pair_preserves_exact_narrow_refusal_boundaries() {
             project.write("src/Unrelated.ko", "fun unrelated(): Unit {}\n");
         }
         let exe = project.join("program");
-        cf_x03_rejected(
-            run([
-                OsStr::new("check"),
-                OsStr::new("--project"),
-                manifest.as_os_str(),
-            ]),
-            expected,
-            &project,
-            &exe,
-        );
-        cf_x03_rejected(
-            project_build(&manifest, "main", &exe, None),
-            expected,
-            &project,
-            &exe,
-        );
+        let checked = run([
+            OsStr::new("check"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ]);
+        if let Some(expected) = expected {
+            cf_x03_rejected(checked, expected, &project, &exe);
+            cf_x03_rejected(
+                project_build(&manifest, "main", &exe, None),
+                expected,
+                &project,
+                &exe,
+            );
+        } else {
+            cf_x03_alternate_checked(checked, &project, &exe);
+            cf_x03_alternate_built(project_build(&manifest, "main", &exe, None), &project, &exe);
+        }
     }
 }

@@ -340,10 +340,49 @@ fn assert_rejected(output: crate::format::CommandOutput, expected: &str) {
     );
 }
 
+fn alternate_checked(
+    output: crate::format::CommandOutput,
+    directory: &FixtureDirectory,
+    executable: &Path,
+) {
+    assert_eq!(output.status, 0, "{:?}", output.stderr);
+    assert!(output.stdout.is_empty() && output.stderr.is_empty());
+    no_artifacts(directory, executable);
+}
+
+fn alternate_built(
+    args: &[OsString],
+    roots: &[&str],
+    directory: &FixtureDirectory,
+    executable: &Path,
+) {
+    let (built, authority) =
+        crate::unit_build::route_observation::observe_cf_x03_neighbor_build(args, roots);
+    assert_eq!(built.status, 0, "{:?}", built.stderr);
+    assert!(built.stdout.is_empty() && built.stderr.is_empty());
+    authority.expect("actual distinct Basic conditional owner authority, not prepared CF");
+    let before = fs::read(executable).unwrap();
+    assert!(!before.is_empty());
+    let output = Command::new(executable)
+        .current_dir(&directory.0)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    assert_eq!(output.stdout, EXPECTED);
+    assert_eq!(fs::read(executable).unwrap(), before);
+    assert!(fs::read_dir(&directory.0).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains(".kovenc-")
+    }));
+}
+
 #[test]
-#[ignore = "CF-X03 exact existing narrow refusal and moved-root controls"]
+#[ignore = "CF-X03 alternate V1 authority and moved-root controls"]
 fn cf_x03_factory_pair_retains_single_and_project_negative_boundaries() {
-    let deferred = "ownership analysis contains deferred codegen facts";
     let single = FixtureDirectory::create(Case {
         name: "cf-x03-single",
         ..fixture()
@@ -352,24 +391,23 @@ fn cf_x03_factory_pair_retains_single_and_project_negative_boundaries() {
     fs::write(&path, SINGLE).unwrap();
     assert_eq!(fs::read(&path).unwrap(), SINGLE.as_bytes());
     let exe = single.join("program");
-    assert_rejected(
+    alternate_checked(
         crate::check_command::execute(&[path.as_os_str().into()], MessageFormat::Human),
-        deferred,
+        &single,
+        &exe,
     );
-    assert_rejected(
-        crate::native_command::execute_build(
-            &[
-                path.as_os_str().into(),
-                "--entry".into(),
-                "main".into(),
-                "-o".into(),
-                exe.as_os_str().into(),
-            ],
-            MessageFormat::Human,
-        ),
-        deferred,
+    alternate_built(
+        &[
+            path.as_os_str().into(),
+            "--entry".into(),
+            "main".into(),
+            "-o".into(),
+            exe.as_os_str().into(),
+        ],
+        &[SINGLE],
+        &single,
+        &exe,
     );
-    no_artifacts(&single, &exe);
 
     let second = MAIN.replacen(
         "val second = Guard(\"second\")",
@@ -381,34 +419,22 @@ fn cf_x03_factory_pair_retains_single_and_project_negative_boundaries() {
     let block = SINK.replacen("= Guard(\"first\")", "{ return Guard(\"first\") }", 1);
     assert_ne!(block, SINK);
     for (name, main, sink, third, expected) in [
-        (
-            "cf-x03-third",
-            MAIN.to_owned(),
-            SINK.to_owned(),
-            true,
-            deferred,
-        ),
-        (
-            "cf-x03-second-factory",
-            second,
-            second_sink,
-            false,
-            deferred,
-        ),
-        ("cf-x03-block", MAIN.to_owned(), block, false, deferred),
+        ("cf-x03-third", MAIN.to_owned(), SINK.to_owned(), true, None),
+        ("cf-x03-second-factory", second, second_sink, false, None),
+        ("cf-x03-block", MAIN.to_owned(), block, false, None),
         (
             "cf-x03-moved-first",
             MAIN.replacen("println(\"join\")", "sinkFirst(first)", 1),
             SINK.to_owned(),
             false,
-            "L0131",
+            Some("L0131"),
         ),
         (
             "cf-x03-moved-second",
             MAIN.replacen("println(\"join\")", "sinkSecond(second)", 1),
             SINK.to_owned(),
             false,
-            "L0131",
+            Some("L0131"),
         ),
     ] {
         let directory = FixtureDirectory::create(Case { name, ..fixture() });
@@ -421,14 +447,25 @@ fn cf_x03_factory_pair_retains_single_and_project_negative_boundaries() {
             .unwrap();
         }
         let exe = directory.join("program");
-        assert_rejected(check_project(&manifest), expected);
-        assert_rejected(
-            crate::native_command::execute_build(
-                &build_args(&manifest, &exe),
-                MessageFormat::Human,
-            ),
-            expected,
-        );
-        no_artifacts(&directory, &exe);
+        let checked = check_project(&manifest);
+        if let Some(expected) = expected {
+            assert_rejected(checked, expected);
+            no_artifacts(&directory, &exe);
+            assert_rejected(
+                crate::native_command::execute_build(
+                    &build_args(&manifest, &exe),
+                    MessageFormat::Human,
+                ),
+                expected,
+            );
+            no_artifacts(&directory, &exe);
+        } else {
+            alternate_checked(checked, &directory, &exe);
+            let mut roots = vec![main.as_str(), sink.as_str()];
+            if third {
+                roots.push("fun unrelated(): Unit {}\n");
+            }
+            alternate_built(&build_args(&manifest, &exe), &roots, &directory, &exe);
+        }
     }
 }
