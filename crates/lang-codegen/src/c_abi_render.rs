@@ -58,6 +58,111 @@ fn fresh_c_slice_names(
 }
 
 impl CFnAbiPlan {
+    /// Returns a concise single-line C comment documenting runtime boundary contracts
+    /// (nullability, alignment, UTF-8/Unicode validation, and out-parameter status codes),
+    /// or `None` when the function has only plain non-`Char` value parameters and return.
+    #[must_use]
+    pub fn render_c_contract_comment(&self, pod_structs: &[CPodStructDef]) -> Option<String> {
+        let mut notes: Vec<String> = Vec::new();
+        for param in &self.parameters {
+            match param.passing {
+                CParamPassing::ByValue => {
+                    if param.ty == Some(super::CScalarType::Char) {
+                        notes.push(format!("{} Unicode scalar", param.name));
+                    }
+                }
+                CParamPassing::InOutPointer => {
+                    if param.ty == Some(super::CScalarType::Char) {
+                        notes.push(format!("{} non-null inout Unicode scalar", param.name));
+                    } else {
+                        notes.push(format!("{} non-null inout", param.name));
+                    }
+                }
+                CParamPassing::NullableScalarPtr => {
+                    if param.ty == Some(super::CScalarType::Char) {
+                        notes.push(format!("{} nullable Unicode scalar", param.name));
+                    } else {
+                        notes.push(format!("{} nullable", param.name));
+                    }
+                }
+                CParamPassing::StringView => {
+                    notes.push(format!("{} UTF-8 view (NULL+0 allowed)", param.name));
+                }
+                CParamPassing::ScalarSliceView => {
+                    if param.ty == Some(super::CScalarType::Char) {
+                        notes.push(format!(
+                            "{} aligned Unicode scalar slice (NULL+0 allowed)",
+                            param.name
+                        ));
+                    } else {
+                        notes.push(format!("{} aligned slice (NULL+0 allowed)", param.name));
+                    }
+                }
+                CParamPassing::PodStructConstPtr(idx) => {
+                    let s = &pod_structs[idx];
+                    if s.has_char_field(pod_structs) {
+                        notes.push(format!(
+                            "{} non-null const {}* (Unicode)",
+                            param.name, s.name
+                        ));
+                    } else {
+                        notes.push(format!("{} non-null const {}*", param.name, s.name));
+                    }
+                }
+                CParamPassing::PodStructInOutPtr(idx) => {
+                    let s = &pod_structs[idx];
+                    if s.has_char_field(pod_structs) {
+                        notes.push(format!(
+                            "{} non-null inout {}* (Unicode)",
+                            param.name, s.name
+                        ));
+                    } else {
+                        notes.push(format!("{} non-null inout {}*", param.name, s.name));
+                    }
+                }
+                CParamPassing::NullablePodStructPtr(idx) => {
+                    let s = &pod_structs[idx];
+                    if s.has_char_field(pod_structs) {
+                        notes.push(format!("{} nullable {}* (Unicode)", param.name, s.name));
+                    } else {
+                        notes.push(format!("{} nullable {}*", param.name, s.name));
+                    }
+                }
+                CParamPassing::PodStructSliceView(idx) => {
+                    let s = &pod_structs[idx];
+                    if s.has_char_field(pod_structs) {
+                        notes.push(format!(
+                            "{} aligned {} slice (NULL+0 allowed, Unicode)",
+                            param.name, s.name
+                        ));
+                    } else {
+                        notes.push(format!(
+                            "{} aligned {} slice (NULL+0 allowed)",
+                            param.name, s.name
+                        ));
+                    }
+                }
+            }
+        }
+        match self.result {
+            CResultPlan::StringBuffer => {
+                notes.push("returns 0=ok/1=buffer_too_small (out_len non-null)".to_owned());
+            }
+            CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. } => {
+                notes.push("returns true if written to non-null out_val".to_owned());
+            }
+            CResultPlan::PodStructOut { .. } => {
+                notes.push("writes non-null out_val".to_owned());
+            }
+            CResultPlan::Void | CResultPlan::Direct { .. } => {}
+        }
+        if notes.is_empty() {
+            None
+        } else {
+            Some(format!("/* Contract: {} */", notes.join("; ")))
+        }
+    }
+
     /// Renders a single C11 prototype declaration, resolving POD struct names from `pod_structs`
     /// and disambiguating parameter names so they never shadow any emitted POD `typedef`.
     #[must_use]
@@ -199,6 +304,10 @@ impl CLibraryExportPlan {
             out.push_str("#endif\n\n");
         }
         for export in &self.exports {
+            if let Some(comment) = export.render_c_contract_comment(&self.pod_structs) {
+                out.push_str(&comment);
+                out.push('\n');
+            }
             out.push_str(&export.render_c_prototype(&self.pod_structs));
             out.push('\n');
         }

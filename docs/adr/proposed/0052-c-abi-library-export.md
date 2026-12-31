@@ -149,3 +149,4 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
 - **只读 `Char` 序列视图（`List<Char>` / `Array<Char>`）**：映射为 `(const uint32_t *argN_ptr, size_t argN_len)`，在复用空指针、长度溢出与 4 字节对齐校验后，通过无栈分配的纯 SSA 循环逐元素执行 Unicode 标量值校验（拒绝 `> 0x10FFFF` 及代理区 `0xD800..=0xDFFF`）；`Boolean` 序列视图与 `MutableList<Char>` 仍拒绝导出。
 - **POD `value class` 结构体中的 `Char` 字段**：允许 `Copyable` POD 结构体递归包含 `Char` 字段（C 侧映射为 `uint32_t`），并在 `PodStructConstPtr`、`PodStructInOutPtr`、`NullablePodStructPtr` 与 `PodStructSliceView` 入口递归执行 Unicode 标量值校验；`Boolean` 字段仍拒绝导出。
 - **POD 结构体 ABI 布局静态断言**：生成头文件在每个 `typedef struct { ... } Name;` 后按 `CPodStructDef::layout` 输出 C++17 `static_assert(sizeof(Name) == ... && alignof(Name) == ..., ...)` 与 C11 `_Static_assert(sizeof(Name) == ... && _Alignof(Name) == ..., ...)`，在宿主编译期直接锁定结构体大小与对齐一致。
+- **导出原型边界契约注释**：对于含非空/可空指针、对齐切片、`String` UTF-8、`Char` Unicode 校验或 `out_val`/缓冲区状态码返回契约的导出函数，`render_c_header` 在函数原型上方自动生成单行 `/* Contract: ... */` 文档注释。

@@ -631,4 +631,10 @@ fn classifier_accepts_char_fields_inside_pod_structs_and_tracks_char_input() {
         ),
         "{header}"
     );
+    assert!(
+        header.contains(
+            "/* Contract: arg0 non-null const CharEntry* (Unicode); arg1 non-null inout CharEntry* (Unicode); arg2 nullable CharEntry* (Unicode); arg3 aligned CharPair slice (NULL+0 allowed, Unicode); writes non-null out_val */"
+        ),
+        "{header}"
+    );
 }
