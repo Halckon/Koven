@@ -775,3 +775,12 @@ fun main(): Unit {
         ),
     ]);
 }
+
+/// MBC01: named inout Map's entry Shared member call completes before Result propagation.
+#[test]
+fn map_require_value_member_receiver_finishes_before_result_propagation() {
+    assert_both_native_entries(
+        include_str!("../fixtures/mbc01-direct.ko.in"),
+        b"old\nfirst\nok\nfresh\nsecond\nok\nold\nthird\nfailed\nafter\nfourth\nok\n",
+    );
+}

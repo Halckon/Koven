@@ -112,6 +112,10 @@ pub(super) struct Checker<'a> {
     pub(super) nested_borrow_returns: nested_borrow_return::Returns,
     pub(super) nested_range: inline_range_custody::nested_range_binding::Selection,
     pub(super) allowed_borrow_call: Option<ExpressionId>,
+    pub(super) map_receiver_propagation: Option<UnitExpressionId>,
+    pub(super) map_receiver_requires: std::cell::OnceCell<
+        BTreeMap<UnitExpressionId, Option<crate::type_checking::UnitMapRequireValueDescriptor>>,
+    >,
     pub(super) inline_range: Option<inline_range_custody::Scope>,
     pub(super) no_carry: Option<no_carry::Session>,
     pub(super) no_carry_prefix: no_carry_prefix::Evidence,

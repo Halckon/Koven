@@ -33,6 +33,7 @@ impl Checker<'_> {
         });
         let mut staged_use = None;
         let mut staged_receiver = None;
+        let mut staged_map_receiver = None;
         let mut observed_guard = None;
         let mut pending_box_shared_argument = None;
         let mut pending_pair =
@@ -90,8 +91,16 @@ impl Checker<'_> {
                             )
                         })
                         .flatten();
+                    let map_receiver = self.map_member_receiver_candidate(
+                        id,
+                        receiver.expression(),
+                        contract,
+                        arguments,
+                    );
                     if let Some(actual) = range {
                         self.allowed_borrow_call = Some(actual);
+                    } else if map_receiver.is_some() {
+                        self.allowed_borrow_call = Some(receiver.expression());
                     }
                     let loan_start = self.loans.len();
                     let checked = if consume {
@@ -115,6 +124,20 @@ impl Checker<'_> {
                         )
                     {
                         handoff.continue_to(super::super::ActiveLoanOwner::Call(call), &mut flows);
+                    }
+                    if let Some(candidate) = map_receiver
+                        && self.diagnostics.len() == diagnostic_count
+                        && let Some(next) = flows.next.as_mut()
+                    {
+                        staged_map_receiver =
+                            self.stage_map_member_receiver(candidate, loan_start, next);
+                        if staged_map_receiver.is_none() {
+                            self.emit_borrow_binding_diagnostic(
+                                crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                                "Map receiver continuation has no exact current Shared slot source",
+                                contract.receiver_span(),
+                            )?;
+                        }
                     }
                     flows
                 }
@@ -151,6 +174,7 @@ impl Checker<'_> {
         };
         let mut normal_member = None;
         if receiver_admitted
+            && staged_map_receiver.is_none()
             && self.diagnostics.len() == diagnostic_count
             && let (Some(contract), Some(next)) = (receiver_contract, flows.next.as_mut())
         {
@@ -455,6 +479,12 @@ impl Checker<'_> {
             && let Some(next) = flows.next.as_ref()
         {
             self.record_ownership_primitive(id, arguments, next)?;
+        }
+        if let Some(staged) = staged_map_receiver
+            && self.diagnostics.len() == diagnostic_count
+            && flows.next.is_some()
+        {
+            staged.publish(self);
         }
         let source_origin = (self.allowed_borrow_call == Some(id))
             .then(|| self.borrowed_call_source(id))

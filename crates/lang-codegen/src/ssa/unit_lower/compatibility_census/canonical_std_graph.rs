@@ -1,6 +1,7 @@
 //! Test-only canonical standard-source graph for the previously unobserved originals.
 //! This mirrors the non-colliding CLI source graph, not a public driver entry or a
 //! new Project bridge. No native execution, forced route or new observer.
+mod mbc01_map_receiver;
 mod net_guard_gate;
 mod p0_conditional_ordinary;
 mod r01_same_root_residual;

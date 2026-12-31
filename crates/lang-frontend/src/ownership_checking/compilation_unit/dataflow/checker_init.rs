@@ -140,6 +140,8 @@ impl<'a> Checker<'a> {
             nested_borrow_returns: Default::default(),
             nested_range: Default::default(),
             allowed_borrow_call: None,
+            map_receiver_propagation: None,
+            map_receiver_requires: Default::default(),
             inline_range: None,
             no_carry: None,
             no_carry_prefix: Default::default(),

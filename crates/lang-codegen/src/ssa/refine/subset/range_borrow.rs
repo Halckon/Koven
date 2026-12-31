@@ -504,7 +504,18 @@ impl Checker<'_, '_> {
         let Some(descriptor) = self.inputs.typed.map_require_value(id).copied() else {
             return false;
         };
-        if source.call() != id
+        self.map_require_value_descriptor(expression, source, descriptor)
+    }
+
+    pub(super) fn map_require_value_descriptor(
+        &mut self,
+        expression: ExpressionId,
+        source: BorrowSourceLoan<UnitExpressionId>,
+        descriptor: UnitMapRequireValueDescriptor,
+    ) -> bool {
+        let id = self.id(expression);
+        if descriptor.expression() != id
+            || source.call() != id
             || source.argument() != descriptor.receiver()
             || descriptor.receiver().source_unit() != self.inputs.source_unit
             || descriptor.key().source_unit() != self.inputs.source_unit
