@@ -63,11 +63,12 @@ mod finite_owned_loop;
 mod c5_compatibility_baseline;
 #[path = "project_cli/conditional_resource.rs"]
 mod conditional_resource;
-
 #[path = "project_cli/compound_assignment.rs"]
 mod compound_assignment;
 #[path = "project_cli/indexed_borrow_return.rs"]
 mod indexed_borrow_return;
+#[path = "project_cli/indexed_lexical_borrow.rs"]
+mod indexed_lexical_borrow;
 #[cfg(unix)]
 #[path = "project_cli/inout_array_assignment.rs"]
 mod inout_array_assignment;

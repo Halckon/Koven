@@ -396,25 +396,16 @@ fn brx04_feature_lowering_facts_is_scoped_and_matches_actual_projection() {
         else {
             panic!("one actual ordinary BorrowVal marker");
         };
-        let code = crate::diagnostic::codes::catalog()
-            .unwrap()
-            .resolve(crate::diagnostic::codes::INVALID_BORROW_CONTRACT)
-            .unwrap();
-        let assert_ordinary_refused = || {
+        let assert_ordinary_admitted = || {
             let ordinary = fixture.shared();
-            assert_eq!(
-                ordinary
-                    .diagnostics()
-                    .iter()
-                    .filter(|row| row.code() == code && row.primary_span() == marker)
-                    .count(),
-                1
-            );
-            assert!(ordinary.borrow_results().bindings().is_empty());
-            assert!(ordinary.validate().is_err());
+            let [binding] = ordinary.borrow_results().bindings() else {
+                panic!("approved ordinary binding")
+            };
+            assert_eq!(binding.marker_span(), marker);
+            assert!(ordinary.validate().is_ok());
         };
         let mut visited = false;
-        assert_ordinary_refused();
+        assert_ordinary_admitted();
         assert!(
             with_brx04_private_lowering_facts(
                 &fixture.sources,
@@ -440,13 +431,13 @@ fn brx04_feature_lowering_facts_is_scoped_and_matches_actual_projection() {
                             .iter()
                             .any(|row| std::ptr::eq(row, projection.owner_drop()))
                     );
-                    assert_ordinary_refused();
+                    assert_ordinary_admitted();
                 },
             )
             .unwrap()
         );
         assert!(visited);
-        assert_ordinary_refused();
+        assert_ordinary_admitted();
     }
     let adjacent = ORIGINAL.replace("source[0]", "source[0 + 0]");
     let fixture = fixture_for(&adjacent, false);
@@ -472,7 +463,7 @@ fn brx04_feature_projection_is_exact_scoped_and_never_published() {
             let fixture = fixture_for(&text, split);
             let inputs = fixture.inputs();
             let mut visited = false;
-            assert!(fixture.shared().validate().is_err());
+            assert!(fixture.shared().validate().is_ok());
             assert!(
                 with_brx04_private_projection(
                     &fixture.sources,
@@ -514,14 +505,14 @@ fn brx04_feature_projection_is_exact_scoped_and_never_published() {
                         assert_eq!(proof.owner_drop().point(), proof.end_point());
                         assert_eq!(proof.owner_drop().value_origin(), proof.owner_origin());
                         assert!(proof.action_order()[0] < proof.action_order()[1]);
-                        // The same ordinary Unit still refuses even during inspection.
-                        assert!(fixture.shared().validate().is_err());
+                        // Ordinary accepted shape remains independent during private inspection.
+                        assert!(fixture.shared().validate().is_ok());
                     }
                 )
                 .unwrap()
             );
             assert!(visited);
-            assert!(fixture.shared().validate().is_err());
+            assert!(fixture.shared().validate().is_ok());
         }
     }
     let adjacent = ORIGINAL.replace("source[0]", "source[0 + 0]");
@@ -573,8 +564,8 @@ fn brx04_sealed_private_handoff_requires_completed_actual_address_and_source() {
             assert_eq!(sealed.owner_origin.source_id(), sealed.source);
             assert!(sealed.action_order[0] < sealed.action_order[1]);
             assert!(sealed.validated.ownership().is_same_analysis(&product));
-            // A fresh ordinary product, even with the same typed Unit, lacks
-            // the scoped actual binding/cleanup and is not accepted.
+            // A fresh ordinary product with an ordinary receipt is still a
+            // distinct analysis, not this private scoped catalog.
             assert!(seal(&fixture, &watch, fixture.shared()).is_none());
             let (other_product, other_watch) = capture(&fixture, true, None);
             assert!(other_product.clone().validate().is_ok());

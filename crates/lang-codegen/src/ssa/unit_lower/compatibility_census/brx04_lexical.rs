@@ -1,5 +1,6 @@
 //! BR-X04 private FE facts -> actual CG and separately gated native observations.
-//! Default ownership remains refused. No fabricated product or public admission.
+//! Historical private evidence remains isolated from separately admitted ordinary
+//! receipts. Strict private and same-object native gates remain independent.
 use super::{SymbolKind, observe};
 use crate::ssa::{
     model::{
@@ -67,20 +68,20 @@ fn ordered(f: &Function, ids: &[InstructionId]) -> bool {
 }
 
 #[test]
-#[ignore = "BR-X04 private scoped first CG gate; not default support or native acceptance"]
+#[ignore = "BR-X04 historical private scoped CG observation; not strict ordinary/native acceptance"]
 fn brx04_private_actual_cg_first_gate() {
     inspect(false, false);
 }
 
 #[test]
-#[ignore = "BR-X04 exact private indexed lexical consumer; no default or native admission"]
+#[ignore = "BR-X04 exact private indexed lexical consumer; separate ordinary admission"]
 fn brx04_private_actual_indexed_lexical_refine() {
     inspect(true, false);
 }
 
 #[test]
 #[cfg(unix)]
-#[ignore = "BR-X04 same-object private native bounds gate; no default admission"]
+#[ignore = "BR-X04 same-object private native bounds gate; separate ordinary admission"]
 fn brx04_private_same_object_native_bounds() {
     inspect(true, true);
 }
@@ -180,24 +181,17 @@ fn inspect(strict: bool, native: bool) {
             else {
                 panic!("one source-qualified actual BorrowVal marker");
             };
-            let assert_ordinary_refused = || {
+            let assert_ordinary_admitted = || {
                 let ordinary =
                     check_compilation_unit_ownership(sources, &inputs, names, &types, &typed)
                         .unwrap();
-                assert_eq!(
-                    ordinary
-                        .diagnostics()
-                        .iter()
-                        .filter(
-                            |row| row.code().to_string() == "L0162" && row.primary_span() == marker
-                        )
-                        .count(),
-                    1
-                );
-                assert!(ordinary.borrow_results().bindings().is_empty());
-                assert!(ordinary.validate().is_err());
+                let [binding] = ordinary.borrow_results().bindings() else {
+                    panic!("approved ordinary binding")
+                };
+                assert_eq!(binding.marker_span(), marker);
+                assert!(ordinary.validate().is_ok());
             };
-            assert_ordinary_refused();
+            assert_ordinary_admitted();
             let mut visits = 0;
             let accepted = with_brx04_private_lowering_facts(
                 sources, &inputs, names, &types, &typed,
@@ -239,14 +233,14 @@ fn inspect(strict: bool, native: bool) {
                     assert_eq!(facts.borrow_results().ends()[0].point(), proof.end_point());
                     assert!(facts.drops().iter().any(|row| std::ptr::eq(row, proof.owner_drop())));
                     assert!(proof.action_order()[0] < proof.action_order()[1]);
-                    assert_ordinary_refused();
+                    assert_ordinary_admitted();
                     let run = || route_gate_trace::observe_partial(&[work_span], || {
                         observe(|| lower_unit_from_facts(sources, &inputs, names, typed.types(), facts, None, main.id()))
                     });
                     let ((lowered, routes), visited) = if strict {
                         use crate::ssa::refine::brx04_private;
                         let ordinary = check_compilation_unit_ownership(sources, &inputs, names, &types, &typed).unwrap();
-                        assert!(brx04_private::with(&proof, &ordinary, &typed, || panic!("ordinary refused product cannot arm a private CG receipt")).is_none());
+                        assert!(brx04_private::with(&proof, &ordinary, &typed, || panic!("distinct ordinary product cannot arm a private CG receipt")).is_none());
                         brx04_private::with(&proof, facts, &typed, || {
                             assert!(brx04_private::with(&proof, facts, &typed, || panic!("private receipt cannot be reentered")).is_none());
                             run()
@@ -324,7 +318,7 @@ fn inspect(strict: bool, native: bool) {
                             let actual_place = unique(f, |row| matches!(row.operation, Operation::ContainerElementPlace { .. }));
                             assert_eq!(actual_place.origin, Origin::Source(address_span));
                             assert_native_bounds(&program, entry, sources, address_span, index);
-                            assert_ordinary_refused();
+                            assert_ordinary_admitted();
                         }
                         #[cfg(not(unix))]
                         unreachable!("native signal gate requires Unix");
@@ -335,7 +329,7 @@ fn inspect(strict: bool, native: bool) {
             ).unwrap();
             assert!(accepted);
             assert_eq!(visits, 1, "exact scoped facts reached Codegen observation");
-            assert_ordinary_refused();
+            assert_ordinary_admitted();
         }
     }
 }

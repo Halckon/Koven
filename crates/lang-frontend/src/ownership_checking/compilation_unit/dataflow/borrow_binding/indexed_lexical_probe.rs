@@ -3,6 +3,8 @@
 //! before this private test returns a usable handoff; no public SSA authority.
 mod handoff;
 use super::super::{Checker, State};
+#[cfg(test)]
+use crate::ownership_checking::UnitLoweringFacts;
 use crate::ownership_checking::{
     BorrowBindingFact, BorrowBindingStorage, CompilationUnitOwnership, OwnershipCheckingError,
     UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction, UnitLoanAction, UnitLoanTarget,
@@ -261,7 +263,7 @@ fn inspect(text: &str, split: bool, expected: Option<u32>) {
             .diagnostics()
             .iter()
             .any(|row| row.code() == code && row.primary_span() == *marker),
-        "ordinary stable-place refusal remains: {:?}",
+        "disabled private observer stable-place refusal remains: {:?}",
         product.diagnostics()
     );
     assert!(
@@ -322,8 +324,9 @@ fn brx04_observes_actual_lexical_acquisition_without_publication() {
     for split in [false, true] {
         inspect(ORIGINAL, split, Some(0));
         inspect(&ORIGINAL.replace("source[0]", "source[1]"), split, Some(1));
-        // The move is intentionally before the last use. The old L0162
-        // masks L0135; this is not yet a loan-conflict acceptance test.
+        // The move is intentionally before the last use. In this disabled
+        // private observation L0162 masks L0135; the actual ordinary
+        // and enabled private loan-conflict controls are separate.
         inspect(
             &ORIGINAL.replace(
                 "    println(live)",
@@ -337,6 +340,15 @@ fn brx04_observes_actual_lexical_acquisition_without_publication() {
 
 #[test]
 fn brx04_source_observation_refuses_adjacent_unapproved_shapes() {
+    let mutation = ORIGINAL.replace("val source =", "var source =").replace(
+        "    println(live)",
+        "    source = listOf(Holder(Leaf(\"changed\"), 0))\n    println(live)",
+    );
+    let fingerprint = mutation.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    });
+    assert_eq!(mutation.len(), 295);
+    assert_eq!(fingerprint, 0x352e66d48d9b9200);
     for split in [false, true] {
         for source in [
             ORIGINAL.replace("val source =", "var source ="),
@@ -346,6 +358,14 @@ fn brx04_source_observation_refuses_adjacent_unapproved_shapes() {
                 "class Holder<T>(val nested: Leaf, var target: T)",
             ),
             ORIGINAL.replace("class Holder(val nested:", "class Holder(var nested:"),
+            ORIGINAL.replace(
+                "class Leaf(val label: String)",
+                "class Leaf(val label: String) { deinit() {} }",
+            ),
+            ORIGINAL.replace("val source =", "var source =").replace(
+                "    println(live)",
+                "    source = listOf(Holder(Leaf(\"changed\"), 0))\n    println(live)",
+            ),
         ] {
             inspect(&source, split, None);
             let fixture = fixture_for(&source, split);
@@ -365,6 +385,17 @@ fn brx04_source_observation_refuses_adjacent_unapproved_shapes() {
                     .any(|row| row.code() == old && row.primary_span() == *marker)
             );
             assert!(product.validate().is_err());
+            let ordinary = fixture.shared();
+            assert!(
+                ordinary
+                    .diagnostics()
+                    .iter()
+                    .any(|row| row.code() == old && row.primary_span() == *marker),
+                "ordinary adjacent rejection: {:?}",
+                ordinary.diagnostics()
+            );
+            assert!(ordinary.indexed_lexical_borrows.is_empty());
+            assert!(ordinary.validate().is_err());
         }
     }
 }
@@ -450,10 +481,41 @@ fn brx04_private_actual_loan_and_retirement_keep_exact_source_root() {
                 panic!("unique actual retirement and owner cleanup actions");
             };
             assert!(end_index < drop_index);
-            assert!(product.validate().is_ok());
-            // The watch has been removed; ordinary analysis must still refuse.
+            assert!(product.clone().validate().is_ok());
+            // The old feature-only acquisition remains isolated; the explicitly
+            // approved ordinary route now independently proves this exact site.
+            assert!(
+                product
+                    .indexed_lexical_borrow(fixture.typed.types(), proof.function)
+                    .is_none()
+            );
             let ordinary = fixture.shared();
-            assert!(ordinary.validate().is_err());
+            let receipt = ordinary
+                .indexed_lexical_borrow(fixture.typed.types(), proof.function)
+                .expect("ordinary same-analysis receipt");
+            assert_eq!(receipt.owner(), proof.owner);
+            assert_eq!(receipt.binding(), proof.binding);
+            assert_eq!(receipt.index(), index);
+            let [catalog] = ordinary
+                .loan_action_observations()
+                .iter()
+                .filter(|row| row.source() == proof.owner.source_unit())
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("actual catalog")
+            };
+            let [end_id, drop_id] = receipt.actions();
+            assert!(
+                matches!(catalog.action(end_id),Some(UnitLoanAction::BorrowBindingEnd(end)) if end.binding()==proof.binding && end.point()==UnitDropPoint::AfterStatement(proof.output))
+            );
+            assert!(
+                matches!(catalog.action(drop_id),Some(UnitLoanAction::Cleanup{action:UnitIterationCleanupAction::Drop(row),point}) if row.target()==UnitDropTarget::Named(proof.owner)&&*point==UnitDropPoint::AfterStatement(proof.output))
+            );
+            assert!(
+                source.action(end_id).is_none() && source.action(drop_id).is_none(),
+                "distinct actual catalogs"
+            );
+            assert!(ordinary.validate().is_ok());
         }
     }
 }
@@ -507,6 +569,20 @@ fn brx04_private_actual_shared_loan_rejects_live_root_move() {
         );
         assert!(!product.diagnostics().iter().any(|row| row.code() == old));
         assert!(product.validate().is_err());
+        let ordinary = fixture.shared();
+        assert!(
+            ordinary
+                .diagnostics()
+                .iter()
+                .any(|row| row.code() == loan && row.primary_span() == attempt)
+        );
+        assert!(!ordinary.diagnostics().iter().any(|row| row.code() == old));
+        assert!(
+            ordinary
+                .indexed_lexical_borrow(fixture.typed.types(), proof.function)
+                .is_none()
+        );
+        assert!(ordinary.validate().is_err());
     }
 }
 
