@@ -598,42 +598,55 @@ pub struct UnitIndexedLexicalBorrow {
     actions: [UnitLoanActionId; 2],
 }
 impl UnitIndexedLexicalBorrow {
+    /// Source containing the authenticated function and all recorded spans.
     pub const fn source(&self) -> SourceId {
         self.source
     }
+    /// Authored function owning this exact lexical borrow.
     pub const fn function(&self) -> UnitItemId {
         self.candidate.function
     }
+    /// Named readonly List owner retained through the lexical output.
     pub const fn owner(&self) -> UnitSymbolId {
         self.candidate.owner
     }
+    /// Lexical Shared borrow binding introduced by the initializer.
     pub const fn binding(&self) -> UnitSymbolId {
         self.candidate.binding
     }
+    /// Initializer expression whose committed address was verified.
     pub const fn initializer(&self) -> UnitExpressionId {
         self.candidate.initializer
     }
+    /// Checked List element address descriptor for the constant index.
     pub const fn address(&self) -> UnitElementPlaceDescriptor {
         self.candidate.address
     }
+    /// Two ordered checked class-field projections from the element to String.
     pub const fn fields(&self) -> [UnitAggregateProjectionDescriptor; 2] {
         self.candidate.fields
     }
+    /// Checked container formation expression for the named owner.
     pub const fn formation(&self) -> UnitExpressionId {
         self.candidate.formation
     }
+    /// Constant element index proved by the checked address.
     pub const fn index(&self) -> u32 {
         self.candidate.index
     }
+    /// Final output statement after which the borrow ends and owner drops.
     pub const fn output(&self) -> UnitStatementId {
         self.candidate.output
     }
+    /// Original lexical borrow marker span.
     pub const fn marker(&self) -> Span {
         self.marker
     }
+    /// Declaration span of the owner matched by its cleanup action.
     pub const fn owner_origin(&self) -> Span {
         self.owner_origin
     }
+    /// Ordered actual action identities: lexical borrow end, then owner drop.
     pub fn actions(&self) -> &[UnitLoanActionId; 2] {
         &self.actions
     }
