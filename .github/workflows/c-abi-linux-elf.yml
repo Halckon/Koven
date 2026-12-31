@@ -1,0 +1,83 @@
+name: C ABI Linux ELF Verification
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'crates/lang-codegen/src/c_abi*.rs'
+      - 'crates/lang-codegen/src/llvm/adapter/c_library_*.rs'
+      - 'crates/lang-cli/src/linker/c_library.rs'
+      - 'crates/lang-cli/tests/c_library_*.rs'
+      - '.github/workflows/c-abi-linux-elf.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'crates/lang-codegen/src/c_abi*.rs'
+      - 'crates/lang-codegen/src/llvm/adapter/c_library_*.rs'
+      - 'crates/lang-cli/src/linker/c_library.rs'
+      - 'crates/lang-cli/tests/c_library_*.rs'
+      - '.github/workflows/c-abi-linux-elf.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  linux-elf-c-abi:
+    name: C ABI ELF Shared Library & Symbol Visibility (ubuntu-26.04)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    container:
+      image: ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e
+      options: --user 1001:1001
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Verify unprivileged container mounts
+        run: |
+          set -euo pipefail
+          [[ "$(id -u)" == 1001 ]]
+          mkdir -p "$HOME/.cargo"
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+      - name: Verify pinned Linux toolchain offline
+        run: bash scripts/verify_ci_toolchain_image.sh
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: c-abi-linux-elf
+          shared-key: ubuntu-26.04-x86_64-rust-1.96.0-llvm-21.1.8-${{ hashFiles('Cargo.lock', 'scripts/verify_ci_toolchain_image.sh') }}
+      - name: Run lang-codegen C ABI unit tests
+        run: cargo test --locked -p lang-codegen --lib c_abi
+      - name: Run all C library CLI integration tests on Linux ELF
+        run: cargo test --locked -p lang-cli --tests c_library_
+      - name: Verify ELF .so dynamic symbol visibility matches --export whitelist
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/koven-elf-symbol-check"
+          rm -rf "$work"
+          mkdir -p "$work/dist"
+          cat > "$work/smoke.ko" <<'EOF'
+          fun internalHelper(x: Int): Int = x + 1
+          fun publicAdd(a: Int, b: Int): Int = internalHelper(a) + b
+          EOF
+          cargo run --locked -p lang-cli -- build "$work/smoke.ko" \
+            --lib-kind shared \
+            --lib-name koven_elf_smoke \
+            --out-dir "$work/dist" \
+            --export publicAdd:koven_public_add
+          so="$work/dist/libkoven_elf_smoke.so"
+          test -f "$so"
+          exports="$(nm -D --defined-only "$so" | awk '{print $3}' | grep -E '^(koven_public_add|internalHelper)$' | sort -u)"
+          printf 'Matched dynamic exports:\n%s\n' "$exports"
+          test "$exports" = "koven_public_add"
