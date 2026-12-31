@@ -665,3 +665,22 @@ fun main(): Unit {
         b"sz:3:3:0\nv=hi\nhi:hi\n",
     );
 }
+
+#[test]
+fn rc_string_value_length_and_is_empty() {
+    assert_both_native_entries(
+        r#"
+fun main(): Unit {
+    val r: Rc<String> = Rc("hello")
+    val r2 = r.share()
+    val empty: Rc<String> = Rc("")
+    val empty2 = empty.share()
+    val utf8: Rc<String> = Rc("你好")
+
+    println("len:${r.value.length}:${r2.value.length}:${empty.value.length}:${utf8.value.length}")
+    println("empty:${empty.value.isEmpty()}:${empty2.value.isEmpty()}:${r.value.isEmpty()}")
+}
+"#,
+        b"len:5:5:0:6\nempty:true:true:false\n",
+    );
+}

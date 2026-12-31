@@ -272,6 +272,15 @@ impl Checker<'_, '_> {
                 loan.call() == self.id(call)
                     && (loan.argument() == self.id(value) || loan.argument() == self.id(root))
                     && loan.kind() == LoanKind::Shared
+            }) || self.inputs.owned.receiver_facts().iter().any(|fact| {
+                fact.call() == self.id(call)
+                    && matches!(
+                        fact.source(),
+                        lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(expr)
+                            if expr == self.id(value) || expr == self.id(root)
+                    )
+                    && fact.kind()
+                        == lang_frontend::ownership_checking::UnitReceiverOwnershipKind::SharedLoan
             }) || self
                 .inputs
                 .shared_display_receiver(self.id(call), self.id(value))
