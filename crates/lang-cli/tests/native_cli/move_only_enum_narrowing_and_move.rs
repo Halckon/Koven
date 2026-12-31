@@ -906,3 +906,27 @@ fun main() {
 "#;
     assert_both_native_entries(source, b"119\n");
 }
+
+#[test]
+fn generic_class_rc_map_fields() {
+    let source = r#"
+class Cache<K: Hashable, V: Copyable>(val m: Rc<Map<K, V>>)
+class Bi<T: Hashable>(val m: Rc<Map<T, T>>)
+value class VCache<K: Hashable, V: Copyable>(val m: Rc<Map<K, V>>)
+
+fun main() {
+    val c = Cache(Rc(mapOf(Pair("a", 10), Pair("b", 20))))
+    var sum = 0
+    for ((k, v) in c.m.value) {
+        sum = sum + v + k.length
+    }
+    val b = Bi(Rc(mapOf(Pair(1, 10), Pair(2, 20))))
+    val vc = VCache(Rc(mapOf(Pair("x", 5))))
+    val total = c.m.value.size + (c.m.value.get("a") ?: 0) + sum +
+        b.m.value.size + (b.m.value.get(2) ?: 0) +
+        vc.m.value.size + (vc.m.value.get("x") ?: 0)
+    println(total.toString())
+}
+"#;
+    assert_both_native_entries(source, b"72\n");
+}

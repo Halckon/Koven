@@ -464,7 +464,7 @@ fn supported_nested_runtime_field_recipe_with(
     if !contains_type_parameter(typed, kind) {
         return true;
     }
-    match kind {
+    let result = match kind {
         UnitTypeKind::TypeParameter(parameter) => owner.type_parameters().contains(parameter),
         UnitTypeKind::Intrinsic {
             constructor,
@@ -489,6 +489,22 @@ fn supported_nested_runtime_field_recipe_with(
                         *argument,
                         visiting,
                     )
+            )
+        }
+        UnitTypeKind::Intrinsic {
+            constructor,
+            arguments,
+        } if *constructor == IntrinsicTypeConstructor::Map
+            || (owner.kind() == NominalKind::Class
+                && *constructor == IntrinsicTypeConstructor::MutableMap) =>
+        {
+            matches!(
+                arguments.as_slice(),
+                [key, value]
+                    if supported_nested_runtime_field_recipe_with(typed, owner, *key, visiting)
+                        && supported_nested_runtime_field_recipe_with(
+                            typed, owner, *value, visiting,
+                        )
             )
         }
         UnitTypeKind::Nominal {
@@ -528,7 +544,9 @@ fn supported_nested_runtime_field_recipe_with(
         | UnitTypeKind::IntegerLiteral(_)
         | UnitTypeKind::Deferred(_)
         | UnitTypeKind::Error => false,
-    }
+    };
+    visiting.remove(&template);
+    result
 }
 
 fn direct_owner_type_parameter(
