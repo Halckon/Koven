@@ -287,6 +287,9 @@ pub use compilation_unit::{
 #[doc(hidden)]
 pub use compilation_unit::with_1498_private_lexical_facts;
 #[cfg(feature = "loan-observation-test-support")]
+#[doc(hidden)]
+pub use compilation_unit::{Mbc02Observation, Mbc02Site, observe_mbc02_private};
+#[cfg(feature = "loan-observation-test-support")]
 pub use compilation_unit::{
     Row03EdgeObservation, Row03Observation, Row03Site, observe_row03_private,
 };

@@ -568,6 +568,14 @@ impl DropPlanner<'_, '_> {
                 &Action::EndCallLoan(loan.clone()),
                 super::receiver_loan_end::vpl01_private::Phase::Begin,
             );
+            #[cfg(feature = "loan-observation-test-support")]
+            super::receiver_loan_end::mbc02_private::record(
+                self,
+                state.lambda,
+                state.iterations.is_empty(),
+                &Action::EndCallLoan(loan.clone()),
+                true,
+            );
             state.pending_loans.push(super::model::PendingLoan(
                 Action::EndCallLoan(loan.clone()),
                 self.loop_boundaries.len(),

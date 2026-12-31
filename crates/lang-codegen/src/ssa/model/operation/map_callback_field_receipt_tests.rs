@@ -3,12 +3,15 @@
 use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
 use lang_frontend::{
     name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},
-    ownership_checking::{LoanKind, UnitCallableOrigin, UnitDropPoint, UnitLoanTarget},
+    ownership_checking::{
+        LoanKind, UnitCallableOrigin, UnitLoanTarget, UnitReceiverOwnershipKind,
+        UnitReceiverOwnershipTarget,
+    },
     parser::{Expression, Item, NameMarker, VariableKind},
     type_checking::{
         BuiltinType, CallableResultSource, Copyability, NominalKind, ParameterMode,
-        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallTarget,
-        UnitExpressionId, UnitTypeKind,
+        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallReceiverOrigin,
+        UnitCallTarget, UnitExpressionId, UnitTypeKind,
     },
 };
 use std::collections::BTreeMap;
@@ -58,6 +61,7 @@ fn observe(unit: &UnitSource) -> Vec<Observed> {
     let ends = unique(owned.direct_call_loan_ends(), |row| {
         (row.loan().call(), row.loan().argument())
     });
+    let receivers = unique(owned.receiver_facts(), |row| row.call());
     let projections = unique(typed.aggregate_projections(), |row| row.expression());
     let symbols = unique(
         names.source_units()[source_unit.index()]
@@ -310,14 +314,14 @@ fn observe(unit: &UnitSource) -> Vec<Observed> {
         let Some(Some(loan)) = loans.get(&(call, operand)) else {
             continue;
         };
-        let Some(Some(end)) = ends.get(&(call, operand)) else {
-            continue;
-        };
         if loan.kind() != LoanKind::Shared
             || loan.begin_span().source_id() != source_id
+            || loan.begin_span() != node(operand).expect("actual operand").span()
+            || loan.end_span() != node(call).expect("actual call").span()
+            || !owned.call_argument_completed(operand)
+            || !owned.call_site_was_entered(call)
+            || owned.call_may_dispatch(call) != Some(true)
             || !matches!(loan.target(), UnitLoanTarget::Place(place) if place.root() == formal && place.as_field_path() == Some(&[field.symbol()]))
-            || end.loan() != *loan
-            || end.point() != UnitDropPoint::CallReturn(call)
         {
             continue;
         }
@@ -333,13 +337,25 @@ fn observe(unit: &UnitSource) -> Vec<Observed> {
         let UnitReferenceTarget::Symbol(map_root) = map_reference.target() else {
             continue;
         };
+        let Some(Some(map_receiver)) = receivers.get(&map.expression()) else {
+            continue;
+        };
         if !matches!(map_node.payload(), Expression::Name)
             || map_loan.kind() != LoanKind::Shared
-            || map_loan.begin_span().source_id() != source_id
-            || !matches!(map_loan.target(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == *map_root)
+            || map_loan.begin_span() != map_node.span()
+            || map_receiver.source() != UnitCallReceiverOrigin::Expression(map.receiver())
+            || map_receiver.kind() != UnitReceiverOwnershipKind::SharedLoan
+            || map_receiver.is_receiver_reservation()
+            || map_receiver.begin_span() != map_loan.begin_span()
+            || map_receiver.end_span() != map_loan.end_span()
+            || !matches!((map_loan.target(), map_receiver.target()), (UnitLoanTarget::Place(place), UnitReceiverOwnershipTarget::Place(receiver)) if place == receiver && place.is_root() && place.root() == *map_root)
         {
             continue;
         }
+        // This narrow Lambda child has no ordinary direct-call End publication.
+        // The feature-only actual pending token observer below is required to
+        // prove a normal retirement, rather than fabricating one from a loan.
+        assert!(!ends.contains_key(&(call, operand)));
         observed.push(Observed {
             query: map.expression(),
             action,
@@ -352,6 +368,106 @@ fn observe(unit: &UnitSource) -> Vec<Observed> {
     observed
 }
 
+#[cfg(feature = "loan-observation-test-support")]
+fn private_retirement(unit: &UnitSource, source: &Observed) {
+    use lang_frontend::{
+        name_resolution::{SourceUnitInput, SourceUnitKey},
+        ownership_checking::{
+            Mbc02Site, UnitDropPoint, legacy_ownership_eq, observe_mbc02_private,
+        },
+        source::SourceMap,
+        type_checking::standard_environments,
+    };
+    let [entry] = unit.names().names().index().source_units() else {
+        panic!("one admitted source");
+    };
+    let parsed = unit.parsed();
+    let input = match entry.key() {
+        SourceUnitKey::Rooted { root, logical_path } => SourceUnitInput::new(
+            root.as_str(),
+            logical_path.as_str(),
+            parsed.source_id(),
+            parsed,
+        ),
+        SourceUnitKey::MemoryDocument => {
+            SourceUnitInput::memory_document(parsed.source_id(), parsed)
+        }
+    };
+    let env = standard_environments().1;
+    let site = Mbc02Site {
+        source: parsed.source_id(),
+        query: source.query,
+        action: source.action,
+        formal: source.formal,
+        call: source.call,
+        operand: source.operand,
+        field: source.field,
+    };
+    let run = |sites: &[Mbc02Site]| {
+        let (product, rows) = observe_mbc02_private(
+            unit.sources(),
+            std::slice::from_ref(&input),
+            unit.names(),
+            &env,
+            unit.basic_types(),
+            sites,
+        )
+        .expect("same ordinary FE analysis");
+        assert!(legacy_ownership_eq(unit.ownership(), &product));
+        rows
+    };
+    let rows = run(&[site]);
+    let [row] = rows.as_slice() else {
+        panic!("one actual privately removed callback child: {rows:?}");
+    };
+    assert_eq!(row.site, site);
+    assert_eq!(row.point, UnitDropPoint::CallReturn(site.call));
+    let [loan] = unit
+        .ownership()
+        .loans()
+        .iter()
+        .filter(|loan| loan.call() == source.call && loan.argument() == source.operand)
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one original checker token");
+    };
+    assert_eq!(&row.token, loan);
+    assert!(run(&[]).is_empty());
+    assert!(run(&[site, site]).is_empty());
+    assert!(
+        run(&[Mbc02Site {
+            query: site.call,
+            ..site
+        }])
+        .is_empty()
+    );
+    assert!(
+        run(&[Mbc02Site {
+            operand: site.action,
+            ..site
+        }])
+        .is_empty()
+    );
+    assert!(
+        run(&[Mbc02Site {
+            field: site.formal,
+            ..site
+        }])
+        .is_empty()
+    );
+    let mut foreign = SourceMap::new();
+    let foreign_id = foreign
+        .add_source("foreign.ko", "fun entry(): Unit {}")
+        .unwrap();
+    assert!(
+        run(&[Mbc02Site {
+            source: foreign_id,
+            ..site
+        }])
+        .is_empty()
+    );
+}
+
 const DIRECT: &str = r#"value class Entry(val label: String)
 fun visit(borrow m: MutableMap<String, Entry>): Boolean { return m.withValue("a", { value -> println(value.label) }) }
 fun entry(): Unit { var m = mutableMapOf<String, Entry>(); m.put("a".clone(), Entry("old".clone())); println("${visit(m)}") }"#;
@@ -362,12 +478,28 @@ fn mbc02_inline_field_private_source_authority_both_layouts() {
         let source = analyze("map-inline-field.ko", DIRECT).unwrap();
         source.assert_frontend_clean();
         let observations = observe(&source);
+        if observations.len() != 1 {
+            eprintln!(
+                "actual MBC02 candidate facts: maps={:?} bindings={:?} origins={:?} closures={:?} captures={:?} projections={:?} loans={:?} receivers={:?} ends={:?}",
+                source.types().map_with_values(),
+                source.ownership().bindings(),
+                source.ownership().callable_origins(),
+                source.ownership().closures(),
+                source.ownership().captures(),
+                source.types().aggregate_projections(),
+                source.ownership().loans(),
+                source.ownership().receiver_facts(),
+                source.ownership().direct_call_loan_ends()
+            );
+        }
         assert_eq!(
             observations.len(),
             1,
-            "one direct lambda formal's exact Shared field+CallReturn; no production admission: {observations:?}"
+            "one direct lambda formal's exact Shared field; no ordinary End publication: {observations:?}"
         );
         let observation = &observations[0];
+        #[cfg(feature = "loan-observation-test-support")]
+        private_retirement(&source, observation);
         assert_eq!(
             observation.action.source_unit(),
             observation.formal.source_unit()
@@ -384,11 +516,14 @@ fn mbc02_inline_field_private_source_authority_both_layouts() {
             .replace("visit(m)", "visit(m, \"row\")");
         let source = analyze("map-inline-field-capture.ko", &with_capture).unwrap();
         source.assert_frontend_clean();
+        let observations = observe(&source);
         assert_eq!(
-            observe(&source).len(),
+            observations.len(),
             1,
             "independent Shared String capture must not replace the slot formal"
         );
+        #[cfg(feature = "loan-observation-test-support")]
+        private_retirement(&source, &observations[0]);
 
         // A valid callback reading a captured value is not the slot formal.
         let captured = DIRECT
