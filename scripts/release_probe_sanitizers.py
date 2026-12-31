@@ -54,6 +54,8 @@ STANDARD_PROBE_INPUTS = {
     # SPEC-0884：v0.55/v0.56 标准库探针，输入与 CLI 授权的同一份源码。
     "path.ko": ("crates/lang-std/koven/io/path.ko", frozenset({"z07_io_path_join", "z12_stderr_write"})),
     "stderr.ko": ("crates/lang-std/koven/io/stderr.ko", frozenset({"z12_stderr_write"})),
+    # SPEC-1594：stderr.info() 用 file 源声明的 StreamInfo/StreamKind，随导出核对同一份源码。
+    "file.ko": ("crates/lang-std/koven/io/file.ko", frozenset({"z12_stderr_write"})),
     # SPEC-1034：net.ko import koven.time，time.ko 又 import koven.math；net 探针随导出核对这两份源。
     "math.ko": (
         "crates/lang-std/koven/math/math.ko",

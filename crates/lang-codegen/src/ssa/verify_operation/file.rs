@@ -65,6 +65,13 @@ pub(super) fn file_call_contract(
             shared_handle(handle) && integer::shared_byte_array(module, function, bytes)
         }
         FileCall::Close { handle } => value_type(function, handle).is_some_and(is_file_handle),
+        // SPEC-1594：上限与流编号为 Koven Int；读流只借用 `FileHandle`。
+        FileCall::SourceOpen { .. } | FileCall::EnvironmentRead { .. } => true,
+        FileCall::SourceRead { handle, limit } => shared_handle(handle) && value_is(limit, false),
+        FileCall::StdinReadBytes { limit } => value_is(limit, false),
+        FileCall::StreamInfo { stream } | FileCall::StreamIsTerminal { stream } => {
+            value_is(stream, false)
+        }
     };
     let path = call
         .path()

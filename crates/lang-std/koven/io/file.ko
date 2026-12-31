@@ -8,6 +8,7 @@ package koven.io
 // SPEC-0965：Directory.list 同样复用句柄原语（directoryLoad 交出同布局的打包句柄）；
 // -4 表示条目数超过 maxEntries，-8 负的宿主文件大小，-9 打包结果超过 Int 上限。
 // SPEC-1432：-10 表示定位写越过文件末尾，对外映射到 InvalidInput。
+// SPEC-1594：-7 也表示分块读取遇到 EOF（本次没有字节）；-11 表示读流打开的是目录。
 
 private fun completeFileOperation(): Unit {}
 
@@ -120,6 +121,58 @@ public object File {
         }
         return Ok(FileSink(fileAdopt(fd), path.clone()))
     }
+
+    // SPEC-1594：返回 Ok 之前已真实只读打开；目录在返回前拒绝。
+    public fun source(path: String): Result<FileSource, IoError> {
+        if (fileHasNul(path)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.source", path.clone(), "path contains NUL"))
+        }
+        val fd = fileSourceOpen(path)
+        if (fd == -11L) {
+            return Err(IoError(IoErrorKind.Other, "File.source", path.clone(), "path is a directory"))
+        }
+        if (fd < 0L) {
+            return Err(fileStatusError(fd.toInt(), "File.source", path))
+        }
+        return Ok(FileSource(fileAdopt(fd), path.clone()))
+    }
+}
+
+// SPEC-1594：把分块读取交出的句柄复制为独立数组并释放句柄。
+private fun loadedChunk(handle: Long): Array<UByte> {
+    val bytes = Array<UByte>(fileLoadedSize(handle), { index -> fileLoadedByte(handle, index) })
+    fileRelease(handle)
+    return bytes
+}
+
+private fun emptyChunk(): Array<UByte> = Array<UByte>(0, { index -> 0u })
+
+// SPEC-1594 文件读取流 owner：同 FileSink，关闭权只由私有释放凭据持有，显式 close 与析构共享
+// 同一凭据。read 只共享借用接收者；宿主维护读取位置。
+public value class FileSource(private val handle: FileHandle, private val path: String) {
+    // maxBytes 为负 InvalidInput；为 0 时直接返回空数组，不调用宿主；否则一次宿主读取，
+    // 返回 1..maxBytes 字节（短读不表示 EOF），EOF 返回 null。
+    public fun read(maxBytes: Int): Result<Array<UByte>?, IoError> {
+        if (maxBytes < 0) {
+            return Err(IoError(IoErrorKind.InvalidInput, "FileSource.read", this.path.clone(), "maxBytes is negative"))
+        }
+        if (maxBytes == 0) { return Ok(emptyChunk()) }
+        val chunk = fileSourceRead(this.handle, maxBytes)
+        if (chunk == -7L) { return Ok(null) }
+        if (chunk < 0L) {
+            return Err(fileStatusError(chunk.toInt(), "FileSource.read", this.path))
+        }
+        return Ok(loadedChunk(chunk))
+    }
+
+    public own fun close(): Result<Unit, IoError> {
+        val (handle, path) = this
+        val status = fileClose(handle)
+        if (status < 0) {
+            return Err(fileStatusError(status, "FileSource.close", path))
+        }
+        return Ok(completeFileOperation())
+    }
 }
 
 // SPEC-1593：写入共享借用凭据与数组，写尽全部字节；空数组不调用宿主。
@@ -191,9 +244,100 @@ private fun stdinLine(maxBytes: Int): Result<String?, IoError> {
     return Ok(textCopyBytes(bytes))
 }
 
+private fun stdinBytesError(status: Int): IoError {
+    if (status == -1) {
+        return IoError(IoErrorKind.NotFound, "stdin.readBytes", null, "standard input not found")
+    }
+    if (status == -2) {
+        return IoError(IoErrorKind.PermissionDenied, "stdin.readBytes", null, "permission denied")
+    }
+    if (status == -3) {
+        return IoError(IoErrorKind.LimitExceeded, "stdin.readBytes", null, "host size or quota limit exceeded")
+    }
+    return IoError(IoErrorKind.Other, "stdin.readBytes", null, "could not read standard input")
+}
+
+// SPEC-1594：语义同 FileSource.read；无库缓冲，可与 readLine 按调用顺序混用。
+private fun stdinBytes(maxBytes: Int): Result<Array<UByte>?, IoError> {
+    if (maxBytes < 0) {
+        return Err(IoError(IoErrorKind.InvalidInput, "stdin.readBytes", null, "maxBytes is negative"))
+    }
+    if (maxBytes == 0) { return Ok(emptyChunk()) }
+    val chunk = stdinReadBytes(maxBytes)
+    if (chunk == -7L) { return Ok(null) }
+    if (chunk < 0L) { return Err(stdinBytesError(chunk.toInt())) }
+    return Ok(loadedChunk(chunk))
+}
+
+// SPEC-1594：标准流的种类；Terminal 是宿主 isatty 认可的字符设备。
+public enum class StreamKind {
+    File,
+    Directory,
+    Pipe,
+    Terminal,
+    CharacterDevice,
+    Socket,
+    Other
+}
+
+// SPEC-1594：一次 fstat 快照。size 只对 File 有值（总大小，不扣除继承的读取位置）；position 只对
+// 可定位的 File 有值；blockSize 是宿主报告的正 st_blksize，没有时为 null。构造器公开，用户构造的值
+// 不受这些约束。
+public class StreamInfo(
+    public val kind: StreamKind,
+    public val size: Long?,
+    public val position: Long?,
+    public val blockSize: Long?
+)
+
+// 句柄布局见 runtime：byte 0 kind，byte 1 flags（bit0 size、bit1 position、bit2 blockSize），
+// 8/16/24 起为三个 i64 LE。三份标准流源各自持有同样的私有解码（私有声明不跨文件）。
+private fun stdinInfoField(handle: Long, flag: Int, at: Int): Long? {
+    if (fileLoadedByte(handle, 1).toInt() / flag % 2 == 0) { return null }
+    var value = 0L
+    var offset = 8
+    while (offset > 0) {
+        offset = offset - 1
+        value = value * 256L + fileLoadedByte(handle, at + offset).toLong()
+    }
+    return value
+}
+
+private fun stdinStreamKind(code: Int): StreamKind {
+    if (code == 0) { return StreamKind.File }
+    if (code == 1) { return StreamKind.Directory }
+    if (code == 2) { return StreamKind.Pipe }
+    if (code == 3) { return StreamKind.Terminal }
+    if (code == 4) { return StreamKind.CharacterDevice }
+    if (code == 5) { return StreamKind.Socket }
+    return StreamKind.Other
+}
+
+private fun stdinInfo(): Result<StreamInfo, IoError> {
+    val handle = streamInfo(0)
+    if (handle < 0L) {
+        return Err(IoError(IoErrorKind.Other, "stdin.info", null, "could not inspect standard input"))
+    }
+    val info = StreamInfo(
+        stdinStreamKind(fileLoadedByte(handle, 0).toInt()),
+        stdinInfoField(handle, 1, 8),
+        stdinInfoField(handle, 2, 16),
+        stdinInfoField(handle, 4, 24)
+    )
+    fileRelease(handle)
+    return Ok(info)
+}
+
 public object stdin {
     // Guide 13：EOF 前无字节为 null；LF／CRLF 去终止符；上限按终止符之前的原始字节计。
     public fun readLine(maxBytes: Int): Result<String?, IoError> = stdinLine(maxBytes)
+
+    // SPEC-1594：原始字节分块读取；EOF 为 null。
+    public fun readBytes(maxBytes: Int): Result<Array<UByte>?, IoError> = stdinBytes(maxBytes)
+
+    public fun info(): Result<StreamInfo, IoError> = stdinInfo()
+
+    public fun isTerminal(): Boolean = streamIsTerminal(0) != 0
 }
 
 public enum class DirectoryEntryKind {

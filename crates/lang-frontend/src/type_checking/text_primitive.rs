@@ -169,11 +169,24 @@ pub enum FileOperation {
     SinkWrite,
     /// SPEC-1593：`fileClose(own handle)` 消费凭据，恰好一次调用宿主 close，返回 0 或负分类码。
     Close,
+    /// SPEC-1594：`fileSourceOpen(path)` 以只读方式打开（目录在返回前拒绝），返回非负描述符或负分类码。
+    SourceOpen,
+    /// SPEC-1594：`fileSourceRead(handle, maxBytes)` 共享借用凭据，一次宿主读取（EINTR 重试）到与 `Load`
+    /// 相同布局的句柄；EOF 返回 -7，失败返回负分类码。调用方保证 `maxBytes > 0`。
+    SourceRead,
+    /// SPEC-1594：`stdinReadBytes(maxBytes)` 与 `SourceRead` 相同，读取继承的标准输入。
+    StdinReadBytes,
+    /// SPEC-1594：`streamInfo(stream)` 对标准流（0 stdin、1 stdout、2 stderr）做一次 fstat，打包为同布局句柄。
+    StreamInfo,
+    /// SPEC-1594：`streamIsTerminal(stream)` 宿主 isatty，返回 1 或 0。
+    StreamIsTerminal,
+    /// SPEC-1594：`environmentRead(name)` 读取环境变量值到同布局句柄；不存在返回 -7。只授权给 environment 源。
+    EnvironmentRead,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 24] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -192,6 +205,12 @@ impl FileOperation {
         Self::Adopt,
         Self::SinkWrite,
         Self::Close,
+        Self::SourceOpen,
+        Self::SourceRead,
+        Self::StdinReadBytes,
+        Self::StreamInfo,
+        Self::StreamIsTerminal,
+        Self::EnvironmentRead,
     ];
 
     /// 宿主原语名；只在授权的对应标准源内可调用。
@@ -215,6 +234,12 @@ impl FileOperation {
             Self::Adopt => "fileAdopt",
             Self::SinkWrite => "fileSinkWrite",
             Self::Close => "fileClose",
+            Self::SourceOpen => "fileSourceOpen",
+            Self::SourceRead => "fileSourceRead",
+            Self::StdinReadBytes => "stdinReadBytes",
+            Self::StreamInfo => "streamInfo",
+            Self::StreamIsTerminal => "streamIsTerminal",
+            Self::EnvironmentRead => "environmentRead",
         }
     }
 }
@@ -327,6 +352,14 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::Adopt) => (&[B(Long)], FileHandle),
             Self::File(FileOperation::SinkWrite) => (&[FileHandle, Bytes], B(Int)),
             Self::File(FileOperation::Close) => (&[FileHandle], B(Int)),
+            Self::File(FileOperation::SourceOpen | FileOperation::EnvironmentRead) => {
+                (&[B(String)], B(Long))
+            }
+            Self::File(FileOperation::SourceRead) => (&[FileHandle, B(Int)], B(Long)),
+            Self::File(FileOperation::StdinReadBytes | FileOperation::StreamInfo) => {
+                (&[B(Int)], B(Long))
+            }
+            Self::File(FileOperation::StreamIsTerminal) => (&[B(Int)], B(Int)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset | Self::StdoutWriteBytes | Self::StderrWriteBytes => {
@@ -423,6 +456,27 @@ impl StandardPrimitiveKind {
                 | FileOperation::TimeWallNanos
                 | FileOperation::TimeSleepNanos,
             ) => environment.primitive_sources.time == Some(source),
+            // SPEC-1594：环境变量只授权给 environment 源；标准流信息还授权给 stdout、stderr 源；
+            // 已读句柄的只读访问与释放另授权给这三份源，用于解码上述原语交出的句柄。
+            Self::File(FileOperation::EnvironmentRead) => {
+                environment.primitive_sources.environment == Some(source)
+            }
+            Self::File(FileOperation::StreamInfo | FileOperation::StreamIsTerminal) => {
+                let sources = environment.primitive_sources;
+                [sources.file, sources.stdout, sources.stderr].contains(&Some(source))
+            }
+            Self::File(
+                FileOperation::LoadedSize | FileOperation::LoadedByte | FileOperation::Release,
+            ) => {
+                let sources = environment.primitive_sources;
+                [
+                    sources.file,
+                    sources.stdout,
+                    sources.stderr,
+                    sources.environment,
+                ]
+                .contains(&Some(source))
+            }
             Self::File(_) => environment.primitive_sources.file == Some(source),
             Self::NetTcpOpen
             | Self::NetAdopt

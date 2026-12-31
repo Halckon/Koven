@@ -11,6 +11,43 @@ private fun stderrWriteError(status: Int, own operation: String): IoError {
     return IoError(kind, operation, null, "could not write standard error")
 }
 
+// SPEC-1594：标准流信息；解码同 file 源的 stdin（私有声明不跨文件，故各持一份）。
+private fun stderrInfoField(handle: Long, flag: Int, at: Int): Long? {
+    if (fileLoadedByte(handle, 1).toInt() / flag % 2 == 0) { return null }
+    var value = 0L
+    var offset = 8
+    while (offset > 0) {
+        offset = offset - 1
+        value = value * 256L + fileLoadedByte(handle, at + offset).toLong()
+    }
+    return value
+}
+
+private fun stderrStreamKind(code: Int): StreamKind {
+    if (code == 0) { return StreamKind.File }
+    if (code == 1) { return StreamKind.Directory }
+    if (code == 2) { return StreamKind.Pipe }
+    if (code == 3) { return StreamKind.Terminal }
+    if (code == 4) { return StreamKind.CharacterDevice }
+    if (code == 5) { return StreamKind.Socket }
+    return StreamKind.Other
+}
+
+private fun stderrInfo(): Result<StreamInfo, IoError> {
+    val handle = streamInfo(2)
+    if (handle < 0L) {
+        return Err(IoError(IoErrorKind.Other, "stderr.info", null, "could not inspect standard error"))
+    }
+    val info = StreamInfo(
+        stderrStreamKind(fileLoadedByte(handle, 0).toInt()),
+        stderrInfoField(handle, 1, 8),
+        stderrInfoField(handle, 2, 16),
+        stderrInfoField(handle, 4, 24)
+    )
+    fileRelease(handle)
+    return Ok(info)
+}
+
 public object stderr {
     public fun write(text: String): Result<Unit, IoError> {
         val status = stdErrorWrite(text)
@@ -25,4 +62,8 @@ public object stderr {
     }
 
     public fun flush(): Result<Unit, IoError> = Ok(completeErrorOutput())
+
+    public fun info(): Result<StreamInfo, IoError> = stderrInfo()
+
+    public fun isTerminal(): Boolean = streamIsTerminal(2) != 0
 }

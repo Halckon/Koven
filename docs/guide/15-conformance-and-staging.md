@@ -1,8 +1,8 @@
-# Koven v0.106：一致性、Phase 与实施边界
+# Koven v0.107：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.106） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.107） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.106 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.107 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -673,3 +673,12 @@ v0.106 继承 v0.105，不新增语法、关键字与诊断码，只在 `koven.i
 只在实际加载的 file 标准源内可命名，与网络凭据互不通用；Phase 3 按既有 move-only value class、`own` 接收者与共享借用规则检查；
 Phase 4/5 把打开、写尽与关闭降低为文件 runtime helper，析构尽力关闭。读流、标准输入原始字节、元数据、目录创建、同句柄 sync、
 定位、截断、改名与删除，以及库缓冲、跨线程转移不在本版。
+
+## v0.107 启用边界
+
+v0.107 继承 v0.106，不新增语法、关键字与诊断码，只在 `koven.io` 增加[文件读取流](13-program-runtime-standard-library.md#文件读取流-filesource-与标准输入原始字节)
+`File.source` 与 `FileSource`、`stdin.readBytes`、三条标准流的 `info()` 与 `isTerminal()`、`StreamKind` 与 `StreamInfo`，并在 `koven.system` 增加只读
+[`getenv`](13-program-runtime-standard-library.md#标准流信息与环境变量)（[SPEC-1594](../archive/specs/1594-file-source-and-host-info.md)）。Phase 2 按可信标准源与成员签名定型，读流复用 `FileHandle`
+释放凭据，`getenv` 所在标准源只在用户源引用 `koven.system.getenv` 或通配导入 `koven.system` 时加入编译单元；Phase 3 按既有 move-only value class、`own` 接收者与共享借用规则检查；
+Phase 4/5 把打开、单次分块读取、标准流元信息、终端判定与环境变量读取降低为文件 runtime helper，读流析构尽力关闭。元数据与目录创建、同句柄 sync、
+定位、截断、改名与删除、修改环境、子进程，以及库缓冲、预读与跨线程转移不在本版。

@@ -77,12 +77,19 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
             time,
             members,
             _big,
+            environment,
         ] = &descriptors[4..]
         else {
             panic!(
                 "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file, net, system, transforms, iteration, time and builtin members sources"
             );
         };
+        // SPEC-1594：environment 源取得文本原语与环境变量身份，system 源不取得环境变量身份。
+        assert_eq!(environment.logical_path(), Some(ENV_PATH));
+        assert!(types.is_authorized_environment_source(environment.source_id()));
+        assert!(types.is_authorized_text_source(environment.source_id()));
+        assert!(!types.is_authorized_environment_source(system.source_id()));
+        assert!(!types.is_authorized_system_source(environment.source_id()));
         // SPEC-1326：内建只读成员只取得文本原语与可信扩展身份，同键用户源不取得。
         assert_eq!(members.logical_path(), Some(MEMBERS_PATH));
         assert_ne!(members.source_id(), user);
@@ -447,7 +454,15 @@ fn standard_packages_are_demanded_by_imports_and_qualified_names() {
         MEMBERS_PATH,
         TRANSFORMS_PATH,
     ];
-    let cases: [(&str, &[&str]); 9] = [
+    let with_environment: &[&str] = &[
+        IO_PATH,
+        STDOUT_PATH,
+        STDERR_PATH,
+        FILE_PATH,
+        SYSTEM_PATH,
+        ENV_PATH,
+    ];
+    let cases: [(&str, &[&str]); 16] = [
         ("fun main(): Unit {}\n", &[]),
         (
             "// koven.net koven.io\nfun main(): Unit { val s = \"koven.text\" }\n",
@@ -478,6 +493,36 @@ fn standard_packages_are_demanded_by_imports_and_qualified_names() {
             &[CONCURRENT_PATH, SYSTEM_PATH, ITERATION_PATH],
         ),
         ("fun main(): Unit { val x = mykoven.io.y }\n", &[]),
+        // SPEC-1594：只有引用 getenv（导入、限定名或通配）才追加 environment 源并带上 koven.io。
+        (
+            "import koven.system.getenv\nfun main(): Unit {}\n",
+            with_environment,
+        ),
+        (
+            "fun main(): Unit { val v = koven.system.getenv(\"A\") }\n",
+            with_environment,
+        ),
+        (
+            "import koven.system.*\nfun main(): Unit {}\n",
+            with_environment,
+        ),
+        (
+            "import koven.system.exitProcess\nfun main(): Unit {}\n",
+            &[SYSTEM_PATH],
+        ),
+        (
+            "import koven.system.getenv as env\nfun main(): Unit {}\n",
+            with_environment,
+        ),
+        // 同名前缀的其他名称与子路径不是 getenv。
+        (
+            "import koven.system.getenvX\nfun main(): Unit {}\n",
+            &[SYSTEM_PATH],
+        ),
+        (
+            "import koven.system.getenv.sub.*\nfun main(): Unit {}\n",
+            &[SYSTEM_PATH],
+        ),
     ];
     for (text, demanded) in cases {
         let mut sources = SourceMap::new();
@@ -545,6 +590,15 @@ fn standard_dependencies_match_sources() {
                 "{package} references koven.{other} without a dependency entry"
             );
         }
+    }
+    // SPEC-1594：environment 源只引用 koven.io（及自身 package），由 environment 的判定直接带上 io。
+    let environment = references(ENV_TEXT);
+    for other in demand::ON_DEMAND_PACKAGES {
+        assert_eq!(
+            environment.package(other),
+            other == "io" || other == "system",
+            "{other}"
+        );
     }
     // big 源只读 koven.text，由 big 的判定直接带上。
     let big = references(BIG_TEXT);
