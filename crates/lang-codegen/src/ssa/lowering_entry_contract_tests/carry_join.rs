@@ -573,14 +573,16 @@ fn scalar_join(
     // source seed; the retired forced route's raw-ID/slot order was not a
     // language or SSA requirement. Keep the complete physical lineage oracle.
     ordinary::assert_lineage(
-        sources,
-        parsed,
+        ordinary::JoinContext {
+            sources,
+            parsed,
+            same,
+        },
         module,
         &graph,
         [when_true, when_false],
         &calls,
         &arguments,
-        same,
     );
 }
 

@@ -5,15 +5,23 @@ use super::*;
 use crate::ssa::model::{Instruction, Module};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+pub(super) struct JoinContext<'a> {
+    pub(super) sources: &'a SourceMap,
+    pub(super) parsed: &'a ParsedFile,
+    pub(super) same: bool,
+}
+
 pub(super) fn assert_lineage(
-    sources: &SourceMap,
-    parsed: &ParsedFile,
+    JoinContext {
+        sources,
+        parsed,
+        same,
+    }: JoinContext<'_>,
     module: &Module,
     graph: &Graph<'_>,
     [when_true, when_false]: [BlockId; 2],
     calls: &[&Instruction],
     arguments: &[&Vec<EntityId>],
-    same: bool,
 ) {
     let function = graph.function;
     let entry = graph_entry(function);
@@ -217,12 +225,14 @@ pub(super) fn reject_mutations(
         edge.arguments[selected] = edge.arguments[pending];
     }
     check_mutation(
-        sources,
-        parsed,
+        JoinContext {
+            sources,
+            parsed,
+            same,
+        },
         program,
         entry,
         modes,
-        same,
         &original,
         wrong,
         "wrong actual operand",
@@ -243,12 +253,14 @@ pub(super) fn reject_mutations(
     };
     std::mem::swap(when_true, when_false);
     check_mutation(
-        sources,
-        parsed,
+        JoinContext {
+            sources,
+            parsed,
+            same,
+        },
         program,
         entry,
         modes,
-        same,
         &original,
         wrong,
         "wrong actual branch polarity",
@@ -256,12 +268,14 @@ pub(super) fn reject_mutations(
 }
 
 fn check_mutation(
-    sources: &SourceMap,
-    parsed: &ParsedFile,
+    JoinContext {
+        sources,
+        parsed,
+        same,
+    }: JoinContext<'_>,
     program: &mut Program,
     entry: FunctionId,
     modes: Option<&[ParameterMode]>,
-    same: bool,
     original: &Function,
     wrong: Function,
     label: &str,
