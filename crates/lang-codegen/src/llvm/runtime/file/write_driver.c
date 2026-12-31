@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
+#include <stdint.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -13,6 +14,9 @@ extern int stderr_write(const char *, size_t);
 extern int write_at(const char *, size_t, const char *, size_t, off_t);
 extern int sync_file(const char *, size_t);
 extern int sync_directory(const char *, size_t);
+extern int64_t sink_open(const char *, size_t, int);
+extern int sink_write(int64_t, const char *, int64_t);
+extern int file_close(int64_t);
 
 static int stat_calls, negative_size, seek_calls, sync_calls, sync_error;
 int test_fstat(int fd, struct stat *info) {
@@ -136,6 +140,57 @@ static void check_sync(int directory, int error, int closing, int expected) {
     assert(result == expected && sync_calls == 2 && closes == 1);
 }
 
+/* SPEC-1593：sink 打开即截断；写尽语义与 file_write 相同，但不在写入后关闭；close 恰好一次。 */
+static void check_sink(int error, int expected) {
+    int fd = open("out", O_WRONLY | O_TRUNC);
+    assert(fd >= 0 && write(fd, "old", 3) == 3 && close(fd) == 0);
+    int64_t sink = sink_open("out", 3, 0);
+    assert(sink > STDERR_FILENO);
+    struct stat info;
+    assert(stat("out", &info) == 0 && info.st_size == 0);
+    scripted = 1;
+    expected_fd = -1;
+    write_error = error;
+    offset = calls = closes = 0;
+    assert(sink_write(sink, payload, sizeof payload) == expected);
+    assert(calls == (error ? 3 : 4) && offset == (error ? 2 : sizeof payload));
+    assert(closes == 0);
+    scripted = 0;
+    /* 空输入不调用宿主（非脚本桩只接受单字节 'x'）。 */
+    assert(sink_write(sink, payload, 0) == 0);
+    close_error = 0;
+    assert(file_close(sink) == 0 && closes == 1);
+    char actual[sizeof payload + 1];
+    fd = open("out", O_RDONLY);
+    assert(fd >= 0 && read(fd, actual, sizeof actual) == (ssize_t)offset && close(fd) == 0);
+    assert(!memcmp(actual, payload, offset));
+}
+
+static void check_sink_append_and_close(void) {
+    int fd = open("out", O_WRONLY | O_TRUNC);
+    assert(fd >= 0 && write(fd, payload, sizeof payload) == (ssize_t)sizeof payload && close(fd) == 0);
+    int64_t sink = sink_open("out", 3, 1);
+    assert(sink > STDERR_FILENO);
+    /* 非脚本桩不落盘：直接写宿主描述符，确认追加模式从末尾写。 */
+    assert(write((int)sink, "x", 1) == 1);
+    write_error = 0;
+    assert(sink_write(sink, "x", 1) == 0);
+    write_error = -1;
+    assert(sink_write(sink, "x", 1) == -5); /* 零进度 */
+    write_error = EFBIG;
+    assert(sink_write(sink, "x", 1) == -3);
+    /* close 被中断时不重试（描述符数字可能已复用），返回 Other。 */
+    close_error = EINTR;
+    closes = 0;
+    assert(file_close(sink) == -5 && closes == 1);
+    char actual[16];
+    fd = open("out", O_RDONLY);
+    ssize_t n = read(fd, actual, sizeof actual);
+    assert(fd >= 0 && n == (ssize_t)sizeof payload + 1 && actual[n - 1] == 'x' && close(fd) == 0);
+    assert(sink_open("missing/out", 11, 0) == -1);
+    assert(sink_open("missing/out", 11, 1) == -1);
+}
+
 int main(void) {
     alarm(10);
     assert(file_status(ENOENT) == -1);
@@ -177,4 +232,8 @@ int main(void) {
         check_sync(directory, 0, EACCES, -2);
         check_sync(directory, 0, EINTR, -5);
     }
+    check_sink(0, 0);
+    check_sink(ENOSPC, -5);
+    check_sink(EDQUOT, -3);
+    check_sink_append_and_close();
 }

@@ -169,6 +169,12 @@ impl BodyChecker<'_> {
                     arguments: Vec::new(),
                 })
             }
+            PrimitiveOperandType::FileHandle => {
+                self.signatures.types_mut().intern(UnitTypeKind::Intrinsic {
+                    constructor: IntrinsicTypeConstructor::FileHandle,
+                    arguments: Vec::new(),
+                })
+            }
         }
     }
 }

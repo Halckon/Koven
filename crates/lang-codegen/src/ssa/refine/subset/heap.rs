@@ -194,7 +194,8 @@ impl Checker<'_, '_> {
                         self.kind(ty),
                         Some(UnitTypeKind::Intrinsic {
                             constructor:
-                                lang_frontend::type_checking::IntrinsicTypeConstructor::NetHandle,
+                                lang_frontend::type_checking::IntrinsicTypeConstructor::NetHandle
+                                    | lang_frontend::type_checking::IntrinsicTypeConstructor::FileHandle,
                             ..
                         })
                     )

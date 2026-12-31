@@ -659,9 +659,8 @@ impl Operation {
                 vec![EntityId::Loan(*source), EntityId::Value(*index)]
             }
             Self::File(call) => call
-                .path()
+                .loans()
                 .into_iter()
-                .chain(call.bytes())
                 .map(EntityId::Loan)
                 .chain(call.values().into_iter().map(EntityId::Value))
                 .collect(),

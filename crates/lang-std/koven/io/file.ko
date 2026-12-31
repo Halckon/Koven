@@ -107,6 +107,52 @@ public object File {
         val bytes = Array<UByte>(textByteLength(text), { index -> textByteAt(text, index) })
         return fileWriteAll(path, bytes, "File.writeText")
     }
+
+    // SPEC-1593：返回 Ok 之前已真实打开；append = false 创建或截断，true 创建或追加。
+    public fun sink(path: String, append: Boolean): Result<FileSink, IoError> {
+        if (fileHasNul(path)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.sink", path.clone(), "path contains NUL"))
+        }
+        val mode = if (append) 1 else 0
+        val fd = fileSinkOpen(path, mode)
+        if (fd < 0L) {
+            return Err(fileStatusError(fd.toInt(), "File.sink", path))
+        }
+        return Ok(FileSink(fileAdopt(fd), path.clone()))
+    }
+}
+
+// SPEC-1593：写入共享借用凭据与数组，写尽全部字节；空数组不调用宿主。
+private fun fileSinkWriteAll(handle: FileHandle, bytes: Array<UByte>, own operation: String, path: String): Result<Unit, IoError> {
+    if (bytes.size == 0) { return Ok(completeFileOperation()) }
+    val status = fileSinkWrite(handle, bytes)
+    if (status == 0) { return Ok(completeFileOperation()) }
+    return Err(fileStatusError(status, operation, path))
+}
+
+// SPEC-1593 文件输出流 owner。关闭权只由私有释放凭据持有：用户源无法命名 FileHandle，
+// 也不能构造或解构本类型（私有字段）；显式 close 与析构共享同一凭据，宿主 close 至多一次。
+// 写方法只共享借用接收者；path 是打开时原路径的独立副本，只用于错误。
+public value class FileSink(private val handle: FileHandle, private val path: String) {
+    public fun writeBytes(bytes: Array<UByte>): Result<Unit, IoError> =
+        fileSinkWriteAll(this.handle, bytes, "FileSink.writeBytes", this.path)
+
+    public fun write(text: String): Result<Unit, IoError> {
+        val bytes = Array<UByte>(textByteLength(text), { index -> textByteAt(text, index) })
+        return fileSinkWriteAll(this.handle, bytes, "FileSink.write", this.path)
+    }
+
+    // 没有库缓冲：直接成功，不调用宿主，不承诺持久化。
+    public fun flush(): Result<Unit, IoError> = Ok(completeFileOperation())
+
+    public own fun close(): Result<Unit, IoError> {
+        val (handle, path) = this
+        val status = fileClose(handle)
+        if (status < 0) {
+            return Err(fileStatusError(status, "FileSink.close", path))
+        }
+        return Ok(completeFileOperation())
+    }
 }
 
 private fun stdinStatusError(status: Int): IoError {

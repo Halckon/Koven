@@ -20,6 +20,7 @@ mod directory;
 mod persistence;
 mod process_exit;
 mod read_line;
+mod sink;
 mod time;
 #[cfg(test)]
 mod write_tests;
@@ -58,6 +59,10 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) time_wall_nanos: FunctionValue<'ctx>,
     /// L6b：`koven.time` EINTR 安全的单调 sleep。
     pub(in crate::llvm) time_sleep_nanos: FunctionValue<'ctx>,
+    /// SPEC-1593：`FileSink` 的打开、写尽与关闭（见 [`sink`]）。
+    pub(in crate::llvm) sink_open: FunctionValue<'ctx>,
+    pub(in crate::llvm) sink_write: FunctionValue<'ctx>,
+    pub(in crate::llvm) close: FunctionValue<'ctx>,
 }
 
 /// 构造 helper 时共享的类型与 libc 声明。
@@ -140,6 +145,9 @@ impl<'ctx> FileRuntime<'ctx> {
             time_monotonic_nanos: natives.define_time_monotonic_nanos(llvm)?,
             time_wall_nanos: natives.define_time_wall_nanos(llvm)?,
             time_sleep_nanos: natives.define_time_sleep_nanos(llvm)?,
+            sink_open: natives.define_sink_open(llvm)?,
+            sink_write: natives.define_sink_write(llvm, descriptor_write)?,
+            close: natives.define_close(llvm)?,
         })
     }
 }

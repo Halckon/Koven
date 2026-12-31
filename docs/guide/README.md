@@ -1,10 +1,10 @@
-# Koven v0.105 语言规范
+# Koven v0.106 语言规范
 
-> **性质**：规范性语言规范入口 · **状态**：current（v0.105） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
+> **性质**：规范性语言规范入口 · **状态**：current（v0.106） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
 
-<!-- current-guide: v0.105 -->
+<!-- current-guide: v0.106 -->
 
-本规范定义 Koven v0.105。它不是教程，也不描述某项功能何时完成；当前实现事实见
+本规范定义 Koven v0.106。它不是教程，也不描述某项功能何时完成；当前实现事实见
 [Architecture](../architecture/README.md)，未来设计见 [Proposals](../proposals/README.md)。
 已分离的内部表示、算法与资源合同见 [Compiler Contracts](../compiler-specs/README.md)；
 本 Guide 继续作为 Language Reference，语言语义、诊断与强制 Phase 权威不变。
@@ -37,7 +37,8 @@ Spec归档或后继里程碑推进，只证明各自验收范围，不能视为�
 
 ## 版本与边界
 
-- 当前规范版本为 **v0.105**，完整继承 v0.104。新增 `koven.math` 的[任意精度数值](13-program-runtime-standard-library.md#任意精度数值-bigint-与-bigdecimal) `BigInt`、`BigDecimal`、`RoundingMode` 与 `MathError`，不新增语法、关键字与诊断码。见 [v0.105 启用账本](../archive/migrations/v0.105-enablement.md)与[本版启用边界](15-conformance-and-staging.md#v0105-启用边界)。
+- 当前规范版本为 **v0.106**，完整继承 v0.105。在 `koven.io` 增加[文件输出流](13-program-runtime-standard-library.md#文件输出流-filesink) `File.sink` 与 `FileSink`，不新增语法、关键字与诊断码。见 [v0.106 启用账本](../archive/migrations/v0.106-enablement.md)与[本版启用边界](15-conformance-and-staging.md#v0106-启用边界)。
+- v0.105 完整继承 v0.104。新增 `koven.math` 的[任意精度数值](13-program-runtime-standard-library.md#任意精度数值-bigint-与-bigdecimal) `BigInt`、`BigDecimal`、`RoundingMode` 与 `MathError`，不新增语法、关键字与诊断码。见 [v0.105 启用账本](../archive/migrations/v0.105-enablement.md)与[v0.105 启用边界](15-conformance-and-staging.md#v0105-启用边界)。
 - v0.104 完整继承 v0.103。承载 `View` Copyable 元素下标与 `List` 一致、`println` 一次写出与并发 abort 完整输出、同包不同文件同名 `private` 声明以及泛型 enum `when` 值条件从 subject 取类型实参。见 [v0.104 启用账本](../archive/migrations/v0.104-enablement.md)与[v0.104 启用边界](15-conformance-and-staging.md#v0104-启用边界)。
 - v0.103 完整继承 v0.102。新增[定位写与同步](13-program-runtime-standard-library.md#定位写与同步)。见 [v0.103 启用账本](../archive/migrations/v0.103-enablement.md)与[v0.103 启用边界](15-conformance-and-staging.md#v0103-启用边界)。
 - v0.102 完整继承 v0.101。新增 [标准流字节写入](13-program-runtime-standard-library.md#无库缓冲的-stdout)和 [`Char.isWhitespace()`](13-program-runtime-standard-library.md#文本字节与严格解析)。见 [v0.102 启用账本](../archive/migrations/v0.102-enablement.md)与[v0.102 启用边界](15-conformance-and-staging.md#v0102-启用边界)。

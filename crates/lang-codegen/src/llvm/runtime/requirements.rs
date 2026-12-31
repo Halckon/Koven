@@ -489,6 +489,11 @@ impl RuntimeRequirements {
                 self.needs_net = true;
                 lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::NetHandle
             }
+            // SPEC-1593：析构安静关闭文件描述符。
+            Some(SsaTypeKind::FileHandle) => {
+                self.needs_file = true;
+                lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::FileHandle
+            }
             Some(SsaTypeKind::Opaque { .. }) => {
                 lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::Opaque
             }

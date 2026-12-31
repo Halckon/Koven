@@ -39,6 +39,8 @@ pub enum DropGlueTypeKind {
     ChannelEndpoint,
     /// SPEC-0927 socket handle: closes its descriptor; owns no heap memory or children.
     NetHandle,
+    /// SPEC-1593 file handle: closes its descriptor; owns no heap memory or children.
+    FileHandle,
     /// Borrowed range view.
     RangeView,
     /// Shared reference target.
@@ -82,7 +84,8 @@ pub const fn classify_drop_glue_action(kind: DropGlueTypeKind) -> DropGlueAction
         DropGlueTypeKind::ZeroSized
         | DropGlueTypeKind::FunctionPointer
         | DropGlueTypeKind::CallableView
-        | DropGlueTypeKind::NetHandle => DropGlueAction::NoOp,
+        | DropGlueTypeKind::NetHandle
+        | DropGlueTypeKind::FileHandle => DropGlueAction::NoOp,
         DropGlueTypeKind::ScopedOwningCallable | DropGlueTypeKind::Opaque => {
             DropGlueAction::Unsupported
         }

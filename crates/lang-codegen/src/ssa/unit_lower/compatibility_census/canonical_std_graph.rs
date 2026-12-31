@@ -205,6 +205,7 @@ fn register_standard_roster(
                 "koven/io/file.ko" => {
                     types.authorize_text_source(sources, id).unwrap();
                     types.authorize_file_source(sources, id).unwrap();
+                    names.authorize_file_handle_source(sources, id).unwrap();
                 }
                 "koven/net/net.ko" => {
                     names.authorize_net_source(sources, id).unwrap();

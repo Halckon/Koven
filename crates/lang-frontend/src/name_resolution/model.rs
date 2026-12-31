@@ -1,3 +1,4 @@
+mod file_handle;
 mod net;
 
 use std::{collections::BTreeMap, sync::Arc};
@@ -145,6 +146,8 @@ pub struct NameEnvironment {
     concurrent_channel_primitive: Option<ExternalSymbolId>,
     net_source: Option<SourceId>,
     net_private: Vec<ExternalSymbolId>,
+    file_handle_source: Option<SourceId>,
+    file_handle: Option<ExternalSymbolId>,
 }
 
 /// 外部环境声明冲突。

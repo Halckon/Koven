@@ -381,7 +381,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
 
     /// 经 token loan 读出描述符（i64）；不转移 token。
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    fn loaned_descriptor(
+    pub(super) fn loaned_descriptor(
         &mut self,
         handle: LoanId,
         name: &str,

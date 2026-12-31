@@ -495,6 +495,102 @@ impl Builder<'_, '_> {
         Ok(Lowered::Value(result))
     }
 
+    /// 收窄 case 载荷的汇合（SPEC-1592），其余交给返回式 owned Elvis。
+    pub(super) fn owned_or_case_payload_elvis(
+        &mut self,
+        expression: ExpressionId,
+        left: ExpressionId,
+        right: ExpressionId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        if let Some((_, payload)) =
+            crate::ssa::refine::elvis::case_payload_join(self.inputs, expression, left, right)
+        {
+            return self.case_payload_elvis_join(expression, left, right, payload, span);
+        }
+        self.returning_owned_elvis(expression, left, right, span)
+    }
+
+    /// 左侧是收窄 case 的 MoveOnly 载荷：求值左侧已整体消费 subject，载荷成为本 Elvis 独占的
+    /// 可空值，前端不为它规划清理。空边先释放已证明为空的包装，非空边移出内层作为结果。
+    pub(super) fn case_payload_elvis_join(
+        &mut self,
+        expression: ExpressionId,
+        left: ExpressionId,
+        right: ExpressionId,
+        payload: UnitTypeId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        let entry = JoinViews::capture(self);
+        if !self.pending_views.is_empty()
+            || !self.short_ranges.is_empty()
+            || !self.index_receiver_loans.is_empty()
+        {
+            return Err(invalid());
+        }
+        let outer_temporaries = self.temporaries.clone();
+        let Some(owner) = self.required(left)? else {
+            return Ok(Lowered::Diverged);
+        };
+        if self.temporaries != outer_temporaries {
+            return Err(invalid());
+        }
+        let inner = self.ssa_type(payload, span)?;
+        let ty = EntityType::Value(inner);
+        let absent = self.body.block();
+        let present = self.body.block();
+        let join = self.body.block();
+        let result = self.body.slot(ty);
+        let proof = self.body.slot(EntityType::Loan {
+            kind: crate::ssa::model::LoanKind::Shared,
+            target: inner,
+        });
+        self.body.blocks[present.0].view = Some(proof);
+        self.terminate(
+            RTerm::NullBranch {
+                owner,
+                when_null: absent,
+                when_non_null: present,
+            },
+            span,
+        )?;
+        let control = self.unit(expression);
+        let outer = self.bindings.clone();
+        self.enter(absent);
+        self.push(ROp::Drop { owner }, Vec::new(), span)?;
+        let fallback = self.required(right)?.ok_or_else(invalid)?;
+        self.deliver(right);
+        self.push(ROp::Alias { source: fallback }, vec![result], span)?;
+        self.drops(UnitDropPoint::BranchExit { control, branch: 1 })?;
+        if self.temporaries != outer_temporaries
+            || !self.pending_views.is_empty()
+            || self.pending_call_loans != entry.call_loans
+            || !self.short_ranges.is_empty()
+            || !self.index_receiver_loans.is_empty()
+        {
+            return Err(invalid());
+        }
+        entry.end_new(self, span)?;
+        let absent_exit = JoinViews::capture(self);
+        self.sync_dead();
+        let absent_dead = self.dead.clone();
+        self.goto(join, span)?;
+        entry.restore(self);
+        self.enter(present);
+        let available = self.value(ROp::NullableTake { owner, proof }, ty, span)?;
+        self.push(ROp::Alias { source: available }, vec![result], span)?;
+        self.drops(UnitDropPoint::BranchExit { control, branch: 0 })?;
+        absent_exit.end_new(self, span)?;
+        if !absent_exit.matches(self) {
+            return Err(invalid());
+        }
+        self.require_same_owners(&outer, &absent_dead, span)?;
+        self.goto(join, span)?;
+        self.enter(join);
+        Ok(Lowered::Value(result))
+    }
+
     /// 右侧移走的外层绑定须在另一条边上也已析构。frontend 不为资源类型登记该析构，此时按未实现
     /// 拒绝，否则跳过右侧的路径会泄漏它。
     fn require_same_owners(

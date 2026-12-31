@@ -838,6 +838,7 @@ impl<'a> Checker<'a> {
                     IntrinsicTypeConstructor::Sender => "Sender",
                     IntrinsicTypeConstructor::Receiver => "Receiver",
                     IntrinsicTypeConstructor::NetHandle => "NetHandle",
+                    IntrinsicTypeConstructor::FileHandle => "FileHandle",
                 };
                 let args = arguments
                     .iter()
