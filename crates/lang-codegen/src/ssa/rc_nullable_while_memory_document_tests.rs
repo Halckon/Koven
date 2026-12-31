@@ -127,6 +127,44 @@ pub(in crate::ssa) fn assert_presence_product(
     assert!(!llvm.is_empty(), "{case}: nonempty rendered module");
 }
 
+pub(in crate::ssa) fn assert_ordinary_presence_product(
+    unit: &UnitSource,
+    program: &mut Program,
+    entry: FunctionId,
+    case: &str,
+) {
+    let facts = identity_facts::unit(
+        unit.sources(),
+        unit.parsed(),
+        unit.names(),
+        unit.basic_types(),
+        unit.ownership(),
+        case,
+    )
+    .unwrap_or_else(|error| panic!("{case}: original frontend owner identity: {error}"));
+    let expected = source_functions(unit.sources(), unit.parsed())
+        .unwrap_or_else(|error| panic!("{case}: {}: {}", error.stage, error.detail));
+    verify_entry_sources(unit.sources(), program, entry, &expected)
+        .unwrap_or_else(|error| panic!("{case}: {}: {}", error.stage, error.detail));
+    let entry_span = unit.declaration_span(unit.declaration("entry", SymbolKind::Function));
+    assert_eq!(
+        program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap()
+            .origin
+            .span(),
+        entry_span
+    );
+    identity::assert_ordinary_program(program, entry, case, &facts);
+    assert!(
+        !crate::llvm::render_verified_program(program)
+            .expect("same actual ordinary verified LLVM")
+            .is_empty()
+    );
+}
+
 pub(in crate::ssa) mod map_consume_nullable {
     //! Direct If-born nullable Map ownership extraction, before ordinary consume.
 

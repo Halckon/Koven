@@ -44,6 +44,9 @@ pub(in crate::ssa) struct Facts {
     pub(in crate::ssa) entry_construction: Span,
     pub(in crate::ssa) entry_payload: Span,
     pub(in crate::ssa) entry_null: Span,
+    pub(in crate::ssa) body_print: Span,
+    pub(in crate::ssa) body_print_literal: Span,
+    pub(in crate::ssa) body_break: Option<Span>,
     pub(in crate::ssa) body_return: Option<Span>,
     pub(in crate::ssa) body_null: Option<Span>,
     pub(in crate::ssa) backedge_origin: Option<Span>,
@@ -105,6 +108,9 @@ struct Source {
     reader_name: Span,
     reader_return: Span,
     assignment_name: Option<Span>,
+    body_print: Span,
+    body_print_literal: Span,
+    body_break: Option<Span>,
     body_return: Option<Span>,
     body_null: Option<Span>,
     backedge_origin: Option<Span>,
@@ -374,6 +380,14 @@ fn source(sources: &SourceMap, file: &ParsedFile, case: &str) -> Query<Source> {
         loop_body.len() == if case == "continue-presence" { 3 } else { 2 },
         "exact loop source shape",
     )?;
+    let printed = call(file, statement_expression(file, loop_body[0])?)?;
+    require(
+        text(sources, printed.callee)? == "println",
+        "actual loop output call",
+    )?;
+    let body_print = printed.span;
+    let body_print_literal = expression(file, printed.argument)?.1;
+    let mut body_break = None;
     let mut body_return = None;
     let mut body_null = None;
     let mut backedge_origin = None;
@@ -403,10 +417,13 @@ fn source(sources: &SourceMap, file: &ParsedFile, case: &str) -> Query<Source> {
                 span
             });
         }
-        "break-presence" => require(
-            matches!(action_payload, Expression::Break { .. }),
-            "source break absent",
-        )?,
+        "break-presence" => {
+            require(
+                matches!(action_payload, Expression::Break { .. }),
+                "source break absent",
+            )?;
+            body_break = Some(action_span);
+        }
         "return-presence" => {
             let Expression::Return {
                 value: Some(value), ..
@@ -461,6 +478,9 @@ fn source(sources: &SourceMap, file: &ParsedFile, case: &str) -> Query<Source> {
         reader_name,
         reader_return,
         assignment_name,
+        body_print,
+        body_print_literal,
+        body_break,
         body_return,
         body_null,
         backedge_origin,
@@ -488,6 +508,9 @@ fn finish(source: Source, inspect_drop_origin: Option<Span>, reader_drop_origin:
         entry_construction: source.construction.span,
         entry_payload: source.payload,
         entry_null: source.null,
+        body_print: source.body_print,
+        body_print_literal: source.body_print_literal,
+        body_break: source.body_break,
         body_return: source.body_return,
         body_null: source.body_null,
         backedge_origin: source.backedge_origin,

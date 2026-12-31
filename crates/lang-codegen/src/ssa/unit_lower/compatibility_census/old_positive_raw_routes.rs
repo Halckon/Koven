@@ -1,6 +1,6 @@
 //! Bounded actual-route diagnosis for the four remaining original legal
 //! Rc presence consumers. No per-family source rewrite, native replay,
-//! or retirement assertion. The historical physical oracle is reused.
+//! or retirement assertion. The ordinary physical oracle is distinct from forced controls.
 use super::{Counts, SymbolKind, UnitSource, observe};
 use crate::ssa::{
     lower_frontend_tests::map_result_tests::loop_owner_tests::unit_identity::{
@@ -8,7 +8,7 @@ use crate::ssa::{
     },
     model::Program,
     rc_nullable_while_bounded_tests::{
-        memory_document::{assert_presence_product, original_memory_source},
+        memory_document::{assert_ordinary_presence_product, original_memory_source},
         presence_cases,
     },
 };
@@ -190,7 +190,7 @@ fn original_raw_nullable_presence_actual_routes_and_physical_contract() {
                     &["inspect", "readResult", "entry"],
                     routes,
                 );
-                assert_presence_product(unit, program, entry, case);
+                assert_ordinary_presence_product(unit, program, entry, case);
                 refined
             },
             true,
