@@ -90,6 +90,10 @@ pub(in crate::ownership_checking::compilation_unit) mod pending_owned_abort;
 mod receiver_loan_end;
 pub(in crate::ownership_checking::compilation_unit) mod replacement_choice;
 mod resource;
+#[cfg(feature = "loan-observation-test-support")]
+mod row03_private;
+#[cfg(feature = "loan-observation-test-support")]
+pub use row03_private::{Row03EdgeObservation, Row03Observation, Row03Site, observe_row03_private};
 mod root_traversal;
 #[cfg(test)]
 mod selected_capture_replay;
@@ -432,7 +436,6 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             producer_catalog: None,
             active_same_backing_scope: None,
             mixed_owned_wrapper: None,
-
             direct_exhaustion: None,
             nullable_recurrence: None,
             completed_break: None,
@@ -559,7 +562,6 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             pure_selections: BTreeSet::new(),
         }
     }
-
     fn statement_inner(
         &mut self,
         id: StatementId,
@@ -668,6 +670,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     .lexical_replacement
                     .close_start(qualified_block, &self.iteration_actions);
                 self.drop_scope(frame, PlannerDropPoint::AfterStatement(id), state);
+                #[cfg(feature = "loan-observation-test-support")]
+                row03_private::body_closed(self, id, state);
                 self.scope_depth -= 1;
                 self.lexical_replacement.closed(
                     qualified_block,
@@ -785,7 +789,6 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             }
         }
     }
-
     fn is_move_only_temporary(&self, expression: ExpressionId) -> bool {
         if self
             .checker
@@ -813,7 +816,6 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             && self.checker.typed.copyability(ty) == Copyability::MoveOnly
             && !self.is_stateless_object_type(ty)
     }
-
     fn is_stateless_object_type(&self, ty: crate::type_checking::UnitTypeId) -> bool {
         let Some(UnitTypeKind::Nominal { declaration, .. }) = self.checker.typed.types().get(ty)
         else {

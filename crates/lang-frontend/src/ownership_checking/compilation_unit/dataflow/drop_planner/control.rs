@@ -632,6 +632,8 @@ impl DropPlanner<'_, '_> {
             }
         }
         self.settle_replaced_exits(id, &exit_branches, &mut exits);
+        #[cfg(feature = "loan-observation-test-support")]
+        super::row03_private::terminal(self, id, &exit_branches, &exits);
         #[cfg(test)]
         let probe_outcomes = (exit_branches.contains(&0), exit_branches.contains(&1));
         #[cfg(test)]

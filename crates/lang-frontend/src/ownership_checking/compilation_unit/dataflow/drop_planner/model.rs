@@ -298,6 +298,8 @@ pub(super) struct MultiMerge {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct ValueState {
+    #[cfg(feature = "loan-observation-test-support")]
+    pub(super) row03_generation: Option<super::row03_private::Generation>,
     pub(super) nested_range_held: Option<super::nested_range_binding::Held>,
     pub(super) nested_range_ended: Option<super::nested_range_binding::Ended>,
     /// Pure observation scope; never part of value availability or owner eligibility.
@@ -358,6 +360,14 @@ impl ValueState {
     }
 
     pub(super) fn remove_value(&mut self, symbol: UnitSymbolId) -> Option<OwnedValue> {
+        #[cfg(feature = "loan-observation-test-support")]
+        if self
+            .row03_generation
+            .as_ref()
+            .is_some_and(|g| g.root == symbol)
+        {
+            self.row03_generation = None;
+        }
         self.conditional.remove(&symbol);
         self.position(symbol).map(|index| self.values.remove(index))
     }
@@ -457,6 +467,28 @@ pub(super) fn merge_value_states(mut states: Vec<ValueState>) -> ValueState {
     let Some(mut merged) = states.pop() else {
         return ValueState::default();
     };
+    #[cfg(feature = "loan-observation-test-support")]
+    if merged.row03_generation.as_ref().is_some_and(|generation| {
+        states.iter().any(|state| {
+            !state
+                .row03_generation
+                .as_ref()
+                .is_some_and(|other| generation.same(other))
+        })
+    }) {
+        merged.row03_generation = None;
+    }
+    #[cfg(feature = "loan-observation-test-support")]
+    if let Some(generation) = &mut merged.row03_generation {
+        if states.iter().any(|state| {
+            state
+                .row03_generation
+                .as_ref()
+                .is_none_or(|other| other.removed_end != generation.removed_end)
+        }) {
+            generation.removed_end = None;
+        }
+    }
     // This bounded branch observation authorizes only the single surviving false edge.
     if !states.is_empty() {
         merged.branch_forward_plan = None;

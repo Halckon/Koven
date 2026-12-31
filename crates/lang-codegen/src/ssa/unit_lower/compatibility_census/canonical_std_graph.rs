@@ -4,6 +4,8 @@
 mod net_guard_gate;
 mod r01_same_root_residual;
 mod rcb_generic_own;
+#[cfg(feature = "loan-observation-test-support")]
+mod row03_private_generation;
 mod v1_constructor_chain;
 use super::{Counts, generated_routes, observe};
 use crate::{
@@ -45,6 +47,8 @@ mod trim_gate;
 mod v1_result_join;
 #[cfg(feature = "loan-observation-test-support")]
 mod v1_string_terminal;
+#[cfg(feature = "loan-observation-test-support")]
+mod v1_terminal_loop_when;
 
 // Original cases which had no route in the single-document census. Public CLI
 // correctness has a separate oracle; these are only source-graph observations.

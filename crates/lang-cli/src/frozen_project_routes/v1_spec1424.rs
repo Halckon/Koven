@@ -1,6 +1,6 @@
 //! D10-R07: exact historical SPEC-1424 original inputs, not the alternate
 //! rewrites or a new V1 implementation. The frozen survey source is
-//! 1acda016f2784af1ed9c27faf22a32bf3b045143:bench/v1/repro/extended/;
+//! 1acda016f2784af1ed9c27faf22a32bf3b045143:bench/v1/repro/ (including extended/);
 //! stdout is the OUTPUTS row in its bench/v1/repro_cases.py as used by
 //! 82d77fc2b:bench/v1-repairs/recheck.py (with its final newline).
 //! The old native dual-entry 94 observations remain a distinct denominator.
@@ -243,5 +243,57 @@ fn frozen_nested_key_actual_project_routes() {
             ("fun main(", 173, 251),
         ],
         lambdas: &[],
+    });
+}
+
+// Exact historical SPEC-1424 extended/loop_list.ko, not the explicit-own alternative.
+// The historical OUTPUTS row expects 4; only actual emitted route evidence
+// from the ordinary Project object may establish its current route.
+#[test]
+#[ignore = "D10-R07 SPEC-1424 frozen loop_list same-object actual route observation"]
+fn frozen_loop_list_actual_project_routes() {
+    observe(Original {
+        name: "spec1424-loop-list",
+        raw: include_bytes!("v1_spec1424/loop_list.ko.in"),
+        expected: b"4\n",
+        raw_sha: "1ace623686228de060625a9a2399818df39bda0d316ea2e314b6d989e6d1339b",
+        project_sha: "44c4ca30a3e694da682a23cc911e824866af1ad389c3a05f3d4017fcb7a73abc",
+        output_sha: "7de1555df0c2700329e815b93b32c571c3ea54dc967b89e81ab73b9972b72d1d",
+        ordinary: &[("fun main(", 12, 265)],
+        lambdas: &[],
+    });
+}
+
+// Exact historical SPEC-1424 extended/borrow_try.ko, distinct from the later
+// SPEC-1501 clox probe. Preserve the original Result-returning entry.
+#[test]
+#[ignore = "D10-R07 SPEC-1424 frozen borrow_try same-object actual route observation"]
+fn frozen_borrow_try_actual_project_routes() {
+    observe(Original {
+        name: "spec1424-borrow-try",
+        raw: include_bytes!("v1_spec1424/borrow_try.ko.in"),
+        expected: b"hi\n",
+        raw_sha: "c8cc794517c6225ec91ffcaee2dc2b11302fd9818d74c8dec9fc3027edb777de",
+        project_sha: "9d951638bcb5ff8b988db449d1c04d4047d6b719b4c7a8540a1630b0086c2db6",
+        output_sha: "98ea6e4f216f2fb4b69fff9b3a44842c38686ca685f3f55dc48c5d3fb1107be4",
+        ordinary: &[("fun main(", 78, 285)],
+        lambdas: &[],
+    });
+}
+
+// Exact historical SPEC-1424 builder_capture.ko (outside extended/).
+// Record the actual generated roles, never infer them from this lexical lambda.
+#[test]
+#[ignore = "D10-R07 SPEC-1424 frozen builder_capture same-object actual route observation"]
+fn frozen_builder_capture_actual_project_routes() {
+    observe(Original {
+        name: "spec1424-builder-capture",
+        raw: include_bytes!("v1_spec1424/builder_capture.ko.in"),
+        expected: b"012\n",
+        raw_sha: "261bbaf333105b68fd81317f380148c4c014311fe93cf79df6a89b5573bcb1f1",
+        project_sha: "c78b3b3ea45c61a8c7e43d7f1ce6065cf850df7ec446afb7e11155a31802bd58",
+        output_sha: "bc3a6e9e858c0c5c4f89024275860e99135bb80c15203759feb68914b2eabd7a",
+        ordinary: &[("fun main(", 32, 184)],
+        lambdas: &[(89, 181)],
     });
 }

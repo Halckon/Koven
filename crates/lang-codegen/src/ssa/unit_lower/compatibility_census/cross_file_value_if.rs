@@ -1,5 +1,5 @@
-//! Observe the original cross-file value-if on default Unit, not a forced
-//! per-family path. Keep the historical exact-shape oracle independently.
+//! Ordinary Unit value-if oracle shared by the original source test and
+//! its independent byte-extraction/route census test.
 use super::{Counts, observe};
 use crate::ssa::{
     map_provider_exits_pipeline_tests::{OrdinaryGraph as Graph, one_query as one},
@@ -14,7 +14,7 @@ use crate::ssa::{
 };
 use lang_frontend::{
     name_resolution::{DeclarationId, SourceUnitInput},
-    source::{SourceMap, Span},
+    source::{SourceId, SourceMap, Span},
     type_checking::standard_environments,
 };
 
@@ -273,13 +273,34 @@ fn original_cross_file_value_if_keeps_actual_source_selection_and_determinism() 
     let mut sources = SourceMap::new();
     let (provider_source, provider) = parsed(&mut sources, "p/provider.ko", &provider_text);
     let (consumer_source, consumer) = parsed(&mut sources, "q/consumer.ko", &consumer_text);
+    assert_original_cross_file_value_if(
+        &sources,
+        (provider_source, &provider),
+        (consumer_source, &consumer),
+    );
+}
+
+pub(in crate::ssa) fn assert_original_cross_file_value_if(
+    sources: &SourceMap,
+    (provider_source, provider): (SourceId, &lang_frontend::parser::ParsedFile),
+    (consumer_source, consumer): (SourceId, &lang_frontend::parser::ParsedFile),
+) {
+    let (provider_text, consumer_text) = original_sources();
+    assert_eq!(
+        sources.source_text(provider_source),
+        Ok(provider_text.as_str())
+    );
+    assert_eq!(
+        sources.source_text(consumer_source),
+        Ok(consumer_text.as_str())
+    );
     let inputs = [
-        SourceUnitInput::new("root", "p/provider.ko", provider_source, &provider),
-        SourceUnitInput::new("root", "q/consumer.ko", consumer_source, &consumer),
+        SourceUnitInput::new("root", "p/provider.ko", provider_source, provider),
+        SourceUnitInput::new("root", "q/consumer.ko", consumer_source, consumer),
     ];
     let reversed = [inputs[1], inputs[0]];
     let (names_env, environment) = standard_environments();
-    let (names, typed, owned) = analyze(&sources, &inputs, &names_env, &environment);
+    let (names, typed, owned) = analyze(sources, &inputs, &names_env, &environment);
     let entry = declaration(&names, "q", "entry");
     let select = declaration(&names, "p", "select");
     let use_ = declaration(&names, "p", "use");
@@ -290,9 +311,9 @@ fn original_cross_file_value_if_keeps_actual_source_selection_and_determinism() 
         file.ast().items().get(row.root()).unwrap().span()
     };
     let spans = [
-        span(entry, consumer_source, &consumer),
-        span(select, provider_source, &provider),
-        span(use_, provider_source, &provider),
+        span(entry, consumer_source, consumer),
+        span(select, provider_source, provider),
+        span(use_, provider_source, provider),
     ];
     let mut rendered = Vec::new();
     let mut all_refine = true;
@@ -302,7 +323,7 @@ fn original_cross_file_value_if_keeps_actual_source_selection_and_determinism() 
     ] {
         let (lowered, routes) = observe(|| {
             lower_scalar_unit_with_entry(
-                &sources,
+                sources,
                 actual,
                 &names,
                 &environment,
@@ -312,7 +333,7 @@ fn original_cross_file_value_if_keeps_actual_source_selection_and_determinism() 
             )
         });
         let (program, id) = lowered.expect("ordinary original source lowers");
-        all_refine &= verify(&program, id, &sources, spans, &routes, layout);
+        all_refine &= verify(&program, id, sources, spans, &routes, layout);
         rendered.push(render_program(&program));
     }
     assert_eq!(

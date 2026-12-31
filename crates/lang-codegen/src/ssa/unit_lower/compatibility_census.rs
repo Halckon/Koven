@@ -13,9 +13,12 @@ mod cf_guarded_complementary;
 mod cf_x04_early_return;
 mod companion_factory;
 mod cross_file_value_if;
+pub(in crate::ssa) use cross_file_value_if::assert_original_cross_file_value_if;
 mod dead_callable_returning_if;
 mod direct_factory_callee;
 mod direct_unit_abi;
+mod dormant_prefix;
+pub(crate) use dormant_prefix::assert_original_dormant_prefix_native;
 mod equatable_bound;
 mod factory_array_formal_return;
 mod first_class_range_when;
@@ -33,10 +36,12 @@ mod named_output_middle;
 mod nested_borrowed_depth;
 mod nested_while_break;
 mod non_last_borrowed_forward;
+mod old_positive_raw_routes;
 mod operand_bypass;
 mod ordinary_catalog;
 mod ordinary_neighbor_routes;
 mod pending_copyable_snapshot;
+pub(in crate::ssa) use pending_copyable_snapshot::assert_original_pending_copyable_rooted;
 mod r04_entry_cleanup;
 mod r05_named_neighbors;
 mod r06_projection_factory;
@@ -55,7 +60,7 @@ mod v1_leveldb_this_map;
 mod v1_lines_1499;
 mod v1_map_boundary;
 
-type Counts = BTreeMap<&'static str, BTreeSet<(String, usize, usize)>>;
+pub(in crate::ssa) type Counts = BTreeMap<&'static str, BTreeSet<(String, usize, usize)>>;
 
 thread_local! {
     static COMPLETED: RefCell<Option<Counts>> = const { RefCell::new(None) };
@@ -74,7 +79,7 @@ pub(super) fn completed(path: &'static str, function: &crate::ssa::model::Functi
     });
 }
 
-fn observe<T>(lower: impl FnOnce() -> T) -> (T, Counts) {
+pub(in crate::ssa) fn observe<T>(lower: impl FnOnce() -> T) -> (T, Counts) {
     COMPLETED.with(|slot| assert!(slot.replace(Some(BTreeMap::new())).is_none()));
     let lowered = lower();
     let completed = COMPLETED.with(|slot| slot.take().unwrap());

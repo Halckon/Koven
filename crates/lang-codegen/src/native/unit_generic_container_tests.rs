@@ -238,9 +238,25 @@ mod generic_bodies {
             );
             assert!(arena.find(&UnitTypeKind::Nullable(int)).is_some());
             let arena_len = arena.len();
-            crate::ssa::with_per_family_lowering(|| {
+            let entry = format!(
+                "koven.q.entry.d{}",
+                analysis.declaration("q", "entry").index()
+            );
+            let nullable = format!(
+                "koven.p.nullable.d{}.t{}",
+                analysis.declaration("p", "nullable").index(),
+                int.index()
+            );
+            let (_, routes) = crate::ssa::observe_routing(|| {
                 run(&analysis, b"nullable-container-ok\n");
             });
+            for actor in [&entry, &nullable] {
+                assert_eq!(
+                    routes.iter().filter(|name| *name == actor).count(),
+                    1,
+                    "{container}: actual native object must emit {actor} through Refine: {routes:?}"
+                );
+            }
             assert_eq!(analysis.typed.types().types().len(), arena_len);
         }
     }

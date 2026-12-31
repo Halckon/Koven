@@ -4,7 +4,7 @@ use super::*;
 use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
 use lang_frontend::{name_resolution::SourceUnitKey, parser::Expression};
 
-fn original_memory_source(case: &str, text: &str) -> UnitSource {
+pub(in crate::ssa) fn original_memory_source(case: &str, text: &str) -> UnitSource {
     let name = format!("{case}.ko");
     let unit = UnitSource::analyze(&name, text)
         .expect("unchanged source must pass strict MemoryDocument frontend admission");
@@ -85,6 +85,19 @@ fn original_presence_sources_reach_source_anchored_memory_document_llvm() {
 
 pub(in crate::ssa) fn assert_presence_identity(case: &str, text: &str) {
     let unit = original_memory_source(case, text);
+    let entry = unit.declaration("entry", SymbolKind::Function);
+    let lower_result = crate::ssa::with_per_family_lowering(|| unit.lower_entry(entry));
+    let (program, entry) =
+        lower_result.unwrap_or_else(|error| panic!("{case}: original presence source: {error:?}"));
+    assert_presence_product(&unit, &program, entry, case);
+}
+
+pub(in crate::ssa) fn assert_presence_product(
+    unit: &UnitSource,
+    program: &Program,
+    entry: FunctionId,
+    case: &str,
+) {
     // The original Single identity consumer now shares this CI-proven Unit path.
     let facts = identity_facts::unit(
         unit.sources(),
@@ -97,23 +110,19 @@ pub(in crate::ssa) fn assert_presence_identity(case: &str, text: &str) {
     .unwrap_or_else(|error| panic!("{case}: original frontend owner identity: {error}"));
     let expected = source_functions(unit.sources(), unit.parsed())
         .unwrap_or_else(|error| panic!("{case}: {}: {}", error.stage, error.detail));
-    let entry = unit.declaration("entry", SymbolKind::Function);
-    let entry_span = unit.declaration_span(entry);
-    let lower_result = crate::ssa::with_per_family_lowering(|| unit.lower_entry(entry));
-    let (program, entry) =
-        lower_result.unwrap_or_else(|error| panic!("{case}: original presence source: {error:?}"));
+    let entry_span = unit.declaration_span(unit.declaration("entry", SymbolKind::Function));
     let function = program
         .module(entry.module())
         .unwrap()
         .function(entry)
         .unwrap();
     assert_eq!(function.origin.span(), entry_span);
-    verify_entry_sources(unit.sources(), &program, entry, &expected)
+    verify_entry_sources(unit.sources(), program, entry, &expected)
         .unwrap_or_else(|error| panic!("{case}: {}: {}", error.stage, error.detail));
-    verify_program(&program).unwrap();
-    identity::inspect_program(&program, entry, case, &facts)
+    verify_program(program).unwrap();
+    identity::inspect_program(program, entry, case, &facts)
         .unwrap_or_else(|error| panic!("{case}: original SSA cleanup identity: {error}"));
-    let llvm = crate::llvm::render_verified_program(&program)
+    let llvm = crate::llvm::render_verified_program(program)
         .unwrap_or_else(|error| panic!("{case}: verified LLVM: {error:?}"));
     assert!(!llvm.is_empty(), "{case}: nonempty rendered module");
 }

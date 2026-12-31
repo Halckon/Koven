@@ -5,6 +5,7 @@ use crate::ssa::{
     model::{BlockId, EntityType, Origin, ScalarConstant},
 };
 use lang_frontend::parser::{Expression, Item, NameMarker, ParameterModeMarker};
+mod ordinary;
 
 #[test]
 fn paired_zero_and_multiple_normal_exits_preserve_string_return_owners() {
@@ -80,58 +81,161 @@ fn paired_multiple_normal_exits_keep_zero_column_merge() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+fn pending_value_source(same: bool) -> String {
+    let tail = if same { "first" } else { "0" };
+    let call = format!("take(first, if (flag) {{ first }} else {{ {tail} }})");
+    let body = if same {
+        format!("{{ val value = {call}; return take(first, value) }}")
+    } else {
+        format!("= {call}")
+    };
+    format!(
+        "package pair\nfun take(own first: Int, own second: Int): Int = first\n\
+             fun entry(own first: Int, own flag: Boolean): Int {body}"
+    )
+}
+
 #[test]
 fn paired_pending_value_joins_compare_complete_incoming_signatures() {
+    use crate::ssa::unit_lower::compatibility_census::observe;
+    use lang_frontend::name_resolution::SourceUnitInput;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
     let mut failures = Vec::new();
+    let mut outcomes = 0;
     for same in [false, true] {
-        let tail = if same { "first" } else { "0" };
-        let call = format!("take(first, if (flag) {{ first }} else {{ {tail} }})");
-        let body = if same {
-            format!("{{ val value = {call}; return take(first, value) }}")
-        } else {
-            format!("= {call}")
-        };
-        let text = format!(
-            "package pair\nfun take(own first: Int, own second: Int): Int = first\n\
-             fun entry(own first: Int, own flag: Boolean): Int {body}"
-        );
-        let kinds = std::cell::RefCell::new(Vec::new());
-        let observe = |sources: &SourceMap,
-                       parsed: &ParsedFile,
-                       program: &Program,
-                       entry,
-                       kind,
-                       modes: Option<&[ParameterMode]>| {
-            kinds.borrow_mut().push(kind);
-            scalar_join(sources, parsed, program, entry, modes, same);
-        };
-        // This retirement requires the separate Stage A CI baseline. Both
-        // original sources and their Unit relation oracle stay unchanged.
-        let rooted_events = crate::ssa::with_per_family_lowering(|| {
-            observe_products(
-                &text,
-                false,
-                &mut failures,
-                paired_in_order_observed_entry,
-                observe,
-            )
-        });
-        // Both sources use only Copyable scalar values: the complete observed
-        // String/borrow/drop/abort event stream is independently fixed to empty.
-        assert_eq!(rooted_events, Vec::<Event>::new());
-        assert_eq!(
-            *kinds.borrow(),
-            [
-                EntryKind::RootedUnit,
-                EntryKind::Unit,
-                EntryKind::Unit,
-                EntryKind::RootedUnit,
-                EntryKind::Unit,
-                EntryKind::Unit,
-            ]
-        );
+        let text = pending_value_source(same);
+        let mut baseline_events = None;
+        let mut baseline_relations = None;
+        for entry_first in [false, true] {
+            let (sources, (source, parsed), (other_source, other)) =
+                products::paired_sources(&text, entry_first);
+            let entry = SourceUnitInput::new("root", "pair/entry.ko", source, &parsed);
+            let foreign = SourceUnitInput::new("root", "other/entry.ko", other_source, &other);
+            let expected = function_span(&sources, &parsed, "entry");
+            let take = function_span(&sources, &parsed, "take");
+            for (layout, inputs) in [
+                (
+                    "rooted",
+                    vec![SourceUnitInput::new(
+                        "root",
+                        "pair/entry.ko",
+                        source,
+                        &parsed,
+                    )],
+                ),
+                ("other-entry", vec![foreign, entry]),
+                (
+                    "entry-other",
+                    vec![
+                        SourceUnitInput::new("root", "pair/entry.ko", source, &parsed),
+                        SourceUnitInput::new("root", "other/entry.ko", other_source, &other),
+                    ],
+                ),
+            ] {
+                outcomes += 1;
+                let label =
+                    format!("carry-join same={same} entry-first={entry_first} layout={layout}");
+                // Catch *inside* the route observer, so its real TLS scope always closes.
+                let (result, routes) = observe(|| {
+                    catch_unwind(AssertUnwindSafe(|| {
+                        products::unit_product(&sources, &inputs, false)
+                    }))
+                });
+                let Ok((mut program, entry, modes)) = result else {
+                    eprintln!(
+                        "{label} FAIL: original product admission/lowering/SSA assertion (see panic)"
+                    );
+                    failures.push(label);
+                    continue;
+                };
+                let module = program.module(entry.module()).unwrap();
+                let mut route_ok = true;
+                let mut identity_ok = true;
+                for (name, span) in [("entry", expected), ("take", take)] {
+                    let found = module
+                        .functions
+                        .iter()
+                        .filter(|f| f.origin == Origin::Source(span))
+                        .collect::<Vec<_>>();
+                    let [function] = found.as_slice() else {
+                        eprintln!(
+                            "{label} FAIL: {name} actual source instance count {}",
+                            found.len()
+                        );
+                        identity_ok = false;
+                        continue;
+                    };
+                    let key = (function.name.clone(), span.start(), span.end());
+                    let actual = routes
+                        .iter()
+                        .filter_map(|(&route, rows)| rows.contains(&key).then_some(route))
+                        .collect::<Vec<_>>();
+                    eprintln!(
+                        "{label} route {name} {:?} {span:?}: {actual:?}",
+                        function.id()
+                    );
+                    route_ok &= actual == ["refine"];
+                    identity_ok &= name != "entry" || function.id() == entry;
+                }
+                // The original event query includes real LLVM verification.
+                // Perform it only once, and distinguish failure from the later
+                // topology observation.
+                let observed = catch_unwind(AssertUnwindSafe(|| events(&sources, &program, entry)));
+                let Ok(observed) = observed else {
+                    eprintln!("{label} FAIL: original event query / LLVM (see panic)");
+                    failures.push(label);
+                    continue;
+                };
+                let structural = catch_unwind(AssertUnwindSafe(|| {
+                    assert!(observed.is_empty(), "original scalar events remain empty");
+                    let relations = string_relations(&sources, &program, entry);
+                    // Preserve the original comparison across input layouts
+                    // and both independent SourceMap registration orders.
+                    if !entry_first && layout == "rooted" {
+                        baseline_events = Some(observed);
+                        baseline_relations = Some(relations);
+                    } else {
+                        assert_eq!(baseline_events.as_ref(), Some(&observed));
+                        assert_eq!(baseline_relations.as_ref(), Some(&relations));
+                    }
+                    scalar_join(&sources, &parsed, &program, entry, modes.as_deref(), same);
+                }));
+                if structural.is_err() {
+                    ordinary::report_failed(&label, &sources, source, &text, &program);
+                }
+                let structural = structural.and_then(|_| {
+                    catch_unwind(AssertUnwindSafe(|| {
+                        ordinary::reject_mutations(
+                            &sources,
+                            &parsed,
+                            &mut program,
+                            entry,
+                            modes.as_deref(),
+                            same,
+                        );
+                    }))
+                });
+                if !identity_ok {
+                    eprintln!("{label} FAIL: exact source instance/entry identity");
+                    failures.push(label);
+                } else if route_ok && structural.is_ok() {
+                    eprintln!("{label} PASS: ordinary Refine, SSA/LLVM and original join oracle");
+                } else {
+                    eprintln!(
+                        "{label} OBSERVED (nonpass): route_ok={route_ok} original_structure={}",
+                        structural.is_ok()
+                    );
+                    failures.push(label);
+                }
+            }
+        }
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!(outcomes, 12);
+    assert!(
+        failures.is_empty(),
+        "ordinary carry-join contract failure: {failures:?}"
+    );
 }
 
 fn observe_products(
@@ -465,47 +569,21 @@ fn scalar_join(
         pending.iter().map(|(from, _)| *from).collect::<Vec<_>>(),
         signature.iter().map(|(from, _)| *from).collect::<Vec<_>>()
     );
-    for ((from, value), (_, prior)) in signature.iter().zip(&pending) {
-        graph.anchored(*prior, &[parameters[0]]).unwrap();
-        if same || *from == when_true {
-            assert_eq!(value, prior);
-        } else {
-            let zero = graph.definition(*value).unwrap();
-            assert_eq!(zero.block, when_false);
-            assert!(matches!(
-                zero.operation,
-                Operation::Constant(ScalarConstant::Integer(0))
-            ));
-            assert_eq!(sources.slice(zero.origin.span()), Ok("0"));
-            assert_ne!(value, prior);
-        }
-    }
-    if same {
-        assert_eq!(calls[1].block, calls[0].block);
-        let named = arguments[1][0];
-        assert_ne!(
-            named, result,
-            "same signatures do not merge independent prefix seeds"
-        );
-        assert_eq!(column(&graph, calls[0].block, named), signature);
-        let earliest = graph
-            .block(calls[0].block)
-            .unwrap()
-            .parameters
-            .iter()
-            .copied()
-            .find(|parameter| column(&graph, calls[0].block, *parameter) == signature)
-            .unwrap();
-        assert_eq!(
-            first, earliest,
-            "pending associates with the first whole matching column"
-        );
-    } else {
-        assert_ne!(
-            first, result,
-            "a one-edge alias cannot collapse complete columns"
-        );
-    }
+    // Ordinary Refine transports distinct Copyable columns with the same
+    // source seed; the retired forced route's raw-ID/slot order was not a
+    // language or SSA requirement. Keep the complete physical lineage oracle.
+    ordinary::assert_lineage(
+        ordinary::JoinContext {
+            sources,
+            parsed,
+            same,
+        },
+        module,
+        &graph,
+        [when_true, when_false],
+        &calls,
+        &arguments,
+    );
 }
 
 fn graph_entry(function: &Function) -> &crate::ssa::model::Block {

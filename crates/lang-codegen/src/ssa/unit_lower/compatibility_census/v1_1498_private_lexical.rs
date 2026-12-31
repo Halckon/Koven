@@ -2,8 +2,8 @@
 use super::observe;
 use crate::ssa::{
     model::{
-        BlockId, EntityId, Function, Operation, Origin, Program, ScalarConstant, TerminatorKind,
-        ValueId,
+        BlockId, Definition, EntityId, EntityType, Function, LoanKind, Module, Operation, Origin,
+        PlaceAccess, Program, ScalarConstant, SsaTypeKind, TerminatorKind, ValueId,
     },
     unit_lower::orchestrate::lower_unit_from_facts,
     verify::verify_program,
@@ -94,6 +94,7 @@ fn arm(
     }
 }
 fn path_contract(
+    module: &Module,
     function: &Function,
     formation: Span,
     root: Span,
@@ -108,13 +109,29 @@ fn path_contract(
     let mut payloads = BTreeSet::new();
     let parameters = &function.block(block)?.parameters;
     let mut conditions = BTreeSet::new();
-    match (dynamic, parameters.as_slice()) {
-        (true, [EntityId::Value(v)]) => {
-            conditions.insert(*v);
+    // The authored borrowed Boolean arrives as a Shared loan, not a
+    // copied ABI value. Its single actual read must produce the condition.
+    let condition_loan = match (dynamic, parameters.as_slice()) {
+        (true, [loan @ EntityId::Loan(id)]) if function.loans.len() == 1 => {
+            let entity = function.entity(*loan)?;
+            let EntityType::Loan {
+                kind: LoanKind::Shared,
+                target,
+            } = entity.ty
+            else {
+                return None;
+            };
+            if module.type_kind(target) != Some(&SsaTypeKind::Boolean)
+                || entity.definition != (Definition::BlockParameter { block, index: 0 })
+                || entity.origin != function.origin
+            {
+                return None;
+            }
+            Some((*id, target))
         }
-        (false, []) => {}
+        (false, []) => None,
         _ => return None,
-    }
+    };
     loop {
         if !seen.insert(block) {
             return None;
@@ -142,6 +159,29 @@ fn path_contract(
                     };
                     allocations += 1;
                     owners.insert(*owner);
+                }
+                Operation::Read { source }
+                    if condition_loan
+                        .is_some_and(|(loan, _)| source == PlaceAccess::Loan(loan))
+                        && row.origin == Origin::Source(authored_condition) =>
+                {
+                    let [EntityId::Value(v)] = row.results.as_slice() else {
+                        return None;
+                    };
+                    let entity = function.entity(EntityId::Value(*v))?;
+                    let (_, target) = condition_loan?;
+                    if !conditions.is_empty()
+                        || entity.ty != EntityType::Value(target)
+                        || entity.definition
+                            != (Definition::InstructionResult {
+                                instruction: row.id,
+                                index: 0,
+                            })
+                        || entity.origin != Origin::Source(authored_condition)
+                    {
+                        return None;
+                    }
+                    conditions.insert(*v);
                 }
                 Operation::Constant(ScalarConstant::Boolean(true))
                     if !dynamic && row.origin == Origin::Source(authored_condition) =>
@@ -201,6 +241,7 @@ fn reject_mutation(
     verify_program(program).expect("source identity mutation stays ordinary SSA-valid");
     assert!(
         path_contract(
+            program.module(id.module()).unwrap(),
             program.module(id.module()).unwrap().function(id).unwrap(),
             formation,
             root,
@@ -446,8 +487,16 @@ fn v1_1498_private_lexical_actual_refine_paths() {
                         let (mut program, entry) =
                             lowered.expect("actual planned private Refine entry");
                         verify_program(&program).expect("actual verified SSA");
-                        crate::llvm::render_verified_program_with_entry(&program, entry)
-                            .expect("actual LLVM");
+                        // The dynamic worker is an analysis root, not a native
+                        // no-argument process entry. Verify its actual LLVM body
+                        // without a wrapper; keep the real main wrapper check.
+                        if actor == "work" {
+                            crate::llvm::render_verified_program(&program)
+                                .expect("actual worker LLVM");
+                        } else {
+                            crate::llvm::render_verified_program_with_entry(&program, entry)
+                                .expect("actual main LLVM");
+                        }
                         let function = program
                             .module(entry.module())
                             .unwrap()
@@ -462,6 +511,7 @@ fn v1_1498_private_lexical_actual_refine_paths() {
                             .collect::<Vec<_>>();
                         assert_eq!(observed, ["refine"]);
                         path_contract(
+                            program.module(entry.module()).unwrap(),
                             &function,
                             ctor,
                             root_span,
@@ -469,8 +519,37 @@ fn v1_1498_private_lexical_actual_refine_paths() {
                             authored_condition,
                             actor == "work",
                         )
-                        .expect("actual unique formations and opposite lexical retirement paths");
-                        if actor != "work" {
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "actual unique formations and opposite lexical retirement paths; \
+                                 case={label} rooted={rooted} actor={actor} entry={entry:?}; \
+                                 expected formation={ctor:?} root={root_span:?} child={child_span:?} \
+                                 condition={authored_condition:?}; actual source-qualified \
+                                 function after successful SSA and LLVM verification:\n{function:#?}"
+                            );
+                        });
+                        if actor == "work" {
+                            // Keep the actual Shared Boolean read and its
+                            // conditional operand, but falsify the read's source.
+                            let mut changed = function.clone();
+                            let mut reads = changed.instructions.iter_mut().filter(|row| {
+                                matches!(row.operation, Operation::Read { .. })
+                                    && row.origin == Origin::Source(authored_condition)
+                            });
+                            let read = reads.next().expect("one authored borrowed Boolean read");
+                            assert!(reads.next().is_none());
+                            assert_ne!(authored_condition, root_span);
+                            read.origin = Origin::Source(root_span);
+                            reject_mutation(
+                                &mut program,
+                                changed,
+                                ctor,
+                                root_span,
+                                child_span,
+                                authored_condition,
+                                true,
+                            );
+                        } else {
                             // Source-origin mutation keeps the true value and
                             // both physical edges unchanged. Ordinary SSA must
                             // accept it, but this authored-condition oracle must

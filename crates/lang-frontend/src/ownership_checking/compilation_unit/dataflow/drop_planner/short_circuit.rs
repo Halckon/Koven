@@ -108,6 +108,8 @@ impl DropPlanner<'_, '_> {
                 }
                 let continues = !exits.is_empty();
                 self.settle_replaced_exits(control, &exit_branches, &mut exits);
+                #[cfg(feature = "loan-observation-test-support")]
+                super::row03_private::short_circuit(self, control, &exit_branches, &exits);
                 self.settle_conditional_branches(control, &exit_branches, &mut exits);
                 *state = self.merge_resource_states(control, exits);
                 Ok(continues)

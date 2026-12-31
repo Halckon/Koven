@@ -139,6 +139,8 @@ impl DropPlanner<'_, '_> {
                 declaration: marker_span(name),
                 scope_depth: self.scope_depth,
             });
+            #[cfg(feature = "loan-observation-test-support")]
+            super::row03_private::bound(self, id, initializer, symbol, state);
             #[cfg(any(test, feature = "loan-observation-test-support"))]
             super::private_lexical_1498::lexical_binding(
                 self,

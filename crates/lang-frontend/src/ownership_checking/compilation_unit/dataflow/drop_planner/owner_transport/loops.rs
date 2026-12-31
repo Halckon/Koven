@@ -469,6 +469,8 @@ impl LoopTransaction {
 // Exhaustive destructuring makes new planner slots require an explicit boundary decision.
 fn boundary_values(state: &ValueState) -> Option<&[OwnedValue]> {
     let ValueState {
+        #[cfg(feature = "loan-observation-test-support")]
+            row03_generation: _,
         // Pure observation metadata does not change the existing owner boundary.
         forward_scope: _,
         branch_forward_plan: _,

@@ -596,78 +596,11 @@ fn copyable_value_if_merges_results_deterministically_across_files() {
         "q/consumer.ko",
         "package q\nfun entry(): Int = p.select(false, 9)",
     );
-    let inputs = [
-        SourceUnitInput::new("root", "p/provider.ko", provider_source, &provider),
-        SourceUnitInput::new("root", "q/consumer.ko", consumer_source, &consumer),
-    ];
-    let reversed = [inputs[1], inputs[0]];
-    let (name_environment, type_environment) = standard_environments();
-    let (names, typed, owned) = analyze(&sources, &inputs, &name_environment, &type_environment);
-    let entry = declaration(&names, "q", "entry");
-
-    let (forward, _) = crate::ssa::with_per_family_lowering(|| {
-        lower_scalar_unit_with_entry(
-            &sources,
-            &inputs,
-            &names,
-            &type_environment,
-            &typed,
-            &owned,
-            entry,
-        )
-    })
-    .expect("copyable value if lowers to verified SSA");
-    let (backward, _) = crate::ssa::with_per_family_lowering(|| {
-        lower_scalar_unit_with_entry(
-            &sources,
-            &reversed,
-            &names,
-            &type_environment,
-            &typed,
-            &owned,
-            entry,
-        )
-    })
-    .expect("input permutation preserves value-if SSA");
-    assert_text_eq!(render_program(&forward), render_program(&backward));
-    let select = forward.modules[0]
-        .functions
-        .iter()
-        .find(|function| function.name.starts_with("koven.p.select.d"))
-        .expect("select function exists");
-    let edges = select
-        .blocks
-        .iter()
-        .filter_map(|block| match block.terminator.as_ref()?.kind {
-            TerminatorKind::Branch(ref edge) => Some(edge),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(edges.len(), 2, "both value branches must feed the merge");
-    for edge in edges {
-        assert_eq!(edge.arguments.len(), 3, "result, flag, carried");
-        let EntityId::Value(result) = edge.arguments[0] else {
-            panic!("value-if result slot must contain a value")
-        };
-        let Definition::InstructionResult { instruction, .. } = select
-            .entity(EntityId::Value(result))
-            .expect("result entity exists")
-            .definition
-        else {
-            panic!("the first edge argument must be the branch result")
-        };
-        assert!(matches!(
-            select
-                .instruction(instruction)
-                .expect("result instruction")
-                .operation,
-            Operation::Constant(ScalarConstant::Integer(1 | 2))
-        ));
-        assert!(edge.arguments[1..].iter().all(|argument| matches!(
-            select.entity(*argument).expect("binding argument").definition,
-            Definition::BlockParameter { .. }
-        )));
-    }
+    crate::ssa::unit_lower::compatibility_census::assert_original_cross_file_value_if(
+        &sources,
+        (provider_source, &provider),
+        (consumer_source, &consumer),
+    );
 }
 
 #[test]

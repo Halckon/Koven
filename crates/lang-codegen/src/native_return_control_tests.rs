@@ -302,18 +302,14 @@ fun main(): Unit {
         &emit_link_and_run("method-receiver-exit.ko", source, "main"),
         b"receiver prefix\nreceiver\nargument\nlive\nok\n",
     );
-    let compatibility = crate::ssa::with_per_family_lowering(|| {
-        emit_link_and_run("method-receiver-exit.ko", source, "legacy")
-    });
-    assert_success(&compatibility, b"receiver prefix\nok\n");
+    assert_success(
+        &emit_link_and_run("method-receiver-exit.ko", source, "legacy"),
+        b"receiver prefix\nok\n",
+    );
 }
 
 #[test]
 fn an_exiting_call_prefix_does_not_emit_a_dormant_callback_callee() {
-    use super::boxed_enum_tests::unit_source::UnitSource;
-    use crate::ssa::model::Origin;
-    use lang_frontend::name_resolution::SymbolKind;
-
     let source = r#"
 fun tick(): Int { println("prefix"); return 1 }
 fun dormant(first: Int, second: Int, callback: () -> Unit): Unit { callback() }
@@ -326,32 +322,12 @@ fun main(): Unit {
     println("ok")
 }
 "#;
-    let unit = UnitSource::analyze("dormant-callback-callee.ko", source).unwrap();
-    unit.assert_frontend_clean();
-    let dormant = unit.declaration("dormant", SymbolKind::Function);
-    let origin = Origin::Source(unit.declaration_span(dormant));
-    let (program, _) = unit
-        .lower_entry(unit.declaration("main", SymbolKind::Function))
-        .unwrap();
-    assert!(
-        program
-            .modules
-            .iter()
-            .flat_map(|module| &module.functions)
-            .all(|function| function.origin != origin),
-        "an exiting operand prefix must not require the callee body"
-    );
-    let output = crate::ssa::with_per_family_lowering(|| {
-        emit_link_and_run("dormant-callback-callee.ko", source, "main")
-    });
-    assert_success(&output, b"prefix\nok\n");
+    crate::ssa::assert_original_dormant_prefix_native(source);
 }
 
-#[test]
-fn an_exiting_call_prefix_can_form_a_callable_view_before_returning() {
-    for operand in ["{ println(marker) }", "({ println(marker) })"] {
-        let source = format!(
-            r#"
+pub(crate) fn completed_callback_prefix_source(operand: &str) -> String {
+    format!(
+        r#"
 fun dormant(callback: () -> Unit, second: Int): Unit {{ callback() }}
 fun choose(): Int {{
     val marker = "callback body"
@@ -363,7 +339,13 @@ fun main(): Unit {{
     println("ok")
 }}
 "#
-        );
+    )
+}
+
+#[test]
+fn an_exiting_call_prefix_can_form_a_callable_view_before_returning() {
+    for operand in ["{ println(marker) }", "({ println(marker) })"] {
+        let source = completed_callback_prefix_source(operand);
         assert_success(
             &emit_link_and_run("completed-callback-prefix.ko", &source, "main"),
             b"ok\n",

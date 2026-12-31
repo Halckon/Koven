@@ -1,5 +1,7 @@
 //! Original single-file fixtures analyzed once as real MemoryDocuments, never Legacy products.
 use super::*;
+#[path = "ordinary_source_transport.rs"]
+mod ordinary_source_transport;
 
 pub(super) fn observe(case: &Case, trace: &mut Trace) -> Outcome<()> {
     unit::observe_impl(case, trace, unit::Layout::Memory, false, false)
@@ -489,6 +491,7 @@ pub(in crate::ssa) mod map_loop_unit_contract {
 
     pub(in crate::ssa) mod source_contract {
         //! Owned source presence is checked at each actual provider edge and cleanup.
+        use super::super::ordinary_source_transport as transport;
         use super::*;
         use crate::ssa::model::{BinaryOperator, ComparisonOperator, ScalarConstant};
         use lang_frontend::ownership_checking::{
@@ -510,6 +513,7 @@ pub(in crate::ssa) mod map_loop_unit_contract {
             name: &str,
             after_use: bool,
             named: bool,
+            mutations: &mut transport::Mutations,
         ) {
             let scope = declaration_span(unit, name);
             let function = function_at(program, scope);
@@ -732,12 +736,9 @@ pub(in crate::ssa) mod map_loop_unit_contract {
                 function.instruction(zero).unwrap().operation,
                 Operation::Constant(ScalarConstant::Integer(0))
             );
-            for edge in [cfg.body, cfg.exhaustion] {
-                assert_eq!(edge.arguments[owner_slot], header_owner);
-                assert_eq!(edge.arguments[loan_slot], header_loan);
-                assert_eq!(edge.arguments[length_slot], header_length);
-                assert_eq!(edge.arguments[cursor_slot], cursor);
-            }
+            let slots = [owner_slot, loan_slot, length_slot, cursor_slot];
+            let step =
+                transport::assert_ordinary_guard(mutations, function, &cfg, loop_span, slots);
             let body_block = function.block(cfg.body.target).unwrap();
             let element_places = body_block
                 .instructions
@@ -769,6 +770,14 @@ pub(in crate::ssa) mod map_loop_unit_contract {
                 0,
             );
             let continue_span = expression_span(unit, continue_expression);
+            transport::assert_ordinary_continue(
+                unit.sources(),
+                mutations,
+                function,
+                &cfg,
+                (loop_span, continue_span),
+                element_loan,
+            );
             let mut continue_edges = 0;
             for (block, edge) in &cfg.backedges {
                 continue_edges += usize::from(
@@ -798,18 +807,13 @@ pub(in crate::ssa) mod map_loop_unit_contract {
                     panic!("provider cursor advances by one")
                 };
                 transported(function, EntityId::Value(left), cursor);
-                let Definition::InstructionResult {
-                    instruction: step,
-                    index: 0,
-                } = function.entity(EntityId::Value(right)).unwrap().definition
-                else {
-                    panic!("fixed step");
-                };
-                assert_eq!(
-                    function.instruction(step).unwrap().operation,
-                    Operation::Constant(ScalarConstant::Integer(1))
+                transport::assert_ordinary_step(
+                    mutations,
+                    function,
+                    increment,
+                    step,
+                    EntityId::Value(right),
                 );
-                assert_eq!(function.instruction(step).unwrap().block, cfg.preheader.id);
                 let ends = block
                     .instructions
                     .iter()
@@ -906,48 +910,59 @@ pub(in crate::ssa) mod map_loop_unit_contract {
             }
         }
 
-        pub(in crate::ssa) fn check_source(text: &str, scenario: SourceScenario) {
-            let providers = [
-                "main",
-                "namedArray",
-                "temporaryArray",
-                "namedList",
-                "temporaryList",
-                "namedMutableList",
-                "temporaryMutableList",
-            ];
-            let functions: &[&str] = if matches!(scenario, SourceScenario::Providers) {
-                &providers
+        fn source_functions(scenario: SourceScenario) -> &'static [&'static str] {
+            if matches!(scenario, SourceScenario::Providers) {
+                &[
+                    "main",
+                    "namedArray",
+                    "temporaryArray",
+                    "namedList",
+                    "temporaryList",
+                    "namedMutableList",
+                    "temporaryMutableList",
+                ]
             } else {
                 &["main"]
-            };
-            let text = &crate::test_support::per_family_source(text);
-            let (unit, program, _) =
-                crate::ssa::with_per_family_lowering(|| lower(text, functions));
-            let cases: &[(&str, bool, bool, bool)] = match scenario {
-                SourceScenario::NamedAfterUse => &[("main", true, false, true)],
-                SourceScenario::NamedLoopExit => &[("main", false, true, true)],
-                SourceScenario::Temporary => &[("main", false, true, false)],
-                SourceScenario::Providers => &[
-                    ("namedArray", true, true, true),
-                    ("temporaryArray", false, true, false),
-                    ("namedList", true, true, true),
-                    ("temporaryList", false, true, false),
-                    ("namedMutableList", true, true, true),
-                    ("temporaryMutableList", false, true, false),
-                ],
-            };
+            }
+        }
+
+        pub(in crate::ssa) fn check_source(text: &str, scenario: SourceScenario) {
+            use crate::ssa::unit_lower::compatibility_census::observe;
+            use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+            let functions = source_functions(scenario);
+            transport::assert_raw_source(text, scenario, functions.len());
+            let (lowered, routes) =
+                observe(|| catch_unwind(AssertUnwindSafe(|| lower(text, functions))));
+            let (unit, mut program, _) = lowered.unwrap_or_else(|error| resume_unwind(error));
+            assert_eq!(
+                unit.sources().source_text(unit.parsed().source_id()),
+                Ok(text)
+            );
+            transport::assert_raw_routes(&unit, &program, functions, &routes);
+            assert_source_product(&unit, &mut program, scenario);
+        }
+
+        fn assert_source_product(
+            unit: &UnitSource,
+            program: &mut Program,
+            scenario: SourceScenario,
+        ) {
+            let cases = transport::source_cases(scenario);
+            let mut mutations = transport::Mutations::new();
             for (name, after_use, has_map, named) in cases {
-                source_protocol(&unit, &program, name, *after_use, *named);
+                source_protocol(unit, program, name, *after_use, *named, &mut mutations);
                 if *has_map {
                     map_contract::map_protocol(
-                        &unit,
-                        &program,
+                        unit,
+                        program,
                         name,
                         map_contract::Cleanup::Live,
                         true,
                     );
                 }
+            }
+            for mutation in mutations {
+                mutation(unit.sources(), program);
             }
             if matches!(scenario, SourceScenario::Providers) {
                 let text = unit.declaration("Text", SymbolKind::Classifier);

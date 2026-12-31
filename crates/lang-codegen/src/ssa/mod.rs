@@ -15,9 +15,6 @@ mod protocol1_operation;
 #[deny(dead_code)]
 mod refine;
 #[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use nullable_map_consume_fixture_tests::refine_string_when_tests;
-#[cfg(test)]
 pub(crate) use refine::loan_receipt::observe as observe_loan_receipts;
 #[cfg(test)]
 pub(crate) use refine::{
@@ -74,6 +71,8 @@ pub(crate) use nullable_map_consume_lowering_tests::ordinary_nullable_consume_so
 mod types;
 #[deny(dead_code)]
 pub(crate) mod unit_lower;
+#[cfg(test)]
+pub(crate) use unit_lower::compatibility_census::assert_original_dormant_prefix_native;
 #[deny(dead_code)]
 pub(crate) mod unit_plan;
 pub(crate) mod verify;

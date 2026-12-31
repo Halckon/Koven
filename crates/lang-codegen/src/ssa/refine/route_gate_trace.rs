@@ -1,5 +1,6 @@
 //! Scoped test-only evidence from the *actual* route decision, not another precheck.
 use super::CallableRoute;
+pub(in crate::ssa) mod abandoned_prefix;
 pub(in crate::ssa) mod map_boundary;
 use lang_frontend::source::Span;
 use std::{cell::RefCell, collections::HashMap};
