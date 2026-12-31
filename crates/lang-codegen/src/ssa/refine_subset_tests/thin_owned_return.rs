@@ -12,7 +12,7 @@ use crate::{
 };
 use lang_frontend::{
     name_resolution::SymbolKind,
-    ownership_checking::UnitLoweringFacts,
+    ownership_checking::{UnitDropPoint, UnitDropTarget, UnitLoweringFacts},
     type_checking::{UnitCallTarget, UnitTypeKind},
 };
 
@@ -157,6 +157,47 @@ fn thin_owned_return_families_use_refine_and_transfer_exact_results() {
                 .thin_owned_delivery_at(outer.expression())
                 .expect("real normal-return receipt");
             assert_eq!(receipt.result_type(), outer.return_type());
+            let signature = unit
+                .types()
+                .signatures()
+                .declaration(terminal_decl)
+                .unwrap()
+                .callable()
+                .unwrap();
+            let [parameter] = signature.parameters() else {
+                panic!("one terminal source formal");
+            };
+            let symbol = parameter.symbol().unwrap();
+            let invocations = unit
+                .types()
+                .calls()
+                .iter()
+                .filter(|call| call.target() == UnitCallTarget::FunctionValue)
+                .collect::<Vec<_>>();
+            let [invocation] = invocations.as_slice() else {
+                panic!("one authored terminal invocation");
+            };
+            let rows = unit
+                .ownership()
+                .drops()
+                .iter()
+                .filter(|row| row.target() == UnitDropTarget::Named(symbol))
+                .collect::<Vec<_>>();
+            let [formal_drop] = rows.as_slice() else {
+                panic!("one source-qualified terminal formal cleanup");
+            };
+            assert!(!formal_drop.is_conditional_temporary());
+            if label.ends_with("-returned") {
+                assert_eq!(
+                    formal_drop.point(),
+                    UnitDropPoint::ControlTransfer(invocation.expression())
+                );
+            } else {
+                assert_eq!(
+                    formal_drop.point(),
+                    UnitDropPoint::CallReturn(invocation.expression())
+                );
+            }
             let authored_call = unit
                 .parsed()
                 .ast()
@@ -205,6 +246,7 @@ fn thin_owned_return_families_use_refine_and_transfer_exact_results() {
                 EntityType::Value(result_type)
             );
             assert_eq!(cleanup.operation, Operation::Drop { owner: formal });
+            assert_eq!(cleanup.origin.span(), formal_drop.value_origin());
             returned(terminal, result);
             if relayed {
                 let relay_formal = sole_formal(outer_worker);

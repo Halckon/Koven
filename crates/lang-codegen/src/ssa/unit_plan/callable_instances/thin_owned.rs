@@ -285,7 +285,13 @@ impl CallablePlanner<'_> {
                 .scoped_evidence
                 .unique_named_row(self.owned.drops(), symbol)
                 .ok_or_else(refused)?;
-            if drop.point() != UnitDropPoint::CallReturn(invocation)
+            // An unknown owning function formal is conservatively lexical in
+            // a resource-bearing Unit. This exact expression body evaluates
+            // and delivers its result before the ControlTransfer cleanup;
+            // both points retire the same sole formal before its Return.
+            if !matches!(drop.point(),
+                UnitDropPoint::CallReturn(at) | UnitDropPoint::ControlTransfer(at)
+                    if at == invocation)
                 || drop.value_origin() != marker
                 || drop.is_conditional_temporary()
             {
