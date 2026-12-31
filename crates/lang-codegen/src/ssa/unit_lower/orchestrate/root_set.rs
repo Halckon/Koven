@@ -25,14 +25,13 @@ pub(in crate::ssa) fn lower_unit_from_facts(
 
 // Refuse an escaped private prepared view before emitting or planning any
 // root, even when the selected entry would never reach its prepared caller.
-#[cfg(feature = "e2-two-source-test-support")]
 pub(super) fn require_live_factory_scope(
     view: &lang_frontend::ownership_checking::PreparedResourceRefineView<'_, '_>,
 ) -> Result<(), LoweringError> {
     if view
         .callers()
         .values()
-        .any(|proof| proof.private_factory_acquisition().is_none())
+        .any(|proof| proof.factory_acquisition().is_none())
     {
         return Err(LoweringError {
             kind: LoweringErrorKind::InvalidModel,

@@ -1,4 +1,4 @@
-//! Feature-only conversion of the checked factory receipt to a concrete call edge.
+//! Convert the source-authorized checked factory receipt to a concrete call edge.
 use super::*;
 use crate::ssa::lowering_support::callable_instances::SourceToken;
 
@@ -11,7 +11,7 @@ pub(super) fn selected(
     span: Span,
 ) -> Result<Option<(FunctionId, Span)>, LoweringError> {
     let fail = || lowering_error(LoweringErrorKind::InvalidModel, span);
-    let Some((id, target)) = proof.private_factory_acquisition().ok_or_else(fail)? else {
+    let Some((id, target)) = proof.factory_acquisition().ok_or_else(fail)? else {
         return Ok(None);
     };
     if id.source_unit() != item.source_unit() {

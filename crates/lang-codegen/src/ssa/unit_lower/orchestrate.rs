@@ -38,7 +38,6 @@ pub(crate) fn lower_prepared_resource_unit(
     test: bool,
     display: Option<&ResolvedUnitCallInstance>,
 ) -> Result<(Program, FunctionId, Option<FunctionId>), LoweringError> {
-    #[cfg(feature = "e2-two-source-test-support")]
     root_set::require_live_factory_scope(view)?;
     // A sealed Unit-wide when proof needs one concrete lowering consumer,
     // even when the selected entry never calls it. Only entry is launched.

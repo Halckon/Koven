@@ -5,7 +5,6 @@ use crate::ssa::refine::CallableRoute;
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 mod guarded_route;
 mod non_null_use;
-#[cfg(feature = "e2-two-source-test-support")]
 mod private_factory;
 pub(super) use non_null_use::non_null_use_spans;
 pub(super) struct PlannedBodyContext<'a> {
@@ -476,7 +475,6 @@ impl PlannedBodyContext<'_> {
                         }))
                     }).transpose()?;
                     Ok(crate::ssa::refine::PartialResourceInput {
-                        #[cfg(feature = "e2-two-source-test-support")]
                         factory_call: private_factory::selected(self, proof, item, parsed, plan.instance.source_token(), plan.instance.span())?,
                         guarded: proof.guarded_complementary().map(|_|(item,proof)),
                         late_peer_errors: proof.late_peer_errors(),

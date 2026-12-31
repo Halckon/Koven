@@ -1,6 +1,5 @@
-//! Dormant CF-X03 factory-source and actual constructor handoff proof.
-//! This module remains test-only until an authenticated normal prepared
-//! receipt is consumed by both Refine and the exact Project source gate.
+//! CF-X03 factory-source and actual constructor handoff proof.
+//! The production roster is nominated only by the exact Project source gate.
 use super::super::super::ConstructionDescriptors;
 use super::*;
 use crate::{
@@ -181,6 +180,7 @@ pub(super) struct FactorySite {
     source: FactorySource,
     root: UnitSymbolId,
     marker: crate::source::Span,
+    project_pair: Option<[crate::source::SourceId; 2]>,
 }
 impl FactorySite {
     pub(super) fn pending(self) -> PendingFactoryAcquisition {
@@ -188,6 +188,7 @@ impl FactorySite {
             source: self.source,
             root: self.root,
             origin: self.marker,
+            project_pair: self.project_pair,
         }
     }
 
@@ -228,13 +229,12 @@ impl FactorySite {
             .get(target.index())?
             .source_unit();
         let units = checker.names.index().source_units();
-        // The staged full-pipeline driver currently runs only the exact two
-        // source inputs. Actual Project user/standard capability remains a
-        // separate host gate until the coupled production activation.
-        if units.len() != 2 {
+        // Private observations keep their exact two-source roster. Production
+        // may contain only the host-authenticated user pair plus registry std.
+        if checker.cf_project_pair.is_none() && units.len() != 2 {
             return None;
         }
-        if let Some(pair)=crate::ownership_checking::compilation_unit::prepared_partial_resource::factory::private_pair(){
+        if let Some(pair)=checker.cf_project_pair.or_else(crate::ownership_checking::compilation_unit::prepared_partial_resource::factory::private_pair){
             let caller_id=units.get(checker.source_unit.index())?.source_id();
             let sibling_id=units.get(sibling.index())?.source_id();
             if caller_id==sibling_id||!pair.contains(&caller_id)||!pair.contains(&sibling_id){return None;}
@@ -244,6 +244,7 @@ impl FactorySite {
             source,
             root,
             marker: *marker,
+            project_pair: checker.cf_project_pair,
         })
     }
 

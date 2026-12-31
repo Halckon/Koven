@@ -48,6 +48,7 @@ pub(super) fn analyze_inner(
             select_nested: !constant_control,
             stage_indexed_local: false,
             publish_indexed_local: false,
+            factory_pair: None,
         },
         None,
     )
@@ -60,6 +61,7 @@ pub(super) struct AnalysisPolicy {
     pub(super) select_nested: bool,
     pub(super) stage_indexed_local: bool,
     pub(super) publish_indexed_local: bool,
+    pub(super) factory_pair: Option<[crate::source::SourceId; 2]>,
 }
 
 pub(super) fn analyze_inner_with_policy(
@@ -78,6 +80,7 @@ pub(super) fn analyze_inner_with_policy(
         select_nested,
         stage_indexed_local,
         publish_indexed_local,
+        factory_pair,
     } = policy;
     if !typed.is_compatible_with_raw(sources, inputs, names, environment) {
         return Err(OwnershipCheckingError::MismatchedCompilationUnitTypes);
@@ -107,7 +110,8 @@ pub(super) fn analyze_inner_with_policy(
     let closure_inputs = closure_inputs
         .with_mixed_loop(mixed_loop)
         .with_indexed_local_probe(stage_indexed_local)
-        .with_indexed_local_publication(publish_indexed_local);
+        .with_indexed_local_publication(publish_indexed_local)
+        .with_factory_pair(factory_pair);
     let mut dataflow = dataflow::analyze(
         sources,
         inputs,
@@ -409,7 +413,7 @@ pub(in crate::ownership_checking) fn check_with_mixed_loop_capture(
     environment: &TypeEnvironment,
     typed: &ValidatedCompilationUnitTypes,
     capture: &super::super::mixed_loop_cleanup::Capture,
-    publish_indexed_local: bool,
+    (publish_indexed_local, factory_pair): (bool, Option<[crate::source::SourceId; 2]>),
 ) -> Result<CompilationUnitOwnership, OwnershipCheckingError> {
     let output = analyze_inner_with_policy(
         sources,
@@ -424,6 +428,7 @@ pub(in crate::ownership_checking) fn check_with_mixed_loop_capture(
             select_nested: true,
             stage_indexed_local: publish_indexed_local,
             publish_indexed_local,
+            factory_pair,
         },
         Some(capture),
     )?;

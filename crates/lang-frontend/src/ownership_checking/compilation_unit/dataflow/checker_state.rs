@@ -81,8 +81,8 @@ pub(super) struct Checker<'a> {
     pub(super) parsed: &'a ParsedFile,
     pub(super) parsed_sources:
         Option<&'a std::collections::HashMap<crate::source::SourceId, &'a ParsedFile>>,
-    #[cfg(any(test, feature = "e2-two-source-test-support"))]
     pub(super) cf_factory_constructions: Option<&'a ConstructionDescriptors>,
+    pub(super) cf_project_pair: Option<[crate::source::SourceId; 2]>,
     pub(super) source_unit: SourceUnitId,
     pub(super) names: &'a CompilationUnitNames,
     pub(super) typed: &'a CompilationUnitTypes,

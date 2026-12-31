@@ -127,7 +127,6 @@ pub(super) fn sites(checker: &Checker<'_>) -> BTreeMap<UnitExpressionId, Site> {
                 }
                 _ => (middle, None, None),
             };
-            #[cfg(any(test, feature = "e2-two-source-test-support"))]
             let mut staged_factory = None;
             for statement in [
                 Some(first),
@@ -153,7 +152,6 @@ pub(super) fn sites(checker: &Checker<'_>) -> BTreeMap<UnitExpressionId, Site> {
                     .typed
                     .construction(checker.unit_expression(*initializer))
                 else {
-                    #[cfg(any(test, feature = "e2-two-source-test-support"))]
                     if statement == first
                         && elements.len() == 6
                         && parameters.len() == 1
@@ -231,7 +229,6 @@ pub(super) fn sites(checker: &Checker<'_>) -> BTreeMap<UnitExpressionId, Site> {
             Some((
                 control,
                 Site {
-                    #[cfg(any(test, feature = "e2-two-source-test-support"))]
                     staged_factory,
                     callable: UnitItemId::new(checker.source_unit, item),
                     returned,
@@ -898,7 +895,6 @@ fn result_site(
     Some((
         control,
         Site {
-            #[cfg(any(test, feature = "e2-two-source-test-support"))]
             staged_factory: None,
             callable: UnitItemId::new(checker.source_unit, item),
             returned: checker.unit_expression(exit),

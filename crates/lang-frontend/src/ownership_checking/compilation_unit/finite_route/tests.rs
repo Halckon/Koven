@@ -49,6 +49,7 @@ fun run(own xs: List<Int>, own ys: List<Int>, flags: List<Boolean>) {
                     select_nested: false,
                     stage_indexed_local: false,
                     publish_indexed_local: false,
+                    factory_pair: None,
                 },
                 None,
             )

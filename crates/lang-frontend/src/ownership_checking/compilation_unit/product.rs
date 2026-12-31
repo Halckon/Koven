@@ -199,7 +199,6 @@ impl CompilationUnitOwnership {
             prepared_resources::validated(
                 typed,
                 dataflow.prepared_partial_resources,
-                #[cfg(any(test, feature = "e2-two-source-test-support"))]
                 &dataflow.construction_plans,
             )
         } else {

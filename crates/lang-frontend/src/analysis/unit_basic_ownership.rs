@@ -4,7 +4,7 @@ use crate::{
         CompilationUnitOwnership, MixedLoopCleanupProof, OwnershipCheckingError,
         check_compilation_unit_ownership, prepare_final_unit,
     },
-    source::SourceMap,
+    source::{SourceId, SourceMap},
     type_checking::{
         CompilationUnitTypes, TypeEnvironment, UnitFinalTypeReceipt, ValidatedCompilationUnitTypes,
     },
@@ -62,6 +62,62 @@ pub fn analyze_final_basic_unit_ownership(
     typed: CompilationUnitTypes,
     final_types: &UnitFinalTypeReceipt,
 ) -> Result<(BasicOwnershipOutcome, Option<MixedLoopCleanupProof>), OwnershipCheckingError> {
+    analyze_final_basic_unit_ownership_with_factory_sources(
+        sources,
+        inputs,
+        names,
+        environment,
+        typed,
+        final_types,
+        None,
+    )
+}
+
+/// A host-issued pair and registered standard source set; only this final
+/// preparation path may nominate the exact CF-X03 production resource receipt.
+/// Raw or ordinary ownership validation remains unchanged.
+#[doc(hidden)]
+pub fn analyze_final_basic_unit_ownership_with_factory_sources(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: CompilationUnitTypes,
+    final_types: &UnitFinalTypeReceipt,
+    factory_sources: Option<([SourceId; 2], &[SourceId])>,
+) -> Result<(BasicOwnershipOutcome, Option<MixedLoopCleanupProof>), OwnershipCheckingError> {
+    let factory_pair = factory_sources.and_then(|(pair, standard)| {
+        use std::collections::HashSet;
+        if pair[0] == pair[1] || inputs.len() != 2 + standard.len() {
+            return None;
+        }
+        let expected = pair
+            .into_iter()
+            .chain(standard.iter().copied())
+            .collect::<HashSet<_>>();
+        let actual = inputs
+            .iter()
+            .map(|input| input.source_id())
+            .collect::<HashSet<_>>();
+        let index = names.names().index();
+        if expected.len() != inputs.len()
+            || expected != actual
+            || index.source_units().len() != inputs.len()
+            || !pair.iter().all(|id| {
+                inputs
+                    .iter()
+                    .any(|input| input.source_id() == *id && input.root_identity().is_some())
+                    && index
+                        .source_units()
+                        .iter()
+                        .any(|unit| unit.source_id() == *id && unit.project_name().is_none())
+            })
+        {
+            return None;
+        }
+        Some(pair)
+    });
+
     let staged =
         super::unit_recovery_kernel::dispatch_basic_ownership_by(typed.validate(), |typed| {
             prepare_final_unit(
@@ -71,7 +127,7 @@ pub fn analyze_final_basic_unit_ownership(
                 environment,
                 typed,
                 final_types,
-                true,
+                (true, factory_pair),
             )
         })?;
     Ok(match staged {

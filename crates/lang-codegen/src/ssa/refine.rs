@@ -207,7 +207,6 @@ pub(in crate::ssa) struct WhileScopes(
 /// receipt at an explicit Refine-only intake, never reconstructed from the AST.
 #[derive(Clone, Copy)]
 pub(in crate::ssa) struct PartialResourceInput<'a> {
-    #[cfg(feature = "e2-two-source-test-support")]
     pub(in crate::ssa) factory_call: Option<(FunctionId, Span)>,
     pub(in crate::ssa) guarded: Option<(
         lang_frontend::type_checking::UnitItemId,

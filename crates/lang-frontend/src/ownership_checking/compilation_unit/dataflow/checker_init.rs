@@ -113,8 +113,8 @@ impl<'a> Checker<'a> {
             sources,
             parsed,
             parsed_sources: None,
-            #[cfg(any(test, feature = "e2-two-source-test-support"))]
             cf_factory_constructions: None,
+            cf_project_pair: None,
             mixed_loop: None,
             source_unit,
             names,

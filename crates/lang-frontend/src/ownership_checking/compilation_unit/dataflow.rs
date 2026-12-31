@@ -314,10 +314,13 @@ pub(super) fn analyze(
         checker.callback_prefix.map_sites = map_sites.remove(&source.id()).unwrap_or_default();
         checker.list_forms = Some(&list_forms);
         checker.parsed_sources = Some(&parsed_sources);
-        #[cfg(feature = "e2-two-source-test-support")]
-        if super::prepared_partial_resource::factory::private_pair().is_some() && !constant_control
-        {
-            checker.cf_factory_constructions = Some(&construction_descriptors);
+        if !constant_control {
+            checker.cf_project_pair = closure_inputs.factory_pair;
+            if checker.cf_project_pair.is_some()
+                || super::prepared_partial_resource::factory::private_pair().is_some()
+            {
+                checker.cf_factory_constructions = Some(&construction_descriptors);
+            }
         }
         checker.unit_relay_roots = Some(&relay_roots);
         checker.constant_control = constant_control;

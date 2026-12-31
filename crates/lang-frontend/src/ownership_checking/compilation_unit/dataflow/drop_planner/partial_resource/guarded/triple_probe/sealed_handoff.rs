@@ -82,7 +82,6 @@ impl SealedHandoff {
         let p = &self.proof.source;
         let [a, b, _] = self.proof.moves;
         let receipt = PreparedPartialResource {
-            #[cfg(any(test, feature = "e2-two-source-test-support"))]
             pending_factory: None,
             guarded: Some(PreparedGuardedComplementaryResource {
                 third: Some(self.third),

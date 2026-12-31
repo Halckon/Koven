@@ -148,7 +148,6 @@ impl Builder<'_, '_> {
         if first == second {
             return Err(invalid());
         }
-        #[cfg(feature = "e2-two-source-test-support")]
         if let Some((factory, authored)) = proof.factory_call {
             // The actual local declaration has one non-emitting Alias
             // (local_variable). Authenticate that precise binding and its
