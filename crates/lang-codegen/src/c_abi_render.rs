@@ -184,7 +184,19 @@ impl CLibraryExportPlan {
                 };
                 out.push_str(&format!("    {c_ty} {};\n", field.name));
             }
-            out.push_str(&format!("}} {};\n\n", pod.name));
+            let (size, align) = pod.layout(&self.pod_structs);
+            out.push_str(&format!("}} {};\n", pod.name));
+            out.push_str("#ifdef __cplusplus\n");
+            out.push_str(&format!(
+                "static_assert(sizeof({}) == {size} && alignof({}) == {align}, \"{} ABI layout mismatch\");\n",
+                pod.name, pod.name, pod.name
+            ));
+            out.push_str("#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n");
+            out.push_str(&format!(
+                "_Static_assert(sizeof({}) == {size} && _Alignof({}) == {align}, \"{} ABI layout mismatch\");\n",
+                pod.name, pod.name, pod.name
+            ));
+            out.push_str("#endif\n\n");
         }
         for export in &self.exports {
             out.push_str(&export.render_c_prototype(&self.pod_structs));

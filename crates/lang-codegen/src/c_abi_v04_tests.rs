@@ -605,4 +605,30 @@ fn classifier_accepts_char_fields_inside_pod_structs_and_tracks_char_input() {
         err,
         CAbiError::UnsupportedParameter { index: 0, .. }
     ));
+
+    let header = plan.render_c_header("KOVEN_V04_POD_CHAR_H");
+    assert!(
+        header.contains(
+            "static_assert(sizeof(CharEntry) == 8 && alignof(CharEntry) == 4, \"CharEntry ABI layout mismatch\");"
+        ),
+        "{header}"
+    );
+    assert!(
+        header.contains(
+            "_Static_assert(sizeof(CharEntry) == 8 && _Alignof(CharEntry) == 4, \"CharEntry ABI layout mismatch\");"
+        ),
+        "{header}"
+    );
+    assert!(
+        header.contains(
+            "static_assert(sizeof(CharPair) == 16 && alignof(CharPair) == 4, \"CharPair ABI layout mismatch\");"
+        ),
+        "{header}"
+    );
+    assert!(
+        header.contains(
+            "_Static_assert(sizeof(CharPair) == 16 && _Alignof(CharPair) == 4, \"CharPair ABI layout mismatch\");"
+        ),
+        "{header}"
+    );
 }
