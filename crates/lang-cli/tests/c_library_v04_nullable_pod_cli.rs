@@ -63,22 +63,6 @@ fun shiftOpt(p: Point?, dx: Double, dy: Double): Point? {
 }
 "#;
 
-const NULLABLE_POD_REJECT_SRC: &str = r#"
-value class Point(val x: Double, val y: Double)
-value class Named(val name: String, val x: Int)
-
-fun badInOutOpt(inout p: Point?) {
-    p = null
-}
-
-fun badOptString(f: Named?): Int {
-    if (f == null) {
-        return 0
-    }
-    return f.x
-}
-"#;
-
 const C11_NULLABLE_POD_HOST: &str = r#"
 #include "v04_nullable_pod.h"
 #include <math.h>
@@ -301,9 +285,22 @@ fn cli_builds_v04_nullable_pod_structs_and_enforces_guards() {
         "cpp17_v04_nullable_pod ok"
     );
 
-    let reject_src = dir.path().join("reject.ko");
-    fs::write(&reject_src, NULLABLE_POD_REJECT_SRC).expect("write reject.ko");
-    for sym in ["badInOutOpt", "badOptString"] {
+    for (file, sym, src, expected_err) in [
+        (
+            "bad_inout_opt.ko",
+            "badInOutOpt",
+            "value class Point(val x: Double, val y: Double)\nfun badInOutOpt(inout p: Point?) { p = null }\n",
+            "inout nullable POD struct parameters are excluded from C ABI",
+        ),
+        (
+            "bad_opt_string.ko",
+            "badOptString",
+            "value class Named(val name: String, val x: Int)\nfun badOptString(f: Named?): Int { if (f == null) { return 0 }; return f.x }\n",
+            "non-Copyable aggregates with owned fields are excluded from C ABI",
+        ),
+    ] {
+        let reject_src = dir.path().join(file);
+        fs::write(&reject_src, src).expect("write negative test source");
         let out = run_kovenc(&[
             "build",
             reject_src.to_str().unwrap(),
@@ -320,6 +317,11 @@ fn cli_builds_v04_nullable_pod_structs_and_enforces_guards() {
             out.status.code(),
             Some(0),
             "expected build rejection for `{sym}`"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(expected_err),
+            "expected `{expected_err}` for `{sym}`, got:\n{stderr}"
         );
     }
 }

@@ -81,19 +81,6 @@ fun sumSegmentSpan(segs: Array<Segment>): Double {
 }
 "#;
 
-const POD_SLICE_REJECT_SRC: &str = r#"
-value class Point(val x: Double, val y: Double)
-value class Named(val name: String, val x: Int)
-
-fun badMutList(pts: MutableList<Point>): Int {
-    return pts.size
-}
-
-fun badStringList(items: List<Named>): Int {
-    return items.size
-}
-"#;
-
 const C11_POD_SLICE_HOST: &str = r#"
 #include "v04_pod_slice.h"
 #include <math.h>
@@ -354,9 +341,22 @@ fn cli_builds_v04_pod_struct_slice_views_and_enforces_runtime_guards() {
         "cpp17_v04_pod_slice ok"
     );
 
-    let reject_src = dir.path().join("reject.ko");
-    fs::write(&reject_src, POD_SLICE_REJECT_SRC).expect("write reject.ko");
-    for sym in ["badMutList", "badStringList"] {
+    for (file, sym, src, expected_err) in [
+        (
+            "bad_mut_list.ko",
+            "badMutList",
+            "value class Point(val x: Double, val y: Double)\nfun badMutList(pts: MutableList<Point>): Int { return pts.size }\n",
+            "only read-only List<T> / Array<T> of scalar types (excluding MutableList) or POD value classes are supported",
+        ),
+        (
+            "bad_string_list.ko",
+            "badStringList",
+            "value class Named(val name: String, val x: Int)\nfun badStringList(items: List<Named>): Int { return items.size }\n",
+            "non-Copyable aggregates with owned fields are excluded from C ABI",
+        ),
+    ] {
+        let reject_src = dir.path().join(file);
+        fs::write(&reject_src, src).expect("write negative test source");
         let out = run_kovenc(&[
             "build",
             reject_src.to_str().unwrap(),
@@ -373,6 +373,11 @@ fn cli_builds_v04_pod_struct_slice_views_and_enforces_runtime_guards() {
             out.status.code(),
             Some(0),
             "expected build rejection for `{sym}`"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(expected_err),
+            "expected `{expected_err}` for `{sym}`, got:\n{stderr}"
         );
     }
 }

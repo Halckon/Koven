@@ -138,21 +138,28 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
 
 ---
 
-## C ABI v0.4 增量契约（只读 POD 结构体序列视图）
+## C ABI v0.4 最终契约与能力矩阵（零前端变更）
 
-在 v0.3 纯数值 `Copyable` POD `value class` 结构体与只读标量序列视图基础上，v0.4 允许跨边界零拷贝传入只读 POD 结构体序列视图（零前端变更）：
+在 v0.3 标量、`String`、`Char`、可空标量、纯数值 POD `value class` 结构体与只读标量序列视图基础上，v0.4 的最终支持矩阵如下（以下各项均已实现并验证）：
 
-- **允许形态**：仅限共享借用（`LoanKind::Shared`）的只读 `List<S>` / `Array<S>`，其中元素 `S` 必须满足 v0.3 纯数值 `Copyable` POD `value class` 约束（含嵌套 POD 结构体）；拒绝 `MutableList<S>`、`inout`、所有权值传参以及含 `Boolean`/`Char`/非 `Copyable` 字段的结构体。
-- **C ABI 签名与头文件**：映射为 `(const S *argN_ptr, size_t argN_len)`，按需包含 `<stddef.h>`；参数名生成复用避开 `typedef` 阴影的命名逻辑（例如 `value class arg0_ptr` 时自动生成 `arg0_ptr_p`）。
-- **运行时边界校验与布局**：`CPodStructDef::layout` 按 C11 / SysV AMD64 / AAPCS64 自然对齐规则递归计算 `(size_bytes, alignment)`（含字段填充与尾填充）；包装器与标量切片视图共用 `lower_slice_view_param`，校验 `len > 0 && ptr == NULL`、`len > max_buffer_bytes / sizeof(S)` 与 `(uintptr_t)ptr % alignof(S) != 0`；空视图（`len == 0`）替换为满足最大元素对齐要求的内部非空哨兵地址。
-- **可空 POD 结构体 `S?`（`InlineNullable { inner: S, niche: false }`）**：参数 `p: S?` 映射为 `const S *argN`（`NULL` 表示 `null`，非空时解引用构造 `{ true, S }`；拒绝 `inout S?` 与含非数值字段的 POD 结构体）；返回值 `S?` 映射为 `bool fn(..., S *out_val)`（`true` 表示有值并写入 `*out_val`，`false` 表示 `null` 且不写 `*out_val`；`out_val == NULL` 触发运行时中止），按需引入 `<stdbool.h>`。
-- **只读 `Char` 序列视图（`List<Char>` / `Array<Char>`）**：映射为 `(const uint32_t *argN_ptr, size_t argN_len)`，在复用空指针、长度溢出与 4 字节对齐校验后，通过无栈分配的纯 SSA 循环逐元素执行 Unicode 标量值校验（拒绝 `> 0x10FFFF` 及代理区 `0xD800..=0xDFFF`）；`Boolean` 序列视图与 `MutableList<Char>` 仍拒绝导出。
-- **POD `value class` 结构体中的 `Char` 字段**：允许 `Copyable` POD 结构体递归包含 `Char` 字段（C 侧映射为 `uint32_t`），并在 `PodStructConstPtr`、`PodStructInOutPtr`、`NullablePodStructPtr` 与 `PodStructSliceView` 入口递归执行 Unicode 标量值校验；`Boolean` 字段仍拒绝导出。
-- **POD 结构体 ABI 布局静态断言**：生成头文件在每个 `typedef struct { ... } Name;` 后按 `CPodStructDef::layout` 输出 C++17 `static_assert(sizeof(Name) == ... && alignof(Name) == ..., ...)` 与 C11 `_Static_assert(sizeof(Name) == ... && _Alignof(Name) == ..., ...)`，在宿主编译期直接锁定结构体大小与对齐一致。
-- **导出原型边界契约注释**：对于含非空/可空指针、对齐切片、`String` UTF-8、`Char` Unicode 校验或 `out_val`/缓冲区状态码返回契约的导出函数，`render_c_header` 在函数原型上方自动生成单行 `/* Contract: ... */` 文档注释。
-- **POD `value class` 结构体中的 `Boolean` 字段**：允许 `Copyable` POD 结构体递归包含 `Boolean` 字段（C 侧映射为 `bool` 并按需引入 `<stdbool.h>`），在 `PodStructConstPtr`、`PodStructInOutPtr`、`NullablePodStructPtr` 入口将非零 `i8` 字节规范化为内部 `i1`，在 `inout` 回写、`PodStructOut` 与 `NullablePodStructOut` 返回时零扩展为 `0`/`1`。
-- **只读 `Boolean` 序列视图（`List<Boolean>` / `Array<Boolean>`）**：映射为 `(const bool *argN_ptr, size_t argN_len)`，按需引入 `<stdbool.h>` 与 `<stddef.h>`；在零拷贝纯 SSA 循环中逐字节校验取值仅为 `0` 或 `1`（`byte > 1` 触发运行时 `abort()`），避免脏字节造成 LLVM `i1` UB，同时无需堆分配或拷贝。
-- **含 `Boolean`（及混合 `Char`）字段的只读 POD 结构体序列视图（`List<S>` / `Array<S>`）**：复用 `pod_struct_c_llvm_type` 按 C 布局加载 `i8` 布尔字节，并在零拷贝纯 SSA 循环中递归校验每个 `Boolean` 字段仅为 `0`/`1`、每个 `Char` 字段为合法 Unicode 标量值。
+| 形态 | C ABI 签名 / 映射 | 边界校验与 `Boolean` / `Char` 语义 |
+|---|---|---|
+| 只读 POD 结构体 `S` | `const S *argN` | 非空校验；含 `Char` 递归校验 Unicode 标量值；含 `Boolean` 在入口规范化 `i8 != 0 -> i1` |
+| 可变 POD 结构体 `inout S` | `S *argN` | 非空校验 + 入口栈槽隔离借用 + 从左到右回写；含 `Char` 校验 Unicode；含 `Boolean` 入口规范化、回写零扩展为 `0/1` |
+| 返回 POD 结构体 `S` | `void fn(..., S *out_val)` | `out_val` 非空校验；含 `Boolean` 出口零扩展为 `0/1` |
+| 可空 POD 结构体参数 `S?` | `const S *argN` | `NULL` 表示 `null`；非空时同只读 `S`（`Char` Unicode 校验、`Boolean` 规范化 `i8 != 0 -> i1`） |
+| 可空 POD 结构体返回 `S?` | `bool fn(..., S *out_val)` | `out_val` 非空校验；`true` 写入 `*out_val`（含 `Boolean` 零扩展为 `0/1`），`false` 不写入 |
+| 只读 `Char` 序列 `List<Char>` / `Array<Char>` | `const uint32_t *argN_ptr, size_t argN_len` | 零拷贝；空指针/长度溢出/4 字节对齐校验 + 纯 SSA 循环校验 Unicode 标量值（拒绝 `> 0x10FFFF` 与 `0xD800..=0xDFFF`） |
+| 只读 `Boolean` 序列 `List<Boolean>` / `Array<Boolean>` | `const bool *argN_ptr, size_t argN_len` | 零拷贝；空指针/长度溢出校验 + 纯 SSA 循环严格校验每字节仅为 `0` 或 `1`（`byte > 1` 中止） |
+| 只读 POD 序列 `List<S>` / `Array<S>` | `const S *argN_ptr, size_t argN_len` | 零拷贝；空指针/长度溢出/`alignof(S)` 对齐校验；若 `S` 递归含 `Char` 或 `Boolean`，在纯 SSA 循环内按 `pod_struct_c_llvm_type` 严格校验 Unicode 标量值与 `Boolean` 字节 `0/1` |
+
+- **明确排除（v0.4 拒绝导出）**：`MutableList<T>` / `MutableList<S>`、`inout` 或按值传递的 `List`/`Array`、`inout S?`、非 `Copyable` 或含所有权字段（如 `String`）的值类、空结构体、泛型值类与递归值类。
+- **单一结构体与序列视图的 `Boolean` 语义差异**：单结构体（`const S*` / `inout S*` / `S?` / `S` 返回）因经由寄存器/栈槽拷贝，入口执行宽容规范化（`i8 != 0 -> i1`）、出口写回 `0/1`；只读序列视图（`List<Boolean>` / `Array<Boolean>` 与含 `Boolean` 字段的 `List<S>` / `Array<S>`）因零拷贝不能原地改写调用方内存，故执行严格 `0/1` 字节校验并在非法字节处调用 `abort()`，避免 LLVM `i1` UB。
+- **布局与头文件契约**：
+  - `CPodStructDef::layout` 按 C11 / SysV AMD64 / AAPCS64 自然对齐规则递归计算 `(size_bytes, alignment)`（含内部与尾填充）；空视图（`len == 0`）替换为满足 `min_sentinel_alignment()` 的非空哨兵地址。
+  - 每个 `typedef struct { ... } Name;` 后输出 C++17 `static_assert` 与 C11 `_Static_assert`（锁定 `sizeof` 与 `alignof`）。
+  - 每个含边界契约的导出原型上方输出单行 `/* Contract: ... */` 注释（标注非空/可空、对齐、`UTF-8`、`Unicode`、`bool-normalized` 与 `bool bytes must be 0/1`）。
+  - 按需包含 `<stddef.h>` 与 `<stdbool.h>`；参数名生成避开本库全部 `typedef` 名称。
 
 ---
 
