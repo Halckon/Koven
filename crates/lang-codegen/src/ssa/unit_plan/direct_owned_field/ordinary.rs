@@ -656,21 +656,21 @@ pub(in crate::ssa) fn nominate(
         return None;
     };
     let seed_ty = typed.expression_type(seed.argument())?;
-    let kind = if ctx.copyable_scalar(seed_ty)
+    let scalar_literal = ctx.copyable_scalar(seed_ty)
         && matches!(
             ctx.expr(seed.argument().expression())?,
             Expression::Literal(_)
-        ) {
-        ConstructionDeliveryKind::Copy
-    } else if typed.types().builtin(BuiltinType::String) == Some(seed_ty)
+        );
+    let string_literal = typed.types().builtin(BuiltinType::String) == Some(seed_ty)
         && matches!(ctx.expr(seed.argument().expression())?, Expression::String { parts }
-            if matches!(parts.as_slice(), [StringPart::Text(_)]))
-    {
-        ConstructionDeliveryKind::DeliverTemporary
-    } else {
+            if matches!(parts.as_slice(), [StringPart::Text(_)]));
+    if !scalar_literal && !string_literal {
         return None;
-    };
-    let (resource_decl, resource_ty, _, _) = ctx.constructor(resource_ctor, kind)?;
+    }
+    // A literal is a delivered temporary even when its type is Copyable.
+    // Copy describes a copy from a place, as in Fresh(d.n), not this seed.
+    let (resource_decl, resource_ty, _, _) =
+        ctx.constructor(resource_ctor, ConstructionDeliveryKind::DeliverTemporary)?;
     ctx.observable_resource(resource_decl, resource_ty)?;
     if typed.symbol_type(captured) != Some(resource_ty) {
         return None;
