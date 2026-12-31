@@ -13,6 +13,7 @@ pub(in crate::ownership_checking::compilation_unit) struct ClosureInputs<'a> {
     pub(super) mixed_loop: Option<&'a crate::ownership_checking::mixed_loop_cleanup::Capture>,
     pub(super) indexed_local_probe: bool,
     pub(super) publish_checked_indexed_local: bool,
+    pub(super) factory_pair: Option<[crate::source::SourceId; 2]>,
     pub(super) rotation: Option<super::rotation_candidate::Request>,
 
     pub(super) nullable_recurrence: Option<&'a super::drop_planner::nullable_recurrence::Request>,
@@ -52,6 +53,7 @@ impl<'a> ClosureInputs<'a> {
             mixed_loop: None,
             indexed_local_probe: false,
             publish_checked_indexed_local: false,
+            factory_pair: None,
 
             nullable_recurrence: None,
             marker_reader: None,
@@ -60,6 +62,14 @@ impl<'a> ClosureInputs<'a> {
 }
 
 impl<'a> ClosureInputs<'a> {
+    pub(in crate::ownership_checking::compilation_unit) const fn with_factory_pair(
+        mut self,
+        pair: Option<[crate::source::SourceId; 2]>,
+    ) -> Self {
+        self.factory_pair = pair;
+        self
+    }
+
     pub(in crate::ownership_checking::compilation_unit) const fn with_mixed_loop(
         mut self,
         capture: Option<&'a crate::ownership_checking::mixed_loop_cleanup::Capture>,

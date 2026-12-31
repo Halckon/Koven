@@ -45,9 +45,6 @@ pub(crate) fn render_program(program: &model::Program) -> String {
     render::render_program(program)
 }
 #[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use text_extension_tests::borrow_call_lowering_tests;
-#[cfg(test)]
 mod borrow_memory_test_support;
 #[cfg(test)]
 mod borrow_result_contract_tests;
@@ -113,18 +110,9 @@ mod unit_lower_aggregate_tests;
 #[cfg(test)]
 pub(in crate::ssa) mod unit_lower_assignment_tests;
 #[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use map_consume_lowering_tests::unit_lower_borrow_string_tests;
-#[cfg(test)]
 mod unit_lower_borrow_tests;
 #[cfg(test)]
 mod unit_lower_closure_tests;
-#[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use owned_map_borrow_tests::unit_lower_container_element_tests;
-#[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use type_tests::unit_lower_container_size_tests;
 #[cfg(test)]
 mod unit_lower_container_tests;
 #[cfg(test)]
@@ -143,9 +131,6 @@ mod unit_lower_scalar_tests;
 #[allow(unused_imports)]
 pub(in crate::ssa) use map_consume_lowering_tests::unit_lower_straight_line_tests;
 #[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use unit_field_borrow_tests::unit_lower_short_circuit_tests;
-#[cfg(test)]
 mod entry_call_lowering_regression_tests;
 #[cfg(test)]
 pub(in crate::ssa) mod unit_lower_string_tests;
@@ -155,12 +140,6 @@ mod unit_lower_test_support;
 mod unit_lower_tests;
 #[cfg(test)]
 mod unit_lower_type_plan_tests;
-#[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use mutable_list_delivery_tests::unit_map_tests;
-#[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use rc_nullable_while_observation_tests::unit_lower_when_tests;
 #[cfg(test)]
 mod unit_plan_tests;
 #[cfg(test)]
@@ -195,19 +174,7 @@ mod lower_frontend_scalar_abi_unit_comparison_tests;
 mod lower_frontend_cfg_ownership_unit_comparison_tests;
 
 #[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use unit_lower_string_tests::lower_frontend_nullable_unit_comparison_tests;
-
-#[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use nullable_map_consume_lowering_tests::lower_frontend_rc_unit_comparison_tests;
-
-#[cfg(test)]
 pub(in crate::ssa) mod lower_frontend_borrow_unit_comparison_tests;
-
-#[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use unit_lower_assignment_tests::lower_frontend_string_io_unit_comparison_tests;
 
 #[cfg(test)]
 mod map_require_multiroot_test_support;
@@ -236,10 +203,6 @@ mod net_timed_operation_tests;
 mod string_operation_tests;
 
 #[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use bitwise_lowering_tests::char_constant_tests;
-
-#[cfg(test)]
 mod sequential_for_lowering_tests;
 #[cfg(test)]
 pub(in crate::ssa) mod unit_constant_tests;
@@ -249,9 +212,6 @@ pub(in crate::ssa) mod bitwise_lowering_tests;
 #[cfg(test)]
 pub(in crate::ssa) mod bitwise_operation_tests;
 #[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use numeric_iteration_tests::checked_integer_conversion_backend_tests;
-#[cfg(test)]
 pub(in crate::ssa) mod checked_integer_conversion_contract_tests;
 #[cfg(test)]
 pub(in crate::ssa) mod checked_integer_conversion_tests;
@@ -260,10 +220,6 @@ mod integer_core_contract_tests;
 
 #[cfg(test)]
 pub(in crate::ssa) mod deinit_tests;
-
-#[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use rc_nullable_while_bounded_tests::unit_root_primitive_tests;
 
 #[cfg(test)]
 mod unit_conditional_construction_tests;
@@ -311,22 +267,11 @@ pub(in crate::ssa) mod owned_map_borrow_boundary_tests;
 
 #[cfg(test)]
 pub(in crate::ssa) mod multi_borrow_range_boundary_tests;
-#[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use bitwise_lowering_tests::multi_borrow_tests;
 
 #[cfg(test)]
 pub(in crate::ssa) mod mixed_borrow_boundary_tests;
 #[cfg(test)]
 mod mixed_borrow_tests;
-
-#[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use lower_frontend_borrow_unit_comparison_tests::nested_borrow_tests;
-
-#[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use while_flow_tests::borrow_value_field_tests;
 
 #[cfg(test)]
 mod single_readonly_method_tests;

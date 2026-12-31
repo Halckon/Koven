@@ -1,6 +1,5 @@
-//! Private staged factory identity and completed actual whole-Unit plan check.
-//! Only test-authorized private receipts reach this module until the coupled
-//! Project host and Refine consumer are implemented.
+//! Source-qualified CF-X03 factory identity and completed whole-Unit plan.
+//! Private test scope and host-authorized production pair remain distinct.
 use super::*;
 use crate::{
     name_resolution::DeclarationId,
@@ -98,6 +97,8 @@ pub(in crate::ownership_checking::compilation_unit) struct PendingFactoryAcquisi
     pub(in crate::ownership_checking::compilation_unit) source: FactorySource,
     pub(in crate::ownership_checking::compilation_unit) root: UnitSymbolId,
     pub(in crate::ownership_checking::compilation_unit) origin: Span,
+    pub(in crate::ownership_checking::compilation_unit) project_pair:
+        Option<[crate::source::SourceId; 2]>,
 }
 
 // Build this exactly once, after every source has supplied its actual
@@ -126,14 +127,16 @@ impl<'a> FactoryPlans<'a> {
 }
 
 impl PreparedPartialResource {
-    // Both ordinary product preparation and independent handoff admission
-    // refuse this pending payload until the dedicated consumer is connected.
+    // The receipt is usable only with its dedicated authenticated consumer.
     pub(in crate::ownership_checking::compilation_unit) fn has_unconsumed_factory(&self) -> bool {
         self.pending_factory.is_some()
     }
 
-    pub(in crate::ownership_checking::compilation_unit) fn private_scope_matches(&self) -> bool {
-        let (Some(pair), Some(pending)) = (private_pair(), self.pending_factory) else {
+    pub(in crate::ownership_checking::compilation_unit) fn factory_scope_matches(&self) -> bool {
+        let Some(pending) = self.pending_factory else {
+            return false;
+        };
+        let Some(pair) = pending.project_pair.or_else(private_pair) else {
             return false;
         };
         let caller = pending.origin.source_id();
@@ -212,23 +215,34 @@ impl PreparedPartialResource {
     }
 }
 
-// Independent registry/body check for the private full-pipeline handoff.
+// Independent registry/body check for the full-pipeline handoff.
 // The unique actual completed plan was checked by product validation above;
 // no synthetic construction or alternate root can authorize the view.
-#[cfg(feature = "e2-two-source-test-support")]
 impl PreparedPartialResource {
-    /// Some(None): ordinary proof. Some(Some(..)): live exact private
-    /// factory scope. None: pending private proof without its authority.
+    /// Some(None): ordinary proof. Some(Some(..)): exact authorized factory.
+    /// None: pending factory receipt without its authority.
     #[doc(hidden)]
-    pub fn private_factory_acquisition(&self) -> Option<Option<(UnitExpressionId, DeclarationId)>> {
+    pub fn factory_acquisition(&self) -> Option<Option<(UnitExpressionId, DeclarationId)>> {
         let Some(pending) = self.pending_factory else {
             return Some(None);
         };
-        self.private_scope_matches()
+        self.factory_scope_matches()
             .then_some(Some((pending.source.call, pending.source.declaration)))
     }
 
-    pub(in crate::ownership_checking) fn private_factory_matches(
+    /// Exact host-authorized pair; private observations have no Project authority.
+    #[doc(hidden)]
+    pub fn project_factory_sources(&self) -> Option<[crate::source::SourceId; 2]> {
+        self.pending_factory?.project_pair
+    }
+
+    #[cfg(feature = "e2-two-source-test-support")]
+    #[doc(hidden)]
+    pub fn private_factory_acquisition(&self) -> Option<Option<(UnitExpressionId, DeclarationId)>> {
+        self.factory_acquisition()
+    }
+
+    pub(in crate::ownership_checking) fn factory_matches(
         &self,
         inputs: &[crate::name_resolution::SourceUnitInput<'_>],
         names: &crate::name_resolution::ValidatedCompilationUnitNames,
@@ -237,11 +251,10 @@ impl PreparedPartialResource {
         if self.pending_factory.is_none() {
             return true;
         }
-        self.check_private_factory_source(inputs, names, typed)
-            .is_some()
+        self.check_factory_source(inputs, names, typed).is_some()
     }
 
-    fn check_private_factory_source(
+    fn check_factory_source(
         &self,
         inputs: &[crate::name_resolution::SourceUnitInput<'_>],
         names: &crate::name_resolution::ValidatedCompilationUnitNames,
@@ -254,13 +267,14 @@ impl PreparedPartialResource {
                 VariableKind,
             },
         };
-        let pair = private_pair()?;
         let pending = self.pending_factory?;
+        let pair = pending.project_pair.or_else(private_pair)?;
         let proof = pending.source;
         let unit = self.callable.source_unit();
         let sibling = proof.construction.source_unit();
         let index = names.names().index();
-        if inputs.len() != 2 || index.source_units().len() != 2 {
+        if pending.project_pair.is_none() && (inputs.len() != 2 || index.source_units().len() != 2)
+        {
             return None;
         }
         let source_id = |id: crate::name_resolution::SourceUnitId| {

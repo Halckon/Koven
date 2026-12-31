@@ -116,6 +116,11 @@ impl Checker<'_, '_> {
             Expression::Name => self
                 .reference(root)
                 .is_some_and(|symbol| self.known.contains(&symbol)),
+            #[cfg(all(test, feature = "loan-observation-test-support"))]
+            Expression::Index { .. } if exclusive_receiver => {
+                crate::ssa::refine::brx04_private::index_owner(self.inputs, id)
+                    .is_some_and(|owner| self.known.contains(&owner))
+            }
             Expression::This => {
                 self.reference(root)
                     .is_some_and(|symbol| self.known.contains(&symbol))

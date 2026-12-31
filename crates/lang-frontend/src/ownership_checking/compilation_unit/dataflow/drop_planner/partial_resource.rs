@@ -8,7 +8,6 @@ use sites::sites;
 mod early_exit;
 mod exit_order;
 use early_exit::{EarlySite, OutputSite, early_exit};
-#[cfg(any(test, feature = "e2-two-source-test-support"))]
 pub(super) mod factory;
 pub(super) mod fresh_loop;
 mod guarded;
@@ -340,7 +339,6 @@ struct ResultRootSite {
 
 #[derive(Clone, Copy)]
 struct Site {
-    #[cfg(any(test, feature = "e2-two-source-test-support"))]
     staged_factory: Option<factory::FactorySite>,
     callable: UnitItemId,
     returned: UnitExpressionId,
@@ -735,7 +733,6 @@ impl Preparation {
             let Some(edge) = multi::paired_columns(checker, control, arms, incoming, states) else {
                 return;
             };
-            #[cfg(any(test, feature = "e2-two-source-test-support"))]
             if let Some(factory) = site.staged_factory
                 && !factory.authenticates_pair(checker, incoming, &edge)
             {

@@ -26,6 +26,7 @@ pub use unit_names::{
 
 pub use unit_basic_ownership::{
     BasicOwnershipOutcome, analyze_basic_unit_ownership, analyze_final_basic_unit_ownership,
+    analyze_final_basic_unit_ownership_with_factory_sources,
 };
 pub use unit_display_completion::{
     complete_partial_resource_display_types, complete_process_display_types,

@@ -136,10 +136,7 @@ impl CompilationUnitOwnership {
         {
             return None;
         }
-        #[cfg(any(test, feature = "e2-two-source-test-support"))]
-        let factory_index = (super::super::prepared_partial_resource::factory::private_pair()
-            .is_some()
-            && self.prepared_partial_resources.len() == 1
+        let factory_index = (self.prepared_partial_resources.len() == 1
             && self
                 .prepared_partial_resources
                 .values()
@@ -154,9 +151,8 @@ impl CompilationUnitOwnership {
         let mut ordered = std::collections::HashMap::new();
         let mut empty_exits = std::collections::HashSet::new();
         for (&key, proof) in &self.prepared_partial_resources {
-            #[cfg(any(test, feature = "e2-two-source-test-support"))]
             if proof.has_unconsumed_factory()
-                && (!proof.private_scope_matches()
+                && (!proof.factory_scope_matches()
                     || !factory_index.as_ref().is_some_and(|plans| {
                         proof
                             .checked_pending_factory(typed.types(), plans)

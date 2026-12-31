@@ -1,7 +1,5 @@
 //! 同轮 compilation-unit frontend 到单一 native object 的 CLI 内部编排。
 
-use std::{error::Error, fmt, path::Path};
-
 use lang_codegen::{
     NativeObjectError, NativeUnitEntry, ResourceEntry, emit_native_const_owned_unit_object,
     emit_native_owned_unit_object, emit_native_prepared_loop_resource_unit_object,
@@ -10,8 +8,8 @@ use lang_codegen::{
 use lang_frontend::{
     analysis::{
         BasicOwnershipOutcome, UnitNameAnalysisError, UnitNameSnapshot,
-        analyze_final_basic_unit_ownership, complete_partial_resource_display_types,
-        complete_unit_display_types,
+        analyze_final_basic_unit_ownership_with_factory_sources,
+        complete_partial_resource_display_types, complete_unit_display_types,
     },
     ast::AstError,
     diagnostic::Diagnostic,
@@ -37,6 +35,7 @@ use lang_frontend::{
         check_compilation_unit_types, complete_compilation_unit_types,
     },
 };
+use std::{error::Error, fmt, path::Path};
 
 use crate::{
     diagnostic_renderer::render_diagnostics_in_order,
@@ -277,7 +276,7 @@ mod process_display;
 pub(crate) use c_library::{emit_c_library_object, emit_project_c_library_object};
 mod resource_intake;
 #[cfg(all(test, feature = "project-route-observation-test-support"))]
-mod route_observation;
+pub(crate) mod route_observation;
 use resource_intake::ResourceIntake;
 pub(crate) use resource_intake::check_single_unit_frontend;
 mod test_discovery;
@@ -441,13 +440,14 @@ fn check_typed_unit_once<'a>(
         });
         (user, verdicts, slot)
     });
-    let outcome = analyze_final_basic_unit_ownership(
+    let outcome = analyze_final_basic_unit_ownership_with_factory_sources(
         sources,
         &inputs,
         names,
         type_environment,
         typed,
         &final_types,
+        intake.factory_sources(),
     )
     .map_err(UnitBuildError::Ownership)?;
     finish_checked_unit(

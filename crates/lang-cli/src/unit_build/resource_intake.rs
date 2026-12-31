@@ -21,7 +21,7 @@ pub(super) enum ResourceIntake<'a> {
     Project(&'a crate::project_build::ProjectResourceSources),
 }
 
-impl ResourceIntake<'_> {
+impl<'a> ResourceIntake<'a> {
     // This receipt is authorized by the actual user SourceId supplied by the
     // host. Neither a dependency with the same spelling nor a split-source
     // capability may grant this independent same-user lexical resource lane.
@@ -180,10 +180,104 @@ impl ResourceIntake<'_> {
             })
     }
 
+    pub(super) fn factory_sources(self) -> Option<([SourceId; 2], &'a [SourceId])> {
+        let Self::Project(project) = self else {
+            return None;
+        };
+        let pair = project.user_pair?;
+        let roots = project.production_loop_roots.as_ref()?;
+        if pair[0] == pair[1]
+            || project.users.len() != 2
+            || roots.len() != 2
+            || project.complementary_user_triple.is_some()
+            || project.guarded_user_quad.is_some()
+            || !pair.iter().all(|id| {
+                project.users.contains(id) && roots.contains(id) && !project.standard.contains(id)
+            })
+        {
+            return None;
+        }
+        Some((pair, &project.standard))
+    }
+
     pub(super) fn allows(
         self,
         view: &lang_frontend::ownership_checking::PreparedResourceRefineView<'_, '_>,
     ) -> bool {
+        // No factory receipt may use a Single, dependency, private-test or
+        // mismatched Project source capability. Existing complementary host
+        // checks still run after this additional exact source guard.
+        for (caller_item, proof) in view.callers() {
+            let Some(factory) = proof.factory_acquisition() else {
+                return false;
+            };
+            if let Some((call, declaration)) = factory {
+                let Some((pair, standard)) = self.factory_sources() else {
+                    return false;
+                };
+                let Some(issued) = proof.project_factory_sources() else {
+                    return false;
+                };
+                let names = view.names().names();
+                let index = names.index();
+                let caller = caller_item.source_unit();
+                let root = proof.root();
+                let Some(binding) = names
+                    .source_units()
+                    .get(caller.index())
+                    .filter(|unit| unit.source_unit() == caller && root.source_unit() == caller)
+                    .and_then(|unit| unit.resolution().symbols().get(root.symbol().index()))
+                    .filter(|symbol| {
+                        symbol.id() == root.symbol()
+                            && symbol.kind() == lang_frontend::name_resolution::SymbolKind::Variable
+                            && !symbol.is_synthetic()
+                    })
+                else {
+                    return false;
+                };
+                let Some(sibling) = index
+                    .declarations()
+                    .get(declaration.index())
+                    .filter(|row| row.id() == declaration)
+                else {
+                    return false;
+                };
+                let other = sibling.name_span().source_id();
+                let body = binding.span().source_id();
+                if issued != pair
+                    || body == other
+                    || !pair.contains(&body)
+                    || !pair.contains(&other)
+                    || view.callers().len() != 1
+                    || call.source_unit() != caller
+                    || index.source_units().get(caller.index()).is_none_or(|unit| {
+                        unit.id() != caller
+                            || unit.source_id() != body
+                            || unit.project_name().is_some()
+                    })
+                    || index
+                        .source_units()
+                        .get(sibling.source_unit().index())
+                        .is_none_or(|unit| {
+                            unit.id() != sibling.source_unit()
+                                || unit.source_id() != other
+                                || unit.project_name().is_some()
+                        })
+                    || view.inputs().len() != 2 + standard.len()
+                    || !view.inputs().iter().all(|input| {
+                        pair.contains(&input.source_id()) || standard.contains(&input.source_id())
+                    })
+                    || !view.types().call(call).is_some_and(|row| {
+                        row.target()
+                            == lang_frontend::type_checking::UnitCallTarget::Declaration(
+                                declaration,
+                            )
+                    })
+                {
+                    return false;
+                }
+            }
+        }
         // A quad is not a general Project resource permit; no old host
         // permit may carry the new guarded third column.
         if let Self::Project(project) = self

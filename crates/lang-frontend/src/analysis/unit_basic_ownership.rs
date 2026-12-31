@@ -1,10 +1,12 @@
+mod factory_authority;
+
 use crate::{
     name_resolution::{SourceUnitInput, ValidatedCompilationUnitNames},
     ownership_checking::{
         CompilationUnitOwnership, MixedLoopCleanupProof, OwnershipCheckingError,
         check_compilation_unit_ownership, prepare_final_unit,
     },
-    source::SourceMap,
+    source::{SourceId, SourceMap},
     type_checking::{
         CompilationUnitTypes, TypeEnvironment, UnitFinalTypeReceipt, ValidatedCompilationUnitTypes,
     },
@@ -62,6 +64,34 @@ pub fn analyze_final_basic_unit_ownership(
     typed: CompilationUnitTypes,
     final_types: &UnitFinalTypeReceipt,
 ) -> Result<(BasicOwnershipOutcome, Option<MixedLoopCleanupProof>), OwnershipCheckingError> {
+    analyze_final_basic_unit_ownership_with_factory_sources(
+        sources,
+        inputs,
+        names,
+        environment,
+        typed,
+        final_types,
+        None,
+    )
+}
+
+/// A host-issued pair and registered standard source set; only this final
+/// preparation path may nominate the exact CF-X03 production resource receipt.
+/// Raw or ordinary ownership validation remains unchanged.
+#[doc(hidden)]
+pub fn analyze_final_basic_unit_ownership_with_factory_sources(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: CompilationUnitTypes,
+    final_types: &UnitFinalTypeReceipt,
+    factory_sources: Option<([SourceId; 2], &[SourceId])>,
+) -> Result<(BasicOwnershipOutcome, Option<MixedLoopCleanupProof>), OwnershipCheckingError> {
+    let factory_pair = factory_sources.and_then(|(pair, standard)| {
+        factory_authority::checked_pair(inputs, names, environment, pair, standard)
+    });
+
     let staged =
         super::unit_recovery_kernel::dispatch_basic_ownership_by(typed.validate(), |typed| {
             prepare_final_unit(
@@ -71,7 +101,7 @@ pub fn analyze_final_basic_unit_ownership(
                 environment,
                 typed,
                 final_types,
-                true,
+                (true, factory_pair),
             )
         })?;
     Ok(match staged {

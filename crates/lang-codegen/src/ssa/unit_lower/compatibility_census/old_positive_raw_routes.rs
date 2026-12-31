@@ -1,6 +1,6 @@
 //! Bounded actual-route diagnosis for the four remaining original legal
 //! Rc presence consumers. No per-family source rewrite, native replay,
-//! or retirement assertion. The historical physical oracle is reused.
+//! or retirement assertion. The ordinary physical oracle is distinct from forced controls.
 use super::{Counts, SymbolKind, UnitSource, observe};
 use crate::ssa::{
     lower_frontend_tests::map_result_tests::loop_owner_tests::unit_identity::{
@@ -8,7 +8,7 @@ use crate::ssa::{
     },
     model::Program,
     rc_nullable_while_bounded_tests::{
-        memory_document::{assert_presence_product, original_memory_source},
+        memory_document::{assert_ordinary_presence_product, original_memory_source},
         presence_cases,
     },
 };
@@ -157,9 +157,7 @@ fn diagnose(
     }
 }
 
-#[test]
-#[ignore = "four exact original MemoryDocument Rc presence route and physical diagnostics"]
-fn original_raw_nullable_presence_actual_routes_and_physical_contract() {
+pub(in crate::ssa) fn assert_original_ordinary_presence_sources() {
     let identities = [
         ("normal-presence", 654, 0x0f7838f0ff981bf0),
         ("break-presence", 607, 0x4ca30a1ddeb0bf14),
@@ -190,8 +188,12 @@ fn original_raw_nullable_presence_actual_routes_and_physical_contract() {
                     &["inspect", "readResult", "entry"],
                     routes,
                 );
-                assert_presence_product(unit, program, entry, case);
-                refined
+                assert!(
+                    refined,
+                    "{case}: all three exact source actors must use ordinary Refine"
+                );
+                assert_ordinary_presence_product(unit, program, entry, case);
+                true
             },
             true,
             &mut failures,

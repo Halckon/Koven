@@ -49,6 +49,7 @@ pub(super) fn analyze_inner(
             select_nested: !constant_control,
             stage_indexed_local: false,
             publish_indexed_local: false,
+            factory_pair: None,
             conditional_slots: false,
         },
         None,
@@ -62,6 +63,7 @@ pub(super) struct AnalysisPolicy {
     pub(super) select_nested: bool,
     pub(super) stage_indexed_local: bool,
     pub(super) publish_indexed_local: bool,
+    pub(super) factory_pair: Option<[crate::source::SourceId; 2]>,
     pub(super) conditional_slots: bool,
 }
 
@@ -81,6 +83,7 @@ pub(super) fn analyze_inner_with_policy(
         select_nested,
         stage_indexed_local,
         publish_indexed_local,
+        factory_pair,
         conditional_slots,
     } = policy;
     if !typed.is_compatible_with_raw(sources, inputs, names, environment) {
@@ -112,6 +115,7 @@ pub(super) fn analyze_inner_with_policy(
         .with_mixed_loop(mixed_loop)
         .with_indexed_local_probe(stage_indexed_local)
         .with_indexed_local_publication(publish_indexed_local)
+        .with_factory_pair(factory_pair)
         .with_conditional_slots(conditional_slots);
     let mut dataflow = dataflow::analyze(
         sources,
@@ -455,6 +459,7 @@ pub(super) fn analyze_conditional(
             select_nested: !constant_control,
             stage_indexed_local: false,
             publish_indexed_local: false,
+            factory_pair: None,
             conditional_slots: true,
         },
         None,
@@ -468,7 +473,7 @@ pub(in crate::ownership_checking) fn check_with_mixed_loop_capture(
     environment: &TypeEnvironment,
     typed: &ValidatedCompilationUnitTypes,
     capture: &super::super::mixed_loop_cleanup::Capture,
-    publish_indexed_local: bool,
+    (publish_indexed_local, factory_pair): (bool, Option<[crate::source::SourceId; 2]>),
 ) -> Result<CompilationUnitOwnership, OwnershipCheckingError> {
     let output = analyze_inner_with_policy(
         sources,
@@ -483,6 +488,7 @@ pub(in crate::ownership_checking) fn check_with_mixed_loop_capture(
             select_nested: true,
             stage_indexed_local: publish_indexed_local,
             publish_indexed_local,
+            factory_pair,
             conditional_slots: false,
         },
         Some(capture),

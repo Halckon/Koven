@@ -73,13 +73,24 @@ fn true_arm(
 }
 
 fn exact_print_tape(unit: &UnitSource, rows: &[&crate::ssa::model::Instruction]) -> Option<()> {
+    exact_literal_tape(unit, rows, "x")
+}
+
+fn exact_literal_tape(
+    unit: &UnitSource,
+    rows: &[&crate::ssa::model::Instruction],
+    text: &str,
+) -> Option<()> {
     let sources = unit.sources();
+    let printed = format!("println(\"{text}\")");
+    let quoted = format!("\"{text}\"");
+    let line = format!("{text}\n");
     // A future equivalent literal-emission form must still carry the exact
     // bytes and be the entire tape; the ordinary Refine emitter uses six rows.
     if let [print] = rows {
-        return (matches!(&print.operation, Operation::PrintLiteral { bytes } if bytes == b"x\n")
+        return (matches!(&print.operation, Operation::PrintLiteral { bytes } if bytes == line.as_bytes())
             && print.results.is_empty()
-            && sources.slice(print.origin.span()) == Ok(r#"println("x")"#))
+            && sources.slice(print.origin.span()) == Ok(printed.as_str()))
         .then_some(());
     }
     let [literal, place, begin, print, end, drop] = rows else {
@@ -94,12 +105,12 @@ fn exact_print_tape(unit: &UnitSource, rows: &[&crate::ssa::model::Instruction])
     let [EntityId::Loan(loan)] = begin.results.as_slice() else {
         return None;
     };
-    (matches!(&literal.operation, Operation::StringLiteral { bytes, .. } if bytes == b"x")
-        && sources.slice(literal.origin.span()) == Ok(r#""x""#)
+    (matches!(&literal.operation, Operation::StringLiteral { bytes, .. } if bytes == text.as_bytes())
+        && sources.slice(literal.origin.span()) == Ok(quoted.as_str())
         && matches!(place.operation, Operation::RootPlace { owner: actual } if actual == *owner)
         && matches!(begin.operation, Operation::BorrowBegin { place, kind: LoanKind::Shared } if place == *root)
         && matches!(print.operation, Operation::PrintString { value } if value == *loan)
-        && sources.slice(print.origin.span()) == Ok(r#"println("x")"#)
+        && sources.slice(print.origin.span()) == Ok(printed.as_str())
         && matches!(end.operation, Operation::BorrowEnd { loan: actual } if actual == *loan)
         && matches!(drop.operation, Operation::Drop { owner: actual } if actual == *owner)
         && print.results.is_empty() && end.results.is_empty() && drop.results.is_empty()).then_some(())
@@ -312,6 +323,219 @@ fn assert_prefix_mutation(
     assert!(rejected, "source-prefix oracle rejected {label}");
 }
 
+// Each actual authored output has its own typed call, Shared temporary loan,
+// and exact normal call-return drop. Do not infer these from rendered SSA.
+fn two_output_source(unit: &UnitSource, function: &Function) {
+    let scope = function.origin.span();
+    let typed = unit.types();
+    let owned = unit.ownership();
+    let mut calls = BTreeSet::new();
+    let mut literals = BTreeSet::new();
+    for (spelling, quoted) in [(r#"println("x")"#, r#""x""#), (r#"println("y")"#, r#""y""#)] {
+        let output = expression(unit, scope, spelling);
+        let literal = expression(unit, scope, quoted);
+        assert!(calls.insert(output) && literals.insert(literal));
+        let call = typed.call(output).expect("actual output descriptor");
+        let arguments = call.source_arguments(unit.parsed()).unwrap();
+        let [argument] = arguments.as_slice() else {
+            panic!("one authored output operand")
+        };
+        let [formal] = call.arguments() else {
+            panic!("one actual output formal")
+        };
+        let loan = owned
+            .loans()
+            .iter()
+            .filter(|row| row.call() == output)
+            .collect::<Vec<_>>();
+        let [loan] = loan.as_slice() else {
+            panic!("one actual output loan")
+        };
+        let drop = owned
+            .drops()
+            .iter()
+            .filter(|row| row.point() == UnitDropPoint::CallReturn(output))
+            .collect::<Vec<_>>();
+        let [drop] = drop.as_slice() else {
+            panic!("one exact output temporary drop")
+        };
+        let literal_span = unit
+            .parsed()
+            .ast()
+            .expressions()
+            .get(literal.expression())
+            .unwrap()
+            .span();
+        let call_span = unit
+            .parsed()
+            .ast()
+            .expressions()
+            .get(output.expression())
+            .unwrap()
+            .span();
+        assert!(
+            call.expression() == output
+                && matches!(call.target(), UnitCallTarget::External(_))
+                && call.prints_line()
+                && call.receiver().is_none()
+                && argument.value == literal.expression()
+                && formal.argument_index() == 0
+                && formal.parameter_index() == 0
+                && formal.mode() == ParameterMode::Borrow
+                && Some(formal.parameter_type()) == typed.types().builtin(BuiltinType::String)
+                && !formal.crosses_thread()
+                && loan.argument() == literal
+                && loan.kind() == SourceLoanKind::Shared
+                && loan.target() == &UnitLoanTarget::Temporary(literal)
+                && loan.begin_span() == literal_span
+                && loan.end_span() == call_span
+                && drop.target() == UnitDropTarget::Temporary(literal)
+                && drop.value_origin() == literal_span
+                && !drop.is_conditional_temporary()
+        );
+    }
+    assert_eq!(calls.len(), 2);
+    assert_eq!(literals.len(), 2);
+}
+
+fn two_output_tapes<'a>(
+    unit: &UnitSource,
+    function: &'a Function,
+) -> Option<(Vec<&'a crate::ssa::model::Instruction>, usize)> {
+    let tape = prefix_tape(unit, function, r#"println("x")"#)?;
+    // Also authenticate y against the exact same true arm and false provider
+    // partition, rather than only checking its textual spelling.
+    if tape != prefix_tape(unit, function, r#"println("y")"#)? {
+        return None;
+    }
+    // This migrated receipt certifies actual distinct owner/loan lifetimes,
+    // not only equivalent output. A pair of fused PrintLiteral operations
+    // would make the disjoint-identity check vacuous.
+    let cut = 6;
+    if tape.len() != 2 * cut {
+        return None;
+    }
+    let (first, second) = tape.split_at(cut);
+    for (rows, text, printed, quoted) in [
+        (first, "x", r#"println("x")"#, r#""x""#),
+        (second, "y", r#"println("y")"#, r#""y""#),
+    ] {
+        exact_literal_tape(unit, rows, text)?;
+        let [literal, _, _, print, end, drop] = rows else {
+            return None;
+        };
+        let output = expression(unit, function.origin.span(), printed);
+        let operand = expression(unit, function.origin.span(), quoted);
+        let ast = unit.parsed().ast();
+        let call_span = ast.expressions().get(output.expression()).ok()?.span();
+        let literal_span = ast.expressions().get(operand.expression()).ok()?.span();
+        // The ordinary call emitter uses the actual call span for short
+        // loan end, then Drop emission uses the checked fact's value_origin.
+        // The independent FE oracle above authenticates that precise fact.
+        if literal.origin != Origin::Source(literal_span)
+            || print.origin != Origin::Source(call_span)
+            || end.origin != Origin::Source(call_span)
+            || drop.origin != Origin::Source(literal_span)
+        {
+            return None;
+        }
+    }
+    // No retired owner, place or shared view can be reused by the next output.
+    let ids = first
+        .iter()
+        .flat_map(|row| row.results.iter().copied())
+        .collect::<BTreeSet<_>>();
+    if second.iter().any(|row| {
+        row.results.iter().any(|id| ids.contains(id))
+            || row.operation.entities().iter().any(|id| ids.contains(id))
+    }) {
+        return None;
+    }
+    Some((tape, cut))
+}
+
+fn validate_two_outputs(unit: &UnitSource, function: &Function) -> Option<()> {
+    two_output_tapes(unit, function).map(|_| ())
+}
+
+fn two_outputs_physical(unit: &UnitSource, program: &mut Program, function: &Function) {
+    two_output_source(unit, function);
+    let (tape, cut) = two_output_tapes(unit, function)
+        .expect("two exact independent output tapes, in source order");
+    let mut changed = function.clone();
+    // Swap the authored outputs as complete independent tapes. All internal
+    // definitions and lifetimes remain valid, but source ordering is wrong.
+    let block = tape[0].block;
+    assert!(tape.iter().all(|row| row.block == block));
+    let ids = tape.iter().map(|row| row.id).collect::<Vec<_>>();
+    let instructions = &mut changed.blocks[block.index()].instructions;
+    let start = instructions
+        .windows(ids.len())
+        .position(|window| window == ids.as_slice())
+        .expect("contiguous actual source output tapes");
+    instructions[start..start + ids.len()].rotate_left(cut);
+    assert_prefix_mutation(
+        unit,
+        program,
+        changed,
+        "reversed independent output order",
+        validate_two_outputs,
+    );
+    // Even matching text is not proof if it is attributed to the other output.
+    let mut changed = function.clone();
+    let first = tape[..cut]
+        .iter()
+        .find(|row| {
+            matches!(
+                row.operation,
+                Operation::PrintLiteral { .. } | Operation::PrintString { .. }
+            )
+        })
+        .unwrap();
+    let second = tape[cut..]
+        .iter()
+        .find(|row| {
+            matches!(
+                row.operation,
+                Operation::PrintLiteral { .. } | Operation::PrintString { .. }
+            )
+        })
+        .unwrap();
+    changed
+        .instructions
+        .iter_mut()
+        .find(|row| row.id == second.id)
+        .unwrap()
+        .origin = first.origin.clone();
+    assert_prefix_mutation(
+        unit,
+        program,
+        changed,
+        "foreign source output identity",
+        validate_two_outputs,
+    );
+    // Same-typed and verifier-valid owner/loan ends must keep their own
+    // source provenance, even when x and y both prove independent drops.
+    for (first, second, label) in [
+        (tape[cut - 2], tape[2 * cut - 2], "foreign source loan end"),
+        (
+            tape[cut - 1],
+            tape[2 * cut - 1],
+            "foreign source owner drop",
+        ),
+    ] {
+        let mut changed = function.clone();
+        changed
+            .instructions
+            .iter_mut()
+            .find(|row| row.id == second.id)
+            .unwrap()
+            .origin = first.origin.clone();
+        assert_prefix_mutation(unit, program, changed, label, validate_two_outputs);
+    }
+    projection(unit, program, function);
+}
+
 fn prefix_physical(unit: &UnitSource, program: &mut Program, function: &Function) {
     validate_prefix(unit, function).expect("exact unreachable true arm and false provider path");
     let sources = unit.sources();
@@ -476,6 +700,13 @@ fn nonempty_false_prefix_wider_neighbors_follow_actual_spec1563_route() {
             source.replace(r#"println("x")"#, r#"println("x"); println("y")"#),
         ),
         (
+            "three-outputs",
+            source.replace(
+                r#"println("x")"#,
+                r#"println("x"); println("y"); println("z")"#,
+            ),
+        ),
+        (
             "ordinary-call",
             source
                 .replace(r#"println("x")"#, r#"ignored("x")"#)
@@ -485,12 +716,14 @@ fn nonempty_false_prefix_wider_neighbors_follow_actual_spec1563_route() {
                 ),
         ),
     ];
-    // Retain four old negative global-route expectations. The interpolation
-    // neighbor now follows SPEC-1563, not an enlargement of the R06 proof.
+    // Retain the three distinct old negative global routes and the adjacent
+    // three-output boundary. Interpolation remains SPEC-1563; only the exact
+    // two-output neighbor is newly admitted by R06.
     // Collect all real observations before the stricter physical checks.
     let mut visited = BTreeSet::new();
     let mut failures = Vec::new();
     let mut interpolation = Vec::new();
+    let mut two_outputs = Vec::new();
     for (label, source) in variants {
         for (ordinal, analyze) in [UnitSource::analyze_rooted, UnitSource::analyze]
             .into_iter()
@@ -545,7 +778,7 @@ fn nonempty_false_prefix_wider_neighbors_follow_actual_spec1563_route() {
                     ));
                 }
                 println!("R06 neighbor={label} layout={layout} SSA+LLVM verified; {identity}");
-                let expected = if label == "interpolation" {
+                let expected = if matches!(label, "interpolation" | "two-outputs") {
                     "refine"
                 } else {
                     "compatibility"
@@ -558,6 +791,9 @@ fn nonempty_false_prefix_wider_neighbors_follow_actual_spec1563_route() {
                 if label == "interpolation" {
                     let function = function.clone();
                     interpolation.push((unit, program, function));
+                } else if label == "two-outputs" {
+                    let function = function.clone();
+                    two_outputs.push((unit, program, function));
                 }
                 Ok(())
             })();
@@ -569,8 +805,8 @@ fn nonempty_false_prefix_wider_neighbors_follow_actual_spec1563_route() {
     }
     assert_eq!(
         visited.len(),
-        10,
-        "all five neighbors in both actual layouts"
+        12,
+        "all five original neighbors and one three-output boundary in both actual layouts"
     );
     assert!(
         failures.is_empty(),
@@ -579,5 +815,9 @@ fn nonempty_false_prefix_wider_neighbors_follow_actual_spec1563_route() {
     assert_eq!(interpolation.len(), 2, "both actual interpolation layouts");
     for (unit, mut program, function) in interpolation {
         interpolation_physical(&unit, &mut program, &function);
+    }
+    assert_eq!(two_outputs.len(), 2, "both actual two-output layouts");
+    for (unit, mut program, function) in two_outputs {
+        two_outputs_physical(&unit, &mut program, &function);
     }
 }

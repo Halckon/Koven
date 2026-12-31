@@ -78,27 +78,15 @@ fn original_payload_sources_keep_precise_memory_document_return_boundary() {
 
 #[test]
 fn original_presence_sources_reach_source_anchored_memory_document_llvm() {
-    for (case, text, _golden) in presence_cases() {
-        assert_presence_identity(case, text);
-    }
+    crate::ssa::unit_lower::compatibility_census::assert_original_ordinary_presence_sources();
 }
 
-pub(in crate::ssa) fn assert_presence_identity(case: &str, text: &str) {
-    let unit = original_memory_source(case, text);
-    let entry = unit.declaration("entry", SymbolKind::Function);
-    let lower_result = crate::ssa::with_per_family_lowering(|| unit.lower_entry(entry));
-    let (program, entry) =
-        lower_result.unwrap_or_else(|error| panic!("{case}: original presence source: {error:?}"));
-    assert_presence_product(&unit, &program, entry, case);
-}
-
-pub(in crate::ssa) fn assert_presence_product(
+pub(in crate::ssa) fn assert_ordinary_presence_product(
     unit: &UnitSource,
-    program: &Program,
+    program: &mut Program,
     entry: FunctionId,
     case: &str,
 ) {
-    // The original Single identity consumer now shares this CI-proven Unit path.
     let facts = identity_facts::unit(
         unit.sources(),
         unit.parsed(),
@@ -110,21 +98,25 @@ pub(in crate::ssa) fn assert_presence_product(
     .unwrap_or_else(|error| panic!("{case}: original frontend owner identity: {error}"));
     let expected = source_functions(unit.sources(), unit.parsed())
         .unwrap_or_else(|error| panic!("{case}: {}: {}", error.stage, error.detail));
-    let entry_span = unit.declaration_span(unit.declaration("entry", SymbolKind::Function));
-    let function = program
-        .module(entry.module())
-        .unwrap()
-        .function(entry)
-        .unwrap();
-    assert_eq!(function.origin.span(), entry_span);
     verify_entry_sources(unit.sources(), program, entry, &expected)
         .unwrap_or_else(|error| panic!("{case}: {}: {}", error.stage, error.detail));
-    verify_program(program).unwrap();
-    identity::inspect_program(program, entry, case, &facts)
-        .unwrap_or_else(|error| panic!("{case}: original SSA cleanup identity: {error}"));
-    let llvm = crate::llvm::render_verified_program(program)
-        .unwrap_or_else(|error| panic!("{case}: verified LLVM: {error:?}"));
-    assert!(!llvm.is_empty(), "{case}: nonempty rendered module");
+    let entry_span = unit.declaration_span(unit.declaration("entry", SymbolKind::Function));
+    assert_eq!(
+        program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap()
+            .origin
+            .span(),
+        entry_span
+    );
+    identity::assert_ordinary_program(program, entry, case, &facts);
+    assert!(
+        !crate::llvm::render_verified_program(program)
+            .expect("same actual ordinary verified LLVM")
+            .is_empty()
+    );
 }
 
 pub(in crate::ssa) mod map_consume_nullable {

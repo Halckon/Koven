@@ -797,7 +797,7 @@ pub fn prepare_mixed_loop_cleanup(
         environment,
         typed,
         final_types,
-        false,
+        (false, None),
     )
 }
 
@@ -809,7 +809,7 @@ pub(crate) fn prepare_final_unit(
     environment: &TypeEnvironment,
     typed: &ValidatedCompilationUnitTypes,
     final_types: &UnitFinalTypeReceipt,
-    publish_indexed_local: bool,
+    policy: (bool, Option<[crate::source::SourceId; 2]>),
 ) -> Result<(CompilationUnitOwnership, Option<MixedLoopCleanupProof>), OwnershipCheckingError> {
     let capture = Capture(
         Default::default(),
@@ -831,7 +831,7 @@ pub(crate) fn prepare_final_unit(
         environment,
         typed,
         &capture,
-        publish_indexed_local,
+        policy,
     )?;
     let mut rows = capture.0.into_inner();
     let mut private_list_iterations = capture.1.into_inner();

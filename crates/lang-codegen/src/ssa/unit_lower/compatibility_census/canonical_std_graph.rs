@@ -124,14 +124,43 @@ pub(in crate::ssa) fn register_standard(
     types: &mut TypeEnvironment,
 ) {
     assert_eq!(descriptors.len(), 1);
-    let user = &descriptors[0];
-    assert_ne!(user.root_identity(), Some("koven-std"));
-    assert!(
-        !STANDARD
-            .iter()
-            .any(|(path, _)| user.logical_path() == Some(*path))
-    );
-    for (ordinal, (path, text)) in STANDARD.into_iter().enumerate() {
+    register_standard_roster(sources, descriptors, names, types, true);
+}
+
+// The original CF-X03 input has exactly two real user roots and does not
+// import arbitrary-precision numbers. Reuse the canonical actual source
+// registration and grants, with exactly the 17 ordinary standard inputs.
+pub(in crate::ssa) fn register_standard_for_factory_pair(
+    sources: &mut SourceMap,
+    descriptors: &mut Vec<UnitSourceDescriptor>,
+    names: &mut NameEnvironment,
+    types: &mut TypeEnvironment,
+) {
+    assert_eq!(descriptors.len(), 2);
+    register_standard_roster(sources, descriptors, names, types, false);
+}
+
+fn register_standard_roster(
+    sources: &mut SourceMap,
+    descriptors: &mut Vec<UnitSourceDescriptor>,
+    names: &mut NameEnvironment,
+    types: &mut TypeEnvironment,
+    include_big: bool,
+) {
+    let user_count = descriptors.len();
+    for user in descriptors.iter() {
+        assert_ne!(user.root_identity(), Some("koven-std"));
+        assert!(
+            !STANDARD
+                .iter()
+                .any(|(path, _)| user.logical_path() == Some(*path))
+        );
+    }
+    for (ordinal, (path, text)) in STANDARD
+        .into_iter()
+        .filter(|(path, _)| include_big || *path != "koven/math/big.ko")
+        .enumerate()
+    {
         let id = if path == DISPLAY_PATH {
             // The same frontend helper provides the canonical embedded identity.
             append_builtin_display(sources, descriptors, names, "koven-std").unwrap();
@@ -194,13 +223,16 @@ pub(in crate::ssa) fn register_standard(
             descriptors.push(UnitSourceDescriptor::new("koven-std", path, id));
             id
         };
-        let descriptor = &descriptors[ordinal + 1];
+        let descriptor = &descriptors[ordinal + user_count];
         assert_eq!(descriptor.source_id(), id);
         assert_eq!(descriptor.root_identity(), Some("koven-std"));
         assert_eq!(descriptor.logical_path(), Some(path));
         assert_eq!(sources.source_text(id), Ok(text));
     }
-    assert_eq!(descriptors.len(), STANDARD.len() + 1);
+    assert_eq!(
+        descriptors.len(),
+        STANDARD.len() + user_count - usize::from(!include_big)
+    );
     assert_eq!(
         descriptors
             .iter()

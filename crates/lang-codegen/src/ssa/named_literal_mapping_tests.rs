@@ -797,11 +797,25 @@ pub(in crate::ssa) mod rc_nullable_while_presence_identity {
         )
     }
 
+    #[path = "rc_presence_ordinary.rs"]
+    mod ordinary;
+    pub(in crate::ssa) use ordinary::assert_ordinary_program;
+
     pub(in crate::ssa) fn inspect_program(
         program: &Program,
         selected: FunctionId,
         case: &str,
         facts: &Facts,
+    ) -> Query<()> {
+        inspect_program_with_route(program, selected, case, facts, false)
+    }
+
+    fn inspect_program_with_route(
+        program: &Program,
+        selected: FunctionId,
+        case: &str,
+        facts: &Facts,
+        ordinary_route: bool,
     ) -> Query<()> {
         let module = one(program.modules.iter(), "actual presence module")?;
         let inspect_function = source_function(module, facts.inspect)?;
@@ -847,8 +861,13 @@ pub(in crate::ssa) mod rc_nullable_while_presence_identity {
             module.type_kind(boolean) == Some(&SsaTypeKind::Boolean),
             "actual reader Boolean type",
         )?;
-        inspect(inspect_function, nullable, *inner, boolean, case, facts)?;
-        reader(reader_function, nullable, *inner, boolean, facts)?;
+        if ordinary_route {
+            ordinary::inspect(inspect_function, nullable, *inner, case, facts)?;
+            ordinary::reader(reader_function, nullable, *inner, boolean, facts)?;
+        } else {
+            inspect(inspect_function, nullable, *inner, boolean, case, facts)?;
+            reader(reader_function, nullable, *inner, boolean, facts)?;
+        }
         entry(
             entry_function,
             inspect_function,
@@ -868,9 +887,6 @@ pub(in crate::ssa) mod rc_nullable_while_presence_identity {
     fn presence_rc_nullable_while_preserves_owner_cleanup_identity() {
         let mut observations = Vec::new();
         for (case, source, _) in crate::ssa::rc_nullable_while_bounded_tests::presence_cases() {
-            crate::ssa::rc_nullable_while_bounded_tests::memory_document::assert_presence_identity(
-                case, source,
-            );
             observations.push(
                 crate::ssa::rc_nullable_while_bounded_tests::observe_with_identity(
                     case, source, true, true,
@@ -910,7 +926,7 @@ pub(in crate::ssa) mod rc_nullable_while_presence_identity {
                     && observation.outcome.is_ok()
                     && identity.is_ok()
             }),
-            "all four Rooted controls preserve source/result owners and cleanup identities alongside the four original MemoryDocument sources"
+            "all four independent Rooted parity controls preserve source/result owners and cleanup identities"
         );
     }
 }

@@ -115,19 +115,24 @@ impl Checker<'_, '_> {
         {
             return None;
         }
-        // Ordinary control flow retains the checked structural true arm even
-        // for a literal false header. Its only new admitted effect is the
-        // already-certified intrinsic literal output with its own exact drop.
-        let prefix_drop = match ast.statements().get(*prefix_body).ok()?.payload() {
-            Statement::Block { elements } if elements.is_empty() => None,
-            Statement::Block { elements } => {
-                let [output] = elements.as_slice() else {
-                    return None;
-                };
-                Some(self.exact_prefix_literal_output(*output)?)
-            }
-            _ => return None,
+        // The ordinary literal-false CFG retains an unreachable structural
+        // true arm. Accept at most two already-certified independent literal
+        // outputs; each owns its own source-qualified call-return drop.
+        let Statement::Block { elements: outputs } =
+            ast.statements().get(*prefix_body).ok()?.payload()
+        else {
+            return None;
         };
+        if outputs.len() > 2 {
+            return None;
+        }
+        let prefix_drops = outputs
+            .iter()
+            .map(|output| self.exact_prefix_literal_output(*output))
+            .collect::<Option<Vec<_>>>()?;
+        if matches!(prefix_drops.as_slice(), [first, second] if first == second) {
+            return None;
+        }
         let descriptor = plan.descriptor();
         let for_id = UnitStatementId::new(inputs.source_unit, statement);
         let source_id = descriptor.source();
@@ -326,7 +331,7 @@ impl Checker<'_, '_> {
             }
             exact.push(*row);
         }
-        exact.extend(prefix_drop);
+        exact.extend(prefix_drops.iter().copied());
         rows.sort_unstable();
         exact.sort_unstable();
         if rows != exact
@@ -354,7 +359,11 @@ impl Checker<'_, '_> {
         self.inert_expression_points(condition_id.expression(), &mut points);
         self.inert_statement_points(*prefix_body, &mut points)?;
         for point in points {
-            let expected_prefix = prefix_drop.filter(|&row| drops[row].point() == point);
+            let expected_prefix = prefix_drops
+                .iter()
+                .copied()
+                .filter(|&row| drops[row].point() == point)
+                .collect::<Vec<_>>();
             if index.emission_rows(point, drops) != expected_prefix.as_slice()
                 || index
                     .first_conditional_emission(point, inputs.owned.conditional_receiver_drops())
