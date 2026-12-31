@@ -36,7 +36,16 @@ fn mbc01_actual_named_map_receiver_source_and_physical_reborrow_both_layouts() {
     for (root, path, project) in [("single", "main.ko", false), ("src", "app/main.ko", true)] {
         for (raw, expected_diagnostic) in [
             (DIRECT.to_owned(), None),
-            (DIRECT.replace(".emit(row, ok)?", ".emit(row, ok)"), Some("L0164")),
+            // Result must be used even in a negative ownership control. The
+            // local binding preserves the direct member receiver but deliberately
+            // omits propagation, so the expected rejection is L0164, not L0171.
+            (
+                DIRECT.replace(
+                    "sinks.requireValue(key).emit(row, ok)?",
+                    "val outcome = sinks.requireValue(key).emit(row, ok)",
+                ),
+                Some("L0164"),
+            ),
             (
                 DIRECT.replace(".emit(row, ok)?", ".emit(\"computed\", ok)?"),
                 Some("L0164"),
