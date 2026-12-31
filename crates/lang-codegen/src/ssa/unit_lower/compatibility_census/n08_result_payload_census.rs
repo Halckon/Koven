@@ -7,7 +7,16 @@ use crate::ssa::{
     },
     refine_subset_tests::from_same_producer,
 };
-use lang_frontend::source::{SourceMap, Span};
+use lang_frontend::{
+    analysis::UnitNameSnapshot,
+    name_resolution::{SymbolKind, UnitReferenceTarget},
+    parser::Expression,
+    source::Span,
+    type_checking::{
+        BuiltinType, CompilationUnitTypes, ParameterMode, UnitAggregateProjectionReceiver,
+        UnitExpressionId, UnitTypeKind,
+    },
+};
 use std::collections::BTreeSet;
 
 pub(super) fn assert_boolean_argument(
@@ -216,9 +225,155 @@ fn assert_tagged_guard(
     assert_selected_arm(consumer, when_false.target, stages, false);
 }
 
+/// Refine gives the lent field loan the enclosing call's origin (the loan
+/// lives through that call), not the operand's narrower source span. Bind that
+/// origin back to the exact parsed argument and its checked payload identity.
+fn assert_authored_payload_operand(
+    unit: &UnitNameSnapshot,
+    typed: &CompilationUnitTypes,
+    consumer_span: Span,
+    call_span: Span,
+    variant: usize,
+) {
+    let sources = unit.sources();
+    let names = unit.validated_names().unwrap();
+    let names_index = names.names();
+    let parsed = unit
+        .parsed_files()
+        .iter()
+        .find(|parsed| parsed.source_id() == consumer_span.source_id())
+        .unwrap();
+    let source_unit = names_index
+        .index()
+        .source_units()
+        .iter()
+        .find(|row| row.source_id() == parsed.source_id())
+        .unwrap()
+        .id();
+    let ast = parsed.ast().expressions();
+    let contains = |outer: Span, inner: Span| {
+        outer.source_id() == inner.source_id()
+            && outer.start() <= inner.start()
+            && inner.end() <= outer.end()
+    };
+    assert!(contains(consumer_span, call_span));
+    let [(call, node)] = ast
+        .iter()
+        .filter(|(_, node)| node.span() == call_span)
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one actual authored payload print Call")
+    };
+    let Expression::Call {
+        callee, arguments, ..
+    } = node.payload()
+    else {
+        panic!("actual enclosing print Call")
+    };
+    let callee = ast.get(*callee).unwrap();
+    assert!(matches!(callee.payload(), Expression::Name));
+    assert_eq!(sources.slice(callee.span()), Ok("println"));
+    let [argument] = arguments.as_slice() else {
+        panic!("one actual print operand")
+    };
+    assert!(argument.mode_marker.is_none() && argument.named_prefix.is_none());
+    let member = ast.get(argument.value).unwrap();
+    let Expression::Member {
+        receiver,
+        name_span,
+        safe: false,
+        ..
+    } = member.payload()
+    else {
+        panic!("actual printed member operand")
+    };
+    let receiver_node = ast.get(*receiver).unwrap();
+    assert!(matches!(receiver_node.payload(), Expression::Name));
+    assert_eq!(sources.slice(receiver_node.span()), Ok("x"));
+    let (field_name, case_name, spelling) = if variant == 0 {
+        ("success", "Ok", "x.success")
+    } else {
+        ("error", "Err", "x.error")
+    };
+    assert!(contains(call_span, member.span()));
+    assert!(contains(member.span(), receiver_node.span()));
+    assert!(contains(member.span(), *name_span));
+    assert_eq!(sources.slice(member.span()), Ok(spelling));
+    assert_eq!(sources.slice(*name_span), Ok(field_name));
+    let ids = |expression| UnitExpressionId::new(source_unit, expression);
+    let descriptor = typed.call(ids(call)).expect("actual checked print call");
+    assert!(descriptor.prints_line() && descriptor.receiver().is_none());
+    let [mapping] = descriptor.arguments() else {
+        panic!("one checked print argument mapping")
+    };
+    let string = typed.types().builtin(BuiltinType::String).unwrap();
+    assert_eq!(mapping.argument_index(), 0);
+    assert_eq!(mapping.parameter_index(), 0);
+    assert_eq!(mapping.mode(), ParameterMode::Borrow);
+    assert_eq!(mapping.parameter_type(), string);
+    let projection = typed
+        .aggregate_projection(ids(argument.value))
+        .expect("actual checked printed projection");
+    assert_eq!(projection.expression(), ids(argument.value));
+    assert_eq!(
+        projection.receiver(),
+        UnitAggregateProjectionReceiver::Expression(ids(*receiver))
+    );
+    assert_eq!(projection.ty(), string);
+    let [reference] = names_index.references_at(source_unit, receiver_node.span()) else {
+        panic!("one actual receiver lexical binding")
+    };
+    let UnitReferenceTarget::Symbol(symbol) = reference.target() else {
+        panic!("actual borrowed parameter symbol")
+    };
+    assert_eq!(symbol.source_unit(), source_unit);
+    let binding = &names_index.source_units()[source_unit.index()]
+        .resolution()
+        .symbols()[symbol.symbol().index()];
+    assert_eq!(binding.id(), symbol.symbol());
+    assert_eq!(binding.kind(), SymbolKind::ValueParameter);
+    assert!(contains(consumer_span, binding.span()));
+    assert_eq!(sources.slice(binding.span()), Ok("x"));
+
+    let Some(UnitTypeKind::EnumCase { root, case }) = typed
+        .types()
+        .get(typed.expression_type(ids(*receiver)).unwrap())
+    else {
+        panic!("actual narrowed Result receiver")
+    };
+    assert_eq!(typed.symbol_type(*symbol), Some(*root));
+    let Some(UnitTypeKind::Nominal {
+        declaration,
+        arguments,
+    }) = typed.types().get(*root)
+    else {
+        panic!("trusted Result carrier")
+    };
+    assert_eq!(Some(*declaration), names.builtin_result_declaration());
+    assert_eq!(arguments.len(), 2);
+    assert_eq!(arguments[variant], string);
+    let nominal = typed
+        .signatures()
+        .declaration(*declaration)
+        .unwrap()
+        .nominal()
+        .unwrap();
+    let [ok, err] = nominal.enum_cases() else {
+        panic!("exact two trusted Result cases")
+    };
+    let selected = [ok, err][variant];
+    assert_eq!(selected.name(), case_name);
+    assert_eq!(selected.type_symbol(), *case);
+    let [field] = selected.payloads() else {
+        panic!("exact trusted Result payload")
+    };
+    assert_eq!(field.symbol(), projection.field());
+}
+
 pub(super) fn assert_string_payload_cleanup(
     consumer: &Function,
-    sources: &SourceMap,
+    unit: &UnitNameSnapshot,
+    typed: &CompilationUnitTypes,
     variant: usize,
 ) {
     let parameters = &consumer
@@ -279,10 +434,13 @@ pub(super) fn assert_string_payload_cleanup(
         );
     };
     let spelling = if variant == 0 { "x.success" } else { "x.error" };
-    assert_eq!(sources.slice(field.origin.span()), Ok(spelling));
-    assert_eq!(
-        output.origin.span().source_id(),
-        consumer.origin.span().source_id()
+    assert_eq!(field.origin.span(), output.origin.span());
+    assert_authored_payload_operand(
+        unit,
+        typed,
+        consumer.origin.span(),
+        field.origin.span(),
+        variant,
     );
     let end = |loan| {
         let rows: Vec<_> = consumer

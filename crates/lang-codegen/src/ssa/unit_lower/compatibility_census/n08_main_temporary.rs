@@ -859,7 +859,8 @@ fn check_main_cases(
         for (consumer, variant) in payloads {
             payload_census::assert_string_payload_cleanup(
                 module.function(consumer).unwrap(),
-                sources,
+                &unit,
+                typed_facts,
                 variant,
             );
         }
