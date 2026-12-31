@@ -186,13 +186,87 @@ fn cf_x03_factory_pair_actual_ordinary_project_same_object() {
     let factory = actor(sibling, "fun makeFirst(");
     let first = actor(sibling, "fun sinkFirst(");
     let second = actor(sibling, "fun sinkSecond(");
+    // The b516 strict private physical run had six Refine actors,
+    // including the authored Guard deinit. Do not infer deinit migration
+    // from the native destructor output alone.
+    let deinit_body = "deinit() { println(this.label) }";
+    assert_eq!(MAIN.matches(deinit_body).count(), 1);
+    let begin = MAIN.find(deinit_body).unwrap();
+    let [deinit] = receipt
+        .codegen
+        .functions
+        .iter()
+        .filter(|row| {
+            !row.synthetic_origin
+                && row.origin.source_id() == main_source.source_id
+                && row.origin.start() == begin
+                && row.origin.end() == begin + deinit_body.len()
+                && row.source.as_ref().is_some_and(|identity| {
+                    identity.source_unit == main_source.source_unit
+                        && identity.role == ProjectSourceRole::Deinit
+                })
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one exact actual authored Guard deinit");
+    };
+    let deinit_source = deinit.source.as_ref().unwrap();
     assert_eq!(
-        [main, work, factory, first, second]
+        deinit_source.source_item.source_unit(),
+        main_source.source_unit
+    );
+    assert_eq!(
+        deinit_source.owner_root.source_unit(),
+        main_source.source_unit
+    );
+    assert_eq!(deinit_source.owner_span, deinit.origin);
+    assert_eq!(deinit_source.lowering_span, deinit.origin);
+    assert!(matches!(
+        deinit_source.callable,
+        UnitCallableTarget::Declaration(_)
+    ));
+    assert!(deinit_source.type_arguments.is_empty() && deinit_source.static_self.is_none());
+    assert!(deinit_source.callable_arguments.is_empty() && deinit_source.lambda.is_none());
+    assert_eq!(actual.by_id[&physical(deinit)], Route::Refine);
+    // The same-object observer records actual FunctionId operands only.
+    // A Drop invokes deinit through the registered owner layout, not a
+    // DirectCall callee. Do not fabricate incoming destructor call edges.
+    // The independent CG checked_pair oracle must verify physical Drops
+    // and the actual deinitializer association on the ordinary candidate.
+    assert!(
+        deinit.incoming.is_empty(),
+        "unexpected explicit incoming function operand"
+    );
+    let actors = [main, work, factory, first, second, deinit];
+    assert_eq!(
+        actors
             .into_iter()
             .map(physical)
             .collect::<BTreeSet<_>>()
             .len(),
-        5
+        6
+    );
+    assert_eq!(
+        actors
+            .into_iter()
+            .map(|row| row.source.as_ref().unwrap().callable)
+            .collect::<BTreeSet<_>>()
+            .len(),
+        6
+    );
+    assert_eq!(
+        receipt
+            .codegen
+            .functions
+            .iter()
+            .filter(|row| {
+                !row.synthetic_origin
+                    && [main_source.source_id, sibling.source_id].contains(&row.origin.source_id())
+            })
+            .map(physical)
+            .collect::<BTreeSet<_>>(),
+        actors.into_iter().map(physical).collect::<BTreeSet<_>>(),
+        "the exact authored two-source actor registry must not hide an extra route"
     );
     for (row, call) in [
         (factory, "makeFirst()"),
