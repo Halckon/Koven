@@ -8,6 +8,7 @@ use super::*;
 impl Checker<'_, '_> {
     pub(in crate::ssa::refine::subset) fn is_projected_source(&self, source: ExpressionId) -> bool {
         self.inputs.is_field_projection(source)
+            || self.inputs.rc_value_access(source).is_some()
             || self
                 .inputs
                 .typed
@@ -23,6 +24,19 @@ impl Checker<'_, '_> {
         container_ty: UnitTypeId,
         place: &UnitOwnershipPlace,
     ) -> bool {
+        if let Some((rc_root, payload)) = self.inputs.rc_value_access(source) {
+            return payload == container_ty
+                && self.storage_type(payload)
+                && self.rc_operation_on_owner(rc_root).is_some()
+                && self
+                    .inputs
+                    .typed
+                    .rc_operation(self.id(rc_root))
+                    .is_some_and(|op| {
+                        self.reference(self.ungrouped(op.receiver().expression()))
+                            == Some(place.root())
+                    });
+        }
         let Some(field) = self
             .inputs
             .typed

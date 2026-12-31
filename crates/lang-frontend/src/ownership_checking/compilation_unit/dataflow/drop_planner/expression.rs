@@ -126,7 +126,9 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             let receiver = operation.receiver().expression();
             if let Some(place) = self.checker.loan_place(receiver)? {
                 let root = place.root();
-                if !self.liveness.expression_after[id.index()].contains(&root) {
+                if usage != DropExpressionUse::Place
+                    && !self.liveness.expression_after[id.index()].contains(&root)
+                {
                     self.drop_named_asap(PlannerDropPoint::AfterExpression(id), root, state);
                 }
                 return Ok(true);

@@ -755,3 +755,32 @@ fun main(): Unit {
         b"i:true:false:true\ns:true:false:true\ndup:42\n",
     );
 }
+
+#[test]
+fn rc_list_value_iteration() {
+    let source = r#"
+fun sumAll(r: Rc<List<Int>>): Int {
+    var total = 0
+    for (x in r.value) {
+        total = total + x
+    }
+    return total
+}
+
+fun main() {
+    val nums: Rc<List<Int>> = Rc(listOf(10, 20, 30))
+    var sum = 0
+    for (x in nums.value) {
+        sum = sum + x
+    }
+    val words: Rc<List<String>> = Rc(listOf("hi", "bye"))
+    var chars = 0
+    for (s in words.value) {
+        chars = chars + s.length
+    }
+    val shared = nums.share()
+    println((sum + chars + sumAll(shared)).toString())
+}
+"#;
+    assert_both_native_entries(source, b"125\n");
+}

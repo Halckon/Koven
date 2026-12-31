@@ -308,12 +308,20 @@ impl Checker<'_> {
         let range_fact = staged_range
             .as_ref()
             .or_else(|| self.range_use(actual_source));
+        let rc_place = if !numeric && range_fact.is_none() {
+            match self.rc_value_receiver(source)? {
+                Some(receiver) => self.place(receiver)?,
+                None => None,
+            }
+        } else {
+            None
+        };
         let target = if numeric {
             None
         } else {
             Some(if let Some(fact) = range_fact {
                 fact.origin().clone()
-            } else if let Some(place) = self.borrowed_operand_place(source)? {
+            } else if let Some(place) = self.borrowed_operand_place(source)?.or(rc_place) {
                 // 元素的字段作来源时（`ps[0].xs`）借用整个元素，并登记该字段的就地读取。
                 self.prove_element_field(source)?;
                 let place = if map_descriptor.is_some() {
