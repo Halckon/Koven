@@ -7,6 +7,8 @@ use crate::ssa::model::{
 };
 use crate::ssa::verify::{VerifiedProgram, verify_program_for_lowering};
 mod deinit;
+mod ordinary_returns;
+pub(in crate::ssa) use ordinary_returns::{OwnedReturnSource, verify_ordinary_owned_returns};
 
 struct Evidence {
     literal: crate::ssa::model::InstructionId,
