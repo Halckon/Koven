@@ -729,3 +729,29 @@ fun main(): Unit {
         b"20\ni:30\nalpha\nbeta\n",
     );
 }
+
+#[test]
+fn generic_rc_null_check_and_share() {
+    assert_both_native_entries(
+        r#"
+fun <T> isNull(r: Rc<T?>): Boolean = r.value == null
+fun <T> isNotNull(r: Rc<T?>): Boolean = r.value != null
+fun <T> dup(r: Rc<T>): Rc<T> = r.share()
+
+fun main(): Unit {
+    val ri_null: Rc<Int?> = Rc(null)
+    val ri_val: Rc<Int?> = Rc(7)
+    val rs_null: Rc<String?> = Rc(null)
+    val rs_val: Rc<String?> = Rc("hi")
+
+    println("i:${isNull(ri_null)}:${isNull(ri_val)}:${isNotNull(ri_val)}")
+    println("s:${isNull(rs_null)}:${isNull(rs_val)}:${isNotNull(rs_val)}")
+
+    val r: Rc<Int> = Rc(42)
+    val r2 = dup(r)
+    println("dup:${r2.value}")
+}
+"#,
+        b"i:true:false:true\ns:true:false:true\ndup:42\n",
+    );
+}
