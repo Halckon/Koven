@@ -694,6 +694,7 @@ pub(super) struct RBlock {
 /// Block 0 is the function entry; `parameters` are defined there.
 #[derive(Clone, Debug, Default)]
 pub(super) struct RefinedBody {
+    pub(super) narrow_writer: super::narrow_writer_wrapper::Slots,
     pub(super) scoped_snapshot_formations:
         std::collections::BTreeMap<Slot, super::emit::scoped_snapshot_origin::Planned>,
     pub(super) child_cycle_plans: super::child_cycle_receipt::Plans,

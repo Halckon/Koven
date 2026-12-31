@@ -16,7 +16,6 @@ pub(in crate::ssa) mod generic_owned_identity;
 pub(super) mod indexed_borrow_route;
 mod interpolation;
 use concrete_types::deinit;
-#[cfg(test)]
 pub(in crate::ssa) mod narrow_writer_wrapper;
 mod recipe_validation;
 mod runtime_layout;
@@ -190,6 +189,13 @@ impl UnitInstancePlan {
         self.callables
             .direct_owned_field_probe()
             .map(|field| field.source.caller)
+    }
+
+    pub(super) fn narrow_writer_caller(&self) -> Option<DeclarationId> {
+        self.callables
+            .narrow_writer
+            .as_ref()
+            .map(|plan| plan.lexical())
     }
 
     #[cfg(test)]

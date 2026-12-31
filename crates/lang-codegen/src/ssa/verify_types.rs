@@ -794,8 +794,16 @@ pub(in crate::ssa) mod module {
         verify_deinits(module, errors);
         crate::ssa::capture_slot::verify_module(module, errors);
         let relays = scoped_owning_callable::verify_scopes(module, errors);
-        let capture_types =
-            (errors.len() == module_before).then(|| closure_escape::TypeCaptures::compute(module));
+        let narrow_writers = if errors.len() == module_before {
+            crate::ssa::unit_plan::narrow_writer_wrapper::physical_certificate::verified_formations(
+                module, errors,
+            )
+        } else {
+            Default::default()
+        };
+        let capture_types = (errors.len() == module_before).then(|| {
+            closure_escape::TypeCaptures::compute(module).with_narrow_writers(narrow_writers)
+        });
 
         let trusted_entry_fields = closure_content::trusted_entry_fields(module);
         let projected_returns = crate::ssa::verify_ownership::projection_returns(module);

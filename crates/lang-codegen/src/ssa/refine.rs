@@ -16,6 +16,7 @@ pub(in crate::ssa) mod brx04_private;
 pub(in crate::ssa) mod build;
 mod input_proofs;
 mod named_rotation_entry;
+mod narrow_writer_wrapper;
 pub(in crate::ssa) use named_rotation_entry::{
     NamedRotationInputs, NamedRotationThunkRole, emit_named_rotation, emit_named_rotation_thunk,
 };

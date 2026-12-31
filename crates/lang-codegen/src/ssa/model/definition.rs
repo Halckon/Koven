@@ -1,5 +1,6 @@
 //! SSA entity definitions and source-issued capture origins.
 use super::{BlockId, EntityType, FunctionId, InstructionId, Origin, Span, ValueId};
+pub(super) use crate::ssa::unit_plan::narrow_writer_wrapper::physical_certificate::Receipt as NarrowWriterReceipt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Definition {

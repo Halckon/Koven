@@ -1,7 +1,7 @@
-//! Private independent certificate for the actual rejected emission. No verifier
-//! or production permission is returned by this module. Function clones below
-//! are mutation tests, never submitted to the real lowerer.
-use super::{AssignmentOperator, SourcePlan, emission_probe::Physical};
+//! Independent source-qualified complete physical certificate for one bounded
+//! writer-wrapper. The module verifier consumes only its exact formation and
+//! held-loan identity; the generic ownership and escape checks still run.
+use super::{AssignmentOperator, SourcePlan};
 use crate::ssa::model::{
     AbortReason, Block, CaptureSlot, CheckedArithmeticOperator, ClosureCaptureMode,
     ClosureCaptureOperand, Definition, Edge, EntityId, EntityType, Function, FunctionId,
@@ -10,6 +10,106 @@ use crate::ssa::model::{
 };
 use lang_frontend::source::Span;
 use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ssa) struct Physical {
+    pub(in crate::ssa) host: FunctionId,
+    pub(in crate::ssa) writer_thunk: FunctionId,
+    pub(in crate::ssa) wrapper_thunk: FunctionId,
+    pub(in crate::ssa) root: LoanId,
+    pub(in crate::ssa) initial: ValueId,
+    pub(in crate::ssa) held: LoanId,
+    pub(in crate::ssa) writer: ValueId,
+    pub(in crate::ssa) wrapper: ValueId,
+    pub(in crate::ssa) view: LoanId,
+    pub(in crate::ssa) parent: LoanId,
+}
+
+/// Source-only projection into physical verification. The SSA model carries
+/// physical IDs and immutable source spans/literals, never Unit symbol/expression
+/// IDs or a raw frontend fact provider.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SourceTape {
+    host_span: Span,
+    root_initializer_span: Span,
+    root_initializer_literal: i128,
+    root_statement_span: Span,
+    writer_binding_span: Span,
+    writer_span: Span,
+    writer_assignment_span: Span,
+    writer_assignment_target_span: Span,
+    writer_assignment_value_span: Span,
+    writer_assignment_literal: i128,
+    shape: WriteShape,
+    wrapper_binding_span: Span,
+    wrapper_span: Span,
+    ingress_span: Span,
+    calls: Vec<Span>,
+    call_refs: Vec<Span>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum WriteShape {
+    Assign,
+    AddPrint(PrintTape),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PrintTape {
+    argument_span: Span,
+    interpolation_span: Span,
+    span: Span,
+}
+
+impl SourceTape {
+    pub(super) fn from_plan(p: &SourcePlan) -> Option<Self> {
+        let shape = match (p.writer_assignment_operator, &p.writer_print) {
+            (AssignmentOperator::Assign, None) => WriteShape::Assign,
+            (AssignmentOperator::AddAssign, Some(print)) => WriteShape::AddPrint(PrintTape {
+                argument_span: print.argument_span,
+                interpolation_span: print.interpolation_span,
+                span: print.span,
+            }),
+            _ => return None,
+        };
+        Some(Self {
+            host_span: p.host_span,
+            root_initializer_span: p.root_initializer_span,
+            root_initializer_literal: p.root_initializer_literal,
+            root_statement_span: p.root_statement_span,
+            writer_binding_span: p.writer_binding_span,
+            writer_span: p.writer_span,
+            writer_assignment_span: p.writer_assignment_span,
+            writer_assignment_target_span: p.writer_assignment_target_span,
+            writer_assignment_value_span: p.writer_assignment_value_span,
+            writer_assignment_literal: p.writer_assignment_literal,
+            shape,
+            wrapper_binding_span: p.wrapper_binding_span,
+            wrapper_span: p.wrapper_span,
+            ingress_span: p.ingress_span,
+            calls: p.calls.iter().map(|(_, span)| *span).collect(),
+            call_refs: p.call_refs.clone(),
+        })
+    }
+}
+
+/// Source-authenticated receipt, paired with actual model identities by the emitter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::ssa) struct Receipt {
+    source: SourceTape,
+    ids: Physical,
+}
+impl Receipt {
+    pub(in crate::ssa) fn new(source: &SourcePlan, ids: Physical) -> Option<Self> {
+        Some(Self {
+            source: SourceTape::from_plan(source)?,
+            ids,
+        })
+    }
+    #[cfg(test)]
+    pub(super) fn test_parts(&self) -> (&SourceTape, Physical) {
+        (&self.source, self.ids)
+    }
+}
 
 fn function(functions: &[Function], id: FunctionId) -> Option<&Function> {
     let f = functions.get(id.index())?;
@@ -172,7 +272,7 @@ fn transported(f: &Function, edge: &Edge, source: EntityId) -> Option<EntityId> 
     (rows.next().is_none() && f.entity(only)?.ty == f.entity(source)?.ty).then_some(only)
 }
 
-fn writer(f: &Function, plan: &SourcePlan, environment: LoanId, int: SsaTypeId) -> Option<()> {
+fn writer(f: &Function, plan: &SourceTape, environment: LoanId, int: SsaTypeId) -> Option<()> {
     let entry = f.blocks.first()?;
     let rows = tape(f, entry)?;
     let project = *rows.first()?;
@@ -202,8 +302,8 @@ fn writer(f: &Function, plan: &SourcePlan, environment: LoanId, int: SsaTypeId) 
         (f.entity(EntityId::Value(id))?.ty == EntityType::Value(int)).then_some(id)
     };
     let assignment = plan.writer_assignment_span;
-    match (plan.writer_assignment_operator, &plan.writer_print) {
-        (AssignmentOperator::Assign, None) => {
+    match &plan.shape {
+        WriteShape::Assign => {
             let [_, rhs, mutate, end] = rows.as_slice() else {
                 return None;
             };
@@ -222,7 +322,7 @@ fn writer(f: &Function, plan: &SourcePlan, environment: LoanId, int: SsaTypeId) 
                 return None;
             }
         }
-        (AssignmentOperator::AddAssign, Some(print)) => {
+        WriteShape::AddPrint(print) => {
             let [_, read, rhs, checked] = rows.as_slice() else {
                 return None;
             };
@@ -384,7 +484,7 @@ fn writer(f: &Function, plan: &SourcePlan, environment: LoanId, int: SsaTypeId) 
     Some(())
 }
 
-fn wrapper(f: &Function, plan: &SourcePlan, environment: LoanId, view_ty: SsaTypeId) -> Option<()> {
+fn wrapper(f: &Function, plan: &SourceTape, environment: LoanId, view_ty: SsaTypeId) -> Option<()> {
     let [block] = f.blocks.as_slice() else {
         return None;
     };
@@ -420,7 +520,7 @@ fn wrapper(f: &Function, plan: &SourcePlan, environment: LoanId, view_ty: SsaTyp
     {
         return None;
     }
-    for (row, (_, span)) in rows[2..rows.len() - 2].iter().zip(&plan.calls) {
+    for (row, span) in rows[2..rows.len() - 2].iter().zip(&plan.calls) {
         if !source(row, *span)
             || row.operation
                 != (Operation::CallableInvokeView {
@@ -439,12 +539,13 @@ fn wrapper(f: &Function, plan: &SourcePlan, environment: LoanId, view_ty: SsaTyp
     Some(())
 }
 
-fn certify(
+fn certify_indexed(
     module: &Module,
     functions: &[Function],
-    plan: &SourcePlan,
+    plan: &SourceTape,
     ids: Physical,
-) -> Option<()> {
+    entries: &Entries,
+) -> Option<InstructionId> {
     let host = function(functions, ids.host)?;
     let w = function(functions, ids.writer_thunk)?;
     let wrap = function(functions, ids.wrapper_thunk)?;
@@ -597,19 +698,71 @@ fn certify(
     // the exact full tape never changes that verifier rule.
     writer(w, plan, env(w, writer_env)?, int)?;
     wrapper(wrap, plan, env(wrap, wrapper_env)?, view_ty)?;
-    let entries = Entries::new(functions);
     if !entries.one(ids.writer_thunk, formed.id)
         || !entries.one(ids.wrapper_thunk, wrapped.id)
         || entries.0.contains_key(&ids.host)
     {
         return None;
     }
-    Some(())
+    Some(wrapped.id)
 }
 
+/// The certificate is independently recomputed once per module, only when a
+/// source receipt exists. Multiple receipts cannot authorize one formation.
+pub(in crate::ssa) fn verified_formations(
+    module: &Module,
+    errors: &mut Vec<crate::ssa::verify::VerifyError>,
+) -> BTreeMap<FunctionId, (InstructionId, LoanId)> {
+    use crate::ssa::verify::{VerifyError, VerifyErrorKind, VerifyLocation};
+    let mut accepted = BTreeMap::new();
+    let mut candidates = module
+        .functions
+        .iter()
+        .filter_map(|f| f.narrow_writer.as_ref().map(|receipt| (f, receipt)));
+    let Some((function, receipt)) = candidates.next() else {
+        return accepted;
+    };
+    let invalid = || VerifyError {
+        kind: VerifyErrorKind::OperationContract {
+            reason: "nested writer requires an exact source and complete synchronous capture certificate",
+        },
+        location: VerifyLocation::Function(function.id),
+        origin: Some(function.origin.clone()),
+    };
+    if candidates.next().is_some() || receipt.ids.host != function.id {
+        errors.push(invalid());
+        return accepted;
+    }
+    let entries = Entries::new(&module.functions);
+    if let Some(id) = certify_indexed(
+        module,
+        &module.functions,
+        &receipt.source,
+        receipt.ids,
+        &entries,
+    ) {
+        accepted.insert(function.id, (id, receipt.ids.held));
+    } else {
+        errors.push(invalid());
+    }
+    accepted
+}
+
+#[cfg(test)]
+fn certify(
+    module: &Module,
+    functions: &[Function],
+    plan: &SourceTape,
+    ids: Physical,
+) -> Option<InstructionId> {
+    let entries = Entries::new(functions);
+    certify_indexed(module, functions, plan, ids, &entries)
+}
+
+#[cfg(test)]
 pub(super) fn check_real_candidate_and_mutations(
     module: &Module,
-    plan: &SourcePlan,
+    plan: &SourceTape,
     ids: Physical,
 ) {
     assert!(
@@ -617,8 +770,8 @@ pub(super) fn check_real_candidate_and_mutations(
         "actual full independent wrapper certificate"
     );
     // These clones preserve source/model identities and mutate actual emitted
-    // instructions only. They are never given to the existing verifier or
-    // returned as the result of the private lowering observation.
+    // instructions only. They are checked by the certificate directly; the
+    // separate actual ordinary tests also exercise the final verifier.
     let negative = |name: &str, mutate: fn(&mut [Function], Physical)| {
         let mut functions = module.functions.clone();
         mutate(&mut functions, ids);
@@ -720,7 +873,7 @@ pub(super) fn check_real_candidate_and_mutations(
         certify(module, &extra, plan, ids).is_none(),
         "actual module bare ingress"
     );
-    if plan.writer_assignment_operator == AssignmentOperator::AddAssign {
+    if matches!(plan.shape, WriteShape::AddPrint(_)) {
         negative("reversed checked overflow branches", |fs, p| {
             let term = fs[p.writer_thunk.index()].blocks[0]
                 .terminator
@@ -761,6 +914,6 @@ pub(super) fn check_real_candidate_and_mutations(
         "wrong source owner identity"
     );
     eprintln!(
-        "private complete physical certificate and actual-model mutations accepted only original source/SSA candidate; old verifier authority unchanged"
+        "complete physical certificate and actual-model mutations accepted only original source/SSA candidate"
     );
 }

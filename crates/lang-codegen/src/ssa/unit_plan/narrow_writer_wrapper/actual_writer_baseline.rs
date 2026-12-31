@@ -25,7 +25,7 @@ struct Control {
     calls: Vec<Span>,
 }
 
-fn source_control(index: &Index<'_, '_>, lexical: DeclarationId) -> Option<Control> {
+fn source_control(index: &Index<'_, '_, '_>, lexical: DeclarationId) -> Option<Control> {
     let names = index.view.names();
     let types = index.view.types();
     let owned = index.view.ownership();
@@ -880,7 +880,7 @@ fn already_supported_direct_writer_has_real_checked_add_and_print_tape() {
                     .unwrap()
                     .with_final_types(&final_types)
                     .unwrap();
-            let index = Index::new(view).unwrap();
+            let index = Index::new(&view).unwrap();
             let entry = only(
                 names
                     .names()
@@ -895,7 +895,7 @@ fn already_supported_direct_writer_has_real_checked_add_and_print_tape() {
                 .expect("freeze the actual direct writer source control before lowering");
             assert_eq!(plan.lexical, entry);
             let (result, routes) = crate::ssa::refine::observe_routing(|| {
-                crate::ssa::unit_lower::lower_owned_unit_with_entry(&index.view, entry)
+                crate::ssa::unit_lower::lower_owned_unit_with_entry(index.view, entry)
             });
             let (mut program, physical_entry) =
                 result.expect("existing ordinary direct writer path must lower");

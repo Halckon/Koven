@@ -765,11 +765,6 @@ fn lower_unit_roots_with_display(
     #[cfg(test)]
     pr120_verifier_diagnostics::record_final_probe(&program, &verification);
     #[cfg(test)]
-    crate::ssa::unit_plan::narrow_writer_wrapper::emission_probe::final_artifact(
-        &program,
-        &verification,
-    );
-    #[cfg(test)]
     if let Some(capture) = capture {
         capture.observe(
             &program,

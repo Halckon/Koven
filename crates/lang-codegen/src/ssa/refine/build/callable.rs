@@ -726,10 +726,11 @@ impl Builder<'_, '_> {
         lambda: ExpressionId,
         span: Span,
     ) -> Result<Slot, LoweringError> {
+        let lambda_id = self.unit(lambda);
         let callable = self
             .inputs
             .callables
-            .get(&self.unit(lambda))
+            .get(&lambda_id)
             .cloned()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let ty = EntityType::Value(callable.callable);
@@ -755,24 +756,20 @@ impl Builder<'_, '_> {
                         .get(&capture.symbol)
                         .ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
                     // 经外层闭包延长的独占使用权没有不重叠的证明（ADR-0036 决策 3）。
-                    let supported = !crate::ssa::capture_slot::holds_exclusive_capture(
+                    // The only exception is the separately nominated lexical host.
+                    // It must still carry a complete actual SSA certificate to the verifier.
+                    if crate::ssa::capture_slot::holds_exclusive_capture(
                         self.types.ssa_types,
                         capture.ty,
-                    );
-                    // A sealed private test may observe the actual emitted candidate only.
-                    // The normal verifier remains in force and default never opens this gate.
-                    #[cfg(test)]
-                    let supported = supported
-                        || crate::ssa::unit_plan::narrow_writer_wrapper::emission_probe::permit(
-                            self.inputs,
-                            self.unit(lambda),
-                            span,
-                            capture,
-                            &callable,
-                            source.0,
-                            self.types.ssa_types,
-                        );
-                    if !supported {
+                    ) && !self.body.narrow_writer.permit(
+                        self.inputs,
+                        lambda_id,
+                        span,
+                        capture,
+                        &callable,
+                        source,
+                        self.types.ssa_types,
+                    ) {
                         return Err(error(LoweringErrorKind::UnsupportedNode, span));
                     }
                     let (view, loan) =
@@ -783,9 +780,9 @@ impl Builder<'_, '_> {
                     captures.push(self.capture_operand(capture, span)?);
                 }
             }
-            #[cfg(test)]
-            let observed = crate::ssa::unit_plan::narrow_writer_wrapper::emission_probe::active()
-                .then(|| {
+            let observed = crate::ssa::refine::narrow_writer_wrapper::source(self.inputs)
+                .filter(|plan| lambda_id == plan.writer() || lambda_id == plan.wrapper())
+                .map(|_| {
                     let root = callable
                         .captures
                         .first()
@@ -797,18 +794,13 @@ impl Builder<'_, '_> {
                             .iter()
                             .flat_map(|block| &block.statements)
                             .filter_map(|row| match row.op {
-                                ROp::SlotOpen { value } if row.results == [root] => Some(value.0),
+                                ROp::SlotOpen { value } if row.results == [root] => Some(value),
                                 _ => None,
                             });
                         let first = opens.next()?;
                         opens.next().is_none().then_some(first)
                     });
-                    (
-                        root.map(|slot| slot.0),
-                        initializer,
-                        captures.iter().map(|slot| slot.0).collect::<Vec<_>>(),
-                        parents.iter().map(|slot| slot.0).collect::<Vec<_>>(),
-                    )
+                    (root, initializer, captures.clone(), parents.clone())
                 });
             let snapshot =
                 self.scoped_snapshots
@@ -822,18 +814,18 @@ impl Builder<'_, '_> {
                 ty,
                 span,
             )?;
-            #[cfg(test)]
             if let Some((root, initial, captures, parents)) = observed {
-                crate::ssa::unit_plan::narrow_writer_wrapper::emission_probe::formed(
+                self.body.narrow_writer.formed(
                     self.inputs,
-                    self.unit(lambda),
+                    lambda_id,
                     &callable,
-                    wrapper.0,
+                    wrapper,
                     root,
                     initial,
                     &captures,
                     &parents,
-                );
+                    span,
+                )?;
             }
             if let Some(snapshot) = snapshot {
                 self.body

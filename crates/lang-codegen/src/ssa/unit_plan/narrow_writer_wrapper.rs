@@ -1,11 +1,13 @@
-//! Private source nomination only. No Refine/ownership gate reads this plan yet.
+//! Exact source nomination for the bounded ordinary synchronous writer-wrapper.
 //! Candidate identity is derived from real name/type/ownership products, before
 //! any SSA operands exist. Construct one index for the compilation unit.
 use super::*;
 
+#[cfg(test)]
+mod actual_wrapper;
+#[cfg(test)]
 mod actual_writer_baseline;
-pub(in crate::ssa) mod emission_probe;
-mod physical_certificate;
+pub(in crate::ssa) mod physical_certificate;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::UnitReferenceTarget,
@@ -21,8 +23,8 @@ use lang_frontend::{
     type_checking::{BuiltinType, CallableResultSource, ParameterMode},
 };
 
-#[derive(Debug, PartialEq, Eq)]
-struct SourcePlan {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::ssa) struct SourcePlan {
     lexical: DeclarationId,
     host_span: Span,
     source_unit: SourceUnitId,
@@ -55,7 +57,34 @@ struct SourcePlan {
     call_refs: Vec<Span>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+impl SourcePlan {
+    pub(in crate::ssa) fn lexical(&self) -> DeclarationId {
+        self.lexical
+    }
+    pub(in crate::ssa) fn source_unit(&self) -> SourceUnitId {
+        self.source_unit
+    }
+    pub(in crate::ssa) fn root(&self) -> UnitSymbolId {
+        self.root
+    }
+    pub(in crate::ssa) fn writer_symbol(&self) -> UnitSymbolId {
+        self.writer_symbol
+    }
+    pub(in crate::ssa) fn writer(&self) -> UnitExpressionId {
+        self.writer
+    }
+    pub(in crate::ssa) fn writer_span(&self) -> Span {
+        self.writer_span
+    }
+    pub(in crate::ssa) fn wrapper(&self) -> UnitExpressionId {
+        self.wrapper
+    }
+    pub(in crate::ssa) fn wrapper_span(&self) -> Span {
+        self.wrapper_span
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct SourcePrint {
     call: UnitExpressionId,
     target: UnitCallTarget,
@@ -66,15 +95,15 @@ struct SourcePrint {
     span: Span,
 }
 
-struct Index<'v, 'p: 'v> {
-    view: OwnedCompilationUnitView<'v, 'p>,
+struct Index<'a, 'v, 'p: 'v> {
+    view: &'a OwnedCompilationUnitView<'v, 'p>,
     parsed: std::collections::HashMap<SourceId, &'p ParsedFile>,
     captures: BTreeMap<UnitExpressionId, Vec<&'v UnitClosureCaptureDescriptor>>,
     refs: BTreeMap<UnitSymbolId, Vec<Span>>,
 }
 
-impl<'v, 'p: 'v> Index<'v, 'p> {
-    fn new(view: OwnedCompilationUnitView<'v, 'p>) -> Option<Self> {
+impl<'a, 'v, 'p: 'v> Index<'a, 'v, 'p> {
+    fn new(view: &'a OwnedCompilationUnitView<'v, 'p>) -> Option<Self> {
         if !view.has_final_type_receipt() {
             return None;
         }
@@ -132,14 +161,14 @@ impl<'v, 'p: 'v> Index<'v, 'p> {
     }
 }
 
-fn nominate(index: &Index<'_, '_>, lexical: DeclarationId) -> Result<SourcePlan, &'static str> {
+fn nominate(index: &Index<'_, '_, '_>, lexical: DeclarationId) -> Result<SourcePlan, &'static str> {
     let mut first_gate = "source declaration";
     let plan = nominate_inner(index, lexical, &mut first_gate);
     plan.ok_or(first_gate)
 }
 
 fn nominate_inner(
-    index: &Index<'_, '_>,
+    index: &Index<'_, '_, '_>,
     lexical: DeclarationId,
     gate: &mut &'static str,
 ) -> Option<SourcePlan> {
@@ -557,6 +586,51 @@ fn nominate_inner(
     })
 }
 
+/// Ordinary, singleton, same-analysis source plan. The two real physical tapes
+/// that passed private verification are deliberately the only nominated production shapes.
+pub(in crate::ssa) fn prepare(
+    view: &OwnedCompilationUnitView<'_, '_>,
+    entry: DeclarationId,
+) -> Result<Option<UnitInstancePlan>, LoweringError> {
+    if !view.has_final_type_receipt()
+        || !view
+            .ownership()
+            .captures()
+            .iter()
+            .any(|row| row.borrow_kind() == Some(LoanKind::Exclusive))
+    {
+        return Ok(None);
+    }
+    let Some(index) = Index::new(view) else {
+        return Ok(None);
+    };
+    let Ok(plan) = nominate(&index, entry) else {
+        return Ok(None);
+    };
+    if !matches!(
+        (plan.writer_assignment_operator, &plan.writer_print),
+        (AssignmentOperator::Assign, None) | (AssignmentOperator::AddAssign, Some(_))
+    ) {
+        return Ok(None);
+    }
+    let parsed = parsed_by_source_unit(view.inputs(), view.names())?;
+    let mut instances = plan_unit_instances_from_facts(
+        &parsed,
+        view.names(),
+        view.types(),
+        view.ownership(),
+        entry,
+        MAX_UNIT_GENERIC_INSTANCES,
+    )?;
+    if instances.callables.narrow_writer.replace(plan).is_some() {
+        return Err(LoweringError {
+            kind: LoweringErrorKind::InvalidModel,
+            span: None,
+        });
+    }
+    Ok(Some(instances))
+}
+
 #[test]
 fn source_nomination_uses_real_ordinary_names_types_captures_and_call_sites() {
     use crate::ssa::unit_lower_test_support::{analyze, parsed};
@@ -651,7 +725,7 @@ fn source_nomination_uses_real_ordinary_names_types_captures_and_call_sites() {
                 owned_compilation_unit_view(&sources, &inputs, &names, &types, &typed, &checked)
                     .expect("ordinary source/name/type/ownership chain without final receipt");
             assert!(
-                Index::new(no_final).is_none(),
+                Index::new(&no_final).is_none(),
                 "requires final type receipt"
             );
             let foreign_inputs = [if rooted {
@@ -678,11 +752,10 @@ fn source_nomination_uses_real_ordinary_names_types_captures_and_call_sites() {
             let view =
                 owned_compilation_unit_view(&sources, &inputs, &names, &types, &typed, &checked)
                     .expect("one ordinary source/name/type/ownership chain");
-            let index = Index::new(
-                view.with_final_types(&final_types)
-                    .expect("same final typed identity"),
-            )
-            .expect("complete ordinary view");
+            let view = view
+                .with_final_types(&final_types)
+                .expect("same final typed identity");
+            let index = Index::new(&view).expect("complete ordinary view");
             let main = names
                 .names()
                 .index()

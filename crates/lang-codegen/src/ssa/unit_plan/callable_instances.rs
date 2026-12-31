@@ -86,6 +86,7 @@ pub(crate) struct UnitCallablePlan {
     when_membership_sites: BTreeMap<(SourceToken, UnitExpressionId), UnitFunctionInstanceKey>,
     returns: BTreeMap<SourceToken, UnitPlannedCallableReturn>,
     ordinary_identity: Option<ordinary_identity_candidate::WorklistReceipt>,
+    pub(in crate::ssa::unit_plan) narrow_writer: Option<super::narrow_writer_wrapper::SourcePlan>,
     pub(in crate::ssa::unit_plan) direct_field: Option<super::direct_owned_field::PlannedField>,
     cursor_projection_returns: BTreeMap<DeclarationId, UnitSymbolId>,
     cursor_initializer_returns: BTreeMap<DeclarationId, UnitSymbolId>,
@@ -106,6 +107,15 @@ pub(crate) struct UnitCallablePlan {
 }
 
 impl UnitCallablePlan {
+    /// The one sealed source plan can only be read using the authored host token.
+    pub(in crate::ssa) fn narrow_writer(
+        &self,
+        token: SourceToken,
+    ) -> Option<&super::narrow_writer_wrapper::SourcePlan> {
+        let plan = self.narrow_writer.as_ref()?;
+        (self.source(token) == Some(&UnitFunctionInstanceKey::for_entry(plan.lexical())))
+            .then_some(plan)
+    }
     pub(in crate::ssa) fn addressed_functions(&self) -> impl Iterator<Item = SourceToken> + '_ {
         self.addressed_functions.iter().copied()
     }

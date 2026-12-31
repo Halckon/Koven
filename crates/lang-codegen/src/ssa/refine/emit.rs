@@ -942,11 +942,8 @@ pub(super) fn emit(
     emitter
         .scoped_snapshots
         .finish(emitter.function, &emitter.defined)?;
-    #[cfg(test)]
-    crate::ssa::unit_plan::narrow_writer_wrapper::emission_probe::emitted(
-        emitter.function.id(),
-        |slot| emitter.defined.get(&Slot(slot)).copied(),
-    );
+    body.narrow_writer
+        .finish(emitter.function, &emitter.defined)?;
     folding::emit_debug_locals(
         body,
         &emitter.defined,
