@@ -703,6 +703,11 @@ pub use dataflow::borrow_binding::indexed_lexical_probe::{
 };
 
 #[cfg(feature = "loan-observation-test-support")]
+#[doc(hidden)]
+pub use dataflow::drop_planner::receiver_loan_end::vpl01_private::{
+    Vpl01Observation, Vpl01Site, observe_vpl01_private,
+};
+#[cfg(feature = "loan-observation-test-support")]
 pub use dataflow::drop_planner::with_1498_private_lexical_facts;
 #[cfg(feature = "loan-observation-test-support")]
 pub use dataflow::drop_planner::{

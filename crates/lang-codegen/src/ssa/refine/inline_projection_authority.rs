@@ -2,22 +2,131 @@
 //! The physical loan, operation and its only consumer require independent verification before
 //! the existing SPEC-1575 negative can be opened.
 use lang_frontend::{
-    name_resolution::{
-        DeclarationId, SymbolKind, UnitReferenceTarget, UnitSymbolId, ValidatedCompilationUnitNames,
-    },
+    name_resolution::{DeclarationId, SourceUnitId, SymbolKind, UnitReferenceTarget, UnitSymbolId},
     ownership_checking::{
-        LoanKind, OwnershipBindingKind, UnitLoanTarget, UnitLoweringFacts, UnitOwnershipPlace,
-        UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget, ValidatedCompilationUnitOwnership,
+        ElementIndexIdentity, LoanKind, OwnedCompilationUnitView, OwnershipBindingKind,
+        UnitCallArgumentOwnershipContract, UnitLoanFact, UnitLoanTarget, UnitOwnershipPlace,
+        UnitReceiverOwnershipFact, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
     },
-    parser::{Expression, ParsedFile},
+    parser::{Expression, LiteralKind, ParsedFile, PrefixOperator},
     source::Span,
     type_checking::{
         BuiltinType, Copyability, IntrinsicTypeConstructor, NominalKind, ParameterMode,
         SequentialContainerKind, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
         UnitCallReceiverOrigin, UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
-        ValidatedCompilationUnitTypes,
+        integer_literal_magnitude,
     },
 };
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+struct Evidence<'v, 'p: 'v> {
+    view: &'v OwnedCompilationUnitView<'v, 'p>,
+    references: HashMap<(SourceUnitId, Span), Option<UnitSymbolId>>,
+    loans: BTreeMap<UnitExpressionId, Vec<&'v UnitLoanFact>>,
+    receivers: BTreeMap<UnitExpressionId, Option<&'v UnitReceiverOwnershipFact>>,
+    arguments: BTreeMap<
+        (UnitExpressionId, UnitExpressionId),
+        Option<&'v UnitCallArgumentOwnershipContract>,
+    >,
+    parsed: BTreeMap<SourceUnitId, Option<&'v ParsedFile>>,
+    formed: BTreeSet<UnitSymbolId>,
+}
+
+impl<'v, 'p: 'v> Evidence<'v, 'p> {
+    fn new(view: &'v OwnedCompilationUnitView<'v, 'p>) -> Self {
+        let owned = view.ownership();
+        let mut references = HashMap::new();
+        for reference in view.names().names().references() {
+            let symbol = match reference.target() {
+                UnitReferenceTarget::Symbol(symbol) => Some(*symbol),
+                _ => None,
+            };
+            references
+                .entry((reference.source_unit(), reference.span()))
+                .and_modify(|entry| *entry = None)
+                .or_insert(symbol);
+        }
+        let mut loans = BTreeMap::<_, Vec<_>>::new();
+        for loan in owned.loans() {
+            loans.entry(loan.call()).or_default().push(loan);
+        }
+        let mut receivers = BTreeMap::new();
+        for receiver in owned.receiver_facts() {
+            receivers
+                .entry(receiver.call())
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(receiver));
+        }
+        let mut arguments = BTreeMap::new();
+        for argument in owned.call_argument_contracts() {
+            arguments
+                .entry((argument.call(), argument.argument()))
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(argument));
+        }
+        let mut files = HashMap::new();
+        for input in view.inputs() {
+            files
+                .entry(input.source_id())
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(input.parsed()));
+        }
+        let parsed = view
+            .names()
+            .names()
+            .index()
+            .source_units()
+            .iter()
+            .filter_map(|source| Some((source.id(), files.get(&source.source_id()).copied()?)))
+            .collect();
+        Self {
+            view,
+            references,
+            loans,
+            receivers,
+            arguments,
+            parsed,
+            formed: owned.formed_owned_locals().iter().copied().collect(),
+        }
+    }
+
+    fn index_identity(&self, index: UnitExpressionId) -> Option<ElementIndexIdentity> {
+        let file = self.parsed.get(&index.source_unit()).copied().flatten()?;
+        fn exact(
+            nodes: &lang_frontend::parser::SyntaxAst,
+            sources: &lang_frontend::source::SourceMap,
+            expression: lang_frontend::ast::ExpressionId,
+        ) -> Option<ElementIndexIdentity> {
+            let node = nodes.expressions().get(expression).ok()?;
+            match node.payload() {
+                Expression::Literal(LiteralKind::Integer(kind)) => Some(
+                    integer_literal_magnitude(sources.slice(node.span()).ok()?, *kind)
+                        .and_then(|value| i128::try_from(value).ok())
+                        .map_or(ElementIndexIdentity::Unknown, ElementIndexIdentity::Known),
+                ),
+                Expression::Group { expression } => exact(nodes, sources, *expression),
+                Expression::Prefix {
+                    operator: PrefixOperator::Minus | PrefixOperator::Plus,
+                    operand,
+                    ..
+                } => {
+                    let Expression::Prefix { operator, .. } = node.payload() else {
+                        return None;
+                    };
+                    let identity = exact(nodes, sources, *operand)?;
+                    Some(match (operator, identity) {
+                        (PrefixOperator::Minus, ElementIndexIdentity::Known(value)) => value
+                            .checked_neg()
+                            .map_or(ElementIndexIdentity::Unknown, ElementIndexIdentity::Known),
+                        (_, identity) => identity,
+                    })
+                }
+                _ => Some(ElementIndexIdentity::Unknown),
+            }
+        }
+        exact(file.ast(), self.view.sources(), index.expression())
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Parent {
@@ -42,7 +151,9 @@ enum Use {
 struct Authority {
     call: UnitExpressionId,
     call_span: Span,
+    begin: Span,
     operand: UnitExpressionId,
+    parent_expression: UnitExpressionId,
     parent: Parent,
     owner: UnitTypeId,
     declaration: DeclarationId,
@@ -55,33 +166,27 @@ struct Authority {
 /// Query the actual typed projection and mutually matching ownership facts.
 /// No field names, aggregate shapes or LLVM addresses participate as source authority.
 fn nominate(
-    names: &ValidatedCompilationUnitNames,
-    typed: &ValidatedCompilationUnitTypes,
-    owned: &ValidatedCompilationUnitOwnership,
-    parsed: &ParsedFile,
+    evidence: &Evidence<'_, '_>,
     call: UnitExpressionId,
     operand: UnitExpressionId,
 ) -> Option<Authority> {
-    if !owned.ownership().is_compatible_with(typed) {
-        return None;
-    }
-    let owned: &dyn UnitLoweringFacts = owned.ownership();
-    let typed = typed.types();
+    let view = evidence.view;
+    let names = view.names();
+    let owned = view.ownership();
+    let typed = view.types();
     let source = call.source_unit();
-    if operand.source_unit() != source {
+    if operand.source_unit() != source
+        || !owned.call_site_was_entered(call)
+        || owned.call_may_dispatch(call) != Some(true)
+    {
         return None;
     }
+    let parsed = evidence.parsed.get(&source).copied().flatten()?;
     let nodes = parsed.ast().expressions();
     let call_span = nodes.get(call.expression()).ok()?.span();
-    let source_id = names
-        .names()
-        .index()
-        .source_units()
-        .get(source.index())?
-        .source_id();
-    if call_span.source_id() != source_id
-        || nodes.get(operand.expression()).ok()?.span().source_id() != source_id
-    {
+    let operand_span = nodes.get(operand.expression()).ok()?.span();
+    let source_id = parsed.source_id();
+    if call_span.source_id() != source_id || operand_span.source_id() != source_id {
         return None;
     }
     let field = typed.aggregate_projection(operand)?;
@@ -169,13 +274,12 @@ fn nominate(
         if !matches!(node.payload(), Expression::Name) {
             return None;
         }
-        let mut refs = names.names().references().iter().filter(|reference| {
-            reference.source_unit() == source && reference.span() == node.span()
-        });
-        let UnitReferenceTarget::Symbol(symbol) = refs.next()?.target() else {
-            return None;
-        };
-        (refs.next().is_none() && symbol.source_unit() == source).then_some(*symbol)
+        evidence
+            .references
+            .get(&(source, node.span()))
+            .copied()
+            .flatten()
+            .filter(|symbol| symbol.source_unit() == source)
     };
     let kind = |symbol: UnitSymbolId| {
         names
@@ -199,12 +303,14 @@ fn nominate(
             return None;
         }
         let root = name_root(element.receiver())?;
-        if !matches!(
-            kind(root)?,
-            SymbolKind::Variable | SymbolKind::ValueParameter
-        ) || owned.binding_kind(root) == Some(OwnershipBindingKind::Shared)
-            || !list(typed.symbol_type(root)?, owner)
-        {
+        let root_ok = match kind(root)? {
+            SymbolKind::Variable => evidence.formed.contains(&root),
+            SymbolKind::ValueParameter => {
+                owned.binding_kind(root) == Some(OwnershipBindingKind::Exclusive)
+            }
+            _ => false,
+        };
+        if !root_ok || !list(typed.symbol_type(root)?, owner) {
             return None;
         }
         Parent::Element {
@@ -229,17 +335,28 @@ fn nominate(
             }
             // The published FE place intentionally protects the entire outer element.
             // Exact field/index expression identity comes from the typed facts above.
-            Parent::Element { root, .. } => {
+            Parent::Element { root, index, .. } => {
                 place.root() == root
                     && place
                         .as_terminal_element_path()
-                        .is_some_and(|(fields, elements)| fields.is_empty() && elements.len() == 1)
+                        .is_some_and(|(fields, elements)| {
+                            fields.is_empty()
+                                && evidence
+                                    .index_identity(index)
+                                    .is_some_and(|identity| elements == [identity])
+                        })
             }
         }
     };
-    let mut loans = owned.loans().iter().filter(|loan| loan.call() == call);
-    let use_ = if let Some(append) = typed.container_append(call) {
-        let fact = owned.receiver_fact(call)?;
+    let mut loans = evidence
+        .loans
+        .get(&call)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .copied();
+    let (use_, begin) = if let Some(append) = typed.container_append(call) {
+        let fact = evidence.receivers.get(&call).copied().flatten()?;
         if append.expression() != call
             || append.receiver() != operand
             || append.container_type() != target
@@ -248,18 +365,20 @@ fn nominate(
             || append.span() != call_span
             || append.element().source_unit() != source
             || typed.expression_falls_through(append.element()) != Some(true)
+            || !owned.call_argument_completed(append.element())
             || fact.source() != UnitCallReceiverOrigin::Expression(operand)
             || fact.kind() != UnitReceiverOwnershipKind::ExclusiveLoan
             || !fact.is_receiver_reservation()
             || fact.activation_point() != Some(call)
             || fact.receiver_type() != target
+            || fact.begin_span() != operand_span
             || fact.end_span() != call_span
             || !matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place) if placed(place))
             || loans.next().is_some()
         {
             return None;
         }
-        Use::Append
+        (Use::Append, fact.begin_span())
     } else {
         let descriptor = typed.call(call)?;
         let UnitCallTarget::Declaration(target_declaration) = descriptor.target() else {
@@ -271,7 +390,7 @@ fn nominate(
             || descriptor.borrow_return().is_some()
             || !descriptor.instance().type_arguments().is_empty()
             || descriptor.aborts()
-            || owned.receiver_fact(call).is_some()
+            || evidence.receivers.contains_key(&call)
         {
             return None;
         }
@@ -282,6 +401,11 @@ fn nominate(
             .filter(|argument| argument.mode() == ParameterMode::Inout);
         let argument = inouts.next()?;
         let loan = loans.next()?;
+        let contract = evidence
+            .arguments
+            .get(&(call, operand))
+            .copied()
+            .flatten()?;
         if inouts.next().is_some()
             || loans.next().is_some()
             || descriptor
@@ -292,24 +416,37 @@ fn nominate(
             || arguments.get(argument.argument_index())?.value != operand.expression()
             || loan.argument() != operand
             || loan.kind() != LoanKind::Exclusive
+            || contract.kind()
+                != lang_frontend::ownership_checking::UnitCallArgumentOwnershipKind::ExclusiveLoan
+            || contract.parameter_index() != argument.parameter_index()
+            || contract.parameter_type() != target
+            || contract.argument_span() != operand_span
+            || contract.loan_begin_span() != loan.begin_span()
+            || contract.parameter_span() != loan.parameter_span()
             || loan.end_span() != call_span
             || !matches!(loan.target(), UnitLoanTarget::Place(place) if placed(place))
             || arguments.iter().any(|argument| {
-                typed.expression_falls_through(UnitExpressionId::new(source, argument.value))
-                    != Some(true)
+                let id = UnitExpressionId::new(source, argument.value);
+                typed.expression_falls_through(id) != Some(true)
+                    || !owned.call_argument_completed(id)
             })
         {
             return None;
         }
-        Use::Direct {
-            target: target_declaration,
-            parameter: argument.parameter_index(),
-        }
+        (
+            Use::Direct {
+                target: target_declaration,
+                parameter: argument.parameter_index(),
+            },
+            loan.begin_span(),
+        )
     };
     Some(Authority {
         call,
         call_span,
+        begin,
         operand,
+        parent_expression: owner_expression,
         parent,
         owner,
         declaration: *declaration,
@@ -324,7 +461,8 @@ fn nominate(
 fn concrete_value_field_authority_is_exact_and_excludes_unapproved_neighbors() {
     use crate::ssa::unit_lower_test_support::{analyze, parsed};
     use lang_frontend::{
-        name_resolution::SourceUnitInput, source::SourceMap, type_checking::standard_environments,
+        name_resolution::SourceUnitInput, ownership_checking::owned_compilation_unit_view,
+        source::SourceMap, type_checking::standard_environments,
     };
     let source = r#"package p
 class R(var n: Int) { deinit() { println("dR") } }
@@ -333,8 +471,8 @@ value class W(var xs: MutableList<Int>, var s: String)
 fun push(inout xs: MutableList<Int>, own n: Int): Unit { xs.add(n) }
 fun a(inout x: V) { x.xs.add(2) }
 fun b(inout x: V) { push(&x.xs, 3) }
-fun c(inout vs: MutableList<V>, i: Int) { vs[i].xs.add(4) }
-fun d(inout vs: MutableList<V>, i: Int) { push(&vs[i].xs, 5) }
+fun c(i: Int) { val vs = mutableListOf(V(mutableListOf(1), R(8))); vs[i].xs.add(4); println(vs.size) }
+fun d(inout vs: MutableList<V>) { push(&vs[0].xs, 5) }
 fun neighbor(inout x: W) { x.xs.add(6) }
 "#;
     let mut sources = SourceMap::new();
@@ -342,72 +480,207 @@ fun neighbor(inout x: W) { x.xs.add(6) }
     let inputs = [SourceUnitInput::new("root", "p/main.ko", id, &file)];
     let (names_env, types_env) = standard_environments();
     let (names, typed, owned) = analyze(&sources, &inputs, &names_env, &types_env);
-    let mut append = Vec::new();
+    let view =
+        owned_compilation_unit_view(&sources, &inputs, &names, &types_env, &typed, &owned).unwrap();
+    let evidence = Evidence::new(&view);
+    let mut candidates = Vec::new();
     for descriptor in typed.types().container_appends() {
-        if let Some(authority) = nominate(
-            &names,
-            &typed,
-            &owned,
-            &file,
-            descriptor.expression(),
-            descriptor.receiver(),
-        ) {
-            append.push(authority);
-            assert!(
-                nominate(
-                    &names,
-                    &typed,
-                    &owned,
-                    &file,
-                    descriptor.expression(),
-                    descriptor.element()
-                )
-                .is_none()
-            );
+        if let Some(authority) = nominate(&evidence, descriptor.expression(), descriptor.receiver())
+        {
+            candidates.push(authority);
+            assert!(nominate(&evidence, descriptor.expression(), descriptor.element()).is_none());
         }
     }
-    assert_eq!(append.len(), 2, "{append:?}");
-    let (_, _, foreign_owned) = analyze(&sources, &inputs, &names_env, &types_env);
-    assert!(
-        nominate(
-            &names,
-            &typed,
-            &foreign_owned,
-            &file,
-            append[0].call,
-            append[0].operand,
-        )
-        .is_none(),
-        "identical spelling from another analysis is not authority"
-    );
-    let mut direct = Vec::new();
     for call in typed.types().calls() {
         let Some(arguments) = call.source_arguments(&file) else {
             continue;
         };
         for argument in arguments {
             let operand = UnitExpressionId::new(call.expression().source_unit(), argument.value);
-            if let Some(authority) =
-                nominate(&names, &typed, &owned, &file, call.expression(), operand)
+            if let Some(authority) = nominate(&evidence, call.expression(), operand)
+                && matches!(authority.use_, Use::Direct { .. })
             {
-                if matches!(authority.use_, Use::Direct { .. }) {
-                    direct.push(authority);
-                }
+                candidates.push(authority);
             }
         }
     }
-    assert_eq!(direct.len(), 2, "{direct:?}");
-    for authorities in [append, direct] {
-        assert!(
-            authorities
+    assert_eq!(candidates.len(), 4, "{candidates:?}");
+    let names_and_spans = candidates
+        .iter()
+        .map(|a| {
+            (
+                sources.slice(a.call_span).unwrap(),
+                sources.slice(a.begin).unwrap(),
+                a,
+            )
+        })
+        .collect::<Vec<_>>();
+    for (call, begin) in [
+        ("x.xs.add(2)", "x.xs"),
+        ("push(&x.xs, 3)", "&"),
+        ("vs[i].xs.add(4)", "vs[i].xs"),
+        ("push(&vs[0].xs, 5)", "&"),
+    ] {
+        let matched = names_and_spans
+            .iter()
+            .filter(|row| row.0 == call && row.1 == begin)
+            .collect::<Vec<_>>();
+        assert_eq!(matched.len(), 1, "{names_and_spans:?}");
+        assert_eq!(matched[0].2.field_index, 0);
+    }
+    assert!(
+        candidates
+            .iter()
+            .all(|a| nominate(&evidence, a.call, a.operand) == Some(*a))
+    );
+    assert!(nominate(&evidence, candidates[0].call, candidates[1].operand).is_none());
+    let (foreign_names, foreign_typed, foreign_owned) =
+        analyze(&sources, &inputs, &names_env, &types_env);
+    assert!(
+        owned_compilation_unit_view(
+            &sources,
+            &inputs,
+            &names,
+            &types_env,
+            &typed,
+            &foreign_owned
+        )
+        .is_err()
+    );
+    assert!(
+        owned_compilation_unit_view(
+            &sources,
+            &inputs,
+            &foreign_names,
+            &types_env,
+            &typed,
+            &owned
+        )
+        .is_err()
+    );
+    assert!(
+        owned_compilation_unit_view(
+            &sources,
+            &inputs,
+            &names,
+            &types_env,
+            &foreign_typed,
+            &owned
+        )
+        .is_err()
+    );
+    let mut foreign_sources = SourceMap::new();
+    let (foreign_id, foreign_file) = parsed(&mut foreign_sources, "p/main.ko", source);
+    let foreign_inputs = [SourceUnitInput::new(
+        "root",
+        "p/main.ko",
+        foreign_id,
+        &foreign_file,
+    )];
+    assert!(
+        owned_compilation_unit_view(
+            &foreign_sources,
+            &foreign_inputs,
+            &names,
+            &types_env,
+            &typed,
+            &owned
+        )
+        .is_err()
+    );
+
+    #[cfg(feature = "loan-observation-test-support")]
+    {
+        use lang_frontend::ownership_checking::{
+            Vpl01Site, legacy_ownership_eq, observe_vpl01_private,
+        };
+        let sites = candidates
+            .iter()
+            .map(|a| {
+                let (root, index) = match a.parent {
+                    Parent::Parameter(root) => (root, None),
+                    Parent::Element { root, index, .. } => (root, Some(index)),
+                };
+                Vpl01Site {
+                    source: id,
+                    call: a.call,
+                    operand: a.operand,
+                    parent: a.parent_expression,
+                    index,
+                    root,
+                    declaration: a.declaration,
+                    field: a.field,
+                }
+            })
+            .collect::<Vec<_>>();
+        let observe = |sites: &[Vpl01Site]| {
+            let (product, rows) =
+                observe_vpl01_private(&sources, &inputs, &names, &types_env, &typed, sites)
+                    .unwrap();
+            assert!(legacy_ownership_eq(owned.ownership(), &product));
+            rows
+        };
+        let rows = observe(&sites);
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        for a in &candidates {
+            let matched = rows
                 .iter()
-                .any(|a| matches!(a.parent, Parent::Parameter(_)))
+                .filter(|row| row.site.call == a.call)
+                .collect::<Vec<_>>();
+            assert_eq!(matched.len(), 1);
+            assert_eq!(matched[0].begin, a.begin);
+            assert_eq!(matched[0].end, a.call_span);
+            assert_eq!(matched[0].receiver, matches!(a.use_, Use::Append));
+            match &matched[0].token {
+                lang_frontend::ownership_checking::UnitIterationCleanupAction::EndReceiverLoan(
+                    fact,
+                ) => {
+                    assert_eq!(
+                        evidence.receivers.get(&a.call).copied().flatten(),
+                        Some(fact)
+                    );
+                }
+                lang_frontend::ownership_checking::UnitIterationCleanupAction::EndCallLoan(
+                    loan,
+                ) => {
+                    assert_eq!(
+                        evidence.loans.get(&a.call).map(Vec::as_slice),
+                        Some(&[loan][..])
+                    );
+                }
+                _ => panic!("unexpected actual pending token"),
+            }
+        }
+        assert!(observe(&[]).is_empty());
+        assert!(observe(&[sites[0], sites[0]]).is_empty());
+        assert!(
+            observe(&[Vpl01Site {
+                source: foreign_id,
+                ..sites[0]
+            }])
+            .is_empty()
         );
         assert!(
-            authorities
-                .iter()
-                .any(|a| matches!(a.parent, Parent::Element { .. }))
+            observe(&[Vpl01Site {
+                operand: sites[1].operand,
+                ..sites[0]
+            }])
+            .is_empty()
         );
-        assert!(authorities.iter().all(|a| a.field_index == 0));
+        assert!(
+            observe(&[Vpl01Site {
+                field: sites[0].root,
+                ..sites[0]
+            }])
+            .is_empty()
+        );
+        let element = *sites.iter().find(|site| site.index.is_some()).unwrap();
+        assert!(
+            observe(&[Vpl01Site {
+                index: Some(sites[0].parent),
+                ..element
+            }])
+            .is_empty()
+        );
     }
 }

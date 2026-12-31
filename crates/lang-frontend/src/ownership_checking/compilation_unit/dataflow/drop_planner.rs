@@ -88,7 +88,7 @@ pub(in crate::ownership_checking::compilation_unit) use pending_call::{
 };
 mod enum_when;
 pub(in crate::ownership_checking::compilation_unit) mod pending_owned_abort;
-mod receiver_loan_end;
+pub(in crate::ownership_checking::compilation_unit) mod receiver_loan_end;
 pub(in crate::ownership_checking::compilation_unit) mod replacement_choice;
 mod resource;
 #[cfg(feature = "loan-observation-test-support")]
