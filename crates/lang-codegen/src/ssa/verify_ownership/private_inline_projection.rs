@@ -325,7 +325,7 @@ pub(super) fn verify(function: &Function, module: &Module, errors: &mut Vec<Veri
                     .private_inline_receipts
                     .get(child)
                     .is_some_and(|row| {
-                        row.matches_source(module)
+                        row.matches_source(module, function)
                             && receipt_matches(module, function, *child, row.receipt, &uses)
                     })
             }

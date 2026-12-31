@@ -91,6 +91,8 @@ mod temporary_delivery;
 mod tested_field;
 mod thread;
 mod value;
+#[cfg(test)]
+mod vpl01;
 mod when;
 
 use std::collections::{BTreeMap, BTreeSet};

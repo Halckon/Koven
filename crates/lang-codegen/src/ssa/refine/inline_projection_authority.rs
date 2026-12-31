@@ -19,6 +19,9 @@ use lang_frontend::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+mod ordinary;
+pub(in crate::ssa::refine) use ordinary::{OrdinaryConsumer, OrdinaryPlan};
+
 struct Evidence<'v, 'p: 'v> {
     view: &'v OwnedCompilationUnitView<'v, 'p>,
     references: HashMap<(SourceUnitId, Span), Option<UnitSymbolId>>,
@@ -466,6 +469,7 @@ pub(in crate::ssa) struct PrivateSourceIdentity {
     field_span: Span,
     projection_span: Span,
     callee_span: Option<Span>,
+    ordinary: Option<ordinary::FrozenOrdinaryIdentity>,
 }
 
 pub(in crate::ssa) fn freeze_source_identity(
@@ -503,6 +507,7 @@ pub(in crate::ssa) fn freeze_source_identity(
         field_span,
         projection_span,
         callee_span,
+        ordinary: None,
     })
 }
 
@@ -511,9 +516,12 @@ impl PrivateSourceIdentity {
         self,
         receipt: &crate::ssa::model::definition::PrivateInlineReceipt,
         module: &crate::ssa::model::Module,
+        function: &crate::ssa::model::Function,
     ) -> bool {
         use crate::ssa::model::definition::{PrivateInlineConsumer, PrivateInlineParent};
-        receipt.declaration == self.authority.declaration
+        self.ordinary
+            .is_none_or(|ordinary| ordinary.matches(receipt, function))
+            && receipt.declaration == self.authority.declaration
             && receipt.field_symbol == self.authority.field
             && receipt.field_index == self.authority.field_index
             && receipt.source_call == self.authority.call

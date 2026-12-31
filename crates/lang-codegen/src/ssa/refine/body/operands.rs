@@ -4,6 +4,8 @@ use super::*;
 impl ROp {
     pub(in crate::ssa::refine) fn operands(&self) -> Vec<Slot> {
         match self {
+            #[cfg(test)]
+            Self::VplInlineFieldLoan { base, .. } => vec![*base],
             Self::FloatArithmetic { left, right, .. } => {
                 std::iter::once(*left).chain(*right).collect()
             }

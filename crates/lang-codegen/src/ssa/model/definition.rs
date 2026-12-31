@@ -116,7 +116,12 @@ impl PrivateInlineAuthorization {
         }
     }
 
-    pub(in crate::ssa) fn matches_source(self, module: &super::Module) -> bool {
-        self.source_identity.matches(&self.receipt, module)
+    pub(in crate::ssa) fn matches_source(
+        self,
+        module: &super::Module,
+        function: &super::Function,
+    ) -> bool {
+        self.source_identity
+            .matches(&self.receipt, module, function)
     }
 }

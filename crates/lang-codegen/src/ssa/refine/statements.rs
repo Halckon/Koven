@@ -462,6 +462,9 @@ impl Emitter<'_> {
                 .map_err(|_| error(LoweringErrorKind::InvalidModel, statement.span))?;
             self.scoped_snapshots
                 .formation(body, statement, instruction)?;
+            #[cfg(test)]
+            self.vpl_formations
+                .formation(body, statement, instruction, &results, &self.current)?;
             for (slot, entity) in statement.results.iter().zip(results) {
                 self.current.insert(*slot, entity);
                 self.defined.insert(*slot, entity);

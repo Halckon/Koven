@@ -27,6 +27,8 @@ pub(super) fn new_emitter<'f>(function: &'f mut Function) -> Emitter<'f> {
         slot_defs: BTreeMap::new(),
         first_instructionless_alias_defs: BTreeSet::new(),
         scoped_snapshots: Default::default(),
+        #[cfg(test)]
+        vpl_formations: Default::default(),
     }
 }
 
