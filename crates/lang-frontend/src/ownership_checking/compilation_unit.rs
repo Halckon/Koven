@@ -152,6 +152,7 @@ pub use paired_range_retirement::PairedRangeRetirement;
 mod same_backing_range_retirement;
 pub use same_backing_range_retirement::Receipt as SameBackingRangeRetirement;
 mod dataflow;
+pub use dataflow::borrow_binding::indexed_lexical::UnitIndexedLexicalBorrow;
 #[doc(hidden)]
 pub use dataflow::drop_planner::{
     nullable_lexical_resource::PreparedNullableLexicalResource, when_resource::PreparedWhenResource,
@@ -528,6 +529,8 @@ pub struct CompilationUnitOwnership {
         std::collections::BTreeMap<UnitExpressionId, PreparedPartialResource>,
     prepared_loop_resources: std::collections::BTreeMap<UnitExpressionId, PreparedLoopResource>,
     indexed_copy_reads: std::collections::BTreeMap<UnitExpressionId, UnitSymbolId>,
+    pub(super) indexed_lexical_borrows:
+        std::collections::BTreeMap<crate::type_checking::UnitItemId, UnitIndexedLexicalBorrow>,
     pub(super) nullable_owned_loop: Option<SealedNullableLoop>,
     pub(super) scoped_nested:
         Option<Arc<dataflow::drop_planner::nested_shared::ScopedNestedCallableReceipt>>,

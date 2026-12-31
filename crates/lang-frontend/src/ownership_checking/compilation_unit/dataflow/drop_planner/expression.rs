@@ -452,6 +452,10 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 self.copied_result_member(id, receiver, state)
             }
             Expression::Member { receiver, .. } => {
+                let member = self.checker.unit_expression(id);
+                if let Some(completed) = self.indexed_lexical_address(member, state)? {
+                    return Ok(completed);
+                }
                 #[cfg(any(test, feature = "loan-observation-test-support"))]
                 if let Some(address) = super::super::borrow_binding::indexed_lexical_probe::address(
                     self.checker,

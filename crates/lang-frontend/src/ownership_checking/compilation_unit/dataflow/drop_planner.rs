@@ -43,6 +43,7 @@ mod factory_callee;
 mod field_read;
 pub(in crate::ownership_checking::compilation_unit) mod finite_selected_loop_plan;
 pub(super) mod guarded_teardown;
+mod indexed_lexical_address;
 mod item_traversal;
 mod iteration;
 mod lambda;
@@ -127,6 +128,7 @@ use model::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
+    pub(super) indexed_lexical_addresses: BTreeMap<UnitExpressionId, Option<ExpressionId>>,
     pub(super) lexical_alias_replacements: Vec<
         crate::ownership_checking::borrow_result::LexicalAliasReplacement<
             UnitExpressionId,
@@ -251,8 +253,8 @@ mod shared_index;
 use shared_index::PlannerIndex;
 
 type PlannerLiveness = PlannerIndex<liveness::Liveness>;
-
 struct DropPlanner<'a, 'checker> {
+    indexed_lexical_addresses: BTreeMap<UnitExpressionId, Option<ExpressionId>>,
     function_tail: Option<ExpressionId>,
     /// 函数正在交付的结果表达式（`= e` 或 `return e`，去掉分组）；求值后紧接函数出口清理。
     returned_value: Option<ExpressionId>,
@@ -416,6 +418,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             };
         }
         Self {
+            indexed_lexical_addresses: Default::default(),
             lexical_replacement: Default::default(),
             nested_return_seals: BTreeMap::new(),
             nested_range_seal: None,
@@ -828,7 +831,6 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             .and_then(|signature| signature.nominal())
             .is_some_and(|nominal| nominal.kind() == NominalKind::Object)
     }
-
     fn closure_origin(
         &self,
         expression: ExpressionId,
@@ -851,7 +853,6 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             _ => Ok(None),
         }
     }
-
     fn drop_all(&mut self, point: PlannerDropPoint, state: &mut ValueState) {
         self.finish_borrow_forward_transport(point, state);
         state.pending_borrow_results.clear();
@@ -911,7 +912,6 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             ));
         }
     }
-
     fn drop_scope(&mut self, depth: usize, point: PlannerDropPoint, state: &mut ValueState) {
         self.end_borrow_bindings(point, state, |binding_depth| binding_depth == depth);
         self.drop_scope_values(point, state, |value_depth| value_depth == depth);

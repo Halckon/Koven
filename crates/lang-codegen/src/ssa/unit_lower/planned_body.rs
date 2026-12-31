@@ -281,7 +281,8 @@ impl PlannedBodyContext<'_> {
         }
         let identity_body = self
             .source_plan
-            .requires_identity_refine(plan.instance.source_token());
+            .requires_identity_refine(plan.instance.source_token())
+            || owned.indexed_lexical_borrow(self.typed, item).is_some();
         let identity_body = identity_body
             || source_plan
                 .direct_owned_field_probe()

@@ -232,6 +232,8 @@ pub(super) fn analyze(
     let mut conditional_owners = super::UnitConditionalOwners::default();
     let mut deferred = Vec::new();
     let mut indexed_copy_reads = BTreeMap::new();
+    let mut indexed_lexical_borrows = BTreeMap::new();
+    let indexed_lexical_index = borrow_binding::indexed_lexical::Index::new(typed, names, inputs);
     let (mut when_observation, mut nullable_lexical_resource) = (None, None);
     let mut prepared_partial_resources = BTreeMap::new();
     let mut prepared_loop_resources = BTreeMap::new();
@@ -312,6 +314,7 @@ pub(super) fn analyze(
             &mut non_null_assertions,
             &mut callable_sources,
         )?;
+        checker.indexed_lexical_index = Some(&indexed_lexical_index);
         checker.callback_prefix.map_sites = map_sites.remove(&source.id()).unwrap_or_default();
         checker.list_forms = Some(&list_forms);
         checker.parsed_sources = Some(&parsed_sources);
@@ -392,6 +395,12 @@ pub(super) fn analyze(
         finite = selected.or(finite);
         rotation.retain(&mut checker);
         named_direct.retain(&mut checker);
+        borrow_binding::indexed_lexical::seal_source(
+            &checker,
+            &drop_analysis,
+            &mut indexed_lexical_borrows,
+            &mut deferred,
+        );
         same_backing_ranges.extend(
             checker
                 .same_backing_ranges
@@ -634,6 +643,9 @@ pub(super) fn analyze(
     if !ordinary_deferred.is_empty() || !diagnostics.is_empty() || !type_facts_valid {
         indexed_copy_reads.clear();
     }
+    if !deferred.is_empty() || !diagnostics.is_empty() || !type_facts_valid {
+        indexed_lexical_borrows.clear();
+    }
     field_replacements.sort_by_key(|plan| plan.descriptor().expression());
     field_replacements.dedup_by_key(|plan| plan.descriptor().expression());
     ownership_primitives.sort_by_key(|plan| plan.descriptor().expression());
@@ -788,6 +800,7 @@ pub(super) fn analyze(
     borrow_return_origins.sort_by_key(|fact| fact.expression());
     result::sort_borrow_results(&mut borrow_results);
     Ok(Analysis {
+        indexed_lexical_borrows,
         indexed_copy_reads,
         when_observation,
         nullable_lexical_resource,

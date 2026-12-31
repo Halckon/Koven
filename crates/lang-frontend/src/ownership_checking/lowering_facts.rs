@@ -25,6 +25,15 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// Sealed exact readonly indexed lexical borrow from this same typed analysis.
+    fn indexed_lexical_borrow(
+        &self,
+        _typed: &crate::type_checking::CompilationUnitTypes,
+        _item: crate::type_checking::UnitItemId,
+    ) -> Option<&UnitIndexedLexicalBorrow> {
+        None
+    }
+
     /// Exact ordinary indexed Copy field receiver; other providers cannot mint it.
     fn indexed_copy_field_owner(
         &self,

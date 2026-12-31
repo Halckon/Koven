@@ -1,4 +1,5 @@
 //! 显式 shared 结果绑定：来源解析、调用 loan 交接、词法 scope 权限恢复。
+pub(in crate::ownership_checking::compilation_unit) mod indexed_lexical;
 #[cfg(any(test, feature = "loan-observation-test-support"))]
 pub(in crate::ownership_checking::compilation_unit) mod indexed_lexical_probe;
 use super::{ActiveLoan, ActiveLoanOwner, ActiveLoanTarget};
@@ -85,8 +86,31 @@ impl Checker<'_> {
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
         #[cfg(any(test, feature = "loan-observation-test-support"))]
-        let indexed_lexical =
+        let private_indexed =
             indexed_lexical_probe::observe(self, name, initializer, marker, &state);
+        let ordinary_indexed = if self.constant_control || self.conditional_slots {
+            None
+        } else {
+            #[cfg(any(test, feature = "loan-observation-test-support"))]
+            let watching = indexed_lexical_probe::watching(self);
+            #[cfg(not(any(test, feature = "loan-observation-test-support")))]
+            let watching = false;
+            (!watching)
+                .then(|| {
+                    indexed_lexical::candidate(
+                        self,
+                        self.indexed_lexical_index?,
+                        name,
+                        initializer,
+                        &state,
+                    )
+                })
+                .flatten()
+        };
+        #[cfg(any(test, feature = "loan-observation-test-support"))]
+        let indexed_lexical = ordinary_indexed.or(private_indexed);
+        #[cfg(not(any(test, feature = "loan-observation-test-support")))]
+        let indexed_lexical = ordinary_indexed;
         // 循环体内的借用局部每轮建立，按受限 last-use 或作用域退出结束，不跨过所属循环的下一轮
         // 入口（Guide v0.94 R-loop，SPEC-1021）。来源为循环 binding 时只接受顺序容器的单名称
         // element；其余循环 binding 来源仍以 L0164 拒绝。专用的 fresh/no-carry 证明照旧优先。
@@ -157,7 +181,6 @@ impl Checker<'_> {
         });
         let previous = std::mem::replace(&mut self.allowed_borrow_call, call);
         let loan_start = self.loans.len();
-        #[cfg(any(test, feature = "loan-observation-test-support"))]
         let checked = if let Some(site) = indexed_lexical {
             self.check_expression(
                 site.address.expression().expression(),
@@ -169,8 +192,6 @@ impl Checker<'_> {
         } else {
             self.check_expression(initializer, state, ExpressionUse::Read)
         };
-        #[cfg(not(any(test, feature = "loan-observation-test-support")))]
-        let checked = self.check_expression(initializer, state, ExpressionUse::Read);
         self.allowed_borrow_call = previous;
         let pair_inline = nested_range_binding
             .then(|| super::inline_range_custody::nested_range_binding::disarm(self))
@@ -216,9 +237,9 @@ impl Checker<'_> {
             .map(|origin| self.place(origin))
             .transpose()?
             .flatten();
-        #[cfg(any(test, feature = "loan-observation-test-support"))]
-        let place = place
-            .or_else(|| indexed_lexical.map(|site| OwnershipPlace::new(site.owner, Vec::new())));
+        let place = indexed_lexical
+            .map(|site| OwnershipPlace::new(site.owner, Vec::new()))
+            .or(place);
         let Some(place) = place.filter(|_| !needs_conversion) else {
             if is_this_origin && let Some(call) = call {
                 next.loans
@@ -434,10 +455,16 @@ impl Checker<'_> {
                 self.borrow_results.indexed_binding_traces.push(trace);
             }
             #[cfg(any(test, feature = "loan-observation-test-support"))]
-            if let Some(site) = indexed_lexical {
+            if let Some(site) = private_indexed {
                 indexed_lexical_probe::committed(self, site, &fact, next);
             }
+            if let Some(site) = ordinary_indexed {
+                let valid = indexed_lexical::committed_matches(site, &fact, next);
+                indexed_lexical::record_commit(self, site, valid);
+            }
             self.borrow_results.bindings.push(fact);
+        } else if let Some(site) = ordinary_indexed {
+            indexed_lexical::record_commit(self, site, false);
         }
         self.no_carry_acquired(binding, next);
         Ok(flows)

@@ -10,6 +10,10 @@ pub(in crate::ownership_checking::compilation_unit) struct Analysis {
         BTreeMap<UnitExpressionId, super::super::PreparedLoopResource>,
     pub(in crate::ownership_checking::compilation_unit) prepared_partial_resources:
         BTreeMap<UnitExpressionId, super::super::PreparedPartialResource>,
+    pub(in crate::ownership_checking::compilation_unit) indexed_lexical_borrows: BTreeMap<
+        crate::type_checking::UnitItemId,
+        crate::ownership_checking::UnitIndexedLexicalBorrow,
+    >,
     pub(in crate::ownership_checking::compilation_unit) indexed_copy_reads:
         BTreeMap<UnitExpressionId, UnitSymbolId>,
     pub(in crate::ownership_checking::compilation_unit) thin_owned_deliveries:
@@ -248,6 +252,7 @@ impl Analysis {
             ownership_primitives: Default::default(),
             drops: Default::default(),
             indexed_copy_reads: Default::default(),
+            indexed_lexical_borrows: Default::default(),
             when_observation: None,
             nullable_lexical_resource: None,
             prepared_partial_resources: Default::default(),

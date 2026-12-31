@@ -25,6 +25,10 @@ pub(super) struct Checker<'a> {
     pub(super) active_indexed_copy_use: Option<ExpressionId>,
     pub(super) indexed_caller_item: Option<crate::type_checking::UnitItemId>,
     pub(super) indexed_copy_reads: BTreeMap<UnitExpressionId, UnitSymbolId>,
+    pub(super) indexed_lexical_index: Option<&'a borrow_binding::indexed_lexical::Index>,
+    pub(super) indexed_lexical_formed: BTreeSet<UnitSymbolId>,
+    pub(super) indexed_lexical_committed:
+        BTreeMap<UnitExpressionId, Option<borrow_binding::indexed_lexical::Candidate>>,
     pub(super) element_field_reads:
         BTreeMap<UnitExpressionId, element_field_read::ElementFieldRead>,
     pub(super) indexed_publication_obligations:

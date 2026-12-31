@@ -398,6 +398,7 @@ pub(super) fn finish_analyzed_planner(
             }
         });
     Ok(Analysis {
+        indexed_lexical_addresses: planner.indexed_lexical_addresses,
         lexical_alias_replacements: planner.lexical_replacement.complete,
         nested_range,
         nested_return_seals: planner

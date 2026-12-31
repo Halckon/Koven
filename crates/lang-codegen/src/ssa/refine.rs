@@ -366,6 +366,30 @@ struct BorrowedElement {
 }
 
 impl RefineInputs<'_> {
+    fn indexed_lexical(
+        &self,
+    ) -> Option<&lang_frontend::ownership_checking::UnitIndexedLexicalBorrow> {
+        let item =
+            lang_frontend::type_checking::UnitItemId::new(self.source_unit, self.function_item?);
+        let proof = self.owned.indexed_lexical_borrow(self.typed, item)?;
+        (proof.function() == item && proof.source() == self.parsed.source_id()).then_some(proof)
+    }
+
+    fn indexed_lexical_index_owner(&self, id: UnitExpressionId) -> Option<UnitSymbolId> {
+        let proof = self.indexed_lexical()?;
+        (proof.address().expression() == id).then_some(proof.owner())
+    }
+
+    fn indexed_lexical_initializer_owner(&self, id: UnitExpressionId) -> Option<UnitSymbolId> {
+        let proof = self.indexed_lexical()?;
+        (proof.initializer() == id).then_some(proof.owner())
+    }
+
+    fn indexed_lexical_field(&self, id: UnitExpressionId) -> bool {
+        self.indexed_lexical()
+            .is_some_and(|proof| proof.fields().iter().any(|row| row.expression() == id))
+    }
+
     fn direct_field(
         &self,
     ) -> Option<(

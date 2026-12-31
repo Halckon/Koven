@@ -7,6 +7,17 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
         self.published_box_shared_argument(call)
     }
 
+    fn indexed_lexical_borrow(
+        &self,
+        typed: &crate::type_checking::CompilationUnitTypes,
+        item: crate::type_checking::UnitItemId,
+    ) -> Option<&UnitIndexedLexicalBorrow> {
+        self.matches_raw_types(typed).then_some(())?;
+        if !self.diagnostics().is_empty() || !self.deferred().is_empty() {
+            return None;
+        }
+        self.indexed_lexical_borrows.get(&item)
+    }
     fn indexed_copy_field_owner(
         &self,
         member: UnitExpressionId,

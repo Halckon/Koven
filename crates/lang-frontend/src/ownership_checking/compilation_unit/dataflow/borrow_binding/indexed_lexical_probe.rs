@@ -1,28 +1,21 @@
-//! Dormant BR-X04 lexical acquisition and retirement experiment. Default
-//! analysis is untouched. The opt-in actual Checker and planner must agree
+//! Historical BR-X04 lexical acquisition and retirement experiment.
+//! The separate opt-in actual Checker and planner must agree
 //! before this private test returns a usable handoff; no public SSA authority.
 mod handoff;
-use super::super::{ActiveLoanOwner, ActiveLoanTarget};
 use super::super::{Checker, State};
 use crate::ownership_checking::{
-    BorrowBindingFact, BorrowBindingStorage, CompilationUnitOwnership, LoanKind,
-    OwnershipCheckingError, UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction,
-    UnitLoanAction, UnitLoanTarget,
+    BorrowBindingFact, BorrowBindingStorage, CompilationUnitOwnership, OwnershipCheckingError,
+    UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction, UnitLoanAction, UnitLoanTarget,
 };
 use crate::type_checking::UnitStatementId;
 use crate::{
-    ast::{ExpressionId, ItemId, StatementId},
-    name_resolution::{SourceUnitInput, SymbolKind, UnitSymbolId, ValidatedCompilationUnitNames},
-    parser::{
-        Expression, FunctionBody, FunctionForm, IntegerLiteralKind, Item, LiteralKind, NameMarker,
-        Statement, VariableKind,
-    },
+    ast::ExpressionId,
+    name_resolution::{SourceUnitInput, UnitSymbolId, ValidatedCompilationUnitNames},
+    parser::{Item, NameMarker, VariableKind},
     source::{SourceMap, Span},
     type_checking::{
-        BuiltinType, ContainerConstructionKind, IntrinsicTypeConstructor, NominalKind,
-        ParameterMode, SequentialContainerKind, TypeEnvironment, UnitAggregateProjectionDescriptor,
-        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitElementPlaceDescriptor,
-        UnitExpressionId, UnitItemId, UnitTypeId, UnitTypeKind, ValidatedCompilationUnitTypes,
+        TypeEnvironment, UnitAggregateProjectionDescriptor, UnitAggregateProjectionReceiver,
+        UnitElementPlaceDescriptor, UnitExpressionId, UnitItemId, ValidatedCompilationUnitTypes,
     },
 };
 #[cfg(feature = "loan-observation-test-support")]
@@ -31,39 +24,6 @@ pub use handoff::{
 };
 use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Candidate {
-    pub(super) owner: UnitSymbolId,
-    binding: UnitSymbolId,
-    function: UnitItemId,
-    formation: UnitExpressionId,
-    initializer: UnitExpressionId,
-    pub(super) address: UnitElementPlaceDescriptor,
-    fields: [UnitAggregateProjectionDescriptor; 2],
-    index: u32,
-    conflicting_move_control: bool,
-    output: UnitStatementId,
-}
-
-type Observation = (Span, Option<Candidate>);
-type Unique<K, V> = BTreeMap<K, Option<V>>;
-fn unique<K: Ord, V>(map: &mut Unique<K, V>, key: K, value: V) {
-    map.entry(key)
-        .and_modify(|row| *row = None)
-        .or_insert(Some(value));
-}
-
-// Authenticated one-analysis roster and descriptor indexes. Duplicate rows
-// are permanently ambiguous; not a first-match permission. This test-only
-// experiment indexes once per complete Unit, not once per borrow.
-struct Index {
-    analysis: Arc<()>,
-    fields: Unique<UnitExpressionId, UnitAggregateProjectionDescriptor>,
-    elements: Unique<UnitExpressionId, UnitElementPlaceDescriptor>,
-    formations: Unique<UnitExpressionId, crate::type_checking::UnitContainerConstructionDescriptor>,
-    bodies: Unique<UnitExpressionId, ItemId>,
-    nominal_fields: Unique<(UnitTypeId, UnitSymbolId), UnitTypeId>,
-}
 struct ProbeInputs<'a, 'parsed> {
     sources: &'a SourceMap,
     inputs: &'a [SourceUnitInput<'parsed>],
@@ -71,111 +31,8 @@ struct ProbeInputs<'a, 'parsed> {
     typed: &'a ValidatedCompilationUnitTypes,
     environment: &'a TypeEnvironment,
 }
-impl Index {
-    fn new(probe: &ProbeInputs<'_, '_>) -> Self {
-        let typed = probe.typed.types();
-        let mut result = Self {
-            analysis: typed.analysis_owner().clone(),
-            fields: BTreeMap::new(),
-            elements: BTreeMap::new(),
-            formations: BTreeMap::new(),
-            bodies: BTreeMap::new(),
-            nominal_fields: BTreeMap::new(),
-        };
-        for &row in typed.aggregate_projections() {
-            unique(&mut result.fields, row.expression(), row);
-        }
-        for &row in typed.element_places() {
-            unique(&mut result.elements, row.expression(), row);
-        }
-        for row in typed.container_constructions() {
-            unique(&mut result.formations, row.expression(), row.clone());
-        }
-        for declaration in typed.signatures().declarations() {
-            let Some(nominal) = declaration.nominal() else {
-                continue;
-            };
-            if nominal.kind() != NominalKind::Class || !nominal.type_parameters().is_empty() {
-                continue;
-            }
-            for field in nominal.fields() {
-                unique(
-                    &mut result.nominal_fields,
-                    (nominal.ty(), field.symbol()),
-                    field.ty(),
-                );
-            }
-        }
-        let names = probe.names.names();
-        let parsed: std::collections::HashMap<_, _> = probe
-            .inputs
-            .iter()
-            .map(|input| (input.source_id(), input.parsed()))
-            .collect();
-        for row in names.index().declarations() {
-            if row.kind() != SymbolKind::Function {
-                continue;
-            }
-            let Some(source) = names.index().source_units().get(row.source_unit().index()) else {
-                continue;
-            };
-            if source.id() != row.source_unit() || source.source_id() != row.name_span().source_id()
-            {
-                continue;
-            }
-            let Some(file) = parsed.get(&source.source_id()) else {
-                continue;
-            };
-            let ast = file.ast();
-            let Ok(node) = ast.items().get(row.root()) else {
-                continue;
-            };
-            let Item::Function {
-                form:
-                    FunctionForm::Explicit {
-                        body: FunctionBody::Block(body),
-                        ..
-                    },
-                ..
-            } = node.payload()
-            else {
-                continue;
-            };
-            let Ok(block) = ast.statements().get(*body) else {
-                continue;
-            };
-            let Statement::Block { elements } = block.payload() else {
-                continue;
-            };
-            let Some(&binding) = elements.get(1) else {
-                continue;
-            };
-            let Ok(statement) = ast.statements().get(binding) else {
-                continue;
-            };
-            let Statement::LocalVariable { declaration } = statement.payload() else {
-                continue;
-            };
-            let Ok(local) = ast.items().get(*declaration) else {
-                continue;
-            };
-            let Item::Variable {
-                kind: VariableKind::BorrowVal(_),
-                initializer,
-                ..
-            } = local.payload()
-            else {
-                continue;
-            };
-            unique(
-                &mut result.bodies,
-                UnitExpressionId::new(row.source_unit(), *initializer),
-                row.root(),
-            );
-        }
-        result
-    }
-}
+type Observation = (Span, Option<Candidate>);
+use super::indexed_lexical::{Candidate, Index, Unique, candidate, committed_matches, unique};
 
 struct Watch {
     index: Index,
@@ -201,7 +58,7 @@ fn capture_inputs(
             });
         }
     }
-    let mut index = Index::new(probe);
+    let mut index = Index::new(probe.typed.types(), probe.names.names(), probe.inputs);
     // The only negative injection is a duplicate of an actual typed field
     // row, before the analysis starts. No caller controls the analyzed or
     // returned product; the same invocation both records and owns the tape.
@@ -259,6 +116,14 @@ fn capture(
     .unwrap()
 }
 
+pub(super) fn watching(checker: &Checker<'_>) -> bool {
+    WATCH.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|watch| Arc::ptr_eq(&watch.index.analysis, checker.typed.analysis_owner()))
+    })
+}
+
 // Actual checker acquisition; only a scoped test may select the narrow lane.
 pub(super) fn observe(
     checker: &Checker<'_>,
@@ -288,23 +153,7 @@ pub(super) fn committed(
     fact: &BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>,
     state: &State,
 ) {
-    if fact.binding() != selected.binding
-        || fact.initializer() != selected.initializer
-        || fact.storage() != BorrowBindingStorage::BorrowedStorage
-        || fact.parent().is_some()
-        || fact.source_loan().is_some()
-        || fact.upstream_range_source().is_some()
-        || fact.is_cursor()
-        || state.non_owning.get(&selected.binding) != Some(&fact.marker_span())
-        || !state
-            .borrow_bindings
-            .get(&selected.binding)
-            .is_some_and(|place| place.is_root() && place.root() == selected.owner)
-        || !matches!(fact.origin(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == selected.owner)
-        || !matches!(state.loans.as_slice(), [loan] if loan.owner == ActiveLoanOwner::BorrowBinding(selected.binding)
-            && loan.kind == LoanKind::Shared && !loan.reserved && loan.origin == fact.marker_span()
-            && matches!(&loan.target, ActiveLoanTarget::Place(place) if place.is_root() && place.root() == selected.owner))
-    {
+    if !committed_matches(selected, fact, state) {
         return;
     }
     WATCH.with(|slot| {
@@ -361,294 +210,6 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) fn planner_complet
             unique(&mut watch.planned_addresses, expression, address);
         }
     });
-}
-
-fn local(
-    checker: &Checker<'_>,
-    statement: StatementId,
-) -> Option<(VariableKind, NameMarker, ExpressionId)> {
-    let ast = checker.parsed.ast();
-    let Statement::LocalVariable { declaration } = ast.statements().get(statement).ok()?.payload()
-    else {
-        return None;
-    };
-    let Item::Variable {
-        kind,
-        name,
-        initializer,
-        ..
-    } = ast.items().get(*declaration).ok()?.payload()
-    else {
-        return None;
-    };
-    Some((*kind, *name, *initializer))
-}
-
-fn named(checker: &Checker<'_>, id: ExpressionId) -> Option<UnitSymbolId> {
-    let node = checker.parsed.ast().expressions().get(id).ok()?;
-    if !matches!(node.payload(), Expression::Name) {
-        return None;
-    }
-    let root = checker.reference_symbol(node.span())?;
-    let row = checker
-        .names
-        .source_units()
-        .get(root.source_unit().index())?
-        .resolution()
-        .symbols()
-        .get(root.symbol().index())?;
-    (root.source_unit() == checker.source_unit
-        && row.id() == root.symbol()
-        && row.kind() == SymbolKind::Variable
-        && !row.is_synthetic())
-    .then_some(root)
-}
-
-// Exact initial direct-body slice. The extra move statement is a diagnostic
-// control only, not an admissible continuation. No other uses or escaping
-// body form are represented by this staged request.
-fn authored_body(
-    checker: &Checker<'_>,
-    index: &Index,
-    name: NameMarker,
-    init: ExpressionId,
-    root: UnitSymbolId,
-) -> Option<(ItemId, ExpressionId, bool, UnitStatementId)> {
-    let ast = checker.parsed.ast();
-    let binding = *checker.marker_symbol(name)?;
-    let item_id = *index.bodies.get(&checker.unit_expression(init))?.as_ref()?;
-    let item = ast.items().get(item_id).ok()?;
-    let Item::Function {
-        extension_receiver: None,
-        type_parameters,
-        parameters,
-        form:
-            FunctionForm::Explicit {
-                result_source: None,
-                body: FunctionBody::Block(body),
-                ..
-            },
-        ..
-    } = item.payload()
-    else {
-        return None;
-    };
-    if !type_parameters.is_empty() || !parameters.is_empty() {
-        return None;
-    }
-    let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
-        return None;
-    };
-    let (owner_stmt, bind_stmt, move_stmt, output) = match elements.as_slice() {
-        [owner, bind, output] => (*owner, *bind, None, *output),
-        [owner, bind, moved, output] => (*owner, *bind, Some(*moved), *output),
-        _ => return None,
-    };
-    let Some((VariableKind::BorrowVal(_), actual_name, actual_init)) = local(checker, bind_stmt)
-    else {
-        return None;
-    };
-    if actual_name != name || actual_init != init {
-        return None;
-    }
-    let (VariableKind::Val, owner_name, formation) = local(checker, owner_stmt)? else {
-        return None;
-    };
-    if checker.marker_symbol(owner_name).copied() != Some(root) {
-        return None;
-    }
-    if let Some(moved) = move_stmt {
-        let (VariableKind::Val, _, operand) = local(checker, moved)? else {
-            return None;
-        };
-        if named(checker, operand) != Some(root) {
-            return None;
-        }
-    }
-    let Statement::Expression { expression } = ast.statements().get(output).ok()?.payload() else {
-        return None;
-    };
-    let Expression::Call { arguments, .. } = ast.expressions().get(*expression).ok()?.payload()
-    else {
-        return None;
-    };
-    let [argument] = arguments.as_slice() else {
-        return None;
-    };
-    let desc = checker.typed.call(checker.unit_expression(*expression))?;
-    if !desc.prints_line()
-        || desc.receiver().is_some()
-        || !matches!(desc.arguments(), [arg] if arg.mode() == ParameterMode::Borrow && arg.argument_index() == 0)
-        || named(checker, argument.value) != Some(binding)
-    {
-        return None;
-    }
-    Some((
-        item_id,
-        formation,
-        move_stmt.is_some(),
-        UnitStatementId::new(checker.source_unit, output),
-    ))
-}
-
-fn plain_field(
-    checker: &Checker<'_>,
-    index: &Index,
-    field: ExpressionId,
-) -> Option<(UnitAggregateProjectionDescriptor, ExpressionId)> {
-    let node = checker.parsed.ast().expressions().get(field).ok()?;
-    let Expression::Member {
-        receiver,
-        safe: false,
-        ..
-    } = node.payload()
-    else {
-        return None;
-    };
-    let id = checker.unit_expression(field);
-    let row = *index.fields.get(&id)?.as_ref()?;
-    if row.expression() != id
-        || row.kind() != UnitAggregateProjectionKind::Field
-        || row.receiver()
-            != UnitAggregateProjectionReceiver::Expression(checker.unit_expression(*receiver))
-        || checker.field_kinds.get(&row.field()) != Some(&VariableKind::Val)
-        || checker.typed.expression_type(id) != Some(row.ty())
-    {
-        return None;
-    }
-    Some((row, *receiver))
-}
-
-fn concrete_field(
-    checker: &Checker<'_>,
-    indexes: &Index,
-    parent: UnitTypeId,
-    row: UnitAggregateProjectionDescriptor,
-) -> Option<()> {
-    let UnitTypeKind::Nominal {
-        declaration,
-        arguments,
-    } = checker.typed.types().get(parent)?
-    else {
-        return None;
-    };
-    let nominal = checker
-        .typed
-        .signatures()
-        .declaration(*declaration)?
-        .nominal()?;
-    if !arguments.is_empty()
-        || !nominal.type_parameters().is_empty()
-        || nominal.kind() != NominalKind::Class
-    {
-        return None;
-    }
-    (indexes.nominal_fields.get(&(parent, row.field())) == Some(&Some(row.ty()))).then_some(())
-}
-
-fn candidate(
-    checker: &Checker<'_>,
-    indexes: &Index,
-    name: NameMarker,
-    initializer: ExpressionId,
-    state: &State,
-) -> Option<Candidate> {
-    let (leaf, middle_id) = plain_field(checker, indexes, initializer)?;
-    let (middle, element) = plain_field(checker, indexes, middle_id)?;
-    let ast = checker.parsed.ast();
-    let Expression::Index { receiver, index } = ast.expressions().get(element).ok()?.payload()
-    else {
-        return None;
-    };
-    let root = named(checker, *receiver)?;
-    let binding = *checker.marker_symbol(name)?;
-    let (function, formation, conflicting_move_control, output) =
-        authored_body(checker, indexes, name, initializer, root)?;
-    if root == binding
-        || checker.variable_kinds.get(&root) != Some(&VariableKind::Val)
-        || !checker.is_move_only_variable(root)
-        || !checker.formed_owned_locals.contains(&root)
-        || state.moved.contains_key(&root)
-        || state.non_owning.contains_key(&root)
-        || state.borrow_bindings.contains_key(&root)
-        || !state.loans.is_empty()
-    {
-        return None;
-    }
-    let index_node = ast.expressions().get(*index).ok()?;
-    if !matches!(
-        index_node.payload(),
-        Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
-    ) {
-        return None;
-    }
-    let value = checker
-        .sources
-        .slice(index_node.span())
-        .ok()?
-        .parse::<u32>()
-        .ok()?;
-    if value > i32::MAX as u32
-        || checker
-            .typed
-            .expression_type(checker.unit_expression(*index))
-            != checker.typed.types().builtin(BuiltinType::Int)
-    {
-        return None;
-    }
-    let id = checker.unit_expression(element);
-    let address = *indexes.elements.get(&id)?.as_ref()?;
-    if address.expression() != id
-        || address.container() != SequentialContainerKind::List
-        || address.is_mutable()
-        || address.receiver() != checker.unit_expression(*receiver)
-        || address.index() != checker.unit_expression(*index)
-    {
-        return None;
-    }
-    let root_type = checker.typed.symbol_type(root)?;
-    let UnitTypeKind::Intrinsic {
-        constructor: IntrinsicTypeConstructor::List,
-        arguments,
-    } = checker.typed.types().get(root_type)?
-    else {
-        return None;
-    };
-    if arguments.as_slice() != [address.element_type()]
-        || checker.typed.expression_type(address.receiver()) != Some(root_type)
-        || checker.typed.expression_type(id) != Some(address.element_type())
-    {
-        return None;
-    }
-    let formation = checker.unit_expression(formation);
-    let formed = indexes.formations.get(&formation)?.as_ref()?;
-    if formed.expression() != formation
-        || formed.kind() != ContainerConstructionKind::ListForm
-        || formed.container() != SequentialContainerKind::List
-        || formed.container_type() != root_type
-        || formed.element_type() != address.element_type()
-    {
-        return None;
-    }
-    concrete_field(checker, indexes, address.element_type(), middle)?;
-    concrete_field(checker, indexes, middle.ty(), leaf)?;
-    if checker.typed.types().builtin(BuiltinType::String) != Some(leaf.ty())
-        || checker.typed.symbol_type(binding) != Some(leaf.ty())
-    {
-        return None;
-    }
-    Some(Candidate {
-        owner: root,
-        binding,
-        function: UnitItemId::new(checker.source_unit, function),
-        formation,
-        initializer: checker.unit_expression(initializer),
-        address,
-        fields: [middle, leaf],
-        index: value,
-        conflicting_move_control,
-        output,
-    })
 }
 
 #[cfg(test)]

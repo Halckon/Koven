@@ -561,6 +561,11 @@ impl CompilationUnitOwnership {
             named_drop_targets: Self::index_named_drop_targets(&dataflow.drops),
             drops: dataflow.drops,
             indexed_copy_reads: dataflow.indexed_copy_reads,
+            indexed_lexical_borrows: if successful && dataflow.deferred.is_empty() {
+                dataflow.indexed_lexical_borrows
+            } else {
+                Default::default()
+            },
             conditional_receiver_drops: dataflow.conditional_receiver_drops,
             conditional_owners: dataflow.conditional_owners,
             captures,
