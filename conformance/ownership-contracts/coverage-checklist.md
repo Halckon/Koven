@@ -6,6 +6,8 @@
 
 后续独立 [E2/E3 剩余组合逐项核销清单](residual-composition-checklist.md) 统一登记 28 个候选组合、优先级和核销条件；不改变本页原历史证据。
 
+类型能力族的有限专项条目、真实回执及待补验状态另见 [TM 专项核销清单](type-mode-family-coverage-checklist.md)，不改变本页原有分母。
+
 ## 交付状态与证据边界
 
 [#922](https://github.com/Halckon/Koven/pull/922) 已以 `3f11e1b03f74b67e717d1ed6c1d4cc8e879fa207` 合入 main。

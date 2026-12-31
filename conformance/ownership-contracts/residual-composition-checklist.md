@@ -4,6 +4,8 @@
 
 2026-12-27 20:37 SGT，用户要求将两份详细清单正式纳入核销。本页根据当次审查的官方 main `ce6924addaf648742317fec07a35befab98172d7`（#996、Guide v0.101）及本地主批 `698b3cc1b053da2acb588d76ae8b4a39db2e1665` 制定；没有为这 28 项执行新验证。既有 [E2 证据账本](coverage-checklist.md)、[E3 路由账本](../refine-extended/coverage-checklist.md)、[D10 退役登记](../../docs/architecture/unit-retirement-blockers.md) 保持原分母和历史记录。语言权威仍是 [Guide](../../docs/guide/README.md)；本表不批准任何新语言语义或未裁定的生产实现。
 
+类型能力族的有限专项条目、真实回执及待补验状态另见 [TM 专项核销清单](type-mode-family-coverage-checklist.md)，不改变本页原有分母。
+
 ## 基线、状态与调度
 
 - **P0 主批实际验证**：已分账记录的 ad89 FE 16/16、7d5d CG 9/9、CLI 14/14、实际 Project 4/4（5 个程序，15 emitted Refine/0 Compatibility/0 未分类）；CF-01、LP 两 invariant outer Return/Break/older common-tail Borrow Continue、BR-04 两层具名 Map→Packet.text、Held 反序、imported Boolean selector、direct factory 均有本地实际验收。主批后继 698b 的严格门禁及正式交付单独追踪，不将旧证据当新树全量通过。CB 普通 Unit receipt（现 SPEC-1448，当时编号 1440）已实测，CG 尚未验收。
