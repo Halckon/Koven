@@ -240,7 +240,7 @@ fn classify_c_fn_abi_with_pods(
             return Err(CAbiError::UnsupportedParameter {
                 export_name: export_name.to_owned(),
                 index,
-                reason: "only read-only List<T> / Array<T> of fixed-width numeric scalars, Char (excluding Boolean and MutableList), or POD value classes are supported",
+                reason: "only read-only List<T> / Array<T> of scalar types (excluding MutableList) or POD value classes without Boolean fields are supported",
             });
         }
         if let Some(scalar) = nullable_scalar_from_ssa_kind(module, kind) {

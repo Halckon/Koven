@@ -632,30 +632,31 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         let pod_char_check = pod_check.filter(|(pod_structs, struct_idx)| {
             pod_structs[*struct_idx].has_char_field(pod_structs)
         });
-        if param.ty == Some(CScalarType::Char) || pod_char_check.is_some() {
+        let scalar_needs_loop = matches!(param.ty, Some(CScalarType::Char | CScalarType::Bool));
+        if scalar_needs_loop || pod_char_check.is_some() {
             let pre_bb = builder.get_insert_block().ok_or_else(|| {
-                LlvmAdapterError::Build("missing insert block before char slice loop".into())
+                LlvmAdapterError::Build("missing insert block before slice check loop".into())
             })?;
             let loop_cond_bb = self
                 .context
-                .append_basic_block(wrapper, &format!("{}_char_cond", param.name));
+                .append_basic_block(wrapper, &format!("{}_chk_cond", param.name));
             let loop_body_bb = self
                 .context
-                .append_basic_block(wrapper, &format!("{}_char_body", param.name));
+                .append_basic_block(wrapper, &format!("{}_chk_body", param.name));
             let loop_done_bb = self
                 .context
-                .append_basic_block(wrapper, &format!("{}_char_done", param.name));
+                .append_basic_block(wrapper, &format!("{}_chk_done", param.name));
             builder.build_unconditional_branch(loop_cond_bb)?;
 
             builder.position_at_end(loop_cond_bb);
-            let idx_phi = builder.build_phi(size_type, &format!("{}_char_idx", param.name))?;
+            let idx_phi = builder.build_phi(size_type, &format!("{}_chk_idx", param.name))?;
             idx_phi.add_incoming(&[(&zero_size, pre_bb)]);
             let cur_idx = idx_phi.as_basic_value().into_int_value();
             let has_more = builder.build_int_compare(
                 IntPredicate::ULT,
                 cur_idx,
                 len,
-                &format!("{}_char_more", param.name),
+                &format!("{}_chk_more", param.name),
             )?;
             builder.build_conditional_branch(has_more, loop_body_bb, loop_done_bb)?;
 
@@ -680,6 +681,37 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     elem_val,
                     &param.name,
                 )?;
+            } else if param.ty == Some(CScalarType::Bool) {
+                let elem_ptr = unsafe {
+                    builder.build_in_bounds_gep(
+                        self.context.i8_type(),
+                        safe_ptr,
+                        &[cur_idx],
+                        &format!("{}_bool_ptr", param.name),
+                    )?
+                };
+                let raw_byte = builder
+                    .build_load(
+                        self.context.i8_type(),
+                        elem_ptr,
+                        &format!("{}_bool_val", param.name),
+                    )?
+                    .into_int_value();
+                let invalid_bool = builder.build_int_compare(
+                    IntPredicate::UGT,
+                    raw_byte,
+                    self.context.i8_type().const_int(1, false),
+                    &format!("{}_invalid_bool", param.name),
+                )?;
+                self.runtime.abort_if(
+                    builder,
+                    wrapper,
+                    invalid_bool,
+                    &format!("{}_bool", param.name),
+                    AbortMessage::Text(
+                        "invalid Boolean byte (expected 0 or 1) passed to C ABI sequence parameter",
+                    ),
+                )?;
             } else {
                 let elem_ptr = unsafe {
                     builder.build_in_bounds_gep(
@@ -701,10 +733,10 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             let next_idx = builder.build_int_add(
                 cur_idx,
                 size_type.const_int(1, false),
-                &format!("{}_char_next", param.name),
+                &format!("{}_chk_next", param.name),
             )?;
             let body_exit_bb = builder.get_insert_block().ok_or_else(|| {
-                LlvmAdapterError::Build("missing insert block in char slice loop".into())
+                LlvmAdapterError::Build("missing insert block in slice check loop".into())
             })?;
             idx_phi.add_incoming(&[(&next_idx, body_exit_bb)]);
             builder.build_unconditional_branch(loop_cond_bb)?;

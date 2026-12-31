@@ -326,12 +326,22 @@ fn classifier_accepts_read_only_numeric_scalar_slice_views_and_rejects_mutable_o
         );
     }
 
-    for bad in [
-        "bad_mut_list",
-        "bad_inout_list",
-        "bad_owned_list",
-        "bad_list_bool",
-    ] {
+    let bool_plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[CExportSpec::renamed("bad_list_bool", "c_count_flags")],
+    )
+    .expect("List<Boolean> slice view should be accepted");
+    assert!(bool_plan.has_scalar_slice_view());
+    assert!(bool_plan.uses_bool());
+    assert!(bool_plan.uses_stddef());
+    assert_eq!(bool_plan.min_sentinel_alignment(), 1);
+    assert_eq!(
+        bool_plan.exports[0].render_c_prototype(&bool_plan.pod_structs),
+        "KOVEN_API void c_count_flags(const bool *arg0_ptr, size_t arg0_len);"
+    );
+
+    for bad in ["bad_mut_list", "bad_inout_list", "bad_owned_list"] {
         let err = plan_c_library_exports(
             CTarget::X86_64LinuxGnu,
             module,

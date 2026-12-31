@@ -199,10 +199,12 @@ impl CScalarType {
     }
 
     /// Whether this scalar is permitted as an element of a read-only `List<T>` / `Array<T>` C ABI view.
-    /// `Char` (`uint32_t`) is validated element-wise as a Unicode scalar value at wrapper entry.
+    /// `Char` (`uint32_t`) is validated element-wise as a Unicode scalar value and `Bool` (`bool`)
+    /// is validated element-wise as `0` or `1` at wrapper entry.
     #[must_use]
     pub const fn is_slice_view_element(self) -> bool {
-        !matches!(self, Self::Bool)
+        let _ = self;
+        true
     }
 
     /// Standard C11/C++ type spelling.

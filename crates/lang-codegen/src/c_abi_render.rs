@@ -104,6 +104,11 @@ impl CFnAbiPlan {
                             "{} aligned Unicode scalar slice (NULL+0 allowed)",
                             param.name
                         ));
+                    } else if param.ty == Some(super::CScalarType::Bool) {
+                        notes.push(format!(
+                            "{} aligned bool slice (NULL+0 allowed; bytes must be 0/1)",
+                            param.name
+                        ));
                     } else {
                         notes.push(format!("{} aligned slice (NULL+0 allowed)", param.name));
                     }
