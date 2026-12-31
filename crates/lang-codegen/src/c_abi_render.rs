@@ -57,6 +57,16 @@ fn fresh_c_slice_names(
     }
 }
 
+fn pod_contract_tag(pod_structs: &[CPodStructDef], idx: usize) -> &'static str {
+    let s = &pod_structs[idx];
+    match (s.has_char_field(pod_structs), s.has_bool_field(pod_structs)) {
+        (true, true) => " (Unicode, bool-normalized)",
+        (true, false) => " (Unicode)",
+        (false, true) => " (bool-normalized)",
+        (false, false) => "",
+    }
+}
+
 impl CFnAbiPlan {
     /// Returns a concise single-line C comment documenting runtime boundary contracts
     /// (nullability, alignment, UTF-8/Unicode validation, and out-parameter status codes),
@@ -100,33 +110,18 @@ impl CFnAbiPlan {
                 }
                 CParamPassing::PodStructConstPtr(idx) => {
                     let s = &pod_structs[idx];
-                    if s.has_char_field(pod_structs) {
-                        notes.push(format!(
-                            "{} non-null const {}* (Unicode)",
-                            param.name, s.name
-                        ));
-                    } else {
-                        notes.push(format!("{} non-null const {}*", param.name, s.name));
-                    }
+                    let tag = pod_contract_tag(pod_structs, idx);
+                    notes.push(format!("{} non-null const {}*{tag}", param.name, s.name));
                 }
                 CParamPassing::PodStructInOutPtr(idx) => {
                     let s = &pod_structs[idx];
-                    if s.has_char_field(pod_structs) {
-                        notes.push(format!(
-                            "{} non-null inout {}* (Unicode)",
-                            param.name, s.name
-                        ));
-                    } else {
-                        notes.push(format!("{} non-null inout {}*", param.name, s.name));
-                    }
+                    let tag = pod_contract_tag(pod_structs, idx);
+                    notes.push(format!("{} non-null inout {}*{tag}", param.name, s.name));
                 }
                 CParamPassing::NullablePodStructPtr(idx) => {
                     let s = &pod_structs[idx];
-                    if s.has_char_field(pod_structs) {
-                        notes.push(format!("{} nullable {}* (Unicode)", param.name, s.name));
-                    } else {
-                        notes.push(format!("{} nullable {}*", param.name, s.name));
-                    }
+                    let tag = pod_contract_tag(pod_structs, idx);
+                    notes.push(format!("{} nullable {}*{tag}", param.name, s.name));
                 }
                 CParamPassing::PodStructSliceView(idx) => {
                     let s = &pod_structs[idx];

@@ -354,7 +354,7 @@ fn classify_c_fn_abi_with_pods(
             return Err(CAbiError::UnsupportedParameter {
                 export_name: export_name.to_owned(),
                 index,
-                reason: "only fixed-width 8/16/32/64-bit integers, Boolean, Char, Float, Double, nullable scalars, POD value classes (numeric/Char fields), nullable POD value classes, read-only numeric/Char/POD List/Array views, and read-only String parameters are supported",
+                reason: "only fixed-width 8/16/32/64-bit integers, Boolean, Char, Float, Double, nullable scalars, POD value classes (numeric/Boolean/Char fields), nullable POD value classes, read-only numeric/Char/POD List/Array views, and read-only String parameters are supported",
             });
         };
         let (passing, extension, slot_kind) = if is_exclusive_loan {
@@ -438,7 +438,7 @@ fn classify_c_fn_abi_with_pods(
                         let Some(scalar) = CScalarType::from_ssa_kind(kind) else {
                             return Err(CAbiError::UnsupportedReturn {
                                 export_name: export_name.to_owned(),
-                                reason: "only Unit (void), fixed-width 8/16/32/64-bit integers, Boolean, Char, Float, Double, nullable scalars, POD value classes (numeric/Char fields), nullable POD value classes, and String are supported",
+                                reason: "only Unit (void), fixed-width 8/16/32/64-bit integers, Boolean, Char, Float, Double, nullable scalars, POD value classes (numeric/Boolean/Char fields), nullable POD value classes, and String are supported",
                             });
                         };
                         (
