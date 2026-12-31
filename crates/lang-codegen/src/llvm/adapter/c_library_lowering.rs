@@ -144,7 +144,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     | CParamPassing::PodStructInOutPtr(_) => {
                         param_types.push(ptr_type.into());
                     }
-                    CParamPassing::StringView | CParamPassing::ScalarSliceView => {
+                    CParamPassing::StringView
+                    | CParamPassing::ScalarSliceView
+                    | CParamPassing::PodStructSliceView(_) => {
                         param_types.push(ptr_type.into());
                         param_types.push(size_type.into());
                     }
@@ -201,7 +203,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         );
                         phys_idx += 1;
                     }
-                    CParamPassing::StringView | CParamPassing::ScalarSliceView => {
+                    CParamPassing::StringView
+                    | CParamPassing::ScalarSliceView
+                    | CParamPassing::PodStructSliceView(_) => {
                         if let Some(ptr_param) = wrapper.get_nth_param(phys_idx) {
                             ptr_param.set_name(&format!("{}_ptr", param.name));
                         }
@@ -311,6 +315,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     }
                     CParamPassing::StringView
                     | CParamPassing::ScalarSliceView
+                    | CParamPassing::PodStructSliceView(_)
                     | CParamPassing::PodStructInOutPtr(_) => {
                         let ssa_ty = param.ssa_type.ok_or_else(|| {
                             LlvmAdapterError::Build("missing SSA slot type".into())
@@ -470,8 +475,42 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         phys_arg_idx += 2;
                         let slot = param_slots[idx]
                             .expect("ScalarSliceView parameter always has an entry stack slot");
-                        let arg = self.lower_scalar_slice_view_param(
-                            &builder, wrapper, param, raw_ptr, len, slot,
+                        let scalar = param.ty.ok_or_else(|| {
+                            LlvmAdapterError::Build(
+                                "missing scalar element type for ScalarSliceView".into(),
+                            )
+                        })?;
+                        let arg = self.lower_slice_view_param(
+                            &builder,
+                            wrapper,
+                            param,
+                            (raw_ptr, len),
+                            slot,
+                            (scalar.size_bytes() as u64, scalar.alignment() as u64),
+                        )?;
+                        call_args.push(arg);
+                    }
+                    CParamPassing::PodStructSliceView(struct_idx) => {
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper PodStructSliceView ptr parameter")
+                            .into_pointer_value();
+                        let len = wrapper
+                            .get_nth_param(phys_arg_idx + 1)
+                            .expect("wrapper PodStructSliceView len parameter")
+                            .into_int_value();
+                        phys_arg_idx += 2;
+                        let slot = param_slots[idx]
+                            .expect("PodStructSliceView parameter always has an entry stack slot");
+                        let (elem_size, elem_align) =
+                            export_plan.pod_structs[struct_idx].layout(&export_plan.pod_structs);
+                        let arg = self.lower_slice_view_param(
+                            &builder,
+                            wrapper,
+                            param,
+                            (raw_ptr, len),
+                            slot,
+                            (elem_size as u64, elem_align as u64),
                         )?;
                         call_args.push(arg);
                     }

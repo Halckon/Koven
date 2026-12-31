@@ -107,6 +107,14 @@ impl CFnAbiPlan {
                     let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
                     format!("{} *{name}", pod_structs[idx].name)
                 }
+                CParamPassing::PodStructSliceView(idx) => {
+                    let (ptr_name, len_name) =
+                        fresh_c_slice_names(&param.name, &typedef_names, &mut used_names);
+                    format!(
+                        "const {} *{ptr_name}, size_t {len_name}",
+                        pod_structs[idx].name
+                    )
+                }
             })
             .collect();
         match self.result {

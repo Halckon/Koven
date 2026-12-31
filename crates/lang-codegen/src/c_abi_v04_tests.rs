@@ -1,0 +1,322 @@
+//! Unit tests for C ABI v0.4 extensions (read-only POD struct sequence views).
+
+use super::*;
+use crate::ssa::model::{
+    EntityType, LoanKind, Origin, Program, SequentialContainerKind, TerminatorKind,
+};
+use lang_frontend::source::SourceMap;
+
+fn dummy_origin() -> Origin {
+    let mut sources = SourceMap::default();
+    let source = sources
+        .add_source("c-abi-v04-test.ko", "fun demo() {}")
+        .expect("source");
+    Origin::Source(sources.span(source, 0, 3).expect("span"))
+}
+
+#[test]
+fn pod_struct_layout_computes_natural_size_and_alignment() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v04_layout");
+    let module = program.module_mut(module_id).expect("module");
+    let mut dummy_ty = |_| module.intern_type(SsaTypeKind::Float64);
+    let point = CPodStructDef {
+        name: "Point".to_owned(),
+        ssa_type: dummy_ty(0),
+        fields: vec![
+            CPodField {
+                name: "x".to_owned(),
+                ty: CPodFieldType::Scalar(CScalarType::Float64),
+            },
+            CPodField {
+                name: "y".to_owned(),
+                ty: CPodFieldType::Scalar(CScalarType::Float64),
+            },
+        ],
+    };
+    let segment = CPodStructDef {
+        name: "Segment".to_owned(),
+        ssa_type: dummy_ty(1),
+        fields: vec![
+            CPodField {
+                name: "a".to_owned(),
+                ty: CPodFieldType::Struct(0),
+            },
+            CPodField {
+                name: "b".to_owned(),
+                ty: CPodFieldType::Struct(0),
+            },
+        ],
+    };
+    let padded = CPodStructDef {
+        name: "Padded".to_owned(),
+        ssa_type: dummy_ty(2),
+        fields: vec![
+            CPodField {
+                name: "tag".to_owned(),
+                ty: CPodFieldType::Scalar(CScalarType::Int8),
+            },
+            CPodField {
+                name: "value".to_owned(),
+                ty: CPodFieldType::Scalar(CScalarType::Int64),
+            },
+        ],
+    };
+    let tail_padded = CPodStructDef {
+        name: "TailPadded".to_owned(),
+        ssa_type: dummy_ty(3),
+        fields: vec![
+            CPodField {
+                name: "value".to_owned(),
+                ty: CPodFieldType::Scalar(CScalarType::Int64),
+            },
+            CPodField {
+                name: "tag".to_owned(),
+                ty: CPodFieldType::Scalar(CScalarType::Int8),
+            },
+        ],
+    };
+
+    let defs = vec![point, segment, padded, tail_padded];
+    assert_eq!(defs[0].layout(&defs), (16, 8));
+    assert_eq!(defs[1].layout(&defs), (32, 8));
+    assert_eq!(defs[2].layout(&defs), (16, 8));
+    assert_eq!(defs[3].layout(&defs), (16, 8));
+}
+
+#[test]
+fn classifier_accepts_read_only_pod_struct_slice_views_and_rejects_invalid_forms() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v04_pod_slice");
+    let module = program.module_mut(module_id).expect("module");
+    let f64_ty = module.intern_type(SsaTypeKind::Float64);
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+    let str_ty = module.add_string_owner_type();
+
+    let point_ty = module
+        .add_aggregate_type("Point", vec![f64_ty, f64_ty])
+        .expect("Point");
+    let segment_ty = module
+        .add_aggregate_type("Segment", vec![point_ty, point_ty])
+        .expect("Segment");
+    let flag_struct_ty = module
+        .add_aggregate_type("FlagStruct", vec![bool_ty, i32_ty])
+        .expect("FlagStruct");
+    let owned_struct_ty = module
+        .add_aggregate_type("OwnedStruct", vec![str_ty, i32_ty])
+        .expect("OwnedStruct");
+
+    let list_point = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: point_ty,
+    });
+    let arr_segment = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::Array,
+        element: segment_ty,
+    });
+    let mut_list_point = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::MutableList,
+        element: point_ty,
+    });
+    let list_flag = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: flag_struct_ty,
+    });
+    let list_owned = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: owned_struct_ty,
+    });
+
+    let ok_id = module
+        .add_function("measure_all", vec![f64_ty], dummy_origin())
+        .expect("measure_all");
+    {
+        let f = module.function_mut(ok_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: list_point,
+                    },
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: arr_segment,
+                    },
+                ],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    for (name, entity) in [
+        (
+            "bad_mut_list_pod",
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: mut_list_point,
+            },
+        ),
+        (
+            "bad_inout_list_pod",
+            EntityType::Loan {
+                kind: LoanKind::Exclusive,
+                target: list_point,
+            },
+        ),
+        ("bad_owned_list_pod", EntityType::Value(list_point)),
+        (
+            "bad_list_flag_struct",
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: list_flag,
+            },
+        ),
+        (
+            "bad_list_owned_struct",
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: list_owned,
+            },
+        ),
+    ] {
+        let id = module
+            .add_function(name, vec![], dummy_origin())
+            .expect(name);
+        let f = module.function_mut(id).expect("f");
+        let entry = f.add_block(vec![entity], dummy_origin()).expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
+        let plan = plan_c_library_exports(
+            target,
+            module,
+            &[CExportSpec::renamed("measure_all", "c_measure_all")],
+        )
+        .expect("POD struct slice view plan");
+        assert!(plan.has_pod_slice_view());
+        assert!(plan.has_pod_struct());
+        assert!(plan.uses_stddef());
+        assert!(!plan.uses_bool());
+        assert!(plan.needs_runtime_abort());
+        assert!(plan.needs_empty_string_sentinel());
+        assert_eq!(plan.min_sentinel_alignment(), 8);
+
+        let export = &plan.exports[0];
+        assert_eq!(
+            export.parameters[0].passing,
+            CParamPassing::PodStructSliceView(0)
+        );
+        assert_eq!(
+            export.parameters[1].passing,
+            CParamPassing::PodStructSliceView(1)
+        );
+
+        let site = export.call_site_plan(CCallDirection::ExportWrapper);
+        assert_eq!(site.physical_arguments.len(), 4);
+        assert_eq!(
+            site.physical_arguments[0].kind,
+            CSlotKind::ConstStructPtr(0)
+        );
+        assert_eq!(site.physical_arguments[1].kind, CSlotKind::SizeT);
+        assert_eq!(
+            site.physical_arguments[2].kind,
+            CSlotKind::ConstStructPtr(1)
+        );
+        assert_eq!(site.physical_arguments[3].kind, CSlotKind::SizeT);
+
+        let expected_proto = "KOVEN_API double c_measure_all(const Point *arg0_ptr, size_t arg0_len, const Segment *arg1_ptr, size_t arg1_len);";
+        let header = plan.render_c_header("KOVEN_V04_POD_SLICE_H");
+        assert!(header.contains("#include <stddef.h>"), "{header}");
+        assert!(header.contains(expected_proto), "{header}");
+        assert_eq!(export.render_c_prototype(&plan.pod_structs), expected_proto);
+    }
+
+    for bad in [
+        "bad_mut_list_pod",
+        "bad_inout_list_pod",
+        "bad_owned_list_pod",
+        "bad_list_flag_struct",
+        "bad_list_owned_struct",
+    ] {
+        let err = plan_c_library_exports(
+            CTarget::X86_64LinuxGnu,
+            module,
+            &[CExportSpec::same_name(bad)],
+        )
+        .expect_err("invalid POD slice param should be rejected");
+        assert!(
+            matches!(err, CAbiError::UnsupportedParameter { index: 0, .. }),
+            "unexpected error for {bad}: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn pod_slice_view_avoids_shadowing_typedef_named_arg0_ptr() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v04_pod_slice_shadow");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let shadow_ty = module
+        .add_aggregate_type("arg0_ptr", vec![i32_ty])
+        .expect("arg0_ptr");
+    let list_shadow = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: shadow_ty,
+    });
+
+    let f_id = module
+        .add_function("consume_shadows", vec![i32_ty], dummy_origin())
+        .expect("consume_shadows");
+    {
+        let f = module.function_mut(f_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: list_shadow,
+                }],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[CExportSpec::renamed("consume_shadows", "c_consume")],
+    )
+    .expect("plan");
+
+    let proto = plan.exports[0].render_c_prototype(&plan.pod_structs);
+    assert_eq!(
+        proto,
+        "KOVEN_API int32_t c_consume(const arg0_ptr *arg0_p1_ptr, size_t arg0_p1_len);"
+    );
+}

@@ -247,18 +247,15 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         Ok(slot.into())
     }
 
-    pub(super) fn lower_scalar_slice_view_param(
+    pub(super) fn lower_slice_view_param(
         &self,
         builder: &Builder<'ctx>,
         wrapper: FunctionValue<'ctx>,
         param: &CParamPlan,
-        raw_ptr: PointerValue<'ctx>,
-        len: IntValue<'ctx>,
+        (raw_ptr, len): (PointerValue<'ctx>, IntValue<'ctx>),
         slot: PointerValue<'ctx>,
+        (elem_size, elem_align): (u64, u64),
     ) -> Result<BasicMetadataValueEnum<'ctx>, LlvmAdapterError> {
-        let scalar = param.ty.ok_or_else(|| {
-            LlvmAdapterError::Build("missing scalar element type for ScalarSliceView".into())
-        })?;
         let ssa_ty = param.ssa_type.ok_or_else(|| {
             LlvmAdapterError::Build("missing SSA SequentialContainer type".into())
         })?;
@@ -288,8 +285,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             ),
         )?;
 
-        let elem_size = scalar.size_bytes() as u64;
-        let max_elems = self.runtime.max_buffer_bytes() / elem_size;
+        let max_elems = self.runtime.max_buffer_bytes() / elem_size.max(1);
         let too_long = builder.build_int_compare(
             IntPredicate::UGT,
             len,
@@ -306,7 +302,6 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             ),
         )?;
 
-        let elem_align = scalar.alignment() as u64;
         if elem_align > 1 {
             let ptr_int =
                 builder.build_ptr_to_int(raw_ptr, size_type, &format!("{}_ptr_int", param.name))?;

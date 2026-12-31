@@ -135,3 +135,13 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - 仅限非空、非泛型、`Ownership::Copyable` 且字段递归为固定宽度数值标量（不含 `Boolean`/`Char`）或嵌套 POD `value class` 的 `Aggregate`；拒绝堆 `class`、含所有权字段类型、空结构体与泛型值类。
    - 头文件按拓扑依赖顺序在 `extern "C"` 内发射 `typedef struct { ... } Name;`，校验类型名、字段名及与导出函数名的冲突。
    - 全部跨架构统一按指针传递（避免 SysV AMD64 与 AAPCS64 寄存器拆分差异）：只读参数 `const S *argN`、`inout` 参数 `S *argN`（经入口栈槽隔离借用并按从左到右顺序回写，防同址别名破坏独占借用）、返回值 `void fn(..., S *out_val)`；任一指针为 `NULL` 时中止。
+
+---
+
+## C ABI v0.4 增量契约（只读 POD 结构体序列视图）
+
+在 v0.3 纯数值 `Copyable` POD `value class` 结构体与只读标量序列视图基础上，v0.4 允许跨边界零拷贝传入只读 POD 结构体序列视图（零前端变更）：
+
+- **允许形态**：仅限共享借用（`LoanKind::Shared`）的只读 `List<S>` / `Array<S>`，其中元素 `S` 必须满足 v0.3 纯数值 `Copyable` POD `value class` 约束（含嵌套 POD 结构体）；拒绝 `MutableList<S>`、`inout`、所有权值传参以及含 `Boolean`/`Char`/非 `Copyable` 字段的结构体。
+- **C ABI 签名与头文件**：映射为 `(const S *argN_ptr, size_t argN_len)`，按需包含 `<stddef.h>`；参数名生成复用避开 `typedef` 阴影的命名逻辑（例如 `value class arg0_ptr` 时自动生成 `arg0_ptr_p`）。
+- **运行时边界校验与布局**：`CPodStructDef::layout` 按 C11 / SysV AMD64 / AAPCS64 自然对齐规则递归计算 `(size_bytes, alignment)`（含字段填充与尾填充）；包装器与标量切片视图共用 `lower_slice_view_param`，校验 `len > 0 && ptr == NULL`、`len > max_buffer_bytes / sizeof(S)` 与 `(uintptr_t)ptr % alignof(S) != 0`；空视图（`len == 0`）替换为满足最大元素对齐要求的内部非空哨兵地址。

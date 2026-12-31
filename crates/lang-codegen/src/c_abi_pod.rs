@@ -44,6 +44,32 @@ pub struct CPodStructDef {
     pub fields: Vec<CPodField>,
 }
 
+impl CPodStructDef {
+    /// Computes the natural C11/SysV-AMD64/AAPCS64 `(size_bytes, alignment)` layout of this struct.
+    #[must_use]
+    pub fn layout(&self, pod_structs: &[CPodStructDef]) -> (usize, usize) {
+        let mut offset = 0usize;
+        let mut max_align = 1usize;
+        for field in &self.fields {
+            let (f_size, f_align) = match field.ty {
+                CPodFieldType::Scalar(scalar) => (scalar.size_bytes(), scalar.alignment()),
+                CPodFieldType::Struct(nested_idx) => pod_structs[nested_idx].layout(pod_structs),
+            };
+            max_align = max_align.max(f_align);
+            let rem = offset % f_align;
+            if rem != 0 {
+                offset += f_align - rem;
+            }
+            offset += f_size;
+        }
+        let tail = offset % max_align;
+        if tail != 0 {
+            offset += max_align - tail;
+        }
+        (offset, max_align)
+    }
+}
+
 /// Optional source-level metadata for an SSA `Aggregate` lowered from a Koven `value class`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CPodStructMeta {

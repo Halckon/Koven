@@ -276,6 +276,8 @@ pub enum CParamPassing {
     PodStructConstPtr(usize),
     /// Exclusive non-null pointer to POD struct (`S *argN`) for `inout x: S`.
     PodStructInOutPtr(usize),
+    /// Read-only POD struct sequence view (`const S *argN_ptr, size_t argN_len`) for `List<S>` / `Array<S>`.
+    PodStructSliceView(usize),
 }
 
 /// Physical C ABI representation of one argument slot.
@@ -650,14 +652,31 @@ impl CLibraryExportPlan {
         })
     }
 
+    /// Returns true if any exported signature contains a read-only `PodStructSliceView` parameter.
+    #[must_use]
+    pub fn has_pod_slice_view(&self) -> bool {
+        self.exports.iter().any(|export| {
+            export
+                .parameters
+                .iter()
+                .any(|param| matches!(param.passing, CParamPassing::PodStructSliceView(_)))
+        })
+    }
+
     /// Returns the minimum alignment (in bytes) required for the empty view sentinel.
     #[must_use]
     pub fn min_sentinel_alignment(&self) -> u32 {
         self.exports
             .iter()
             .flat_map(|export| export.parameters.iter())
-            .filter(|param| param.passing == CParamPassing::ScalarSliceView)
-            .filter_map(|param| param.ty.map(|ty| ty.alignment() as u32))
+            .filter_map(|param| match param.passing {
+                CParamPassing::ScalarSliceView => param.ty.map(|ty| ty.alignment() as u32),
+                CParamPassing::PodStructSliceView(idx) => {
+                    let (_, align) = self.pod_structs[idx].layout(&self.pod_structs);
+                    Some(align as u32)
+                }
+                _ => None,
+            })
             .max()
             .unwrap_or(1)
             .max(1)
@@ -684,13 +703,16 @@ impl CLibraryExportPlan {
     /// Returns true if any C export wrapper needs the non-null empty-view sentinel.
     #[must_use]
     pub fn needs_empty_string_sentinel(&self) -> bool {
-        self.has_string_view() || self.has_scalar_slice_view()
+        self.has_string_view() || self.has_scalar_slice_view() || self.has_pod_slice_view()
     }
 
     /// Returns true if any exported signature uses `size_t` (requiring `<stddef.h>`).
     #[must_use]
     pub fn uses_stddef(&self) -> bool {
-        self.has_string_view() || self.has_string_buffer_return() || self.has_scalar_slice_view()
+        self.has_string_view()
+            || self.has_string_buffer_return()
+            || self.has_scalar_slice_view()
+            || self.has_pod_slice_view()
     }
 
     /// Returns true if any exported signature uses `bool`.
@@ -817,3 +839,7 @@ mod v02_tests;
 #[cfg(test)]
 #[path = "c_abi_v03_tests.rs"]
 mod v03_tests;
+
+#[cfg(test)]
+#[path = "c_abi_v04_tests.rs"]
+mod v04_tests;
