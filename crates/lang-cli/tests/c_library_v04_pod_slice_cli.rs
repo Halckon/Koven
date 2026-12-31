@@ -83,13 +83,13 @@ fun sumSegmentSpan(segs: Array<Segment>): Double {
 
 const POD_SLICE_REJECT_SRC: &str = r#"
 value class Point(val x: Double, val y: Double)
-value class Flagged(val flag: Boolean, val x: Int)
+value class Named(val name: String, val x: Int)
 
 fun badMutList(pts: MutableList<Point>): Int {
     return pts.size
 }
 
-fun badFlagList(items: List<Flagged>): Int {
+fun badStringList(items: List<Named>): Int {
     return items.size
 }
 "#;
@@ -356,7 +356,7 @@ fn cli_builds_v04_pod_struct_slice_views_and_enforces_runtime_guards() {
 
     let reject_src = dir.path().join("reject.ko");
     fs::write(&reject_src, POD_SLICE_REJECT_SRC).expect("write reject.ko");
-    for sym in ["badMutList", "badFlagList"] {
+    for sym in ["badMutList", "badStringList"] {
         let out = run_kovenc(&[
             "build",
             reject_src.to_str().unwrap(),

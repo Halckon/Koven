@@ -76,10 +76,10 @@ fun aliasUpdate(inout a: Point, inout b: Point) {
 "#;
 
 const POD_REJECT_SRC: &str = r#"
-value class Flagged(val flag: Boolean, val x: Int)
+value class Named(val name: String, val x: Int)
 class HeapBox(val x: Int)
 
-fun badFlag(f: Flagged): Int {
+fun badString(f: Named): Int {
     return f.x
 }
 
@@ -369,7 +369,7 @@ fn cli_builds_v03_pod_structs_and_enforces_null_and_type_guards() {
 
     let reject_src = dir.path().join("reject.ko");
     fs::write(&reject_src, POD_REJECT_SRC).expect("write reject.ko");
-    for sym in ["badFlag", "badHeap"] {
+    for sym in ["badString", "badHeap"] {
         let out = run_kovenc(&[
             "build",
             reject_src.to_str().unwrap(),

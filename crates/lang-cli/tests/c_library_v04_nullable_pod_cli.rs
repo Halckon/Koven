@@ -65,13 +65,13 @@ fun shiftOpt(p: Point?, dx: Double, dy: Double): Point? {
 
 const NULLABLE_POD_REJECT_SRC: &str = r#"
 value class Point(val x: Double, val y: Double)
-value class Flagged(val flag: Boolean, val x: Int)
+value class Named(val name: String, val x: Int)
 
 fun badInOutOpt(inout p: Point?) {
     p = null
 }
 
-fun badOptFlag(f: Flagged?): Int {
+fun badOptString(f: Named?): Int {
     if (f == null) {
         return 0
     }
@@ -303,7 +303,7 @@ fn cli_builds_v04_nullable_pod_structs_and_enforces_guards() {
 
     let reject_src = dir.path().join("reject.ko");
     fs::write(&reject_src, NULLABLE_POD_REJECT_SRC).expect("write reject.ko");
-    for sym in ["badInOutOpt", "badOptFlag"] {
+    for sym in ["badInOutOpt", "badOptString"] {
         let out = run_kovenc(&[
             "build",
             reject_src.to_str().unwrap(),
