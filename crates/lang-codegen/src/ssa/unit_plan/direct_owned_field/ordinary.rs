@@ -419,6 +419,7 @@ impl Context<'_> {
                                 self.capture_copy_read(formation, self.id(*expression), owner)?;
                                 reads += 1;
                             }
+                            StringPart::Error(_) => return None,
                         }
                     }
                     return (reads == 1
