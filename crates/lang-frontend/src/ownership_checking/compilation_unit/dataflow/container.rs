@@ -30,23 +30,42 @@ impl Checker<'_> {
         self.check_index_with_receiver(address, flows)
     }
 
-    /// `container[i] = value` 在右值之后才形成元素 place（Guide 12），最外层下标可以改写容器。
-    pub(super) fn check_assignment_address(
+    /// `container[i] = value` 在右值之后才形成元素 place（Guide 12），末个下标与右值可以改写
+    /// `container`；`container` 位于元素之内时，不能改写更外层的容器。
+    pub(super) fn check_element_assignment_value(
         &mut self,
         target: crate::ast::ExpressionId,
+        value: crate::ast::ExpressionId,
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
         let Some(address) = self.qualified_element_address(target)? else {
             return Ok(Flows::next(state));
         };
-        let flows = self.check_expression(
-            address.receiver().expression(),
+        let errors = self.diagnostics.len();
+        let receiver = address.receiver().expression();
+        let mut flows = self.check_expression(
+            receiver,
             state,
             ExpressionUse::Place {
                 parameter_span: None,
             },
         )?;
-        self.chain_expression(flows, address.index().expression(), ExpressionUse::Read)
+        let held = self.hold_enclosing_element(address.expression(), receiver, &mut flows)?;
+        let mut flows =
+            self.chain_expression(flows, address.index().expression(), ExpressionUse::Read)?;
+        if let Some(next) = flows.next.take() {
+            flows.merge(self.check_escaping_expression(
+                value,
+                next,
+                ExpressionUse::Consume {
+                    parameter_span: None,
+                },
+            )?);
+        }
+        if held {
+            self.end_index_receiver(address.expression(), errors, &mut flows)?;
+        }
+        Ok(flows)
     }
 
     pub(super) fn check_element_expression(
@@ -97,7 +116,8 @@ impl Checker<'_> {
             ExpressionUse::Read | ExpressionUse::Place { .. } => None,
         };
         let primary = self.parsed.ast().expressions().get(expression)?.span();
-        let place = self.place(expression)?;
+        // SPEC-1523、SPEC-1574：`hs[0].xs[1]` 按最外层的元素检查冲突。
+        let place = self.borrowed_operand_place(expression)?;
         if let Some(place) = &place {
             let access = if matches!(usage, ExpressionUse::Consume { .. }) && move_only {
                 AccessKind::Move
@@ -109,17 +129,10 @@ impl Checker<'_> {
             }
         }
         if !move_only {
-            // SPEC-1523：`hs[0].xs[1]` 复制内层元素，读取期间只需外层元素可读。
-            let receiver = descriptor.receiver().expression();
-            if !self.is_element_field_projection(receiver)? {
-                return Ok(flows);
-            }
-            let Some(place) = self.element_field_place(receiver)? else {
+            if place.is_none() && self.projects_into_element(expression)? {
                 self.reject_unnamed_element_field(primary)?;
-                return Ok(flows);
-            };
-            if self.access_place(&place, AccessKind::Read, primary, parameter_span, state)? {
-                self.prove_element_field(receiver)?;
+            } else {
+                self.prove_element_field(expression)?;
             }
             return Ok(flows);
         }

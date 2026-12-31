@@ -591,15 +591,17 @@ impl Checker<'_, '_> {
                 .find(|capture| capture.symbol == symbol)
         {
             return Some(
-                if thunk.direct_capture_call.is_some()
-                    && capture.borrow_kind
-                        == Some(lang_frontend::ownership_checking::LoanKind::Exclusive)
+                if capture.borrow_kind
+                    == Some(lang_frontend::ownership_checking::LoanKind::Exclusive)
                 {
                     ParameterMode::Inout
                 } else {
                     ParameterMode::Borrow
                 },
             );
+        }
+        if self.inputs.lives_in_slot(symbol) {
+            return Some(ParameterMode::Inout);
         }
         let index = self
             .inputs
@@ -662,6 +664,9 @@ impl Checker<'_, '_> {
             {
                 return false;
             }
+        }
+        if self.inputs.placed_primitive(id, arguments) {
+            return self.placed_primitive(expression, primitive.kind(), arguments, value_ty);
         }
         if let Some(operands) = self.inputs.projected_swap(id, arguments) {
             return self.swap_projected(&operands, value_ty);

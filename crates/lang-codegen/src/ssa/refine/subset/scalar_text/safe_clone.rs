@@ -43,8 +43,13 @@ impl Checker<'_, '_> {
             self.migrated |= ok;
             return ok;
         }
+        // `mk().s?.clone()`：父临时对象保留到复制完成后析构。
+        let parent = self.temporary_operand_parent(receiver);
         let field = self.inputs.is_nullable_string(receiver_ty)
-            && self.shared_field_read_type(receiver, None) == Some(receiver_ty);
+            && self.shared_field_read_type(receiver, parent) == Some(receiver_ty);
+        if let Some(parent) = parent.filter(|_| field) {
+            self.temporary_field_parents.insert(parent);
+        }
         // 容器元素是借出的位置，不能当作自有临时值判空后释放。
         let element = matches!(
             self.inputs

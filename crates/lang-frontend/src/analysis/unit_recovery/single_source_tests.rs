@@ -150,7 +150,7 @@ fn original_single_source_fixtures_keep_complete_unit_facts_and_source_identity(
         "fun main(): Unit { val greeting = \"你好🌍\" }\r\n".into(),
         format!("#\nfun broken( {{\nfun names(): Unit {{ missing }}\nfun types(): Unit {{ val item: String = 1 }}\n{MOVED}"),
         format!("const val unused: Int = 7\n{MOVED}"),
-        "class Holder(val items: MutableList<Int>)\nfun deferred(inout holders: MutableList<Holder>): Unit { holders[0].items[0] = 1 }".into(),
+        "class Holder(val items: MutableList<Int>)\nfun make(): MutableList<Holder> = make()\nfun deferred(): Unit { make()[0].items[0] = 1 }".into(),
     ] {
         let mut sources = SourceMap::new();
         let excluded = sources.add_source("excluded.ko", "# ignored subset").unwrap();
@@ -233,7 +233,7 @@ fn original_single_source_fixtures_keep_complete_unit_facts_and_source_identity(
             assert_eq!(expression.span().source_id(), source);
             assert_eq!(
                 snapshot.sources().slice(expression.span()),
-                Ok("holders[0].items")
+                Ok("make()[0].items")
             );
             assert!(owned.conditional_receiver_deliveries().is_empty());
             assert!(owned.clone().validate().is_err(), "deferred is not owned");

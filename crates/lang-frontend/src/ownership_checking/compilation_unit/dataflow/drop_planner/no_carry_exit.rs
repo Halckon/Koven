@@ -56,6 +56,7 @@ fn resources(state: &ValueState) -> Option<&[OwnedValue]> {
         iterations,
         pending_temporaries,
         values,
+        conditional,
         replacements,
         pending_borrows,
         pending_capture_borrows,
@@ -79,6 +80,7 @@ fn resources(state: &ValueState) -> Option<&[OwnedValue]> {
         && borrow_forward_transports.is_empty()
         && iterations.is_empty()
         && pending_temporaries.is_empty()
+        && conditional.is_empty()
         && replacements.is_empty()
         && pending_borrows.is_empty()
         && pending_capture_borrows.is_empty()

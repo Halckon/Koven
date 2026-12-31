@@ -21,6 +21,12 @@ impl Checker<'_> {
             .into_iter()
             .flatten()
         {
+            if self.conditional_slots {
+                self.loop_moved
+                    .entry(body.index())
+                    .or_default()
+                    .extend(state.moved.keys().copied());
+            }
             // Repeating edges have no capture-loan fixed point yet. Do not carry
             // a newly formed exclusive environment back to an unchecked header.
             if exclusive_capture.is_none()

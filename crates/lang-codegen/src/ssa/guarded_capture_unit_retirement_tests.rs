@@ -702,36 +702,28 @@ fn owned_pointer_capture_invokes_the_environment_slot() {
 
 #[test]
 fn owned_pointer_capture_does_not_guess_storage_from_the_function_type() {
-    for (case, text) in [
-        (
-            "mutable pointer slot",
-            OWNED_POINTER_CAPTURE.replace("val child:", "var child:"),
-        ),
-        (
-            "child has an environment",
-            OWNED_POINTER_CAPTURE.replace(
-                "    val child: move () -> Unit = move { println(\"child\") }",
-                "    val text = \"child\"\n    val child: move () -> Unit = move { println(text) }",
-            ),
-        ),
-    ] {
-        let unit = UnitSource::analyze("owned-pointer-boundary.ko", &text).unwrap();
-        unit.assert_frontend_clean();
-        let error = unit
-            .lower_entry(unit.declaration("entry", SymbolKind::Function))
-            .err()
-            .expect(case);
-        assert_eq!(
-            error.kind,
-            crate::ssa::LoweringErrorKind::UnsupportedNode,
-            "{case}"
-        );
-        assert_eq!(
-            error.span.and_then(|span| unit.sources().slice(span).ok()),
-            Some("child"),
-            "{case}: the parent must not treat a mutable or non-pointer capture as thin"
-        );
-    }
+    let mutable = OWNED_POINTER_CAPTURE.replace("val child:", "var child:");
+    let unit = UnitSource::analyze("owned-pointer-boundary.ko", &mutable).unwrap();
+    unit.assert_frontend_clean();
+    let error = unit
+        .lower_entry(unit.declaration("entry", SymbolKind::Function))
+        .err()
+        .expect("mutable pointer slot");
+    assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
+    assert_eq!(
+        error.span.and_then(|span| unit.sources().slice(span).ok()),
+        Some("child"),
+        "a mutable slot has no single layout"
+    );
+
+    // SPEC-1567：带环境的子闭包按初始化式的具体布局存入，不当作函数指针。
+    let captured = OWNED_POINTER_CAPTURE.replace(
+        "    val child: move () -> Unit = move { println(\"child\") }",
+        "    val text = \"child\"\n    val child: move () -> Unit = move { println(text) }",
+    );
+    let output =
+        crate::native_tests::emit_link_and_run("owned-closure-capture.ko", &captured, "entry");
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"child\n");
 }
 
 #[test]

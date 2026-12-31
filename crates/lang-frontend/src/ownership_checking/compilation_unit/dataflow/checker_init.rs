@@ -107,6 +107,8 @@ impl<'a> Checker<'a> {
             completed_arguments: std::collections::BTreeSet::new(),
             visited_lambdas: std::collections::BTreeSet::new(),
             constant_control: false,
+            conditional_slots: false,
+            loop_moved: BTreeMap::new(),
             exact_guard_scope: None,
             short_circuits: BTreeMap::new(),
             constant_materializations: BTreeMap::new(),

@@ -507,7 +507,7 @@ impl RuntimeRequirements {
             Some(SsaTypeKind::RangeView { .. }) => {
                 lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::RangeView
             }
-            Some(SsaTypeKind::SharedReference { .. }) => {
+            Some(SsaTypeKind::SharedReference { .. } | SsaTypeKind::ExclusiveReference { .. }) => {
                 lang_codegen_kernel::runtime_drop_glue_gate::DropGlueTypeKind::SharedReference
             }
             Some(
@@ -600,9 +600,11 @@ impl RuntimeRequirements {
             }
             DropGlueAction::InvalidSsa => {
                 let reason = match module.type_kind(ty) {
-                    Some(SsaTypeKind::RangeView { .. } | SsaTypeKind::SharedReference { .. }) => {
-                        "shared reference cannot enter owned drop glue collection"
-                    }
+                    Some(
+                        SsaTypeKind::RangeView { .. }
+                        | SsaTypeKind::SharedReference { .. }
+                        | SsaTypeKind::ExclusiveReference { .. },
+                    ) => "shared reference cannot enter owned drop glue collection",
                     _ => "Copyable 或未知类型进入 drop glue 收集",
                 };
                 return Err(LlvmAdapterError::InvalidSsa(reason.to_owned()));

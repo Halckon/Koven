@@ -35,7 +35,8 @@ use super::{
 };
 use crate::ssa::{
     model::{
-        ClosureCaptureOperand, Edge, EntityId, Function, LoanId, Module, Operation, Origin, ValueId,
+        ClosureCaptureOperand, Edge, EntityId, Function, LoanId, LoanKind, Module, Operation,
+        Origin, ValueId,
     },
     verify::{VerifyError, VerifyErrorKind, VerifyLocation},
 };
@@ -71,7 +72,8 @@ impl ClosureLoans {
                     let owner = result(0);
                     for capture in captures {
                         match capture {
-                            ClosureCaptureOperand::Shared(loan) => {
+                            ClosureCaptureOperand::Shared(loan)
+                            | ClosureCaptureOperand::Exclusive(loan) => {
                                 by_owner.entry(owner).or_default().insert(*loan);
                             }
                             ClosureCaptureOperand::Owned(value) => {
@@ -175,6 +177,17 @@ impl ClosureLoans {
             .iter()
             .copied()
             .find(|owner| state.values.contains(owner))
+    }
+
+    /// 持有这条独占借用的存活闭包。
+    pub(super) fn exclusive_holder(
+        &self,
+        function: &Function,
+        loan: LoanId,
+        state: &BlockState,
+    ) -> Option<ValueId> {
+        self.live_owner_holding(loan, state)
+            .filter(|_| super::loan_kind(function, loan) == LoanKind::Exclusive)
     }
 
     pub(super) fn dependencies(&self, owner: ValueId) -> &BTreeSet<LoanId> {
@@ -294,6 +307,7 @@ pub(super) fn apply_construct(
     captures: &[ClosureCaptureOperand],
     aliases: &AliasRoots,
     closure_loans: &ClosureLoans,
+    reborrows: &ReborrowDependencies,
     state: &mut BlockState,
     location: VerifyLocation,
     origin: &Origin,
@@ -315,6 +329,31 @@ pub(super) fn apply_construct(
                     errors,
                 );
             }
+            ClosureCaptureOperand::Exclusive(loan) => {
+                if !state.loans.contains(loan) {
+                    errors.push(error(
+                        VerifyErrorKind::LoanInactive { loan: *loan },
+                        location.clone(),
+                        origin,
+                    ));
+                }
+                // 环境接管的是整槽再借：来源不明的独占借用不能证明父借用会一直挂起。
+                let reborrowed = reborrows.flows.origins.get(loan).is_some_and(|origins| {
+                    !origins.is_empty()
+                        && origins
+                            .iter()
+                            .all(|&origin| super::element_swap::is_root_reborrow(function, origin))
+                });
+                if !reborrowed || captures.iter().filter(|other| *other == capture).count() != 1 {
+                    errors.push(error(
+                        VerifyErrorKind::OperationContract {
+                            reason: "an exclusive capture takes one whole-slot reborrow once",
+                        },
+                        location.clone(),
+                        origin,
+                    ));
+                }
+            }
             ClosureCaptureOperand::Shared(loan) => {
                 let VerifyLocation::Instruction(instruction) = location else {
                     unreachable!("closure formation is an instruction");
@@ -328,6 +367,25 @@ pub(super) fn apply_construct(
                     errors,
                     "capturing a callable view requires proved current capture contents",
                 );
+                // 经外层闭包延长的独占使用权没有不重叠的证明（ADR-0036 决策 3）。
+                if closure_loans
+                    .borrowed_contents
+                    .get(&(instruction, EntityId::Loan(*loan)))
+                    .is_some_and(|content| {
+                        content
+                            .loans
+                            .iter()
+                            .any(|&held| super::loan_kind(function, held) == LoanKind::Exclusive)
+                    })
+                {
+                    errors.push(error(
+                        VerifyErrorKind::OperationContract {
+                            reason: "a closure with exclusive captures cannot be captured",
+                        },
+                        location.clone(),
+                        origin,
+                    ));
+                }
                 let loan_active = state.loans.contains(loan);
                 let live_holder = if loan_active {
                     closure_loans.live_owner_holding(*loan, state)

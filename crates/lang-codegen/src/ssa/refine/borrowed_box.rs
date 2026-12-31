@@ -24,8 +24,6 @@ pub(super) struct Case {
 pub(super) struct CaseField {
     pub(super) case: Case,
     pub(super) index: usize,
-    /// 接收者的静态类型已收窄到该 case；隐式 `this` 的裸载荷名没有这一证据。
-    pub(super) typed_case: bool,
 }
 
 impl RefineInputs<'_> {
@@ -46,7 +44,7 @@ impl RefineInputs<'_> {
                 Expression::This => {
                     let receiver = self.receiver?;
                     return self
-                        .borrowed_enum_this(self.box_canonical(receiver.ty))
+                        .lent_enum_this(self.box_canonical(receiver.ty))
                         .map(|(_, symbol)| symbol);
                 }
                 Expression::Name => {
@@ -58,16 +56,10 @@ impl RefineInputs<'_> {
         }
     }
 
-    /// A nominal identity for an implicit or explicit borrowed/inout receiver, never a local binding.
-    pub(super) fn borrowed_enum_this(
-        &self,
-        root: UnitTypeId,
-    ) -> Option<(DeclarationId, UnitSymbolId)> {
+    /// A nominal identity for an implicit or explicit shared receiver, never a local binding.
+    pub(super) fn lent_enum_this(&self, root: UnitTypeId) -> Option<(DeclarationId, UnitSymbolId)> {
         let receiver = self.receiver?;
-        if !matches!(receiver.mode, ParameterMode::Borrow | ParameterMode::Inout)
-            || self.box_canonical(receiver.ty) != root
-            || self.typed.copyability(root) != Copyability::MoveOnly
-        {
+        if receiver.mode == ParameterMode::Value || self.box_canonical(receiver.ty) != root {
             return None;
         }
         let signature = self.typed.signatures().declaration(receiver.owner)?;
@@ -75,38 +67,55 @@ impl RefineInputs<'_> {
             .then_some((receiver.owner, signature.symbol()))
     }
 
-    /// A borrowed or inout MoveOnly enum receiver or formal, not a Copyable value.
+    /// 闭包体经环境只读捕获的绑定；独占捕获不在此列。
+    fn captured_shared(&self, symbol: UnitSymbolId) -> bool {
+        use lang_frontend::ownership_checking::{ClosureCaptureMode, LoanKind};
+        matches!(&self.body, super::RefineBody::Lambda(thunk)
+        if thunk.captures.iter().any(|capture| capture.symbol == symbol
+            && matches!(
+                (capture.mode, capture.borrow_kind),
+                (ClosureCaptureMode::Shared, Some(LoanKind::Shared))
+                    | (ClosureCaptureMode::Owned, None)
+            )))
+    }
+
+    /// 独占借用访问的存储与 `inout fun` 的接收者：读取时须先再借出共享借用并立即归还，不跨语句持有。
+    pub(super) fn exclusive_formal(&self, symbol: UnitSymbolId) -> bool {
+        self.lends_exclusive_storage(symbol)
+            || self
+                .receiver
+                .is_some_and(|receiver| receiver.mode == ParameterMode::Inout)
+                && self.is_receiver_capture(symbol)
+    }
+
+    /// 可就地判型的 MoveOnly 枚举：共享接收者、形参、捕获，或经再借用读取的 `inout` 形参。
     pub(super) fn borrowed_enum_subject(
         &self,
         subject: ExpressionId,
         root: UnitTypeId,
     ) -> Option<UnitSymbolId> {
+        (self.typed.copyability(root) == Copyability::MoveOnly)
+            .then(|| self.lent_enum_subject(subject, root))
+            .flatten()
+    }
+
+    /// 同上，但不论枚举是否可复制：值读取会复制可复制的枚举，`borrow val` 仍须就地借用。
+    fn lent_enum_subject(&self, subject: ExpressionId, root: UnitTypeId) -> Option<UnitSymbolId> {
         let symbol = self.borrowed_enum_name(UnitExpressionId::new(self.source_unit, subject))?;
         if self
-            .borrowed_enum_this(root)
+            .lent_enum_this(root)
             .is_some_and(|(_, receiver)| symbol == receiver)
         {
             return Some(symbol);
         }
-        let captured_shared = matches!(&self.body, super::RefineBody::Lambda(thunk)
-        if thunk.captures.iter().any(|capture| {
-            capture.symbol == symbol
-                && capture.mode
-                    == lang_frontend::ownership_checking::ClosureCaptureMode::Shared
-                && capture.borrow_kind
-                    == Some(lang_frontend::ownership_checking::LoanKind::Shared)
-        }));
-        (self.typed.copyability(root) == Copyability::MoveOnly
-            && (self.lends_shared_storage(symbol)
-                || captured_shared
-                || self
-                    .parameters
-                    .iter()
-                    .zip(&self.modes)
-                    .any(|(formal, mode)| {
-                        *formal == symbol
-                            && matches!(*mode, ParameterMode::Borrow | ParameterMode::Inout)
-                    }))
+        ((self.lends_shared_storage(symbol)
+            || self.captured_shared(symbol)
+            || self.exclusive_formal(symbol)
+            || self
+                .parameters
+                .iter()
+                .zip(&self.modes)
+                .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow))
             && self
                 .typed
                 .symbol_type(symbol)
@@ -317,6 +326,7 @@ impl RefineInputs<'_> {
                         .expression_type(UnitExpressionId::new(self.source_unit, expression))
                         .map(|ty| self.box_canonical(ty))
                         && let Some(symbol) = self.borrowed_enum_subject(expression, root)
+                        && !self.exclusive_formal(symbol)
                         && let Some(case) = self.enum_case(type_ref, root, symbol)
                     {
                         cases.push((UnitExpressionId::new(self.source_unit, id), case));
@@ -348,6 +358,12 @@ impl RefineInputs<'_> {
     }
 
     pub(super) fn borrowed_case_field(&self, id: UnitExpressionId) -> Option<CaseField> {
+        self.lent_case_field(id)
+            .filter(|field| self.typed.copyability(field.case.root) == Copyability::MoveOnly)
+    }
+
+    /// 借来的枚举中能就地借出的 case 载荷，不论枚举是否可复制。
+    pub(super) fn lent_case_field(&self, id: UnitExpressionId) -> Option<CaseField> {
         if id.source_unit() != self.source_unit {
             return None;
         }
@@ -368,12 +384,12 @@ impl RefineInputs<'_> {
                     return None;
                 };
                 let root = self.box_canonical(*root);
-                let symbol = self.borrowed_enum_subject(receiver.expression(), root)?;
+                let symbol = self.lent_enum_subject(receiver.expression(), root)?;
                 (root, symbol, Some(*case))
             }
             UnitAggregateProjectionReceiver::This(owner) => {
                 let root = self.box_canonical(self.receiver?.ty);
-                let (actual, symbol) = self.borrowed_enum_this(root)?;
+                let (actual, symbol) = self.lent_enum_this(root)?;
                 if actual != owner {
                     return None;
                 }
@@ -409,7 +425,6 @@ impl RefineInputs<'_> {
         Some(CaseField {
             case: Case { symbol, root, case },
             index,
-            typed_case: known_case.is_some(),
         })
     }
 

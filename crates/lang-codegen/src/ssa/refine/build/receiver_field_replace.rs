@@ -23,39 +23,41 @@ impl Builder<'_, '_> {
         projection: UnitAggregateProjectionDescriptor,
         span: Span,
     ) -> Result<Option<super::callable::ProjectionLoan>, LoweringError> {
-        let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
-            return Ok(None);
-        };
-        if receiver.source_unit() != self.inputs.source_unit {
-            return Ok(None);
-        }
-        let mut root = receiver.expression();
-        while let (lang_frontend::parser::Expression::Group { expression }, _) = self.node(root)? {
-            root = expression;
-        }
-        let (payload, receiver_span) = self.node(root)?;
-        let symbol = self.reference(receiver_span).ok();
-        let (base, owner_type) = match (payload, symbol) {
-            (lang_frontend::parser::Expression::This, None) => {
-                let Some(current) = self
-                    .inputs
-                    .receiver
-                    .filter(|current| current.mode == ParameterMode::Inout)
-                else {
+        let current = self
+            .inputs
+            .receiver
+            .filter(|current| current.mode == ParameterMode::Inout);
+        let mut read = Vec::new();
+        let (base, owner_type) = match projection.receiver() {
+            // 省略接收者的 `f` 与 `this.f` 相同。
+            UnitAggregateProjectionReceiver::This(owner) => match current {
+                Some(current) if current.owner == owner => (self.receiver, current.ty),
+                _ => return Ok(None),
+            },
+            UnitAggregateProjectionReceiver::Expression(receiver) => {
+                if receiver.source_unit() != self.inputs.source_unit {
                     return Ok(None);
-                };
-                (self.receiver, current.ty)
+                }
+                read.push(receiver.expression());
+                let root = self.ungrouped_expr(receiver.expression())?;
+                let (payload, receiver_span) = self.node(root)?;
+                match (payload, self.reference(receiver_span).ok()) {
+                    (lang_frontend::parser::Expression::This, None) => match current {
+                        Some(current) => (self.receiver, current.ty),
+                        None => return Ok(None),
+                    },
+                    (lang_frontend::parser::Expression::Name, Some(symbol))
+                        if self.inputs.is_inout_parameter(symbol)
+                            && self.inputs.typed.non_null_use(self.unit(root)).is_none() =>
+                    {
+                        (
+                            self.borrowed.get(&symbol).copied(),
+                            self.expression_type(root)?,
+                        )
+                    }
+                    _ => return Ok(None),
+                }
             }
-            (lang_frontend::parser::Expression::Name, Some(symbol))
-                if self.inputs.is_inout_parameter(symbol)
-                    && self.inputs.typed.non_null_use(self.unit(root)).is_none() =>
-            {
-                (
-                    self.borrowed.get(&symbol).copied(),
-                    self.expression_type(root)?,
-                )
-            }
-            _ => return Ok(None),
         };
         if !self.is_class(owner_type) {
             return Ok(None);
@@ -75,7 +77,7 @@ impl Builder<'_, '_> {
             },
             span,
         )?;
-        Ok(Some((loan, vec![loan], vec![receiver.expression()])))
+        Ok(Some((loan, vec![loan], read)))
     }
 
     pub(super) fn borrow_exclusive_heap_field(

@@ -7,7 +7,7 @@ use lang_frontend::{
     },
     parser::{AssignmentOperator, Expression},
     type_checking::{
-        BuiltinType, Copyability, ExpressionCategory, NullableWhenSubjectCategory, ParameterMode,
+        Copyability, ExpressionCategory, NullableWhenSubjectCategory, ParameterMode,
         UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
@@ -40,12 +40,7 @@ impl Checker<'_, '_> {
             .then(|| {
                 matches!(
                     self.kind(nullable),
-                    Some(UnitTypeKind::Nullable(inner))
-                        if (mode == Some(ParameterMode::Borrow) || self.map_kv(*inner).is_none())
-                            && self.view_inner(*inner)
-                            && (mode == Some(ParameterMode::Borrow)
-                                || matches!(self.kind(*inner), Some(UnitTypeKind::Builtin(BuiltinType::String)))
-                                || self.rc_payload(*inner).is_some())
+                    Some(UnitTypeKind::Nullable(inner)) if self.view_inner(*inner)
                 )
             })
     }

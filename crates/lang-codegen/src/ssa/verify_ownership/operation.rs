@@ -69,6 +69,13 @@ pub(super) fn apply_operation(
             errors,
         ),
         Operation::FunctionAddress { .. } => {}
+        Operation::CaptureSlot(slot) => capture_slot::apply(
+            (module, function, instruction),
+            *slot,
+            (aliases, closure_loans, reborrows),
+            state,
+            errors,
+        ),
         Operation::RangeConstruct { .. }
         | Operation::RangeCall { .. }
         | Operation::RangeLength { .. }
@@ -120,6 +127,7 @@ pub(super) fn apply_operation(
                 captures,
                 aliases,
                 closure_loans,
+                reborrows,
                 state,
                 location,
                 origin,
@@ -383,22 +391,20 @@ pub(super) fn apply_operation(
             field,
             loan,
             replacement,
-        } => {
-            field_exchange::apply(
-                module,
-                function,
-                field_exchange::Request {
-                    owner: *owner,
-                    field: *field,
-                    loan: *loan,
-                    replacement: *replacement,
-                },
-                aliases,
-                state,
-                instruction,
-                errors,
-            );
-        }
+        } => field_exchange::apply(
+            module,
+            function,
+            field_exchange::Request {
+                owner: *owner,
+                field: *field,
+                loan: *loan,
+                replacement: *replacement,
+            },
+            aliases,
+            state,
+            instruction,
+            errors,
+        ),
         Operation::ContainerConstruct { elements, .. } => {
             for element in elements {
                 consume_value(
@@ -815,36 +821,32 @@ pub(super) fn apply_operation(
             owner,
             loan,
             replacement,
-        } => {
-            root_exchange::apply(
-                module,
-                function,
-                root_exchange::Request {
-                    owners: &[*owner],
-                    loans: &[*loan],
-                    replacement: Some(*replacement),
-                },
-                aliases,
-                state,
-                instruction,
-                errors,
-            );
-        }
-        Operation::RootSwap { owners, loans } => {
-            root_exchange::apply(
-                module,
-                function,
-                root_exchange::Request {
-                    owners,
-                    loans,
-                    replacement: None,
-                },
-                aliases,
-                state,
-                instruction,
-                errors,
-            );
-        }
+        } => root_exchange::apply(
+            module,
+            function,
+            root_exchange::Request {
+                owners: &[*owner],
+                loans: &[*loan],
+                replacement: Some(*replacement),
+            },
+            aliases,
+            state,
+            instruction,
+            errors,
+        ),
+        Operation::RootSwap { owners, loans } => root_exchange::apply(
+            module,
+            function,
+            root_exchange::Request {
+                owners,
+                loans,
+                replacement: None,
+            },
+            aliases,
+            state,
+            instruction,
+            errors,
+        ),
         Operation::BorrowBegin { place, kind } => element_swap::check_borrow(
             function,
             (*place, *kind),

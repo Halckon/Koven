@@ -217,7 +217,7 @@ fn verify_type_definition(
         // descriptor); only owned captures would store the view itself.
         SsaTypeKind::ConcreteClosure { captures, .. } => captures.iter().any(|capture| {
             let slot = match capture.mode {
-                ClosureCaptureMode::Owned => lang_codegen_kernel::callable_view_admission::CallableViewSlotKind::OwnedClosureCapture,
+                ClosureCaptureMode::Owned | ClosureCaptureMode::Exclusive => lang_codegen_kernel::callable_view_admission::CallableViewSlotKind::OwnedClosureCapture,
                 ClosureCaptureMode::Shared => lang_codegen_kernel::callable_view_admission::CallableViewSlotKind::SharedClosureCapture,
             };
             disallowed_view_slot(slot) && is_view(capture.ty)
@@ -251,7 +251,8 @@ fn verify_type_definition(
                     lang_codegen_kernel::range_view_admission::RangeViewSlotKind::MapKeyOrValue,
                 ) && (is_range(*key) || is_range(*value))
             }
-            SsaTypeKind::SharedReference { target } => forbidden_range_slot(
+            SsaTypeKind::SharedReference { target }
+            | SsaTypeKind::ExclusiveReference { target } => forbidden_range_slot(
                 lang_codegen_kernel::range_view_admission::RangeViewSlotKind::SharedReferenceTarget,
             ) && is_range(*target),
             SsaTypeKind::SharedOwner {
@@ -504,7 +505,7 @@ fn verify_type_definition(
                 push_type_error(errors, id, "map value must own storable data");
             }
         }
-        SsaTypeKind::SharedReference { target } => {
+        SsaTypeKind::SharedReference { target } | SsaTypeKind::ExclusiveReference { target } => {
             if target.module() != module.id
                 || module.type_kind(*target).is_none()
                 || !module.type_is_defined(*target)
@@ -512,7 +513,7 @@ fn verify_type_definition(
                 push_type_error(
                     errors,
                     id,
-                    "shared reference target must be defined in the same module",
+                    "capture reference target must be defined in the same module",
                 );
             }
         }
@@ -548,18 +549,7 @@ fn verify_type_definition(
                 lang_codegen_kernel::closure_capture_slots::ClosureEnvStatus::Valid => {
                     let fields = env_fields.expect("valid header guarantees local aggregate");
                     for (field, capture) in fields.iter().zip(captures) {
-                        let expected = match capture.mode {
-                            ClosureCaptureMode::Owned => Some(capture.ty),
-                            ClosureCaptureMode::Shared => {
-                                module.types.iter().enumerate().find_map(|(index, kind)| {
-                                    (*kind == SsaTypeKind::SharedReference { target: capture.ty })
-                                        .then_some(SsaTypeId {
-                                            module: module.id,
-                                            index,
-                                        })
-                                })
-                            }
-                        };
+                        let expected = module.capture_field_type(*capture);
                         if !lang_codegen_kernel::closure_capture_slots::is_closure_slot_aligned(
                             expected == Some(*field),
                         ) {
@@ -802,6 +792,7 @@ pub(in crate::ssa) mod module {
         let module_before = errors.len();
         crate::ssa::verify_types::verify_types(module, errors);
         verify_deinits(module, errors);
+        crate::ssa::capture_slot::verify_module(module, errors);
         let relays = scoped_owning_callable::verify_scopes(module, errors);
         let capture_types =
             (errors.len() == module_before).then(|| closure_escape::TypeCaptures::compute(module));

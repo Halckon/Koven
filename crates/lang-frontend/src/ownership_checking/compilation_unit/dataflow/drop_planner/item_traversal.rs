@@ -128,11 +128,14 @@ impl DropPlanner<'_, '_> {
                         FunctionBody::Expression { expression, .. } => {
                             state.forward_scope = self.forward_expression_scope(id, expression);
                             self.enter_forward_region(id, &mut state);
-                            if self.expression(
+                            let outer = self.enter_returned_value(expression)?;
+                            let continues = self.expression(
                                 expression,
                                 DropExpressionUse::Consume,
                                 &mut state,
-                            )? {
+                            )?;
+                            self.returned_value = outer;
+                            if continues {
                                 let pre_clear = self.forward_region_boundary_clear(&state, true);
                                 self.drop_all(
                                     PlannerDropPoint::ControlTransfer(expression),

@@ -282,7 +282,13 @@ impl DropPlanner<'_, '_> {
         symbol: UnitSymbolId,
         state: &mut ValueState,
     ) -> Option<super::OwnedValue> {
-        if !self.is_asap_owner(symbol, state)
+        // 条件槽重跑由循环自己的合流判断外层资源；已是条件拥有的绑定不可能再整体移走。
+        if self.checker.conditional_slots {
+            self.conditional_owner.taken = Some(expression);
+            if state.is_conditional(symbol) {
+                self.defer_resource(expression);
+            }
+        } else if !self.is_asap_owner(symbol, state)
             && let Some(&depth) = self.loop_boundaries.last()
             && state
                 .values
@@ -351,6 +357,9 @@ impl DropPlanner<'_, '_> {
                 .iter()
                 .any(|state| holds_this(state) && state.this.is_some_and(|this| this.resource));
         if partial_this
+            || states
+                .iter()
+                .any(|state| !state.same_conditional_owners(&states[0]))
             || states.iter().any(|state| {
                 state.values.iter().any(|value| {
                     !self.is_asap_owner(value.symbol, state)

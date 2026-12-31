@@ -14,6 +14,7 @@ use crate::ssa::{
 use lang_frontend::ownership_checking::{
     LoanKind as CheckedLoanKind, UnitClosureCaptureDescriptor,
 };
+use std::collections::BTreeSet;
 
 type Site = (SourceToken, UnitExpressionId);
 pub(in crate::ssa) type Layouts = BTreeMap<Site, Layout>;
@@ -186,13 +187,25 @@ pub(super) fn prepare(
     span: Span,
 ) -> Result<Layout, LoweringError> {
     let missing = || lowering_error(LoweringErrorKind::MissingFact, span);
-    let return_ok = !matches!(
-        typed.types().get(return_type),
-        None | Some(
-            lang_frontend::type_checking::UnitTypeKind::Function { .. }
-                | lang_frontend::type_checking::UnitTypeKind::Builtin(BuiltinType::Nothing)
-        )
-    );
+    let return_ok =
+        matches!(
+            builtin_type(typed, return_type),
+            Some(
+                BuiltinType::Unit
+                    | BuiltinType::Boolean
+                    | BuiltinType::Char
+                    | BuiltinType::Byte
+                    | BuiltinType::Short
+                    | BuiltinType::Int
+                    | BuiltinType::Long
+                    | BuiltinType::UByte
+                    | BuiltinType::UShort
+                    | BuiltinType::UInt
+                    | BuiltinType::ULong
+                    | BuiltinType::Float
+                    | BuiltinType::Double
+            )
+        ) || crate::ssa::unit_plan::is_scalar_value_class(typed, return_type, &mut BTreeSet::new());
     if captures.len() != receipt.capture_order.len()
         || !return_ok
         || lambda_entry.len() != param_symbols.len()
@@ -215,14 +228,7 @@ pub(super) fn prepare(
             return Err(missing());
         }
         let target = types.intern(module, typed, capture.ty(), at)?;
-        if matches!(
-            module.type_kind(target),
-            None | Some(
-                SsaTypeKind::FunctionPointer { .. }
-                    | SsaTypeKind::CallableView { .. }
-                    | SsaTypeKind::ConcreteClosure { .. }
-            )
-        ) {
+        if !crate::ssa::capture_slot::stores_in_slot(|ty| module.type_kind(ty), target) {
             return Err(lowering_error(LoweringErrorKind::UnsupportedNode, at));
         }
         let kind = match permission {
@@ -304,28 +310,78 @@ fn variant_signature(
     let Some(SsaTypeKind::CallableView { signature }) = module.type_kind(view) else {
         return Err(missing());
     };
-    let direct_return = |types: &[SsaTypeId]| {
+    // Preserve the ordinary function and callback view results. The callback
+    // itself stays scalar even when the worker builds a fresh scalar List.
+    fn is_scalar_ssa(module: &Module, ty: SsaTypeId) -> bool {
+        matches!(
+            module.type_kind(ty),
+            Some(
+                SsaTypeKind::Boolean
+                    | SsaTypeKind::Char
+                    | SsaTypeKind::Integer { .. }
+                    | SsaTypeKind::Float32
+                    | SsaTypeKind::Float64
+            )
+        )
+    }
+    fn is_scalar_or_value_class(
+        module: &Module,
+        ty: SsaTypeId,
+        visited: &mut BTreeSet<SsaTypeId>,
+    ) -> bool {
+        if is_scalar_ssa(module, ty) {
+            return true;
+        }
+        match module.type_kind(ty) {
+            Some(SsaTypeKind::Aggregate {
+                fields,
+                ownership: crate::ssa::model::Ownership::Copyable,
+                ..
+            }) if !fields.is_empty() && visited.insert(ty) => {
+                let ok = fields
+                    .iter()
+                    .all(|&field| is_scalar_or_value_class(module, field, visited));
+                visited.remove(&ty);
+                ok
+            }
+            _ => false,
+        }
+    }
+    let scalar_or_vc = |types: &[SsaTypeId]| {
         types.len() <= 1
-            && types.iter().all(|&ty| {
-                !matches!(
-                    module.type_kind(ty),
-                    None | Some(
-                        SsaTypeKind::FunctionPointer { .. }
-                            | SsaTypeKind::CallableView { .. }
-                            | SsaTypeKind::ConcreteClosure { .. }
-                    )
-                )
-            })
+            && types
+                .iter()
+                .all(|&ty| is_scalar_or_value_class(module, ty, &mut BTreeSet::new()))
     };
     let returns = ordinary.return_types.clone();
     let thunk_returns = signature.returns.clone();
+    let is_unit = |ty: SsaTypeId| matches!(module.type_kind(ty), Some(SsaTypeKind::Unit));
+    let list = matches!(returns.as_slice(), [result]
+    if matches!(module.sequential_container(*result),
+        Some((crate::ssa::model::SequentialContainerKind::List, element))
+        if (scalar_or_vc(&[element]) && thunk_returns == [element]
+            || is_unit(element) && thunk_returns.is_empty())
+            && matches!(
+                signature.parameters.as_slice(),
+                [EntityType::Loan { kind: LoanKind::Shared, .. }]
+            )));
+    let string = matches!(returns.as_slice(), [result]
+        if matches!(module.type_kind(*result), Some(SsaTypeKind::StringOwner)))
+        && thunk_returns.is_empty()
+        && matches!(
+            signature.parameters.as_slice(),
+            [EntityType::Loan {
+                kind: LoanKind::Exclusive,
+                ..
+            }]
+        );
     if ordinary.receiver.is_some()
         || ordinary.never_returns
-        || !direct_return(&returns)
+        || !(scalar_or_vc(&returns) || list || string)
         || ordinary.borrow_return.is_some()
         || ordinary.carrier_return.is_some()
         || signature.parameters != layout.lambda_entry
-        || !direct_return(&thunk_returns)
+        || !scalar_or_vc(&thunk_returns)
         || signature.never_returns
     {
         return Err(missing());

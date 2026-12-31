@@ -189,6 +189,11 @@ impl Builder<'_, '_> {
         negated: bool,
         span: Span,
     ) -> Result<Slot, LoweringError> {
+        let tag = self.discriminant(owner, span)?;
+        self.variant_tag_test(tag, variant, negated, span)
+    }
+
+    pub(super) fn discriminant(&mut self, owner: Slot, span: Span) -> Result<Slot, LoweringError> {
         let integer = self
             .inputs
             .typed
@@ -196,12 +201,11 @@ impl Builder<'_, '_> {
             .builtin(BuiltinType::Int)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
             .and_then(|ty| self.ssa_type(ty, span))?;
-        let tag = self.value(
+        self.value(
             ROp::TaggedDiscriminant { owner },
             EntityType::Value(integer),
             span,
-        )?;
-        self.variant_tag_test(tag, variant, negated, span)
+        )
     }
 
     pub(super) fn variant_tag_test(
@@ -304,8 +308,13 @@ impl Builder<'_, '_> {
             operands.push(inner);
         }
         let inner_span = self.span(inner);
+        let mut view = None;
         let owner = match self.inputs.borrowed_enum_subject(inner, root) {
-            Some(symbol) => self.borrowed_enum_loan(root, symbol, inner_span)?,
+            Some(symbol) => {
+                let (owner, reborrow) = self.borrowed_enum_loan(root, symbol, inner_span)?;
+                view = reborrow;
+                owner
+            }
             None => match self.node(inner)?.0 {
                 Expression::This => self.this_value_of(root, inner_span)?,
                 Expression::Name => self.name(inner, inner_span)?,
@@ -317,6 +326,9 @@ impl Builder<'_, '_> {
             },
         };
         let result = self.type_test(owner, root, type_ref, negated, span)?;
+        if let Some(loan) = view {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
         for op in operands.into_iter().rev() {
             self.register_temporary(op, owner)?;
             self.drops(UnitDropPoint::AfterExpression(self.unit(op)))?;
@@ -380,7 +392,7 @@ impl Builder<'_, '_> {
                 span,
             )?;
             let value = self.value(ROp::ReadLoan { loan }, EntityType::Value(target), span)?;
-            for loan in std::iter::once(loan).chain(proof) {
+            for loan in std::iter::once(loan).chain(proof.into_iter().rev()) {
                 self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
             }
             if let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() {
@@ -682,21 +694,11 @@ pub(in crate::ssa::refine::build) mod inout {
             };
             let value_ty = self.c(primitive.value_type());
             let target = self.ssa_type(value_ty, span)?;
-            if let Some(operands) = self.inputs.projected_swap(id, &arguments) {
-                return self.swap_projected(id, operands, value_ty, target, span);
-            }
-            if let Some(element) = self.inputs.inout_array_element_replace(id, &arguments) {
-                return self.replace_inout_array_element(
-                    id,
-                    element,
-                    arguments[1].value,
-                    value_ty,
-                    target,
-                    span,
-                );
-            }
-            if let Some(place) = self.inputs.borrowed_replace(id, &arguments) {
-                return self.replace_borrowed(id, place, &arguments[1], value_ty, target, span);
+            let kind = primitive.kind();
+            if let Some(result) =
+                self.projected_primitive(id, kind, &arguments, (value_ty, target), span)?
+            {
+                return Ok(result);
             }
             let copyable = !self.move_only(value_ty);
             if primitive.kind() == lang_frontend::type_checking::OwnershipPrimitiveKind::Replace

@@ -10,6 +10,7 @@ pub(in crate::ssa) mod mixed_owned_wrapper;
 pub(super) use declaration::refine_thunk;
 pub(super) mod guarded_layout;
 pub(super) mod local_nullable;
+mod moved_callable;
 mod nested;
 pub(super) mod nested_planned;
 pub(super) mod receiver_capture;

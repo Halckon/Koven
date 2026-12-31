@@ -20,7 +20,6 @@ mod branch_value;
 mod entry_drops;
 mod logical;
 mod map_presence;
-mod terminal_lexical_borrow;
 pub(super) use entry_drops::index_if_entry_drops;
 
 use logical::{ConditionInput, ConditionViews, ProofEdges};
@@ -209,20 +208,20 @@ impl Builder<'_, '_> {
                 if views.borrowed.allows(fact.non_null_when_true())
                     && matches!(
                         self.body.slots[source.0],
-                        EntityType::Loan { kind, target } if match self.types.ssa_types.get(target.index()) {
+                        EntityType::Loan { target, .. } if match self.types.ssa_types.get(target.index()) {
                             Some(crate::ssa::model::SsaTypeKind::InlineNullable { inner, niche: true }) =>
                                 *inner == inner_ssa,
                             Some(crate::ssa::model::SsaTypeKind::InlineNullable { inner, .. }) =>
-                                *inner == inner_ssa && inline && kind == LoanKind::Shared,
+                                *inner == inner_ssa && inline,
                             Some(crate::ssa::model::SsaTypeKind::NullableHandle { inner }) =>
                                 *inner == inner_ssa && matches!(
                                     self.types.ssa_types.get(inner.index()),
                                     Some(crate::ssa::model::SsaTypeKind::SharedOwner { .. })
-                                ) || *inner == inner_ssa && class && kind == LoanKind::Shared
+                                ) || *inner == inner_ssa && class
                                     && matches!(self.types.ssa_types.get(inner.index()),
                                         Some(crate::ssa::model::SsaTypeKind::HeapOwner { payload: Some(_), .. })),
                             _ => self.types.map_results.get(&target) == Some(&inner_ssa)
-                                || inline && kind == LoanKind::Shared
+                                || inline
                                     && self.types.nullable_maps.get(&target) == Some(&inner_ssa),
                         }
                     )
@@ -250,19 +249,26 @@ impl Builder<'_, '_> {
                         kind: LoanKind::Shared,
                         target: inner_ssa,
                     });
+                    let (tested, reborrow) = self.shared_test_source(source, span)?;
                     let present = self.body.block();
                     let absent = self.body.block();
                     self.body.blocks[present.0].view = Some(view);
                     self.terminate(
                         RTerm::NullBranch {
-                            owner: source,
+                            owner: tested,
                             when_null: absent,
                             when_non_null: present,
                         },
                         control_span.unwrap_or(span),
                     )?;
+                    if let Some(loan) = reborrow {
+                        self.view_parents.insert(view, vec![loan]);
+                    }
                     for (edge, target) in [(present, on_non_null), (absent, on_null)] {
                         self.block = Some(edge);
+                        if let Some(loan) = reborrow.filter(|_| edge == absent) {
+                            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+                        }
                         self.emit_drops(&operand_drops)?;
                         self.entry_dead
                             .entry(target)
@@ -276,11 +282,15 @@ impl Builder<'_, '_> {
                     return Ok(());
                 }
                 let bool_ty = self.ssa_type(self.expression_type(expression)?, span)?;
+                let (tested, reborrow) = self.shared_test_source(source, span)?;
                 let is_null = self.value(
-                    ROp::NullableLoanIsNull { source },
+                    ROp::NullableLoanIsNull { source: tested },
                     EntityType::Value(bool_ty),
                     span,
                 )?;
+                if let Some(loan) = reborrow {
+                    self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+                }
                 self.emit_drops(&operand_drops)?;
                 self.finish_drops(&operand_drops);
                 return self.terminate(
@@ -442,7 +452,7 @@ impl Builder<'_, '_> {
                 origin,
             )?;
             self.block = Some(selected);
-            let source = self.borrowed_enum_loan(case.root, case.symbol, span)?;
+            let (source, _) = self.borrowed_enum_loan(case.root, case.symbol, span)?;
             let slot = self.select_borrowed_case(case, source, span)?;
             self.borrowed_cases.push((case, slot));
             self.pending_views
@@ -641,15 +651,8 @@ impl Builder<'_, '_> {
                 control,
                 branch: index,
             };
-            let entry_point = UnitDropPoint::BranchEntry {
-                control,
-                branch: index,
-            };
             if !self.body.blocks[block.0].has_predecessor {
-                if self.if_entry_drops.contains_key(&(control, index)) {
-                    self.unreachable_drop_points.push(entry_point);
-                }
-                self.unreachable_drop_points.push(exit_point);
+                self.skip_branch_drops(control, index);
                 if let Some(branch) = branch {
                     let span = self.statement_span(branch)?;
                     self.unreachable_drop_scopes.push(span);
@@ -678,21 +681,7 @@ impl Builder<'_, '_> {
             self.mixed_header_arm(control, index, block, span)?;
             self.cb_arm(control, index, block, span)?;
             self.cr_arm(control, index, block, span)?;
-            if let Some(ordinals) = self.if_entry_drops.get(&(control, index)) {
-                let facts = ordinals
-                    .iter()
-                    .copied()
-                    .filter(|ordinal| !self.consumed_drops.contains(ordinal))
-                    .map(|ordinal| {
-                        let fact = &self.inputs.owned.drops()[ordinal];
-                        (ordinal, fact.target(), fact.value_origin())
-                    })
-                    .collect::<Vec<_>>();
-                self.emit_drops(&facts)?;
-                self.finish_drops(&facts);
-            }
-            let terminal_borrow =
-                branch.and_then(|branch| self.terminal_lexical_borrow(branch, block));
+            self.branch_entry_drops(control, index)?;
             #[cfg(test)]
             super::v1_1501_observation::arm(self, control, index, None);
             let value = match branch {
@@ -700,9 +689,6 @@ impl Builder<'_, '_> {
                 None => Some(None),
             };
             self.expected_nullable = saved_expected;
-            if value.is_none() {
-                self.forget_terminal_lexical_borrow(terminal_borrow);
-            }
             #[cfg(test)]
             super::v1_1501_observation::arm(self, control, index, Some(value.is_some()));
             if value.is_some() {

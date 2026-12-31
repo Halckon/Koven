@@ -245,17 +245,13 @@ impl Checker<'_, '_> {
         ok
     }
 
-    /// 就地借用的 Map：具名绑定，或对象的字段。
+    /// 就地借用的 Map：具名绑定、对象的字段，或容器元素及其字段。
     fn borrowed_map_receiver(&mut self, receiver: ExpressionId, map_ty: UnitTypeId) -> bool {
         self.named_map_owner(receiver, map_ty, true).is_some()
-            || (self.inputs.stable_field_place(receiver)
+            || self.nested_container(receiver)
+            || ((self.inputs.stable_field_place(receiver)
+                || self.inputs.element_field_path(receiver).is_some())
                 && self.shared_field_read_type(receiver, None) == Some(map_ty))
-    }
-
-    /// 可以原地写入或移除的 Map：具名绑定，或可独占对象的字段。
-    fn map_mutation_receiver(&self, receiver: ExpressionId, map_ty: UnitTypeId) -> bool {
-        self.mutable_container_binding(receiver, map_ty)
-            || self.mutable_field_projection(receiver, map_ty)
     }
 
     /// 只读查询的接收者：就地借用的对象字段或具名 Map，或求值得到的临时 Map。
@@ -344,7 +340,7 @@ impl Checker<'_, '_> {
                     ..
                 })
             )
-            || !self.map_mutation_receiver(descriptor.receiver().expression(), map_ty)
+            || !self.mutable_container(descriptor.receiver().expression(), map_ty)
         {
             return false;
         }
@@ -594,7 +590,7 @@ impl Checker<'_, '_> {
                     ..
                 })
             )
-            || !self.map_mutation_receiver(descriptor.receiver().expression(), map_ty)
+            || !self.mutable_container(descriptor.receiver().expression(), map_ty)
         {
             return false;
         }
@@ -808,6 +804,14 @@ impl Checker<'_, '_> {
             let inner = *inner;
             if let Some(ok) = self.element_operand(operand) {
                 self.note_nullable(ty);
+                return ok;
+            }
+            if let Some(symbol) = self.inputs.unproven_null_root(expression, operand) {
+                let ok = self.known.contains(&symbol)
+                    && self.symbol_type(symbol) == Some(ty)
+                    && self.view_inner(inner);
+                self.note_nullable(ty);
+                self.migrated |= ok;
                 return ok;
             }
             if self.string(inner) {

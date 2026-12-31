@@ -31,10 +31,15 @@ impl Checker<'_, '_> {
             return place.element().is_some()
                 && self.element_field_parent(source) == Some(container_ty);
         };
+        // `ps[0].xs`：前端借用整个元素，构造端再从元素投影到字段。
+        if self.inputs.element_field_path(source).is_some() {
+            return place.element().is_some()
+                && self.stable_index_field_type(source) == Some(container_ty);
+        }
         let borrowed_case = self
             .inputs
             .borrowed_case_field(self.id(self.ungrouped(source)))
-            .is_some_and(|case_field| self.active_borrowed_case(&case_field));
+            .is_some();
         place.elements().is_empty()
             && place
                 .fields()

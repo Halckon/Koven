@@ -15,6 +15,7 @@ mod lexical_end;
 #[cfg(test)]
 mod lexical_end_work;
 mod lexical_marker;
+use lexical_marker::scope_has_binding;
 mod local_range_binding;
 mod loop_observers;
 mod map_field_binding;
@@ -281,17 +282,6 @@ fn has_dedicated_binding_path(
             && plan.source() == Some(fact.origin())
             && typed.map_iteration(statement).is_some()
     }))
-}
-fn scope_has_binding(
-    file: &lang_frontend::parser::ParsedFile,
-    scope: StatementId,
-    marker: Span,
-) -> bool {
-    file.ast().statements().get(scope).is_ok_and(|node| {
-        matches!(node.payload(), Statement::Block { elements } | Statement::ControlBody { elements } if elements.iter().any(|statement| {
-            local_if::binding_marker(file, *statement) == Some(marker)
-        }))
-    })
 }
 #[derive(Default)]
 struct ScopeIndexes<'facts> {
@@ -887,6 +877,7 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
         match policy {
             Some(ordinary_local::Policy::Scoped)
                 if r_loop::is_proven_r_loop_binding(file, typed, owned, fact, &scope_indexes) => {}
+            Some(ordinary_local::Policy::Scoped) if receiver_field::lends_object(typed, fact) => {}
             Some(ordinary_local::Policy::Scoped) => {
                 let (mut observers, loops) = nullable
                     .take(file, names, typed, owned, fact)

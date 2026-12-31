@@ -852,12 +852,7 @@ fn ordinary_direct_prefix_scope_negatives_keep_exact_call_rejections() {
             "val holder = Holder(Leaf())",
             format!("accept(holder.item, {control})"),
         ),
-        (
-            "element",
-            "",
-            "val items = arrayOf<Leaf>(Leaf())",
-            format!("accept(items[0], {control})"),
-        ),
+        // 元素实参由 SPEC-1575 支持，见 native_cli 的 value_place_primitives。
         (
             "receiver",
             "class Host { fun method(item: Leaf, own number: Int): Unit {} }",

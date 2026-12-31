@@ -142,9 +142,10 @@ pub(crate) mod analysis_support {
              val invoked = action(p.makeBundle())\n\
          }\n\
          fun unsupportedCapture(): Unit {\n\
-             var text = \"old\"\n\
-             val update: () -> Unit = { text = \"new\" }\n\
-             update()\n\
+             var count = 0\n\
+             val update: () -> Unit = { count = 1 }\n\
+             val again: () -> Unit = { update() }\n\
+             again()\n\
          }\n\
          fun supportedUnitBorrow(): Unit {\n\
              val action: move (borrow Unit) -> Unit = move { message -> }\n\

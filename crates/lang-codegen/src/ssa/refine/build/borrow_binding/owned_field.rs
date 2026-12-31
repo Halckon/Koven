@@ -31,6 +31,9 @@ impl Builder<'_, '_> {
             return Ok(None);
         }
         while let Some(projection) = self.field_projection(root) {
+            if self.inputs.lends_case_payload(root) {
+                return self.projected_binding(initializer, span).map(Some);
+            }
             let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()
             else {
                 return Ok(None);
@@ -49,10 +52,19 @@ impl Builder<'_, '_> {
         if !owned {
             return Ok(None);
         }
+        self.projected_binding(initializer, span).map(Some)
+    }
+
+    /// 字段借用，以及绑定结束时须随后归还的上级借用。
+    fn projected_binding(
+        &mut self,
+        initializer: ExpressionId,
+        span: Span,
+    ) -> Result<(Slot, Vec<Slot>), LoweringError> {
         let (loan, mut created, _) = self.field_projection_loan(initializer, span)?;
         if created.pop() != Some(loan) {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
-        Ok(Some((loan, created)))
+        Ok((loan, created))
     }
 }

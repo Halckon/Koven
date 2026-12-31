@@ -122,9 +122,9 @@ fun main(): Unit {
                 manifest.as_os_str(),
             ]),
         ] {
-            assert!(!output.status.success(), "{output:?}");
+            // SPEC-1576: conditional owner drop slots admit these programs cleanly.
             assert!(
-                String::from_utf8_lossy(&output.stderr).contains("deferred codegen facts"),
+                output.status.success() && output.stderr.is_empty(),
                 "{output:?}"
             );
         }

@@ -45,7 +45,6 @@ pub(in crate::ssa) struct Receipt {
 struct AuthenticatedSource {
     capture_type: UnitTypeId,
     deinit_owner: DeclarationId,
-    capture_span: Span,
     formation_span: Span,
 }
 
@@ -412,7 +411,6 @@ fn authenticate_request(
     Ok(AuthenticatedSource {
         capture_type: capture.ty(),
         deinit_owner,
-        capture_span: capture.reference_span(),
         formation_span: span,
     })
 }
@@ -456,24 +454,6 @@ pub(in crate::ssa) fn probe(
         return Err(missing());
     }
 
-    // First authenticate that the current actual resource planner really
-    // refuses this capture without its invocation/formation receipt.
-    let mut unselected = BTreeSet::new();
-    let error = deinit::plan_instance_deinits(
-        typed,
-        owned,
-        names,
-        selected,
-        template,
-        &key,
-        &BTreeMap::new(),
-        &BTreeSet::new(),
-        &mut unselected,
-    )
-    .expect_err("current ordinary resource planner must still refuse unselected field capture");
-    assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-    assert_eq!(error.span, Some(auth.capture_span));
-
     let mut planner = CallablePlanner::new(names, &parsed, typed, owned, &templates, &by_target);
     let owner = planner.reserve_source(&key, template.span)?;
     let mut pending = BTreeSet::new();
@@ -483,8 +463,7 @@ pub(in crate::ssa) fn probe(
         pending.is_empty(),
         "no function-pointer or other helper expansion"
     );
-    // The same existing deinit planner, with the single source-authenticated
-    // concrete formation. Never install this set into the ordinary worklist.
+    // The same existing deinit planner as the ordinary worklist.
     deinit::plan_instance_deinits(
         typed,
         owned,
@@ -493,7 +472,6 @@ pub(in crate::ssa) fn probe(
         template,
         &key,
         &BTreeMap::new(),
-        &BTreeSet::from([request.formation]),
         &mut pending,
     )?;
     let expected = UnitFunctionInstanceKey::for_deinit(auth.deinit_owner);

@@ -12,6 +12,7 @@ use aliases::{
     map::{self, reborrow},
     provider_lifetime,
 };
+mod capture_slot;
 mod closure;
 mod element_swap;
 pub(in crate::ssa) mod field_exchange;
@@ -98,6 +99,14 @@ pub(super) fn verify_ownership(
             if !state.inout_writebacks.is_empty() {
                 inout::check_instruction(&state, instruction, errors);
             }
+            capture_slot::check_operands(
+                function,
+                instruction,
+                &closure_loans,
+                &reborrows,
+                &state,
+                errors,
+            );
             apply_operation(
                 module,
                 function,
@@ -227,6 +236,11 @@ pub(super) fn verify_ownership(
                                 element_swap::suspended_root_use(
                                     function, &reborrows, &state, source,
                                 )
+                                .or_else(|| {
+                                    closure_loans
+                                        .exclusive_holder(function, source, &state)
+                                        .map(|value| VerifyErrorKind::OwnerLoanConflict { value })
+                                })
                             })
                             .flatten();
                         let kind = match lang_codegen_kernel::exclusive_loan_conflict::check_nullable_loan_branch(
@@ -293,7 +307,7 @@ pub(super) fn verify_ownership(
                         errors,
                     );
                 }
-                release_borrow_parameters(function, &aliases, &reborrows, &mut state);
+                release_borrow_parameters(module, function, &aliases, &reborrows, &mut state);
                 verify_normal_exit(
                     state,
                     VerifyLocation::Terminator(block.id),
@@ -312,7 +326,7 @@ pub(super) fn verify_ownership(
                     &terminator.origin,
                     errors,
                 );
-                release_borrow_parameters(function, &aliases, &reborrows, &mut state);
+                release_borrow_parameters(module, function, &aliases, &reborrows, &mut state);
                 verify_normal_exit(
                     state,
                     VerifyLocation::Terminator(block.id),
@@ -333,7 +347,7 @@ pub(super) fn verify_ownership(
                     &terminator.origin,
                     errors,
                 );
-                release_borrow_parameters(function, &aliases, &reborrows, &mut state);
+                release_borrow_parameters(module, function, &aliases, &reborrows, &mut state);
                 verify_normal_exit(
                     state,
                     VerifyLocation::Terminator(block.id),
@@ -347,11 +361,13 @@ pub(super) fn verify_ownership(
 }
 
 fn release_borrow_parameters(
+    module: &Module,
     function: &Function,
     aliases: &AliasRoots,
     reborrows: &ReborrowDependencies,
     state: &mut BlockState,
 ) {
+    capture_slot::release_copyable_slots(module, function, reborrows, state);
     let Some(entry) = function.blocks.first() else {
         return;
     };
@@ -495,7 +511,7 @@ fn verify_edge_state(
             EntityId::Loan(_) => {}
         }
     }
-    release_borrow_parameters(function, aliases, reborrows, &mut state);
+    release_borrow_parameters(module, function, aliases, reborrows, &mut state);
     verify_normal_exit(state, location, origin, errors);
 }
 

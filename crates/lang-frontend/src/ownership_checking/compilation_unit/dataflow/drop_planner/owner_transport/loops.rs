@@ -494,6 +494,7 @@ fn boundary_values(state: &ValueState) -> Option<&[OwnedValue]> {
         iterations,
         pending_temporaries,
         values,
+        conditional,
         replacements,
         pending_borrows,
         pending_capture_borrows,
@@ -517,6 +518,7 @@ fn boundary_values(state: &ValueState) -> Option<&[OwnedValue]> {
         && borrow_forward_transports.is_empty()
         && iterations.is_empty()
         && pending_temporaries.is_empty()
+        && conditional.is_empty()
         && replacements.is_empty()
         && pending_borrows.is_empty()
         && pending_capture_borrows.is_empty()
@@ -556,6 +558,7 @@ impl DropPlanner<'_, '_> {
         self.finish_jump_iteration(id, state)?;
         self.no_carry_transfer_after(id, is_continue, state);
         self.finish_owner_loop_jump(id, is_continue, state);
+        self.conditional_loop_jump(id, is_continue, state);
         #[cfg(test)]
         super::super::lp01_return_observation::nested_break::observe_actual_jump(
             self,
@@ -798,6 +801,9 @@ impl DropPlanner<'_, '_> {
                 super::origin_probe::WhileRole::BodyEnter,
             );
             let continued = self.statement(body, &mut body_state);
+            if matches!(continued, Ok(true)) {
+                self.conditional_loop_backedge(None, &body_state);
+            }
             #[cfg(test)]
             if let Some(probe) = self.partial_resource.outer_probe.as_mut() {
                 probe.diagnostic_natural(

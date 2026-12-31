@@ -30,8 +30,8 @@ fn canonical_map(
 }
 
 /// Both direct arguments resolve to the frontend's canonical concrete map; the arena is
-/// never extended, a nested `List<V>` value stays unsupported and a missing substitution
-/// keeps reporting a missing fact.
+/// never extended, a nested `List<V>` value resolves only when published (SPEC-1575) and a
+/// missing substitution keeps reporting a missing fact.
 #[test]
 fn generic_map_direct_arguments_resolve_to_the_frontend_canonical_map() {
     for (container, constructor, intrinsic) in [
@@ -93,14 +93,28 @@ fn generic_map_direct_arguments_resolve_to_the_frontend_canonical_map() {
         let parameters = nested.type_parameters();
         let substitutions = BTreeMap::from([(parameters[0], string), (parameters[1], int)]);
         let lists = &nested.parameters()[0];
-        let error = resolve_concrete_type(
+        let list_int = types
+            .find(&UnitTypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::List,
+                arguments: vec![int],
+            })
+            .expect("the call site publishes List<Int>");
+        let resolved = resolve_concrete_type(
             typed.types(),
             lists.ty(),
             &substitutions,
             None,
             lists.span(),
-        )
-        .expect_err("a nested template value is not a direct argument");
+        );
+        assert_eq!(
+            resolved.unwrap(),
+            canonical_map(&typed, intrinsic, string, list_int)
+                .expect("the call site publishes the nested map")
+        );
+        let unpublished = BTreeMap::from([(parameters[0], string), (parameters[1], string)]);
+        let error =
+            resolve_concrete_type(typed.types(), lists.ty(), &unpublished, None, lists.span())
+                .expect_err("an unpublished nested value is never created by lowering");
         assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
         assert_eq!(typed.types().types().len(), arena_len);
     }

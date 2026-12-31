@@ -332,6 +332,8 @@ pub(super) struct ValueState {
     pub(super) iterations: Vec<super::iteration::IterationFrame>,
     pub(super) pending_temporaries: Vec<super::pending_call::PendingTemporary>,
     pub(super) values: Vec<OwnedValue>,
+    /// `values` 中只在部分来路上仍持有的绑定（ADR-0053）；普通规划中恒为空。
+    pub(super) conditional: std::collections::BTreeSet<UnitSymbolId>,
     /// 普通赋值的旧 owner 必须保留到完整 RHS 求值结束。
     pub(super) replacements: Vec<UnitSymbolId>,
     /// 已求值调用前缀的借用必须跨越后续实参中的分支与嵌套调用。
@@ -366,7 +368,24 @@ impl ValueState {
         {
             self.row03_generation = None;
         }
+        self.conditional.remove(&symbol);
         self.position(symbol).map(|index| self.values.remove(index))
+    }
+
+    pub(super) fn is_conditional(&self, symbol: UnitSymbolId) -> bool {
+        self.conditional.contains(&symbol)
+    }
+
+    pub(super) fn mark_conditional(&mut self, symbol: UnitSymbolId) {
+        self.conditional.insert(symbol);
+    }
+
+    pub(super) fn clear_conditional(&mut self, symbol: UnitSymbolId) {
+        self.conditional.remove(&symbol);
+    }
+
+    pub(super) fn same_conditional_owners(&self, other: &Self) -> bool {
+        self.conditional == other.conditional
     }
 
     pub(super) fn take_closure(&mut self, symbol: UnitSymbolId) -> Option<ExpressionId> {

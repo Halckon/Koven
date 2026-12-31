@@ -619,6 +619,7 @@ pub(super) fn verify_operation(
                     }]
             })
         }
+        Operation::CaptureSlot(slot) => slot.contract(module, function, &results),
         Operation::ExclusiveRootReborrow { source } => {
             storage::exclusive_reborrow_contract(function, *source, &results)
         }
@@ -801,6 +802,7 @@ pub(super) fn is_first_class(module: &Module, ty: SsaTypeId) -> bool {
                 | SsaTypeKind::MapContainer { .. }
                 | SsaTypeKind::ZeroSized { .. }
                 | SsaTypeKind::SharedReference { .. }
+                | SsaTypeKind::ExclusiveReference { .. }
                 | SsaTypeKind::FunctionPointer { .. }
                 | SsaTypeKind::ConcreteClosure { .. }
                 // SPEC-0918: an owned `{handle, packet}` thread handle.

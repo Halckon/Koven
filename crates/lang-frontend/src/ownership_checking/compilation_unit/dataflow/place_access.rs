@@ -5,6 +5,20 @@ use crate::type_checking::{
 };
 
 impl Checker<'_> {
+    /// 枚举成员内省略 `this` 的 case 载荷；名称阶段只留候选，字段身份取自类型检查，
+    /// 与 `this.item` 是同一位置。
+    pub(super) fn implicit_payload(&self, name: ExpressionId) -> Option<UnitSymbolId> {
+        let projection = self
+            .typed
+            .aggregate_projection(self.unit_expression(name))?;
+        (projection.kind() == UnitAggregateProjectionKind::Field
+            && matches!(
+                projection.receiver(),
+                UnitAggregateProjectionReceiver::This(_)
+            ))
+        .then(|| projection.field())
+    }
+
     pub(super) fn use_name(
         &mut self,
         expression: ExpressionId,
@@ -311,6 +325,18 @@ impl Checker<'_> {
         parameter_span: Option<Span>,
         state: &mut State,
     ) -> Result<bool, OwnershipCheckingError> {
+        self.access_place_with_expression(place, None, access, primary, parameter_span, state)
+    }
+
+    pub(super) fn access_place_with_expression(
+        &mut self,
+        place: &UnitOwnershipPlace,
+        expression: Option<ExpressionId>,
+        access: AccessKind,
+        primary: Span,
+        parameter_span: Option<Span>,
+        state: &mut State,
+    ) -> Result<bool, OwnershipCheckingError> {
         if self.symbol_kind(place.root()) == Some(SymbolKind::Field)
             && !self.ensure_this_available_at(primary, parameter_span, state)?
         {
@@ -380,7 +406,18 @@ impl Checker<'_> {
         {
             return Ok(false);
         }
-        self.record_loop_access(ActiveLoanTarget::Place(canonical), access, primary, state);
+        let receiver_path = match expression {
+            Some(expression)
+                if !state.index_receivers.is_empty()
+                    && matches!(access, AccessKind::Mutation | AccessKind::ExclusiveLoan) =>
+            {
+                self.receiver_path(expression, state)?
+            }
+            _ => None,
+        };
+        let target = ActiveLoanTarget::Place(canonical);
+        self.note_index_receiver_write(&target, receiver_path.as_ref(), access, primary, state);
+        self.record_loop_access(target, access, primary, state);
         Ok(true)
     }
 }

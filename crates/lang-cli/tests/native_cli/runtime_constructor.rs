@@ -236,16 +236,9 @@ fn native_lp01_and_preformed_conditional_callback_in_distinct_sources() {
         )
         .unwrap();
         let refused = execute();
+        // SPEC-1576: conditional owner drop slots execute this cross-source callback cleanly.
         assert!(
-            !refused.status.success(),
-            "{loop_path}, {callback_path}: {refused:?}"
-        );
-        assert!(
-            refused.stdout.is_empty(),
-            "{loop_path}, {callback_path}: {refused:?}"
-        );
-        assert!(
-            String::from_utf8_lossy(&refused.stderr).contains("deferred codegen facts"),
+            refused.status.success() && refused.stderr.is_empty(),
             "{loop_path}, {callback_path}: {refused:?}"
         );
     }

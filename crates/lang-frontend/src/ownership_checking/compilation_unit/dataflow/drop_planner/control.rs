@@ -202,10 +202,17 @@ impl DropPlanner<'_, '_> {
                 );
             }
             self.drop_branch_exit(id, 1, state);
+            if let [present] = continuing.as_mut_slice() {
+                self.settle_returned_fallback(id, present, state);
+            }
             continuing.push(std::mem::take(state));
         }
         let falls_through = !continuing.is_empty();
-        *state = self.merge_observed_values(continuing);
+        let selected = match selection {
+            ElvisSelection::Move { symbol, .. } => Some(symbol),
+            _ => None,
+        };
+        *state = self.merge_elvis_states(id, selected, continuing);
         Ok(falls_through)
     }
 
@@ -357,6 +364,15 @@ impl DropPlanner<'_, '_> {
             return Ok(continues);
         }
         let usage = self.control_result_usage(id);
+        let compared = match subject {
+            Some(subject) => {
+                self.compared_enum_subject(self.checker.unit_expression(id), subject, entries)?
+            }
+            None => None,
+        };
+        if let Some(compared) = compared {
+            Self::hold_compared_enum(id, compared, state);
+        }
         if let Some(subject) = subject {
             if !self.tested_operand(subject, state)? {
                 return Ok(false);
@@ -449,11 +465,28 @@ impl DropPlanner<'_, '_> {
                     Some(input),
                     (can_match, can_miss),
                 );
-                if let Some(incoming) = edges.matched {
+                if let Some(mut incoming) = edges.matched {
+                    if let Some(compared) = compared {
+                        self.match_compared_enum(
+                            id,
+                            compared,
+                            (entry_index, alternative),
+                            &mut incoming,
+                        );
+                    }
                     matched.push(incoming);
                     alternatives.push(alternative);
                 }
                 remaining = edges.missed;
+                if let (Some(compared), Some(missed)) = (compared, &mut remaining) {
+                    self.miss_compared_enum(
+                        id,
+                        compared,
+                        (entry_index, alternative),
+                        entries,
+                        missed,
+                    );
+                }
             }
             if matched.is_empty() {
                 continue;
@@ -611,6 +644,7 @@ impl DropPlanner<'_, '_> {
             probe_outcomes,
             &exits,
         );
+        self.settle_conditional_branches(id, &exit_branches, &mut exits);
         *state = self.merge_resource_states(id, exits);
         #[cfg(test)]
         super::c1_raw_join_probe::branch(
@@ -676,7 +710,7 @@ impl DropPlanner<'_, '_> {
         .then_some(incoming)
     }
 
-    fn enum_when_temporary(&self, subject: ExpressionId) -> bool {
+    pub(super) fn enum_when_temporary(&self, subject: ExpressionId) -> bool {
         let typed = self.checker.typed;
         let Some(ty) = typed.expression_type(self.checker.unit_expression(subject)) else {
             return false;

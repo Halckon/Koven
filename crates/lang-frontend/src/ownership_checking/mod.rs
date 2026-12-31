@@ -192,6 +192,11 @@ pub use compilation_unit::{
     UnitRetainedConditionalAliasCleanup, UnitRetainedMapChoiceReceipt, UnitRetainedMapHolder,
     UnitRetainedMapRoot, UnitRetainedMapSite,
 };
+pub use compilation_unit::{
+    UnitConditionalOwnerEdge, UnitConditionalOwnerState, UnitConditionalOwners,
+    check_compilation_unit_conditional_ownership,
+    check_compilation_unit_constant_conditional_ownership,
+};
 pub use const_handoff::{ConstOwnedCompilationUnitView, const_owned_compilation_unit_view};
 pub use constant::{
     ConstantMaterializationKind, ConstantMaterializationPlan, ValidatedConstantMaterializations,

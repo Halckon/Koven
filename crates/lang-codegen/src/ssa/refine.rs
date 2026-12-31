@@ -18,6 +18,7 @@ pub(in crate::ssa) use named_rotation_entry::{
     NamedRotationInputs, NamedRotationThunkRole, emit_named_rotation, emit_named_rotation_thunk,
 };
 mod callable_rebinding;
+mod capture_slot;
 mod child_cycle_receipt;
 mod common_backing_preflight;
 mod conditional_alias;

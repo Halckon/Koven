@@ -340,6 +340,9 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
     ) -> Option<UnitConditionalReceiverDeliveryFact> {
         CompilationUnitOwnership::conditional_receiver_delivery(self, call)
     }
+    fn conditional_owners(&self) -> Option<&UnitConditionalOwners> {
+        Some(CompilationUnitOwnership::conditional_owners(self))
+    }
     fn conditional_receiver_drops(&self) -> &[UnitConditionalReceiverDropFact] {
         CompilationUnitOwnership::conditional_receiver_drops(self)
     }
