@@ -405,3 +405,70 @@ fun main(): Unit {
         b"h1:b\nh2:a\nb1:b\nr1:b\nr2:b\ndrop:hp\n",
     );
 }
+
+#[test]
+fn rc_nullable_when_and_string_value_equality_concat() {
+    assert_both_native_entries(
+        r#"
+class P(val name: String)
+
+fun main(): Unit {
+    val rp1: Rc<P?> = Rc(P("ok"))
+    when (rp1.value) {
+        null -> println("rp1:null")
+        else -> println("rp1:ok")
+    }
+    val rp2: Rc<P?> = Rc(null)
+    when (rp2.value) {
+        null -> println("rp2:null")
+        else -> println("rp2:ok")
+    }
+
+    val rs1: Rc<String?> = Rc("hi")
+    when (rs1.value) {
+        null -> println("rs1:null")
+        else -> println("rs1:ok")
+    }
+    val rs2: Rc<String?> = Rc("hi")
+    when (rs2.value) {
+        null -> println("rs2:null")
+        "hi" -> println("rs2:hi")
+        else -> println("rs2:other")
+    }
+    val rs3: Rc<String?> = Rc(null)
+    when (rs3.value) {
+        null -> println("rs3:null")
+        "hi" -> println("rs3:hi")
+        else -> println("rs3:other")
+    }
+    val rs4: Rc<String?> = Rc("hi")
+    when (rs4.value) {
+        "hi" -> println("rs4:hi")
+        else -> println("rs4:other")
+    }
+    val rs5: Rc<String?> = Rc("hi")
+    val out1 = when (rs5.value) {
+        null -> "null"
+        "hi" -> "hi"
+        else -> "other"
+    }
+    val out2 = when (rs5.value) {
+        null -> "null"
+        else -> "ok"
+    }
+    println("rs5:" + out1 + ":" + out2)
+
+    val r: Rc<String> = Rc("hi")
+    when (r.value) {
+        "hi" -> println("rw:hi")
+        else -> println("rw:other")
+    }
+    if (r.value == "hi") { println("eq:l") } else { println("eq:no") }
+    if ("hi" == r.value) { println("eq:r") } else { println("eq:no") }
+    if (r.value != "bye") { println("neq:ok") } else { println("neq:no") }
+    println("cat:" + r.value + "!")
+}
+"#,
+        b"rp1:ok\nrp2:null\nrs1:ok\nrs2:hi\nrs3:null\nrs4:hi\nrs5:hi:ok\nrw:hi\neq:l\neq:r\nneq:ok\ncat:hi!\n",
+    );
+}
