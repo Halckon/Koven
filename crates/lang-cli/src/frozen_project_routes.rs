@@ -979,6 +979,7 @@ mod cross_origin;
 
 mod borrow_call_cursor;
 mod box_capture;
+mod cf_x03;
 mod cf_x04;
 mod entry_owner_neighbor;
 mod generic_own_identity;

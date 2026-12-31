@@ -143,6 +143,7 @@ struct SelectedEntry {
     text: String,
     guarded_roots: Option<[SourceReceipt; 4]>,
     cf_x04_roots: Option<[SourceReceipt; 3]>,
+    cf_x03_roots: Option<[SourceReceipt; 2]>,
 }
 
 // Exact original Result callback test cases; neither accepts arbitrary user text.
@@ -178,6 +179,7 @@ enum ObservationScope {
     Frozen,
     GuardedQuad([String; 4]),
     CfX04EarlyReturn,
+    CfX03Factory,
     ResultCallback(ResultCallbackCase),
 }
 
@@ -185,7 +187,10 @@ impl ObservationScope {
     fn selector(&self) -> &[&str] {
         match self {
             Self::Frozen => &["app", "main"],
-            Self::GuardedQuad(_) | Self::ResultCallback(_) | Self::CfX04EarlyReturn => &["main"],
+            Self::GuardedQuad(_)
+            | Self::ResultCallback(_)
+            | Self::CfX04EarlyReturn
+            | Self::CfX03Factory => &["main"],
         }
     }
 }
@@ -242,6 +247,14 @@ pub(crate) fn observe_guarded_quad_build(
         message_format,
         ObservationScope::GuardedQuad(authored.map(str::to_owned)),
     )
+}
+
+// This scope accepts only the fixed original CF-X03 two-root fixture.
+pub(crate) fn observe_cf_x03_build(
+    arguments: &[OsString],
+    message_format: MessageFormat,
+) -> (CommandOutput, Result<ProjectBuildReceipt, String>) {
+    observe_scoped_build(arguments, message_format, ObservationScope::CfX03Factory)
 }
 
 // This scope accepts only the fixed original CF-X04 three-root fixture,
@@ -390,6 +403,19 @@ pub(crate) fn emit_object(
                     }
                 }
             }
+            if let Some(roots) = &selected.cf_x03_roots {
+                for expected in roots {
+                    let mut rows = receipt
+                        .sources
+                        .iter()
+                        .filter(|row| row.source_id == expected.source_id);
+                    if rows.next() != Some(expected) || rows.next().is_some() {
+                        return Err(
+                            "CF-X03 exact host roots differ from actual emitter registry".into(),
+                        );
+                    }
+                }
+            }
             let actual = FileEvidence::read(object)?;
             if receipt.object_path != object
                 || receipt.object_bytes != actual.bytes
@@ -490,7 +516,7 @@ pub(crate) fn selected_entry(
                 }
                 None
             }
-            ObservationScope::CfX04EarlyReturn => None,
+            ObservationScope::CfX04EarlyReturn | ObservationScope::CfX03Factory => None,
             ObservationScope::GuardedQuad(expected) => {
                 if admission != ProjectAdmission::PreparedResource
                     || index
@@ -525,6 +551,25 @@ pub(crate) fn selected_entry(
         } else {
             None
         };
+        let cf_x03_roots = if matches!(&capture.scope, ObservationScope::CfX03Factory) {
+            if admission != ProjectAdmission::PreparedResource
+                || index
+                    .packages()
+                    .get(actual.package().index())
+                    .and_then(|pkg| pkg.name())
+                    .is_none_or(|package| !package.segments().is_empty())
+            {
+                return Err("CF-X03 observation requires exact unqualified main".into());
+            }
+            Some(cf_x03::root_registry(
+                snapshot,
+                names,
+                root_sources,
+                source,
+            )?)
+        } else {
+            None
+        };
         if capture.selected.is_some()
             || request.selector != selector
             || actual.id() != declaration
@@ -541,6 +586,7 @@ pub(crate) fn selected_entry(
         capture.selected = Some(SelectedEntry {
             guarded_roots,
             cf_x04_roots,
+            cf_x03_roots,
             admission,
             declaration,
             source,
@@ -857,3 +903,5 @@ impl Capture {
         })
     }
 }
+
+mod cf_x03;
