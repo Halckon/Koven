@@ -1,5 +1,7 @@
 # V1 nested mutating closure：同词法作用域只读 wrapper 窄实现合同
 
+> **性质**：非规范工程候选及历史验收证据 · **状态**：未启用新语言规则；仅已获批准的窄内部实施合同 · **读取时机**：同词法作用域 writer/wrapper 的定向实现、复审与验收 · **唯一真源**：现行 Guide、已启用 Spec 与 ADR；实际交付状态以 [E3 核销清单](../../conformance/refine-extended/coverage-checklist.md) 为准。本页不构成独立启用或扩大生产准入的依据。
+
 状态：用户 2026-12-31 20:43 批准窄开发；当前完成独立 SSA proof-stage 和源码 facts nomination 两段私有候选测试源码，**未构建、未启用生产准入、未交付**。
 
 依据：[Guide 07](../guide/07-calls-lambdas-closures.md)、ADR-0036、[SPEC-1570](../archive/specs/1570-v1-bound-mutating-closures.md)。
