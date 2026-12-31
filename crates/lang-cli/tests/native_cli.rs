@@ -189,10 +189,8 @@ mod mutating_closure_non_scalar;
 mod everyday_reads;
 #[path = "native_cli/final_type_admission.rs"]
 mod final_type_admission;
-
 #[path = "native_cli/function_reference.rs"]
 mod function_reference;
-
 #[path = "native_cli/rcb08_direct_field.rs"]
 mod rcb08_direct_field;
 #[path = "native_cli/runtime_constructor.rs"]
