@@ -385,7 +385,12 @@ fn transported_int(f: &Function, edge: &crate::ssa::model::Edge, source: ValueId
 /// Actual direct writer control: map source spans independently to host/thunk,
 /// then validate the original SSA operands. No manual SSA fabrication and no
 /// authority to accept a wrapper formation.
-fn physical_control(program: &Program, entry: FunctionId, p: &Control, routes: &[String]) {
+fn physical_control(
+    program: &Program,
+    entry: FunctionId,
+    p: &Control,
+    routes: &[String],
+) -> (LoanId, LoanId, ValueId) {
     let module = program.module(entry.module()).expect("actual module");
     let host = module.function(entry).expect("actual entry");
     assert_eq!(host.origin, Origin::Source(p.host));
@@ -516,12 +521,11 @@ fn physical_control(program: &Program, entry: FunctionId, p: &Control, routes: &
         |r| matches!(r.operation,Operation::Drop{owner} if owner==writer),
         "writer drop",
     );
-    let close = row(
-        host,
-        |r| matches!(r.operation,Operation::CaptureSlot(CaptureSlot::Close{slot}) if slot==root),
-        "same root close",
-    );
-    host_tape.extend([drop, close]);
+    // Int is Copyable, so unlike a MoveOnly root it needs no explicit
+    // capture_slot.close/load. The normal-exit verifier's release_copyable_slots
+    // retires a locally opened slot only after its last derived loan ends.
+    // The exact straight-line tape below proves the owner drop precedes return.
+    host_tape.push(drop);
     order(host, &host_tape);
     assert_eq!(
         host.instructions
@@ -531,7 +535,30 @@ fn physical_control(program: &Program, entry: FunctionId, p: &Control, routes: &
                 Operation::CaptureSlot(CaptureSlot::Open { .. } | CaptureSlot::Close { .. })
             ))
             .count(),
-        2
+        1,
+        "exactly one Copyable frame slot; no fictitious close"
+    );
+    let root_uses = host
+        .instructions
+        .iter()
+        .filter(|row| row.operation.entities().contains(&EntityId::Loan(root)))
+        .map(|row| row.id)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        root_uses,
+        [held_row.id],
+        "the same root has no additional use"
+    );
+    let held_uses = host
+        .instructions
+        .iter()
+        .filter(|row| row.operation.entities().contains(&EntityId::Loan(held)))
+        .map(|row| row.id)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        held_uses,
+        [formation.id],
+        "the sole capture holds the exact reborrow"
     );
     let host_uses = host
         .instructions
@@ -739,6 +766,85 @@ fn physical_control(program: &Program, entry: FunctionId, p: &Control, routes: &
         "private direct writer source root={:?} lambda={:?} host={:?} thunk={:?} root_slot={root:?} owner={writer:?} project={projected:?} normal={live:?} ingress={:?}; not wrapper authority",
         p.root, p.writer, host.id, thunk.id, p.calls
     );
+    (root, held, writer)
+}
+
+/// Verify actual LLVM frame allocation, using the same emitted root identity.
+fn verify_frame_lifetime(ir: &str, program: &Program, entry: FunctionId, root: LoanId) {
+    let host = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let name = format!("@f{}.{}(", entry.index(), host.name);
+    let defining = ir
+        .lines()
+        .find(|line| line.starts_with("define ") && line.contains(&name))
+        .expect("actual LLVM host definition");
+    let host_ir = ir
+        .split_once(defining)
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    let allocation = format!("%l{} = alloca i32", root.index());
+    let initialization = format!("store i32 0, ptr %l{}", root.index());
+    assert_eq!(
+        host_ir.matches(&allocation).count(),
+        1,
+        "exact one entry frame root: {host_ir}"
+    );
+    let alloc_pos = host_ir.find(&allocation).unwrap();
+    let store_pos = host_ir
+        .find(&initialization)
+        .expect("actual initialization of the same frame root");
+    let ret_pos = host_ir
+        .find("ret void")
+        .expect("actual normal LLVM host return");
+    assert!(alloc_pos < store_pos && store_pos < ret_pos, "{host_ir}");
+}
+
+/// Retain a mutation negative against the real emitted model, not a synthetic
+/// root. Removing its last Drop leaves the owner and its loan dependencies active
+/// at return, and must fail independently of the private tape oracle.
+fn without_writer_drop_must_fail(
+    program: &mut Program,
+    entry: FunctionId,
+    root: LoanId,
+    held: LoanId,
+    writer: ValueId,
+) {
+    use crate::ssa::verify::{VerifyErrorKind, VerifyLocation, verify_program};
+    let host = program
+        .module_mut(entry.module())
+        .unwrap()
+        .function_mut(entry)
+        .unwrap();
+    let [block] = host.blocks.as_mut_slice() else {
+        panic!("one host block");
+    };
+    let deleted = host
+        .instructions
+        .pop()
+        .expect("exact terminal cleanup drop");
+    assert_eq!(deleted.operation, Operation::Drop { owner: writer });
+    assert!(deleted.results.is_empty());
+    assert_eq!(block.instructions.pop(), Some(deleted.id));
+    let terminal = VerifyLocation::Terminator(block.id);
+    let errors = verify_program(program).expect_err("missing writer drop fails ordinary verifier");
+    assert!(
+        errors.errors.iter().any(|error| error.location == terminal
+            && error.kind == VerifyErrorKind::MissingOwnedExit { value: writer }),
+        "{errors:?}"
+    );
+    for loan in [root, held] {
+        assert!(
+            errors.errors.iter().any(|error| error.location == terminal
+                && error.kind == VerifyErrorKind::ActiveLoanAtExit { loan }),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]
@@ -791,7 +897,7 @@ fn already_supported_direct_writer_has_real_checked_add_and_print_tape() {
             let (result, routes) = crate::ssa::refine::observe_routing(|| {
                 crate::ssa::unit_lower::lower_owned_unit_with_entry(&index.view, entry)
             });
-            let (program, physical_entry) =
+            let (mut program, physical_entry) =
                 result.expect("existing ordinary direct writer path must lower");
             // Log the actual verified artifact before diagnostic assertions.
             // This is an observation of the supported direct writer, not a
@@ -800,9 +906,11 @@ fn already_supported_direct_writer_has_real_checked_add_and_print_tape() {
                 "rooted={rooted} count={count} plan={plan:?} routes={routes:?} actual SSA:\n{}",
                 crate::ssa::render::render_program(&program)
             );
-            physical_control(&program, physical_entry, &plan, &routes);
-            crate::llvm::render_verified_program_with_entry(&program, physical_entry)
+            let (root, held, writer) = physical_control(&program, physical_entry, &plan, &routes);
+            let llvm = crate::llvm::render_verified_program_with_entry(&program, physical_entry)
                 .expect("actual LLVM rendering");
+            verify_frame_lifetime(&llvm, &program, physical_entry, root);
+            without_writer_drop_must_fail(&mut program, physical_entry, root, held, writer);
         }
     }
 }
