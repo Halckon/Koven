@@ -1,5 +1,6 @@
 //! Subset rules for local variables, assignments, field replacement (SPEC-0358), and drop facts.
 mod conditional_drop;
+pub(super) mod inline_reach;
 mod nested_owner;
 mod unused_result;
 mod value_class;
@@ -280,13 +281,12 @@ impl Checker<'_, '_> {
                 self.migrated = true;
                 self.copyability_of(target_ty) == Copyability::Copyable
                     || !descriptor.falls_through()
+                    // 根槽绑定的旧值在下一次赋值前已移走或析构，由重新初始化核对。
+                    || self.inputs.lives_in_slot(symbol)
                     || self.inputs.owned.drops().iter().any(|fact| {
                         fact.point() == UnitDropPoint::BeforeReplacement(assignment_id)
                             && fact.target()
-                                == UnitDropTarget::ReplacedInout {
-                                    assignment: assignment_id,
-                                    symbol,
-                                }
+                                == self.inputs.replaced_through_loan(assignment_id, symbol)
                     })
             }
             None => {
@@ -298,7 +298,6 @@ impl Checker<'_, '_> {
         let ok = mode_ok && self.delivered(value);
         if ok
             && self.parameter_mode(symbol) == Some(ParameterMode::Inout)
-            && self.copyability_of(target_ty) == Copyability::MoveOnly
             && descriptor.falls_through()
         {
             self.replacements.insert(assignment_id);
@@ -346,37 +345,10 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let (owner, is_this) = match projection.receiver() {
-            UnitAggregateProjectionReceiver::Expression(receiver) => {
-                if receiver.source_unit() != self.inputs.source_unit {
-                    return false;
-                }
-                let is_this = self
-                    .inputs
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .get(self.ungrouped(receiver.expression()))
-                    .is_ok_and(|node| matches!(node.payload(), Expression::This));
-                (Owner::Expression(receiver.expression()), is_this)
-            }
-            UnitAggregateProjectionReceiver::This(declaration) => (Owner::This(declaration), true),
-        };
         // SPEC-0952：接收者本身是字段投影链时，被赋值字段的 owner 取链末端类型。
-        let owner_ok = (self.nested_receiver_owner(projection.receiver()))
-            .or_else(|| self.owner_type(owner, ParameterMode::Inout))
-            .is_some_and(|owner| {
-                self.class_field(owner, projection.field())
-                    || (is_this
-                        && (self.value_class(owner) || self.move_value_class(owner))
-                        && self.value_signature(owner).is_some_and(|(nominal, args)| {
-                            args.is_empty()
-                                && nominal
-                                    .fields()
-                                    .iter()
-                                    .any(|field| field.symbol() == projection.field())
-                        }))
-            });
+        let owner_ok = self
+            .assigned_owner(projection.receiver())
+            .is_some_and(|owner| self.nominal_field(owner, projection.field()));
         if !owner_ok || !self.delivered(value) {
             return false;
         }
@@ -409,7 +381,7 @@ impl Checker<'_, '_> {
                     {
                         return true;
                     }
-                    let direct = self.shared_if_entry_drop(control, branch, fact.target());
+                    let direct = self.callable_entry_drop(control, branch, fact.target());
                     if let UnitDropTarget::Named(symbol) = fact.target()
                         && self.fact_in_function(fact.value_origin())
                         && !self.inside_lambda(fact.value_origin())
@@ -439,6 +411,7 @@ impl Checker<'_, '_> {
                         && matches!(fact.target(),
                             UnitDropTarget::ReplacedField { assignment: replaced, .. }
                             | UnitDropTarget::ReplacedInout { assignment: replaced, .. }
+                            | UnitDropTarget::ReplacedCapture { assignment: replaced, .. }
                                 if replaced == assignment)
                 }
                 UnitDropPoint::LambdaEntry(lambda) => {
@@ -463,7 +436,8 @@ impl Checker<'_, '_> {
                 | UnitDropTarget::Temporary(_)
                 | UnitDropTarget::ReplacedField { .. }
                 | UnitDropTarget::ReplacedInout { .. } => true,
-                UnitDropTarget::ReplacedCapture { .. } => false,
+                UnitDropTarget::ReplacedCapture { closure, .. } => matches!(&self.inputs.body,
+                    RefineBody::Lambda(thunk) if thunk.expression == closure),
                 UnitDropTarget::This(owner) => self.inputs.receiver.is_some_and(|receiver| {
                     receiver.owner == owner && receiver.mode == ParameterMode::Value
                 }),
@@ -942,7 +916,8 @@ impl Checker<'_, '_> {
                         self.value_class(owner) && self.nominal_field(owner, projection.field())
                     }) && self.expression(receiver_expr);
                 }
-                if self.temporary_value_call(inner) {
+                // `(o ?: V(4)).a`、`(if (b) x else y).a`：先得到选出的值，再从中复制字段。
+                if self.temporary_value_call(inner) || self.inputs.is_joined_value(inner) {
                     return self.computed_value_class_field(
                         inner,
                         receiver_expr,

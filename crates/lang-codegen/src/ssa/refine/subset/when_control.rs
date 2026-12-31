@@ -112,21 +112,9 @@ impl Checker<'_, '_> {
                     self.owner_tails
                         .extend(tail.map(|tail| self.id(self.ungrouped(tail))));
                 }
-                let case_mark = self.borrowed_cases.len();
-                if entry.conditions.len() == 1
-                    && let WhenCondition::Expression(cond) = entry.conditions[0]
-                {
-                    self.borrowed_cases.extend(
-                        self.inputs
-                            .borrowed_if_cases(cond)
-                            .into_iter()
-                            .map(|(_, case)| case),
-                    );
-                }
                 let matched_symbols: BTreeSet<UnitSymbolId> = matched.keys().copied().collect();
                 let unmatched_views = std::mem::replace(&mut self.view_symbols, matched_symbols);
                 let body_ok = self.statement(entry.body);
-                self.borrowed_cases.truncate(case_mark);
                 if !body_ok {
                     return false;
                 }

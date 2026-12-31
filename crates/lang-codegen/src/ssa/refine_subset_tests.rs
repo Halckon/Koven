@@ -146,14 +146,14 @@ fn nullable_functions_inside_the_subset_are_routed() {
     }
 }
 
-/// These sources remain outside current refinement admission; the test constrains
-/// routing, not whether the selected per-family path succeeds.
+/// SPEC-1573：`inout` 可空类判空时只读重借一次，分支内可直接借用载荷。
 #[test]
-fn inout_nullable_class_without_a_shared_non_null_proof_keeps_the_per_family_path() {
+fn a_tested_inout_nullable_class_lends_its_payload() {
     let source = "class Item()\nfun inspect(r: Item): Unit {}\n\
                   fun f(inout r: Item?): Unit { if (r != null) { inspect(r) } }";
-    let (_, routed) = route(source);
-    assert!(!routed, "{source}");
+    let (result, routed) = route(source);
+    assert!(routed, "{source}");
+    result.unwrap_or_else(|error| panic!("{source}: {error:?}"));
 }
 
 #[test]

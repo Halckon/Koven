@@ -53,7 +53,7 @@ Copyable 结果不变。两类结果仍按读取检查：含函数值的类型�
 
 | 写法 | 现象 |
 |---|---|
-| Elvis 右侧移走带 `deinit` 的局部（具名左侧同样）；泛型函数里的 `f() ?: b`，`b: T` | `UnsupportedNode`：前者的另一条边需要条件析构资源，属 E2/E3；后者见上节 |
+| Elvis 右侧移走带 `deinit` 的局部（具名左侧同样）；泛型函数里的 `f() ?: b`，`b: T` | `UnsupportedNode`：前者的另一条边需要条件析构资源，属 E2/E3；后者现在由前端检查，见 [SPEC-1565](1565-v1-generic-value-results.md) |
 | `when (x) { null -> P(9); else -> x }` 移走带 `deinit` 的具名 `x` | `check` 报 deferred codegen facts，同属 E2/E3；`if (x != null) x else P(9)` 可用 |
 | 收窄后的 owner 直接作容器元素或构造实参：`listOf(x)` | `UnsupportedNode`，见 [SPEC-1334](1334-narrowed-nullable-moves.md) |
 | `when { x == null -> …; else -> x }` 的结果不收窄为 `T` | 前端把结果推断为 `T?` |

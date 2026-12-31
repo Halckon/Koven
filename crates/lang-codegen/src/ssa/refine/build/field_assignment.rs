@@ -1,6 +1,7 @@
 //! Field assignment evaluates the replacement before acquiring exclusive access.
 use super::{
     Builder, Lowered,
+    inline_place::Reach,
     value::field::{OwnerLoan, OwnerRef},
 };
 use crate::ssa::{
@@ -15,7 +16,7 @@ use lang_frontend::{
     source::Span,
     type_checking::{
         UnitAggregateProjectionDescriptor, UnitAggregateProjectionKind,
-        UnitAggregateProjectionReceiver,
+        UnitAggregateProjectionReceiver, UnitTypeId,
     },
 };
 
@@ -38,8 +39,17 @@ impl Builder<'_, '_> {
             // 写入须先从可空层取出整个对象，或整体替换值类，而遍历还借着它。
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
+        self.owned_class(expression, symbol)
+    }
+
+    /// 未判空、由当前函数拥有的普通类局部；它的各字段可以分别借用。
+    fn owned_class(
+        &mut self,
+        expression: ExpressionId,
+        symbol: lang_frontend::name_resolution::UnitSymbolId,
+    ) -> Result<Option<Slot>, LoweringError> {
         if self.borrowed.contains_key(&symbol)
-            || narrowed
+            || self.narrowed_view(expression)?.is_some()
             || !self.is_class(self.expression_type(expression)?)
         {
             return Ok(None);
@@ -103,26 +113,7 @@ impl Builder<'_, '_> {
             }
             OwnerRef::Expression(_) | OwnerRef::This(_) => None,
         };
-        if let Some(receiver) = nested {
-            // SPEC-0952：复用单层 HeapFieldReplace，只把接收者借用换成逐层独占字段借用。
-            let loans = self.nested_owner_loans(receiver, span)?;
-            let leaf = loans
-                .last()
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
-                .loan;
-            self.push(
-                ROp::HeapFieldReplace {
-                    receiver: leaf,
-                    field,
-                    value: replacement,
-                },
-                Vec::new(),
-                span,
-            )?;
-            for loan in loans.into_iter().rev() {
-                self.end_owner_loan(loan, span)?;
-            }
-        } else if let Some(owner) = direct {
+        if let Some(owner) = direct {
             let field_type = self.c(projection.ty());
             let target = self.ssa_type(field_type, span)?;
             let loan = self.borrow_owned_heap_field(owner, field, target, span)?;
@@ -139,23 +130,16 @@ impl Builder<'_, '_> {
             };
             self.push(op, Vec::new(), span)?;
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        } else if nested.is_none()
+            && let Some(parent) = self.held_field_parent(owner, owner_type)?
+        {
+            let field_type = self.c(projection.ty());
+            self.replace_held_sibling(parent, field, replacement, field_type, span)?;
         } else {
-            let loan = self.owner_loan(owner, LoanKind::Exclusive, span)?;
-            let op = if self.is_value_class(owner_type) {
-                ROp::InlineFieldReplace {
-                    receiver: loan.loan,
-                    field,
-                    value: replacement,
-                }
-            } else {
-                ROp::HeapFieldReplace {
-                    receiver: loan.loan,
-                    field,
-                    value: replacement,
-                }
-            };
-            self.push(op, Vec::new(), span)?;
-            self.end_owner_loan(loan, span)?;
+            // SPEC-0952：接收者为字段链时逐层独占到它自身。
+            let loans = self.assigned_owner_loans(owner, owner_type, nested, span)?;
+            self.replace_field(&loans, owner_type, field, replacement, span)?;
+            self.end_owner_loans(loans, span)?;
         }
         let replaced = self.collect_drops(UnitDropPoint::BeforeReplacement(self.unit(assignment)));
         self.finish_drops(&replaced);
@@ -210,25 +194,7 @@ impl Builder<'_, '_> {
             OwnerRef::Expression(_) | OwnerRef::This(_) => None,
         };
         // Snapshot the current field value before RHS evaluation can read or mutate it.
-        let current = if let Some(receiver) = nested {
-            let loans = self.nested_owner_loans(receiver, span)?;
-            let leaf = loans
-                .last()
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
-                .loan;
-            let current = self.value(
-                ROp::HeapFieldRead {
-                    receiver: leaf,
-                    field,
-                },
-                EntityType::Value(ssa_field_ty),
-                span,
-            )?;
-            for loan in loans.into_iter().rev() {
-                self.end_owner_loan(loan, span)?;
-            }
-            current
-        } else if let Some(owner_slot) = direct {
+        let current = if let Some(owner_slot) = direct {
             let loan = self.borrow_owned_heap_field(owner_slot, field, ssa_field_ty, span)?;
             let current = self.value(
                 ROp::ReadLoan { loan },
@@ -237,39 +203,43 @@ impl Builder<'_, '_> {
             )?;
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
             current
-        } else if self.is_value_class(owner_type) {
-            let loan = self.owner_loan(owner, LoanKind::Exclusive, span)?;
-            let shared = self.shared_operand(loan, span)?;
-            let field_loan = self.value(
-                ROp::SharedFieldLoan {
-                    base: shared.loan,
-                    field,
-                },
-                EntityType::Loan {
-                    kind: LoanKind::Shared,
-                    target: ssa_field_ty,
-                },
-                span,
-            )?;
-            let current = self.value(
-                ROp::ReadLoan { loan: field_loan },
-                EntityType::Value(ssa_field_ty),
-                span,
-            )?;
-            self.push(ROp::BorrowEnd { loan: field_loan }, Vec::new(), span)?;
-            self.end_owner_loan(shared, span)?;
-            self.end_owner_loan(loan, span)?;
+        } else if nested.is_some() || self.is_value_class(owner_type) {
+            let loans = self.assigned_owner_loans(owner, owner_type, nested, span)?;
+            let leaf = loans
+                .last()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+                .loan;
+            let current = if self.is_value_class(owner_type) {
+                self.inline_field_copy(leaf, field, ssa_field_ty, span)?
+            } else {
+                self.value(
+                    ROp::HeapFieldRead {
+                        receiver: leaf,
+                        field,
+                    },
+                    EntityType::Value(ssa_field_ty),
+                    span,
+                )?
+            };
+            self.end_owner_loans(loans, span)?;
             current
         } else {
             let loan = self.owner_loan(owner, LoanKind::Shared, span)?;
-            let current = self.value(
-                ROp::HeapFieldRead {
-                    receiver: loan.loan,
-                    field,
-                },
-                EntityType::Value(ssa_field_ty),
-                span,
-            )?;
+            // 循环独占着另一个字段时，只借出所读字段。
+            let current = if let Some(parent) = self.held_field_parent(owner, owner_type)?
+                && let EntityType::Loan { target, .. } = self.body.slots[parent.0]
+            {
+                self.read_field_through(parent, target, field, ssa_field_ty, span)?
+            } else {
+                self.value(
+                    ROp::HeapFieldRead {
+                        receiver: loan.loan,
+                        field,
+                    },
+                    EntityType::Value(ssa_field_ty),
+                    span,
+                )?
+            };
             self.end_owner_loan(loan, span)?;
             current
         };
@@ -281,25 +251,7 @@ impl Builder<'_, '_> {
         };
         self.deliver(value);
         let result = self.scalar_compound_arithmetic(current, right, field_type, operator, span)?;
-        if let Some(receiver) = nested {
-            let loans = self.nested_owner_loans(receiver, span)?;
-            let leaf = loans
-                .last()
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
-                .loan;
-            self.push(
-                ROp::HeapFieldReplace {
-                    receiver: leaf,
-                    field,
-                    value: result,
-                },
-                Vec::new(),
-                span,
-            )?;
-            for loan in loans.into_iter().rev() {
-                self.end_owner_loan(loan, span)?;
-            }
-        } else if let Some(owner_slot) = direct {
+        if let Some(owner_slot) = direct {
             let loan = self.borrow_owned_heap_field(owner_slot, field, ssa_field_ty, span)?;
             self.push(
                 ROp::LoanMutate {
@@ -310,27 +262,48 @@ impl Builder<'_, '_> {
                 span,
             )?;
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        } else if nested.is_none()
+            && let Some(parent) = self.held_field_parent(owner, owner_type)?
+        {
+            self.replace_held_sibling(parent, field, result, field_type, span)?;
         } else {
-            let loan = self.owner_loan(owner, LoanKind::Exclusive, span)?;
-            let op = if self.is_value_class(owner_type) {
-                ROp::InlineFieldReplace {
-                    receiver: loan.loan,
-                    field,
-                    value: result,
-                }
-            } else {
-                ROp::HeapFieldReplace {
-                    receiver: loan.loan,
-                    field,
-                    value: result,
-                }
-            };
-            self.push(op, Vec::new(), span)?;
-            self.end_owner_loan(loan, span)?;
+            // SPEC-0952：接收者为字段链时逐层独占到它自身。
+            let loans = self.assigned_owner_loans(owner, owner_type, nested, span)?;
+            self.replace_field(&loans, owner_type, field, result, span)?;
+            self.end_owner_loans(loans, span)?;
         }
         let replaced = self.collect_drops(UnitDropPoint::BeforeReplacement(self.unit(assignment)));
         self.finish_drops(&replaced);
         Ok(Lowered::Unit)
+    }
+
+    /// 经末项借用替换 `owner_type` 的一个字段，旧值随之析构。
+    fn replace_field(
+        &mut self,
+        loans: &[OwnerLoan],
+        owner_type: UnitTypeId,
+        field: usize,
+        value: Slot,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let receiver = loans
+            .last()
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+            .loan;
+        let op = if self.is_value_class(owner_type) {
+            ROp::InlineFieldReplace {
+                receiver,
+                field,
+                value,
+            }
+        } else {
+            ROp::HeapFieldReplace {
+                receiver,
+                field,
+                value,
+            }
+        };
+        self.push(op, Vec::new(), span)
     }
 
     /// `expression`（去括号后）是普通字段投影时返回其描述。
@@ -355,6 +328,61 @@ impl Builder<'_, '_> {
         receiver: ExpressionId,
         span: Span,
     ) -> Result<Vec<OwnerLoan>, LoweringError> {
+        if let Some(loan) = self.held_container(receiver)? {
+            return Ok(vec![OwnerLoan::unscoped(loan)]);
+        }
+        self.chain_owner_loans(receiver, false, span)
+    }
+
+    /// 同上，但自有对象只借首个字段：同一次调用的实参仍可借用它的其他字段。
+    pub(in crate::ssa::refine::build) fn field_owner_loans(
+        &mut self,
+        receiver: ExpressionId,
+        span: Span,
+    ) -> Result<Vec<OwnerLoan>, LoweringError> {
+        if self.held_container(receiver)?.is_some() {
+            return self.nested_owner_loans(receiver, span);
+        }
+        let (mut loans, reach) = self.reach_chain(receiver, true, span)?;
+        let ty = self.expression_type(receiver)?;
+        self.lend_reach(&mut loans, reach, ty, span)?;
+        Ok(loans)
+    }
+
+    /// 元素或内层容器所在的字段容器：值类之内的容器由当前路径拥有时，直接返回该值而不借出。
+    pub(in crate::ssa::refine::build) fn container_owner_loans(
+        &mut self,
+        container: ExpressionId,
+        span: Span,
+    ) -> Result<Vec<OwnerLoan>, LoweringError> {
+        if self.held_container(container)?.is_some() {
+            return self.nested_owner_loans(container, span);
+        }
+        self.chain_owner_loans(container, true, span)
+    }
+
+    /// `leaf_only`：根为自有的类局部时不借整个对象，只借链上首个字段，兄弟字段仍可读写。
+    /// 末项是字段自身：通常是独占借用；值类之内由当前路径拥有的字段则是值本身。
+    pub(in crate::ssa::refine::build) fn chain_owner_loans(
+        &mut self,
+        receiver: ExpressionId,
+        leaf_only: bool,
+        span: Span,
+    ) -> Result<Vec<OwnerLoan>, LoweringError> {
+        let (mut loans, reach) = self.reach_chain(receiver, leaf_only, span)?;
+        if let Reach::Owned(slot) = reach {
+            loans.push(OwnerLoan::unscoped(slot));
+        }
+        Ok(loans)
+    }
+
+    /// 从根逐层走到字段 `receiver`，并返回它当前位于何处。
+    pub(super) fn reach_chain(
+        &mut self,
+        receiver: ExpressionId,
+        leaf_only: bool,
+        span: Span,
+    ) -> Result<(Vec<OwnerLoan>, Reach), LoweringError> {
         let projection = self
             .field_projection(receiver)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
@@ -370,47 +398,75 @@ impl Builder<'_, '_> {
             }
             _ => None,
         };
-        let (mut loans, base_type) = match inner {
+        let (mut loans, reach, base_type) = match inner {
             Some(inner) => {
-                let loans = self.nested_owner_loans(inner, span)?;
-                (loans, self.expression_type(inner)?)
+                let (loans, reach) = self.reach_chain(inner, leaf_only, span)?;
+                (loans, reach, self.expression_type(inner)?)
             }
             None => {
                 let (owner, owner_type, _) = self.projection_owner(projection.receiver(), span)?;
-                if let OwnerRef::Expression(expression) = owner
-                    && self.iterates_root(expression)?
-                    && let Some(owner) = self.argument_owned_class(expression, span)?
-                {
-                    let field = *self
-                        .types
-                        .field_indices
-                        .get(&(owner_type, projection.field()))
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                    let target = self.ssa_type(self.c(projection.ty()), span)?;
-                    return Ok(vec![OwnerLoan {
-                        loan: self.borrow_owned_heap_field(owner, field, target, span)?,
-                        scoped: true,
-                        narrowed: None,
-                    }]);
-                }
-                (
-                    vec![self.owner_loan(owner, LoanKind::Exclusive, span)?],
-                    owner_type,
-                )
+                let mut loans = Vec::new();
+                let reach = if self.is_value_class(owner_type) {
+                    self.inline_root(owner, &mut loans, span)?
+                } else if let Some(owner) = self.direct_field_owner(owner, leaf_only, span)? {
+                    Reach::Owned(owner)
+                } else {
+                    let base = self.owner_loan(owner, LoanKind::Exclusive, span)?;
+                    loans.push(base);
+                    Reach::Lent {
+                        loan: base.loan,
+                        source: None,
+                    }
+                };
+                (loans, reach, owner_type)
             }
         };
-        let base = loans
-            .last()
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
-            .loan;
-        let target = self.ssa_type(self.c(projection.ty()), span)?;
-        let loan =
-            self.borrow_exclusive_heap_field(base, base_type, projection.field(), target, span)?;
-        loans.push(OwnerLoan {
-            loan,
-            scoped: true,
-            narrowed: None,
-        });
-        Ok(loans)
+        let reach = self.reach_field(&mut loans, reach, base_type, projection, span)?;
+        Ok((loans, reach))
+    }
+
+    /// 只借首个字段、不借整个对象的自有类局部。
+    fn direct_field_owner(
+        &mut self,
+        owner: OwnerRef,
+        leaf_only: bool,
+        span: Span,
+    ) -> Result<Option<Slot>, LoweringError> {
+        match owner {
+            OwnerRef::Expression(expression) if self.iterates_root(expression)? => {
+                self.argument_owned_class(expression, span)
+            }
+            OwnerRef::Expression(expression) if leaf_only => {
+                match self.named_container_symbol(expression, span) {
+                    Ok(symbol) => self.owned_class(expression, symbol),
+                    Err(_) => Ok(None),
+                }
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// 赋值目标 `owner.f` 的 `owner`：末项是它的独占借用。
+    fn assigned_owner_loans(
+        &mut self,
+        owner: OwnerRef,
+        owner_type: UnitTypeId,
+        nested: Option<ExpressionId>,
+        span: Span,
+    ) -> Result<Vec<OwnerLoan>, LoweringError> {
+        match nested {
+            Some(receiver) => {
+                if self.held_container(receiver)?.is_some() {
+                    return self.nested_owner_loans(receiver, span);
+                }
+                let (mut loans, reach) = self.reach_chain(receiver, false, span)?;
+                self.lend_reach(&mut loans, reach, owner_type, span)?;
+                Ok(loans)
+            }
+            None if self.is_value_class(owner_type) => {
+                self.inline_owner_loans(owner, owner_type, span)
+            }
+            None => Ok(vec![self.owner_loan(owner, LoanKind::Exclusive, span)?]),
+        }
     }
 }

@@ -10,7 +10,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
         state: &mut ValueState,
     ) -> Result<bool, OwnershipCheckingError> {
         let mut borrowed_roots = Vec::new();
-        if let Some(place) = self.checker.place(receiver)? {
+        if let Some(place) = self.checker.borrowed_operand_place(receiver)? {
             if !self.expression(receiver, DropExpressionUse::Place, state)? {
                 return Ok(false);
             }

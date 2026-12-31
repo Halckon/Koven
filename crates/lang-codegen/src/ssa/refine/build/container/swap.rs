@@ -21,6 +21,9 @@ impl Builder<'_, '_> {
             .container_swap(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let receiver = descriptor.receiver().expression();
+        let Some(address) = self.receiver_address(receiver, span)? else {
+            return Ok(Lowered::Diverged);
+        };
         let Some(first_index) = self.lower_index_with_receiver(
             descriptor.first_index().expression(),
             &[],
@@ -40,8 +43,15 @@ impl Builder<'_, '_> {
             return Ok(Lowered::Diverged);
         };
         let mut mutated = None;
-        let (owner, field_loans) = if let Ok(symbol) = self.named_container_symbol(receiver, span) {
-            let owner = if let Some(loan) = self.inout_loan(symbol) {
+        let (owner, field_loans) = if let Some(address) = &address.0 {
+            let loans = self.receiver_container(address, span)?;
+            let leaf = loans
+                .last()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+                .loan;
+            (leaf, loans)
+        } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
+            let owner = if let Some(loan) = self.writable_loan(receiver, symbol)? {
                 self.end_views_of(symbol, span)?;
                 loan
             } else {

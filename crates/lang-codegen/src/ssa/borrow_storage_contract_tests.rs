@@ -152,8 +152,9 @@ fun entry() { probe("early".clone(), true); probe("normal".clone(), false) }"#,
     }
 }
 
+/// 别名与来源同在一个词法作用域，之后的分支只在内部再借出它（SPEC-1566）。
 #[test]
-fn map_child_alias_keeps_the_compatibility_gate_before_reachability() {
+fn map_child_alias_is_lent_inside_a_later_branch() {
     let source = r#"fun probe(owner: Map<String, String>, own flag: Boolean): Unit {
     borrow val parent = owner
     borrow val child = parent
@@ -161,13 +162,9 @@ fn map_child_alias_keeps_the_compatibility_gate_before_reachability() {
 }
 fun entry() {}"#;
     for source in [source.to_owned(), source.replace("Map<", "MutableMap<")] {
-        let control = r#"if (flag) { val count = child.size; println("branch") }"#;
-        for (lower, prefix_len) in [(single as fn(&str) -> _, 0), (unit, "package p\n".len())] {
-            let error = lower(&source).err().expect("retained Map alias gate");
-            assert_eq!(error.kind, super::LoweringErrorKind::UnsupportedNode);
-            let span = error.span.expect("original compatibility error range");
-            let start = source.find(control).unwrap() + prefix_len;
-            assert_eq!((span.start(), span.end()), (start, start + control.len()));
+        for lower in [single as fn(&str) -> _, unit] {
+            let program = lower(&source).expect("a lexical Map alias");
+            verify_program(&program).unwrap();
         }
     }
 }

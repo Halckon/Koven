@@ -537,7 +537,7 @@ pub(in crate::ssa) mod unit_root_primitive_tests {
     };
 
     use super::super::{
-        LoweringError, LoweringErrorKind,
+        LoweringError,
         model::{Function, Operation, Program},
         render::render_program,
         unit_lower::{constant::lower_constant_unit_with_entry, lower_scalar_unit_with_entry},
@@ -797,12 +797,12 @@ pub(in crate::ssa) mod unit_root_primitive_tests {
     }
 
     #[test]
-    fn unit_root_primitive_projection_boundaries_remain_explicit() {
+    fn unit_root_primitive_projected_element_exchanges_through_one_local() {
         let source = "fun entry(): String {\nvar items = arrayOf(\"old\")\nreturn replace(&items[0], \"new\")\n}";
-        let error = lower(source, false)
-            .err()
-            .expect("indexed roots remain outside this slice");
-        assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
+        // SPEC-1575：元素与持有新值的局部交换一次，不经过根替换。
+        let program = lower(source, false).expect("indexed element replacement lowers");
+        assert_eq!(count(entry(&program), "ProjectedSwap"), 1);
+        assert_eq!(count(entry(&program), "RootReplace"), 0);
     }
 
     #[test]

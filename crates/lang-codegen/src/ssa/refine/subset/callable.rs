@@ -89,8 +89,7 @@ impl Checker<'_, '_> {
                     self.known.contains(&symbol)
                         && (self.view_parameter(symbol)
                             || self.callables.contains(&symbol)
-                            || values.is_empty()
-                                && matches!(&self.inputs.body, RefineBody::Lambda(thunk)
+                            || matches!(&self.inputs.body, RefineBody::Lambda(thunk)
                             if thunk.captures.iter().any(|capture| capture.symbol == symbol
                                 && (capture.captured_view || capture.callable_view.is_some()))))
                 }),
@@ -285,7 +284,10 @@ impl Checker<'_, '_> {
             && self.inputs.typed.non_null_use(self.id(root)).is_none()
             && self.reference(root).is_some_and(|symbol| {
                 self.known.contains(&symbol)
-                    && self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
+                    && matches!(
+                        self.parameter_mode(symbol),
+                        Some(ParameterMode::Borrow | ParameterMode::Inout)
+                    )
                     && self.symbol_type(symbol).is_some_and(|ty| self.string(ty))
             })
     }
@@ -403,9 +405,8 @@ impl Checker<'_, '_> {
                 self.shared_field_read_type(root, None) == Some(parameter),
                 true,
             )
-        } else if let Some(field) = self.inputs.borrowed_case_field(id) {
-            let active = self.active_borrowed_case(&field);
-            (active, active)
+        } else if self.inputs.borrowed_case_field(id).is_some() {
+            (true, true)
         } else if let Some(ok) = self.borrowed_enum_payload(projection) {
             (ok, ok)
         } else {
@@ -699,10 +700,9 @@ impl Checker<'_, '_> {
         {
             return None;
         }
-        if let Some(field) = self.inputs.borrowed_case_field(id) {
-            let active = self.active_borrowed_case(&field);
-            self.migrated |= active;
-            return active.then_some(field_ty);
+        if self.inputs.borrowed_case_field(id).is_some() {
+            self.migrated = true;
+            return Some(field_ty);
         }
         if allow_local_root
             && self.inputs.owned_case_payload(projection)
@@ -738,6 +738,12 @@ impl Checker<'_, '_> {
                         return Some(field_ty);
                     }
                     parent
+                } else if self
+                    .inputs
+                    .box_value_access(self.ungrouped(receiver_expr))
+                    .is_some()
+                {
+                    return self.box_field_read_type(root).filter(|ty| *ty == field_ty);
                 } else {
                     if !self.plain(receiver_expr) {
                         return None;
@@ -987,14 +993,5 @@ impl Checker<'_, '_> {
                 || self.named_nothing_call(descriptor)
                 || (!self.migrated && self.direct_companion_factory_call(expression)));
         ok
-    }
-
-    pub(super) fn wraps_string_borrow_argument(
-        &self,
-        value: ExpressionId,
-        parameter: UnitTypeId,
-    ) -> bool {
-        self.inputs
-            .string_borrow_adaptation(self.id(value), parameter)
     }
 }

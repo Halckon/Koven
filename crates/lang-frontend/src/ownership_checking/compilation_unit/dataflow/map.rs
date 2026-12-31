@@ -120,13 +120,14 @@ impl Checker<'_> {
     ) -> Result<Flows, OwnershipCheckingError> {
         let receiver = put.receiver().expression();
         let diagnostic_count = self.diagnostics.len();
-        let flows = self.check_expression(
+        let mut flows = self.check_expression(
             receiver,
             state,
             ExpressionUse::Place {
                 parameter_span: None,
             },
         )?;
+        let held = self.hold_enclosing_element(put.expression(), receiver, &mut flows)?;
         let flows = self.chain_expression(
             flows,
             put.key().expression(),
@@ -141,6 +142,9 @@ impl Checker<'_> {
                 parameter_span: None,
             },
         )?;
+        if held {
+            self.end_index_receiver(put.expression(), diagnostic_count, &mut flows)?;
+        }
         if self.diagnostics.len() != diagnostic_count {
             return Ok(flows);
         }
@@ -163,8 +167,17 @@ impl Checker<'_> {
             )?);
             return Ok(flows);
         }
-        if let Some(place) = self.place(receiver)? {
-            self.access_place(&place, AccessKind::Mutation, span, None, state)?;
+        if let Some(place) = self.borrowed_operand_place(receiver)?
+            && self.access_place_with_expression(
+                &place,
+                Some(receiver),
+                AccessKind::Mutation,
+                span,
+                None,
+                state,
+            )?
+        {
+            self.prove_element_field(receiver)?;
         }
         if self.diagnostics.len() == diagnostic_count {
             self.reject_borrowed_closure_escape(put.value().expression(), state)?;

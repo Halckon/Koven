@@ -51,7 +51,7 @@ mod tagged;
 mod thread;
 #[cfg(test)]
 pub(super) mod trim_gate_probe;
-use super::{RefineBody, RefineInputs, value_equality::ValueEquality};
+use super::{RefineBody, RefineInputs};
 use crate::ssa::{
     lowering_support::string_literal, unit_plan::resolve_nominal_runtime_field_types,
 };
@@ -133,11 +133,8 @@ struct Checker<'i, 'a> {
     range_view_bindings: BTreeSet<UnitSymbolId>,
     /// MoveOnly nullable bindings whose non-null proof view is active in the current branch.
     view_symbols: BTreeSet<UnitSymbolId>,
-    borrowed_cases: Vec<super::borrowed_box::Case>,
     /// Name references already checked as non-consuming reads of a When view.
     when_view_reads: BTreeSet<UnitExpressionId>,
-    /// Multi-arm String matches grant access only to checked shared arguments.
-    string_when_arguments: BTreeSet<UnitExpressionId>,
 }
 fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> (bool, bool) {
     let mut known: BTreeSet<_> = inputs.parameters.iter().copied().collect();
@@ -413,6 +410,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                 || checker.has_local_destructuring
                 || checker.has_refine_only_when
                 || checker.has_function_value_call
+                || inputs.direct_capture_calls.is_some()
                 || matches!(inputs.body, RefineBody::Lambda(_))
                 || checker.scope_requires_refine_without_when()
         )
@@ -567,9 +565,7 @@ impl<'i, 'a> Checker<'i, 'a> {
             sequential_elements: BTreeSet::new(),
             range_view_bindings: BTreeSet::new(),
             view_symbols: BTreeSet::new(),
-            borrowed_cases: Vec::new(),
             when_view_reads: BTreeSet::new(),
-            string_when_arguments: BTreeSet::new(),
         }
     }
 }
@@ -595,21 +591,8 @@ pub(super) fn type_demands(inputs: &RefineInputs<'_>) -> Vec<UnitTypeId> {
     for (expression, node) in inputs.parsed.ast().expressions().iter() {
         let span = node.span();
         if item.start() <= span.start() && span.end() <= item.end() {
-            if !compares_discriminants
-                && let Expression::Binary {
-                    operator: BinaryOperator::Equal | BinaryOperator::NotEqual,
-                    left,
-                    right,
-                    ..
-                } = node.payload()
-                && let (Some(left), Some(right)) = (
-                    checker.expression_type(*left),
-                    checker.expression_type(*right),
-                )
-            {
-                compares_discriminants = ValueEquality::comparison(inputs, left, right)
-                    .is_some_and(|plan| plan.requires_discriminant());
-            }
+            compares_discriminants =
+                compares_discriminants || checker.compares_discriminants(node.payload());
             let id = UnitExpressionId::new(inputs.source_unit, expression);
             checker.demand_prefix_nullable_arguments(id, node.payload(), &mut demands);
             if let Some(ty) = inputs.typed.expression_type(id) {

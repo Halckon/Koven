@@ -18,8 +18,8 @@ use lang_frontend::{
 const PROVIDER: &str = "package p\r\nclass Resource {}\r\nclass Holder(val items: MutableList<Int>)\r\nfun take(own value: Resource): Unit {}\r\nfun inspect(value: Resource): Int = 1";
 const VALID: &str = "package q\r\nimport p.Resource\r\nimport p.take\r\nimport p.inspect as read\r\nfun use(own value: Resource): Unit { val count = /* 界é😀 */ read(value)\r\ntake(value) }";
 const MOVED: &str = "package q\r\nimport p.Resource\r\nimport p.take\r\nfun use(own value: Resource): Unit { take(value)\r\n/* 界é😀 */ take(value) }";
-// 元素字段中的容器再取下标仍暂缓（SPEC-1380 显式边界）。
-const DEFERRED: &str = "package q\r\nimport p.Holder\r\nfun use(inout holders: MutableList<Holder>): Unit { holders[0].items[0] = 1 }";
+// 写入临时容器的元素字段中的容器仍暂缓（SPEC-1574）。
+const DEFERRED: &str = "package q\r\nimport p.Holder\r\nfun make(): MutableList<Holder> = make()\r\nfun use(): Unit { make()[0].items[0] = 1 }";
 
 #[test]
 fn temporary_move_only_enum_has_one_drop_at_each_when_exit() {

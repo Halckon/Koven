@@ -5,11 +5,47 @@ use crate::{
     diagnostic::{Diagnostic, Severity},
     ownership_checking::OwnershipBindingKind,
     parser::{AssignmentOperator, Expression},
+    type_checking::{
+        ExpressionCategory, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
+    },
 };
 
 use super::{AccessKind, Checker, ExpressionUse, Flows, OwnershipCheckingError, State};
 
 impl Checker<'_> {
+    /// `mk().f = v`：字段链的根是临时值。临时值不是可变 place，与 `&mk().f` 一样不能写入。
+    fn assigns_temporary_field(
+        &self,
+        target: ExpressionId,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let mut root = target;
+        let mut projected = false;
+        loop {
+            let id = self.unit_expression(root);
+            if let Expression::Group { expression } =
+                self.parsed.ast().expressions().get(root)?.payload()
+            {
+                root = *expression;
+                continue;
+            }
+            match self.typed.aggregate_projection(id) {
+                Some(field) if field.kind() == UnitAggregateProjectionKind::Field => {
+                    let UnitAggregateProjectionReceiver::Expression(receiver) = field.receiver()
+                    else {
+                        return Ok(false);
+                    };
+                    root = receiver.expression();
+                    projected = true;
+                }
+                _ => {
+                    return Ok(projected
+                        && self.typed.expression_category(id)
+                            == Some(ExpressionCategory::Temporary));
+                }
+            }
+        }
+    }
+
     pub(super) fn check_assignment(
         &mut self,
         assignment: ExpressionId,
@@ -62,11 +98,7 @@ impl Checker<'_> {
         });
         let mut flows = if element_assignment {
             // Evaluate receiver and index once, without acquiring an element loan.
-            let mut flows = self.check_assignment_address(target, state)?;
-            if let Some(next) = flows.next.take() {
-                flows.merge(self.check_escaping_expression(value, next, usage)?);
-            }
-            flows
+            self.check_element_assignment_value(target, value, state)?
         } else if element_field {
             self.check_element_field_value(assignment, target, value, state)?
         } else if caller_storage {
@@ -110,7 +142,8 @@ impl Checker<'_> {
         let place = self.borrowed_operand_place(target)?;
         let rc_receiver = self.rc_value_receiver(target)?;
         let box_receiver = self.box_value_owner(target)?;
-        if (place.is_some() || rc_receiver.is_some() || box_receiver.is_some())
+        let temporary_field = place.is_none() && self.assigns_temporary_field(target)?;
+        if (place.is_some() || rc_receiver.is_some() || box_receiver.is_some() || temporary_field)
             && !self.is_mutable_place(target)?
         {
             let mut diagnostic = Diagnostic::new(
@@ -180,11 +213,18 @@ impl Checker<'_> {
             closure
         };
         if element_field {
-            // 只替换元素里的字段，容器绑定及其闭包来源都不变。
+            // 只替换元素之内的位置，容器绑定及其闭包来源都不变。
             if let Some(place) = place
                 && (operator == AssignmentOperator::Assign
                     || self.access_place(&place, AccessKind::Read, target_span, None, state)?)
-                && self.access_place(&place, AccessKind::Mutation, target_span, None, state)?
+                && self.access_place_with_expression(
+                    &place,
+                    Some(target),
+                    AccessKind::Mutation,
+                    target_span,
+                    None,
+                    state,
+                )?
             {
                 self.prove_element_field(target)?;
             }
@@ -269,7 +309,7 @@ impl Checker<'_> {
             // Element prefixes were already evaluated before the RHS, even for
             // temporary receivers without a named place.
             flows = self.chain_expression(flows, target, ExpressionUse::Read)?;
-            // 临时容器或嵌套在元素字段中的容器没有元素 place，不能凭读取事实放行写入。
+            // 临时容器没有元素 place，不能凭读取事实放行写入。
             self.element_field_reads
                 .remove(&self.unit_expression(target));
             if self.diagnostics.len() != diagnostic_count {

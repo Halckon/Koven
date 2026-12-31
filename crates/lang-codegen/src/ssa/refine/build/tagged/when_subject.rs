@@ -2,15 +2,16 @@
 use super::*;
 
 impl Builder<'_, '_> {
+    /// 枚举的共享借用；第二项存在时是从 `inout` 形参再借出的，由调用方在用完后归还。
     pub(in crate::ssa::refine::build) fn borrowed_enum_loan(
-        &self,
+        &mut self,
         root_ty: UnitTypeId,
         symbol: UnitSymbolId,
         span: Span,
-    ) -> Result<Slot, LoweringError> {
+    ) -> Result<(Slot, Option<Slot>), LoweringError> {
         let loan = if self
             .inputs
-            .borrowed_enum_this(root_ty)
+            .lent_enum_this(root_ty)
             .is_some_and(|(_, receiver)| receiver == symbol)
         {
             self.receiver
@@ -18,15 +19,18 @@ impl Builder<'_, '_> {
             self.borrowed.get(&symbol).copied()
         }
         .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        if self.body.slots[loan.0]
-            != (EntityType::Loan {
-                kind: LoanKind::Shared,
-                target: self.ssa_type(root_ty, span)?,
-            })
-        {
+        let shared = EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: self.ssa_type(root_ty, span)?,
+        };
+        if self.inputs.exclusive_formal(symbol) {
+            let view = self.value(ROp::SharedReborrow { source: loan }, shared, span)?;
+            return Ok((view, Some(view)));
+        }
+        if self.body.slots[loan.0] != shared {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
-        Ok(loan)
+        Ok((loan, None))
     }
 
     pub(in crate::ssa::refine::build) fn select_borrowed_case(

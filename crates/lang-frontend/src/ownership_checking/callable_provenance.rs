@@ -177,7 +177,8 @@ return_summary!(
     UnitTypeId
 );
 // SPEC-0365: the single normally returned capturing (move) lambda of a source factory. Its
-// environment travels in the returned closure value; `origin` is the lambda expression.
+// environment travels in the returned closure value; `origin` is the lambda expression, or the
+// call whose returned closure this factory delivers unchanged (SPEC-1567).
 return_summary!(
     UnitClosureCallableReturnSummary,
     UnitCallableTarget,

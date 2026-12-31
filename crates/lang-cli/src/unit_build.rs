@@ -24,7 +24,7 @@ use lang_frontend::{
     ownership_checking::{
         CompilationUnitOwnership, ConstEnabledOwnedUnit, MixedLoopCleanupProof,
         OwnershipCheckingError, ValidatedCompilationUnitOwnership,
-        check_compilation_unit_constant_ownership, const_owned_compilation_unit_view,
+        check_compilation_unit_conditional_ownership, const_owned_compilation_unit_view,
         owned_compilation_unit_view, prepared_loop_resource_refine_view,
         prepared_resource_refine_view,
     },
@@ -272,6 +272,7 @@ pub(crate) fn check_project_unit_frontend<'a>(
 }
 
 mod c_library;
+mod constant_unit;
 mod process_display;
 pub(crate) use c_library::{emit_c_library_object, emit_project_c_library_object};
 mod resource_intake;
@@ -487,8 +488,14 @@ fn finish_checked_unit<'a>(
         Ok(products) => products,
         // 常量单元走独立的常量所有权检查，不作对照（报告为未对照）。
         Err(typed) => {
-            return check_constant_typed_unit(sources, inputs, names, type_environment, *typed)
-                .map(CheckedAttempt::Continue);
+            return constant_unit::check_constant_typed_unit(
+                sources,
+                inputs,
+                names,
+                type_environment,
+                *typed,
+            )
+            .map(CheckedAttempt::Continue);
         }
     };
     if let Some((user, verdicts, slot)) = shadow {
@@ -576,7 +583,17 @@ fn finish_checked_unit<'a>(
             {
                 return Ok(CheckedAttempt::Break(Box::new(completed)));
             }
-            return Err(UnitBuildError::IncompleteOwnership);
+            // 专用资源路线都不适用：以 ADR-0053 的条件槽重新规划一次。
+            check_compilation_unit_conditional_ownership(
+                sources,
+                inputs,
+                names,
+                type_environment,
+                &typed,
+                &owned,
+            )
+            .map_err(UnitBuildError::Ownership)?
+            .ok_or(UnitBuildError::IncompleteOwnership)?
         }
     };
     Ok(CheckedAttempt::Continue(CheckedUnit {
@@ -587,45 +604,6 @@ fn finish_checked_unit<'a>(
             owned,
         },
     }))
-}
-
-// Keep the constant-only alternatives off the ordinary admission path.
-#[inline(never)]
-fn check_constant_typed_unit<'a>(
-    sources: &SourceMap,
-    inputs: &[SourceUnitInput<'_>],
-    names: &'a ValidatedCompilationUnitNames,
-    type_environment: &TypeEnvironment,
-    typed: CompilationUnitTypes,
-) -> Result<CheckedUnit<'a>, UnitBuildError> {
-    // 基础 capability 拒绝常量；交给 frontend 专用 gate，不从 AST 猜测能力。
-    let typed = match typed.validate_constants() {
-        Ok(typed) => typed,
-        Err(typed) => {
-            return Err(frontend_diagnostics(
-                sources,
-                names.names().index().source_units(),
-                typed.diagnostics(),
-            )?);
-        }
-    };
-    let owned =
-        check_compilation_unit_constant_ownership(sources, inputs, names, type_environment, &typed)
-            .map_err(UnitBuildError::Ownership)?;
-    if !owned.ownership().diagnostics().is_empty() {
-        return Err(frontend_diagnostics(
-            sources,
-            names.names().index().source_units(),
-            owned.ownership().diagnostics(),
-        )?);
-    }
-    let owned = owned
-        .validate()
-        .map_err(|_| UnitBuildError::IncompleteOwnership)?;
-    Ok(CheckedUnit {
-        names,
-        products: CheckedProducts::Constant { typed, owned },
-    })
 }
 
 /// 共同 frontend gate 成功后才执行入口选择与 object emission。

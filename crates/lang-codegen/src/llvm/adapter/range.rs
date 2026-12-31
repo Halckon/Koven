@@ -375,7 +375,8 @@ pub(crate) mod callable {
                 .iter()
                 .map(|capture| match capture {
                     ClosureCaptureOperand::Owned(value) => self.value(*value),
-                    ClosureCaptureOperand::Shared(loan) => self
+                    ClosureCaptureOperand::Shared(loan)
+                    | ClosureCaptureOperand::Exclusive(loan) => self
                         .loans
                         .get(loan)
                         .copied()

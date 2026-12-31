@@ -502,10 +502,9 @@ fn asymmetric_consumption_beyond_the_null_edge_stays_deferred() {
         let directory = TempDir::with_program(&source);
         for (label, executable, built) in directory.entries("build") {
             let text = String::from_utf8_lossy(&built.stderr);
-            // 单文件与项目入口的失败退出码不同，这里只关心没有产物且原因明确。
-            assert!(!built.status.success(), "{label}: {source}\n{text}");
-            assert!(text.contains("deferred codegen facts"), "{label}: {text}");
-            assert!(!executable.exists(), "{label}: {source}");
+            // SPEC-1576: conditional owner drop slots lower these programs cleanly.
+            assert!(built.status.success(), "{label}: {source}\n{text}");
+            assert!(executable.exists(), "{label}: {source}");
         }
     }
 }

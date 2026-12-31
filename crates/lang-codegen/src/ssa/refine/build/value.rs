@@ -20,12 +20,12 @@ use crate::ssa::{
 };
 
 /// 比较一侧操作数的借用。
-struct EqualityOperand {
-    loan: Slot,
+pub(super) struct EqualityOperand {
+    pub(super) loan: Slot,
     /// 没有析构事实、须由比较自行释放的临时值。
-    temporary: Option<(ExpressionId, Slot)>,
+    pub(super) temporary: Option<(ExpressionId, Slot)>,
     /// 比较后随借用一起结束读取的字段接收者。
-    receivers: Vec<ExpressionId>,
+    pub(super) receivers: Vec<ExpressionId>,
 }
 
 impl EqualityOperand {
@@ -107,31 +107,10 @@ impl Builder<'_, '_> {
             (left, right)
         };
         let loans = self.pending_call_loans.split_off(loan_boundary);
-        let equal = self.body.block();
-        let unequal = self.body.block();
-        let join = self.body.block();
         let boolean = self.ssa_type(self.expression_type(expression)?, span)?;
         let result = self.body.slot(EntityType::Value(boolean));
-        if uses_loans {
-            self.branch_move_value_equality(&plan, left, right, (equal, unequal), span)?;
-        } else {
-            self.branch_value_equality(&plan, left, right, (equal, unequal), span)?;
-        }
-        for (block, fields_equal) in [(equal, true), (unequal, false)] {
-            self.block = Some(block);
-            for &loan in loans.iter().rev() {
-                self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
-            }
-            self.push(
-                ROp::Constant(ScalarConstant::Boolean(
-                    fields_equal == (operator == BinaryOperator::Equal),
-                )),
-                vec![result],
-                span,
-            )?;
-            self.goto(join, span)?;
-        }
-        self.block = Some(join);
+        let expected = operator == BinaryOperator::Equal;
+        self.equality_result(&plan, (left, right), &loans, (result, expected), span)?;
         for receiver in receivers {
             self.drops(UnitDropPoint::AfterExpression(self.unit(receiver)))?;
         }
@@ -148,7 +127,7 @@ impl Builder<'_, '_> {
     }
 
     /// 借用一侧操作数并登记其借用；`None` 表示求值已离开当前路径。
-    fn equality_operand_loan(
+    pub(super) fn equality_operand_loan(
         &mut self,
         binary: ExpressionId,
         expression: ExpressionId,
@@ -570,7 +549,7 @@ impl Builder<'_, '_> {
         };
         self.push(op, results.clone(), span)?;
         for (component, slot) in descriptor.components().iter().zip(results) {
-            self.bindings.insert(component.symbol(), slot);
+            self.bind_owned(component.symbol(), slot, span)?;
         }
         Ok(Lowered::Unit)
     }
@@ -820,18 +799,29 @@ impl Builder<'_, '_> {
         self.deliver(value);
         if let Some(loan) = self.inout_loan(symbol) {
             self.end_views_of(symbol, span)?;
+            self.sync_dead();
+            if self.dead.remove(&symbol) {
+                // 根槽里的旧值已移走或析构，重新初始化。
+                self.bind_owned(symbol, slot, span)?;
+                self.forget_narrowing(symbol);
+                return Ok(Lowered::Unit);
+            }
+            let assignment = self.unit(assignment);
+            let facts = self.collect_drops(UnitDropPoint::BeforeReplacement(assignment));
+            let replaced = self.inputs.replaced_through_loan(assignment, symbol);
             let op = if self.move_only(declared) {
-                let assignment = self.unit(assignment);
-                let facts = self.collect_drops(UnitDropPoint::BeforeReplacement(assignment));
-                if !matches!(facts.as_slice(), [(_, UnitDropTarget::ReplacedInout {
-                    assignment: planned, symbol: root,
-                }, _)] if *planned == assignment && *root == symbol)
-                {
+                if !matches!(facts.as_slice(), [(_, target, _)] if *target == replaced) {
                     return Err(error(LoweringErrorKind::MissingFact, span));
                 }
                 self.finish_drops(&facts);
                 ROp::LoanReplace { loan, value: slot }
             } else {
+                if !facts.is_empty()
+                    && !matches!(facts.as_slice(), [(_, target, _)] if *target == replaced)
+                {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                }
+                self.finish_drops(&facts);
                 ROp::LoanMutate { loan, value: slot }
             };
             self.push(op, Vec::new(), span)?;

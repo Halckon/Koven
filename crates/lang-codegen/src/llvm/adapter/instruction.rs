@@ -56,6 +56,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 | Operation::ContainerElementPlace { .. }
                 | Operation::RangeElementPlace { .. }
                 | Operation::RootPlace { .. }
+                | Operation::CaptureSlot(_)
                 | Operation::BorrowBegin { .. }
                 | Operation::RangeConstruct { .. }
                 | Operation::RangeCall { .. }
@@ -224,6 +225,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::MapRemoveInout { .. } => {
                 self.lower_instruction_container(instruction, results)?
             }
+            Operation::CaptureSlot(slot) => self.lower_capture_slot(instruction, *slot)?,
             Operation::FieldPlace { .. }
             | Operation::SharedFieldLoan { .. }
             | Operation::SharedHeapFieldLoan { .. }

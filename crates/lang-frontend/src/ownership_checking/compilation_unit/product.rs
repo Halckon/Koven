@@ -563,6 +563,7 @@ impl CompilationUnitOwnership {
             drops: dataflow.drops,
             indexed_copy_reads: dataflow.indexed_copy_reads,
             conditional_receiver_drops: dataflow.conditional_receiver_drops,
+            conditional_owners: dataflow.conditional_owners,
             captures,
             closures: capture.closures,
             transferabilities: capture.transferabilities,

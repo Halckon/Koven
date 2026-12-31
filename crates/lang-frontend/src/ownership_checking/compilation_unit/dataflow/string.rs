@@ -152,7 +152,7 @@ impl Checker<'_> {
 
     /// MoveOnly 值类、枚举、`Box`、顺序容器或类型参数（含可空）的 `==` 与 String 一样只借用两侧：
     /// 左侧须活到右侧求值结束，右侧提前退出时也由该出口清理。
-    fn is_move_only_value(&self, expression: ExpressionId) -> bool {
+    pub(super) fn is_move_only_value(&self, expression: ExpressionId) -> bool {
         let types = self.typed.types();
         let Some(ty) = self.typed.expression_type(self.unit_expression(expression)) else {
             return false;

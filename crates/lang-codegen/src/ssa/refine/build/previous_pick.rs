@@ -28,7 +28,7 @@ impl Builder<'_, '_> {
             || !self.active_views.is_empty()
             || !self.pending_views.is_empty()
             || !self.pending_call_loans.is_empty()
-            || self.shared_wrapper_parent.is_some()
+            || !self.view_parents.is_empty()
         {
             return Err(missing());
         }
@@ -189,7 +189,7 @@ impl Builder<'_, '_> {
             || !self.active_views.is_empty()
             || !self.pending_views.is_empty()
             || !self.pending_call_loans.is_empty()
-            || self.shared_wrapper_parent.is_some()
+            || !self.view_parents.is_empty()
         {
             return Err(missing());
         }

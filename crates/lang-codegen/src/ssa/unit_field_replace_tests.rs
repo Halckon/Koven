@@ -488,10 +488,8 @@ fn unit_field_replace_accepts_a_nullable_rc_field() {
 }
 
 #[test]
-fn unit_field_replace_keeps_nested_generic_non_owning_boundaries() {
+fn unit_field_replace_keeps_same_owner_replacement_boundaries() {
     for source in [
-        "class Inner(var text: String)\nclass Outer(var inner: Inner)\nfun entry(): String {\nval outer = Outer(Inner(\"old\"))\nreturn replace(&outer.inner.text, \"new\")\n}",
-        "class Holder<T>(var item: T)\nfun entry(): String {\nval holder = Holder(\"old\")\nreturn replace(&holder.item, \"new\")\n}",
         "class Holder(var first: Int, var second: Int)\nfun entry(): Int {\nval holder = Holder(1, 2)\nreturn replace(&holder.first, holder.second)\n}",
         "class Holder(var first: String, var second: String)\nfun entry(): String {\nval holder = Holder(\"old\", \"new\")\nreturn replace(&holder.first, holder.second.clone())\n}",
     ] {
@@ -693,7 +691,7 @@ fn unit_nested_field_assignment_native_frees_each_replaced_string_once() {
 /// SPEC-0952：多层路径赋值由 Refine 层降低（非 Compatibility）；value class 中间字段或根、
 /// 临时调用结果根不在本规则内，仍以结构化 UnsupportedNode 拒绝。
 #[test]
-fn unit_nested_field_assignment_routes_through_refine_and_keeps_boundaries() {
+fn unit_nested_field_assignment_routes_through_refine_and_value_classes() {
     let (lowered, routes) = crate::ssa::observe_routing(|| {
         lower(
             r#"
@@ -719,14 +717,26 @@ fn unit_nested_field_assignment_routes_through_refine_and_keeps_boundaries() {
     }
     for source in [
         "value class In(var v: Int)\nclass Out(var inner: In)\nfun entry(): Unit {\nvar o = Out(In(1))\no.inner.v = 5\n}",
-        "class In(var v: Int)\nclass Out(var inner: In)\nfun mk(): Out = Out(In(1))\nfun entry(): Unit {\nmk().inner.v = 5\n}",
         "class In(var v: Int)\nclass Mid(var inner: In)\nvalue class Top(val mid: Mid)\nfun entry(): Unit {\nvar t = Top(Mid(In(1)))\nt.mid.inner.v = 5\n}",
     ] {
         for constants in [false, true] {
-            let error = lower(source, constants)
-                .err()
-                .expect("source is outside the nested field assignment boundary");
-            assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode, "{source}");
+            // SPEC-1575：路径可以穿过值类字段。
+            lower(source, constants).unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        }
+    }
+}
+
+/// SPEC-1575：多层字段与泛型对象的字段经同一次交换取回旧值。
+#[test]
+fn unit_field_replace_reaches_nested_and_generic_owners() {
+    for source in [
+        "class Inner(var text: String)\nclass Outer(var inner: Inner)\nfun entry(): String {\nval outer = Outer(Inner(\"old\"))\nreturn replace(&outer.inner.text, \"new\")\n}",
+        "class Holder<T>(var item: T)\nfun entry(): String {\nval holder = Holder(\"old\")\nreturn replace(&holder.item, \"new\")\n}",
+    ] {
+        for constants in [false, true] {
+            let (program, _) =
+                lower(source, constants).unwrap_or_else(|e| panic!("{source}: {e:?}"));
+            assert_eq!(count(entry(&program), "ProjectedSwap"), 1, "{source}");
         }
     }
 }

@@ -4,7 +4,7 @@ use lang_frontend::{source::Span, type_checking::UnitTypeId};
 use super::Builder;
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{EntityType, LoanKind},
+    model::{EntityType, LoanKind, ScalarConstant},
     refine::{
         body::{BlockRef, ROp, RTerm, Slot},
         value_equality::{EnumCaseEquality, ValueEquality},
@@ -12,6 +12,39 @@ use crate::ssa::{
 };
 
 impl Builder<'_, '_> {
+    /// 按 `plan` 比较两侧，两条边都归还 `loans`，再把“相等是否等于 `expected`”写入 `result`。
+    pub(in crate::ssa::refine::build) fn equality_result(
+        &mut self,
+        plan: &ValueEquality,
+        (left, right): (Slot, Slot),
+        loans: &[Slot],
+        (result, expected): (Slot, bool),
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let equal = self.body.block();
+        let unequal = self.body.block();
+        let join = self.body.block();
+        if plan.uses_loans() {
+            self.branch_move_value_equality(plan, left, right, (equal, unequal), span)?;
+        } else {
+            self.branch_value_equality(plan, left, right, (equal, unequal), span)?;
+        }
+        for (block, fields_equal) in [(equal, true), (unequal, false)] {
+            self.block = Some(block);
+            for &loan in loans.iter().rev() {
+                self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            }
+            self.push(
+                ROp::Constant(ScalarConstant::Boolean(fields_equal == expected)),
+                vec![result],
+                span,
+            )?;
+            self.goto(join, span)?;
+        }
+        self.block = Some(join);
+        Ok(())
+    }
+
     pub(super) fn branch_move_value_equality(
         &mut self,
         plan: &ValueEquality,

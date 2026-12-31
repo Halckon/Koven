@@ -30,7 +30,7 @@ impl CallablePlanner<'_> {
         owner: SourceToken,
         pending: &mut BTreeSet<UnitFunctionInstanceKey>,
         span: Span,
-    ) -> Result<UnitExpressionId, LoweringError> {
+    ) -> Result<(), LoweringError> {
         let missing = || lowering_error(LoweringErrorKind::MissingFact, span);
         if self.plan.direct_field.is_some()
             || !self
@@ -43,7 +43,7 @@ impl CallablePlanner<'_> {
         let source = request.source();
         let callable = self.nominate_direct_field_probe(owner, source.formation, pending, span)?;
         self.plan.direct_field = Some(request.freeze(owner, callable));
-        Ok(source.formation)
+        Ok(())
     }
 
     pub(in crate::ssa::unit_plan) fn into_direct_field_partial_plan(self) -> UnitCallablePlan {

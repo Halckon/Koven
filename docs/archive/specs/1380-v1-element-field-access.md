@@ -26,6 +26,8 @@
 
 ### 显式边界（未纳入本片）
 
+前两条已由 [SPEC-1574](1574-v1-element-inner-containers.md) 接通，`replace` 与 `swap` 除外。
+
 - 元素字段作 `inout` 实参（`f(&xs[i].n)`、`replace`、`swap`）或 `inout` 方法 receiver 仍报 L0164。
 - 元素字段中的容器再取下标（`xs[i].items[j]`）、遍历或改写仍不支持。
 - 元素字段中的 `Rc`、函数值与枚举：`xs[i].rc.value`、`xs[i].f(3)`、`when (xs[i].e)`，以及 `xs[i].opt ?: v` 仍不支持。

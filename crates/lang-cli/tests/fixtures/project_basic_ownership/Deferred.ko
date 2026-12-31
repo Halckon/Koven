@@ -1,5 +1,6 @@
 package app
 class Holder(val items: MutableList<Int>)
-fun deferred(inout holders: MutableList<Holder>): Unit {
-    holders[0].items[0] = 1
+fun make(): MutableList<Holder> = make()
+fun deferred(): Unit {
+    make()[0].items[0] = 1
 }

@@ -110,6 +110,33 @@ impl Builder<'_, '_> {
             .flatten())
     }
 
+    /// Ensures a borrowed String loan is `LoanKind::Shared`, reborrowing an
+    /// `inout` (`Exclusive`) loan when needed. Returns `(shared_loan, scoped_child)`.
+    pub(in crate::ssa::refine::build) fn shared_borrowed_string_loan(
+        &mut self,
+        expression: ExpressionId,
+    ) -> Result<Option<(Slot, Option<Slot>)>, LoweringError> {
+        let Some(loan) = self.borrowed_string_loan(expression)? else {
+            return Ok(None);
+        };
+        if let EntityType::Loan {
+            kind: LoanKind::Exclusive,
+            target,
+        } = self.body.slots[loan.0]
+        {
+            let shared = self.value(
+                ROp::SharedReborrow { source: loan },
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                },
+                self.span(expression),
+            )?;
+            return Ok(Some((shared, Some(shared))));
+        }
+        Ok(Some((loan, None)))
+    }
+
     /// A MoveOnly Borrow parameter/capture or Map iteration component lent directly to a Borrow call parameter.
     pub(in crate::ssa::refine::build) fn borrowed_move_only_loan(
         &self,
@@ -317,7 +344,7 @@ impl Builder<'_, '_> {
             .typed
             .aggregate_projection(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        if let Some(field) = self.inputs.borrowed_case_field(id) {
+        if let Some(field) = self.inputs.lent_case_field(id) {
             let (base, proof) = self.borrowed_case_loan(field, span)?;
             let target = self.payload_ssa_type(self.c(projection.ty()), span)?;
             let loan = self.value(
@@ -342,7 +369,7 @@ impl Builder<'_, '_> {
             return Ok((loan, proof.into_iter().chain([loan]).collect(), reads));
         }
         let field_type = self.c(projection.ty());
-        if self.inputs.owned_case_payload(projection)
+        if self.inputs.lends_case_payload(root)
             || self
                 .inputs
                 .owned_local_result_nullable_string_payload(id, field_type)
@@ -351,6 +378,18 @@ impl Builder<'_, '_> {
             return self
                 .named_tagged_payload_loan(projection, field_type, self.span(root), span)?
                 .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span));
+        }
+        if let Some(source) = self.held_container(root)? {
+            let target = self.ssa_type(field_type, span)?;
+            let loan = self.value(
+                ROp::SharedReborrow { source },
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                },
+                span,
+            )?;
+            return Ok((loan, vec![loan], Vec::new()));
         }
         if let Some(result) = self.shared_current_heap_field(projection, span)? {
             return Ok(result);

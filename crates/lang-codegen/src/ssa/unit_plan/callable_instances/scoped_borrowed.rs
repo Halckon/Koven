@@ -263,6 +263,23 @@ impl Evidence {
                     {
                         return None;
                     }
+                    // `m.withValue(k, f)` 在本体内同步调用 `f` 至多一次，与直接调用同样处理。
+                    if let Some(query) = typed.map_with_value(id) {
+                        let action = query.action();
+                        if action.source_unit() != source
+                            || parsed
+                                .ast()
+                                .expressions()
+                                .get(action.expression())
+                                .ok()?
+                                .span()
+                                != span
+                            || !invokes.insert(id)
+                        {
+                            return None;
+                        }
+                        continue;
+                    }
                     forwards.push((id, argument_index));
                 }
                 (!invokes.is_empty() || !forwards.is_empty()).then_some((invokes, forwards))

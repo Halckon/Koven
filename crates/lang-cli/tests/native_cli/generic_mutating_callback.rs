@@ -1,8 +1,6 @@
 //! E3 对账：可变捕获回调（修改外层标量 `var`）交给泛型函数与 `koven.algorithms` 扩展。
 //! 每例经单文件与项目两个入口构建运行，逐字节断言输出。
-use std::{ffi::OsStr, fs};
-
-use super::{TestDirectory, assert_both_native_entries, run};
+use super::assert_both_native_entries;
 
 /// 真实标准库导入：`List`／`Array`／`MutableList`／`MutableMap` 的 `forEach` 与 `forEachIndexed`
 /// 都按调用点私有化 worker，捕获以借用传入，回调写回的值在调用后可见。
@@ -105,30 +103,14 @@ fun main() {
     );
 }
 
-fn assert_build_unsupported(source_text: &str) {
-    let directory = TestDirectory::create();
-    let source = directory.join("main.ko");
-    fs::write(&source, source_text).expect("source write");
-    let output = directory.join("out");
-    let built = run([
-        OsStr::new("build"),
-        source.as_os_str(),
-        OsStr::new("-o"),
-        output.as_os_str(),
-    ]);
-    assert_eq!(built.status.code(), Some(2), "{built:?}");
-    let stderr = String::from_utf8_lossy(&built.stderr);
-    assert!(stderr.contains("UnsupportedNode"), "{built:?}");
-    assert!(!stderr.contains("InvalidModel"), "{built:?}");
-}
-
-/// 拒绝对照：捕获非标量（`String`）的可变回调不在借用 ABI 内，仍结构化拒绝。
+/// SPEC-1573：可变回调也可捕获 `String`，每次调用替换并析构旧值。
 #[test]
-fn non_scalar_mutating_capture_stays_rejected() {
-    assert_build_unsupported(
+fn a_mutating_callback_captures_a_string() {
+    assert_both_native_entries(
         r#"import koven.algorithms.*
 fun main() { var log = ""; listOf(1, 2).forEach { x -> log = "${log}${x}" }; println(log) }
 "#,
+        b"12\n",
     );
 }
 
@@ -209,8 +191,8 @@ fun main(): Unit {
 
 /// 拒绝对照：helper 把回调放进初始化闭包（保留到调用外）时不走转交，仍结构化拒绝。
 #[test]
-fn forwarded_callback_retained_by_helper_lambda_stays_rejected() {
-    assert_build_unsupported(
+fn forwarded_callback_is_retained_by_a_helper_lambda() {
+    assert_both_native_entries(
         r#"fun keep(xs: List<Int>, step: (Int) -> Int): Int {
     val ys = List<Int>(xs.size) { i -> step(xs[i]) }
     return ys[0]
@@ -218,6 +200,7 @@ fn forwarded_callback_retained_by_helper_lambda_stays_rejected() {
 fun outer(xs: List<Int>, step: (Int) -> Int): Int = keep(xs, step)
 fun main(): Unit { var calls = 0; val r = outer(listOf(1, 2)) { x -> calls = calls + 1; x }; println("${r} ${calls}") }
 "#,
+        b"1 2\n",
     );
 }
 
@@ -232,37 +215,42 @@ fun main(): Unit { var calls = 0; val r = outer(listOf(1, 2)) { x -> calls = cal
     assert_both_native_entries(source, b"3 2\n");
     assert_both_native_entries(&source.replace("listOf(1, 2)", "listOf<Int>()"), b"0 0\n");
     assert_both_native_entries(&source.replace("listOf(1, 2)", "listOf(1)"), b"1 1\n");
-    // A computed suffix is not this same incoming direct Borrow name.
-    assert_build_unsupported(&source.replace("helper(step, xs)", "helper(step, listOf(1, 2))"));
-    // A distinct callback parameter delivery mode is not the ordinary Borrow ABI.
-    assert_build_unsupported(&source.replace("step: (Int) -> Int", "step: (own Int) -> Int"));
-    // Named argument syntax remains outside the approved forwarding slice.
-    assert_build_unsupported(&source.replace("helper(step, xs)", "helper(step = step, xs = xs)"));
+    // SPEC-1570：私有 worker 证明不覆盖的转交写法改走持久根槽。
+    for (from, to) in [
+        ("helper(step, xs)", "helper(step, listOf(1, 2))"),
+        ("step: (Int) -> Int", "step: (own Int) -> Int"),
+        ("helper(step, xs)", "helper(step = step, xs = xs)"),
+    ] {
+        assert_both_native_entries(&source.replace(from, to), b"3 2\n");
+    }
 }
 
-/// 拒绝对照：递归自转交与同一 helper 被转交两次都不准入。
+/// SPEC-1570：递归自转交与同一 helper 被转交两次都写同一个根槽。
 #[test]
-fn recursive_or_repeated_forwarding_stays_rejected() {
-    assert_build_unsupported(
+fn recursive_or_repeated_forwarding_updates_one_root() {
+    assert_both_native_entries(
         r#"fun down(n: Int, step: (Int) -> Int): Int = if (n <= 0) 0 else step(n) + down(n - 1, step)
 fun main(): Unit { var calls = 0; val r = down(3) { x -> calls = calls + 1; x }; println("${r} ${calls}") }
 "#,
+        b"6 3\n",
     );
-    assert_build_unsupported(
+    assert_both_native_entries(
         r#"fun twice(xs: List<Int>, step: (Int) -> Int): Int = once(xs, step) + once(xs, step)
 fun once(xs: List<Int>, step: (Int) -> Int): Int { var t = 0; for (x in xs) { t = t + step(x) }; return t }
 fun main(): Unit { var calls = 0; val r = twice(listOf(1, 2)) { x -> calls = calls + 1; x }; println("${r} ${calls}") }
 "#,
+        b"6 4\n",
     );
 }
 
-/// 拒绝对照：`fold` 回调捕获非标量（`String`）时仍结构化拒绝。
+/// SPEC-1573：`fold` 回调也可捕获 `String`。
 #[test]
-fn stdlib_fold_with_non_scalar_capture_stays_rejected() {
-    assert_build_unsupported(
+fn stdlib_fold_callback_captures_a_string() {
+    assert_both_native_entries(
         r#"import koven.algorithms.fold
 fun main(): Unit { var log = ""; val r = listOf(1, 2).fold(0) { acc, x -> log = "${log}${x}"; acc + x }; println("${r} ${log}") }
 "#,
+        b"3 12\n",
     );
 }
 

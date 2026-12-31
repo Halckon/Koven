@@ -66,10 +66,17 @@ impl Checker<'_, '_> {
             Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty()
         );
         let ok = fields.iter().all(|field| {
-            // A direct nullable self field stores the class handle, not an inline payload.
-            // The class signature has already resolved the field's concrete type.
+            // A nullable class field stores the heap handle, not an inline payload,
+            // so direct or mutual recursion through non-generic `Class?` breaks the layout cycle.
             (nongeneric
-                && matches!(self.kind(*field), Some(UnitTypeKind::Nullable(inner)) if *inner == ty))
+                && matches!(
+                    self.kind(*field),
+                    Some(UnitTypeKind::Nullable(inner))
+                        if active.contains(inner)
+                            && self
+                                .class_signature(*inner)
+                                .is_some_and(|(_, arguments)| arguments.is_empty())
+                ))
                 || self.storage_type_seen(*field, active)
         });
         active.remove(&ty);
@@ -584,15 +591,17 @@ impl Checker<'_, '_> {
                 .find(|capture| capture.symbol == symbol)
         {
             return Some(
-                if thunk.direct_capture_call.is_some()
-                    && capture.borrow_kind
-                        == Some(lang_frontend::ownership_checking::LoanKind::Exclusive)
+                if capture.borrow_kind
+                    == Some(lang_frontend::ownership_checking::LoanKind::Exclusive)
                 {
                     ParameterMode::Inout
                 } else {
                     ParameterMode::Borrow
                 },
             );
+        }
+        if self.inputs.lives_in_slot(symbol) {
+            return Some(ParameterMode::Inout);
         }
         let index = self
             .inputs
@@ -655,6 +664,9 @@ impl Checker<'_, '_> {
             {
                 return false;
             }
+        }
+        if self.inputs.placed_primitive(id, arguments) {
+            return self.placed_primitive(expression, primitive.kind(), arguments, value_ty);
         }
         if let Some(operands) = self.inputs.projected_swap(id, arguments) {
             return self.swap_projected(&operands, value_ty);

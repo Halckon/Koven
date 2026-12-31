@@ -228,16 +228,7 @@ pub(super) fn prepare(
             return Err(missing());
         }
         let target = types.intern(module, typed, capture.ty(), at)?;
-        if !matches!(
-            module.type_kind(target),
-            Some(
-                SsaTypeKind::Boolean
-                    | SsaTypeKind::Char
-                    | SsaTypeKind::Integer { .. }
-                    | SsaTypeKind::Float32
-                    | SsaTypeKind::Float64
-            )
-        ) {
+        if !crate::ssa::capture_slot::stores_in_slot(|ty| module.type_kind(ty), target) {
             return Err(lowering_error(LoweringErrorKind::UnsupportedNode, at));
         }
         let kind = match permission {

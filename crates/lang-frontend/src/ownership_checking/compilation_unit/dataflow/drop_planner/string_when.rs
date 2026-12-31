@@ -2,7 +2,6 @@
 use super::*;
 use crate::{
     name_resolution::SymbolKind,
-    ownership_checking::OwnershipBindingKind,
     parser::{LiteralKind, WhenCondition, WhenEntry},
 };
 
@@ -10,6 +9,10 @@ use crate::{
 enum StringWhenCandidate {
     Literal(ExpressionId),
     Borrowed(ExpressionId),
+    /// 字段候选只在比较期间借用，所有者的最后一次使用在比较之后（SPEC-1569）。
+    Field(ExpressionId),
+    /// 临时对象的字段：`(候选, 临时父对象)`，父对象在比较完成时析构。
+    TemporaryField(ExpressionId, ExpressionId),
     Null(ExpressionId),
     /// `in c` / `!in c` 的右侧容器：只被借用，自身的清理由成员判定登记。
     Membership(ExpressionId),
@@ -100,22 +103,27 @@ impl DropPlanner<'_, '_> {
                 };
                 let candidate = self.ungroup_string_when(*expression)?;
                 let node = self.checker.parsed.ast().expressions().get(candidate)?;
+                // 可空文本候选与 `s == o` 相同：null 与非空主体不等，借用与清理不变（SPEC-1571）。
+                let text = self.is_string_expression(candidate)
+                    || self.is_nullable_string_expression(candidate);
                 let candidate = match node.payload() {
                     Expression::Literal(LiteralKind::Null) if nullable => {
                         StringWhenCandidate::Null(candidate)
                     }
                     Expression::Name
                         if !self.checker.is_constant_use(candidate)
-                            && self.is_string_expression(candidate)
+                            && text
                             && let Some(symbol) = self.checker.reference_symbol(node.span())
-                            && ((self.checker.symbol_kind(symbol)
-                                == Some(SymbolKind::ValueParameter)
-                                && self.checker.bindings.get(&symbol).is_some_and(
-                                    |binding| binding.kind() == OwnershipBindingKind::Shared,
-                                ))
-                                || (self.checker.symbol_kind(symbol)
-                                    == Some(SymbolKind::Variable)
-                                    && !self.checker.bindings.contains_key(&symbol)))
+                            && matches!(
+                                self.checker.symbol_kind(symbol),
+                                Some(
+                                    SymbolKind::Variable
+                                        | SymbolKind::ValueParameter
+                                        | SymbolKind::LambdaParameter
+                                        | SymbolKind::ForBinding
+                                        | SymbolKind::DestructuringBinding
+                                )
+                            )
                             && self
                                 .checker
                                 .typed
@@ -123,6 +131,18 @@ impl DropPlanner<'_, '_> {
                                 .is_none() =>
                     {
                         StringWhenCandidate::Borrowed(candidate)
+                    }
+                    Expression::Name | Expression::Member { .. }
+                        if text
+                            && let Some(target) =
+                                self.checker.string_binary_field_target(candidate)? =>
+                    {
+                        match target {
+                            crate::ownership_checking::UnitLoanTarget::Temporary(parent) => {
+                                StringWhenCandidate::TemporaryField(candidate, parent.expression())
+                            }
+                            _ => StringWhenCandidate::Field(candidate),
+                        }
                     }
                     Expression::String { .. }
                     | Expression::Call { .. }
@@ -132,7 +152,7 @@ impl DropPlanner<'_, '_> {
                         operator:
                             crate::parser::BinaryOperator::Add | crate::parser::BinaryOperator::Elvis,
                         ..
-                    } if self.is_string_expression(candidate)
+                    } if text
                         && self.is_move_only_temporary(candidate)
                         && self
                             .checker
@@ -240,24 +260,25 @@ impl DropPlanner<'_, '_> {
                     break;
                 };
                 match candidate {
-                    StringWhenCandidate::Literal(candidate) => {
-                        if !self.expression(candidate, DropExpressionUse::Read, &mut input)? {
+                    StringWhenCandidate::Literal(owner)
+                    | StringWhenCandidate::TemporaryField(_, owner) => {
+                        let continues = match candidate {
+                            StringWhenCandidate::TemporaryField(field, _) => {
+                                self.string_binary_operand(field, &mut input)?.0
+                            }
+                            _ => self.expression(owner, DropExpressionUse::Read, &mut input)?,
+                        };
+                        if !continues {
                             break;
                         }
-                        let origin = self
-                            .checker
-                            .parsed
-                            .ast()
-                            .expressions()
-                            .get(candidate)?
-                            .span();
+                        let origin = self.checker.parsed.ast().expressions().get(owner)?.span();
                         self.push_fact(PlannerDropFact::new(
                             PlannerDropPoint::WhenComparisonCompleted {
                                 control: id,
                                 entry: entry_index,
                                 alternative,
                             },
-                            PlannerDropTarget::Temporary(candidate),
+                            PlannerDropTarget::Temporary(owner),
                             origin,
                         ));
                     }
@@ -265,6 +286,22 @@ impl DropPlanner<'_, '_> {
                     | StringWhenCandidate::Borrowed(candidate) => {
                         if !self.expression(candidate, DropExpressionUse::Read, &mut input)? {
                             break;
+                        }
+                    }
+                    StringWhenCandidate::Field(candidate) => {
+                        let (continues, owner) =
+                            self.string_binary_operand(candidate, &mut input)?;
+                        if !continues {
+                            break;
+                        }
+                        if let Some(StringOperandDrop::Named(symbol)) = owner
+                            && !self.liveness.expression_after[candidate.index()].contains(&symbol)
+                        {
+                            self.drop_named_asap(
+                                PlannerDropPoint::AfterExpression(candidate),
+                                symbol,
+                                &mut input,
+                            );
                         }
                     }
                     StringWhenCandidate::Membership(receiver) => {
@@ -385,6 +422,7 @@ impl DropPlanner<'_, '_> {
         }
         let continues = !exits.is_empty();
         self.settle_replaced_exits(id, &exit_branches, &mut exits);
+        self.settle_conditional_branches(id, &exit_branches, &mut exits);
         *state = self.merge_resource_states(id, exits);
         Ok(Some(continues))
     }
@@ -405,7 +443,9 @@ impl DropPlanner<'_, '_> {
                 diverged = true;
                 break;
             }
-            if let StringWhenCandidate::Literal(candidate) = candidate {
+            if let StringWhenCandidate::Literal(candidate)
+            | StringWhenCandidate::TemporaryField(_, candidate) = candidate
+            {
                 required.push(PlannerDropFact::new(
                     PlannerDropPoint::WhenComparisonCompleted {
                         control,

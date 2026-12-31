@@ -493,8 +493,6 @@ fn single_nullable_recursive_class_layout_definition_reaches_llvm() {
 #[test]
 fn field_replace_single_unclosed_projections_stay_unsupported() {
     for source in [
-        "class Inner(var value: Int)\nclass Outer(val inner: Inner)\nfun test(): Unit { val holder = Outer(Inner(1))\nval old = replace(&holder.inner.value, 2) }",
-        "class Holder<T>(var value: T)\nfun test(): Unit { val holder = Holder(1)\nval old = replace(&holder.value, 2) }",
         "class Holder(var a: Int, var b: Int)\nfun test(): Unit { val holder = Holder(1, 2)\nval old = replace(&holder.a, holder.b) }",
         "class Holder(var a: String, var b: String)\nfun test(): Unit { val holder = Holder(\"a\", \"b\")\nval old = replace(&holder.a, holder.b.clone()) }",
     ] {
@@ -523,4 +521,19 @@ fn field_replace_single_allows_direct_sibling_exchange() {
         2
     );
     render_verified_program(&program).expect("sibling exchanges verify");
+}
+
+/// SPEC-1575：多层字段与泛型对象的字段经同一次交换取回旧值。
+#[test]
+fn field_replace_reaches_nested_and_generic_owners() {
+    for source in [
+        "class Inner(var value: Int)\nclass Outer(val inner: Inner)\nfun test(): Unit { val holder = Outer(Inner(1))\nval old = replace(&holder.inner.value, 2) }",
+        "class Holder<T>(var value: T)\nfun test(): Unit { val holder = Holder(1)\nval old = replace(&holder.value, 2) }",
+    ] {
+        let program = lower_field(&analyze_field(source))
+            .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        render_verified_program(&program).expect("the exchange verifies");
+        let rendered = render_program(&program);
+        assert_eq!(rendered.matches("swap.projected").count(), 1, "{rendered}");
+    }
 }

@@ -9,7 +9,7 @@
 两入口的 `::name` 从 Phase 2 已定型目标取得 `KnownFunction` 来源，沿用裸函数值 ABI。
 直接调用的临时 callee 复用待处理临时值清理，覆盖调用完成和实参提前返回。
 被调用者是另一次调用返回的函数值时（`make(x)(y)`、`c.make()(y)`）[同样处理](../archive/specs/1562-v1-closure-delivery.md)，
-不限制工厂或实参的形状；方法与函数共用返回来源摘要。
+不限制工厂或实参的形状；方法与函数共用返回来源摘要，摘要也可[指向另一次调用](../archive/specs/1567-v1-closure-forwarding-and-capture.md)，布局沿用那个工厂。
 延后目标仍由前端诊断。[语言规则](../guide/07-calls-lambdas-closures.md#顶层函数引用) ·
 [本地双宿主验收](../archive/specs/0837-unbound-top-level-function-reference.md#本地双宿主回执)
 

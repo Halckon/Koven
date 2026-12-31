@@ -2,7 +2,7 @@
 //! and trusted text primitives in the refined CFG (SPEC-0371).
 use lang_frontend::{
     ast::ExpressionId,
-    ownership_checking::UnitDropPoint,
+    ownership_checking::{UnitConditionalOwnerEdge as Edge, UnitDropPoint},
     parser::{Expression, LiteralKind, PrefixOperator},
     source::Span,
     type_checking::{
@@ -303,8 +303,8 @@ impl Builder<'_, '_> {
             ungrouped = inner;
         }
         let (source, created_loans, view_reads) =
-            if let Some(loan) = self.borrowed_string_loan(receiver)? {
-                (loan, Vec::new(), vec![receiver])
+            if let Some((loan, created)) = self.shared_borrowed_string_loan(receiver)? {
+                (loan, created.into_iter().collect(), vec![receiver])
             } else if let Some(view) = self.narrowed_view(receiver)? {
                 (view, Vec::new(), vec![receiver])
             } else if let Some((loan, created, read)) =
@@ -753,6 +753,7 @@ impl Builder<'_, '_> {
         let increment = self.body.block();
         let exhausted = self.body.block();
         let exit = self.body.block();
+        self.conditional_owner_edge(Edge::LoopEntry(statement_id), span)?;
         self.terminate(
             RTerm::Branch {
                 condition: empty,
@@ -789,6 +790,7 @@ impl Builder<'_, '_> {
         self.leave(mark, span)?;
         self.active_views = outer_views;
         if reached {
+            self.conditional_owner_edge(Edge::LoopBackedge(statement_id), span)?;
             self.goto(continuation, span)?;
         }
         let mark = self.enter(continuation);
@@ -834,6 +836,7 @@ impl Builder<'_, '_> {
         let mark = self.enter(exhausted);
         self.leave_unclaimed(mark, span)?;
         self.emit_drops(&facts)?;
+        self.conditional_owner_edge(Edge::LoopExit(statement_id), span)?;
         self.goto(exit, span)?;
         self.finish_drops(&facts);
         let mark = self.enter(exit);

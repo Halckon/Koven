@@ -46,21 +46,14 @@ fn nullable_string_when_compares_the_shared_parameter_without_taking_it() {
 }
 
 #[test]
-fn nullable_string_when_still_rejects_computed_and_non_shared_selectors() {
-    for (parameter, key) in [
-        ("own key: String", "key"),
-        ("inout key: String", "key"),
-        ("key: String?", "key"),
-    ] {
-        let source = format!(
-            "fun f(x: String?, {parameter}): Int = when (x) {{ {key} -> 1; null -> 2; else -> 0 }}"
-        );
-        let (lowered, _) = route(&source);
-        assert_eq!(
-            lowered.err().expect("unsupported candidate").kind,
-            crate::ssa::LoweringErrorKind::UnsupportedNode,
-            "{source}"
-        );
+fn nullable_string_when_lends_exclusive_and_nullable_selectors() {
+    // SPEC-1566：自有形参只被候选比较读取，与借用形参一样可用；SPEC-1569：`inout` 形参只读重借；
+    // SPEC-1571：可空候选按 `==` 的可空相等比较。
+    for parameter in ["own key: String", "inout key: String", "key: String?"] {
+        let (lowered, _) = route(&format!(
+            "fun f(x: String?, {parameter}): Int = when (x) {{ key -> 1; null -> 2; else -> 0 }}"
+        ));
+        crate::ssa::verify::verify_program(&lowered.expect("a lent candidate")).unwrap();
     }
 }
 
@@ -198,19 +191,17 @@ fun f(k: Int) {{
 }
 
 #[test]
-fn nullable_string_multi_arm_when_borrow_does_not_authorize_a_move() {
+fn nullable_string_multi_arm_when_reads_then_moves_an_owned_subject() {
+    // SPEC-1572：能否移出由前端的移动检查决定；读取用的视图在移出前归还。
     let source = r#"fun read(x: String): Unit {}
 fun consume(own x: String): Int = 1
 fun f(own x: String?): Int =
     when (x) { null -> 0; "a" -> 1; else -> { read(x); consume(x) } }"#;
-    let (lowered, _) = route(source);
-    assert_eq!(
-        lowered
-            .err()
-            .expect("a shared use must not enable a later take")
-            .kind,
-        crate::ssa::LoweringErrorKind::UnsupportedNode
-    );
+    let (lowered, refined) = route(source);
+    let program = lowered.expect("the owned subject moves once on its own arm");
+    verify_program(&program).expect("ownership verifies on every arm");
+    render_verified_program(&program).expect("LLVM verifies");
+    assert!(refined);
 }
 
 #[test]

@@ -1,5 +1,6 @@
 //! Map refined field loans and exchanges to typed SSA operands.
 use super::{Emitter, LoweringError, Operation, ROp, Span, loan};
+use crate::ssa::model::CaptureSlot;
 
 impl Emitter<'_> {
     pub(super) fn heap_field_operation(
@@ -34,6 +35,18 @@ impl Emitter<'_> {
                 loan: loan(self.get(*slot, span)?, span)?,
                 replacement: self.value(*replacement, span)?,
             },
+            ROp::SlotOpen { value } => Operation::CaptureSlot(CaptureSlot::Open {
+                value: self.value(*value, span)?,
+            }),
+            ROp::SlotClose { slot } => Operation::CaptureSlot(CaptureSlot::Close {
+                slot: loan(self.get(*slot, span)?, span)?,
+            }),
+            ROp::SlotProject { environment, field } => {
+                Operation::CaptureSlot(CaptureSlot::Project {
+                    environment: loan(self.get(*environment, span)?, span)?,
+                    field: *field,
+                })
+            }
             ROp::ExclusiveRootReborrow { source } => Operation::ExclusiveRootReborrow {
                 source: loan(self.get(*source, span)?, span)?,
             },

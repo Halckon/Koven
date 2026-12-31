@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1298 份）"]
+subgraph Garchive["已完成（archive，1313 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1307,6 +1307,21 @@ subgraph Garchive["已完成（archive，1298 份）"]
   S1561["S1561<br/>自有 V? 的判空、移交与读取"]
   S1562["S1562<br/>闭包与函数值的交付"]
   S1563["S1563<br/>字段、元素与临时对象作操作数和循环来源"]
+  S1564["S1564<br/>汇合后的不返回调用与枚举载荷的借用"]
+  S1565["S1565<br/>泛型体内的 T 不从借用中取出"]
+  S1566["S1566<br/>借用别名、载荷借用与 when 候选名称"]
+  S1567["S1567<br/>闭包的转交、捕获与结果字段"]
+  S1568["S1568<br/>剩余来源与写入位置"]
+  S1569["S1569<br/>遍历写入、嵌套闭包与候选借用的相邻缺口"]
+  S1570["S1570<br/>绑定到局部的可写闭包"]
+  S1571["S1571<br/>元素来源、回调形参、可空候选与元素实参的剩余写法"]
+  S1572["S1572<br/>元素作接收者、收窄后的读取与可空候选"]
+  S1573["S1573<br/>循环内的可写闭包、判空后的 inout 改写与 MoveOnly 枚举候选"]
+  S1574["S1574<br/>元素之内的容器与对象"]
+  S1575["S1575<br/>值类字段、元素交换与可空主体"]
+  S1576["S1576<br/>只在部分路径移走的资源条件析构"]
+  S1590["S1590<br/>koven.math 的任意精度数值"]
+  S1591["S1591<br/>标准源按需加载"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3127,6 +3142,7 @@ S1546 --> S1547
 S1547 --> S1548
 S1548 --> S1549
 S1549 --> S1550
+S1590 --> S1591
 ```
 
 ## 节点链接
@@ -4431,6 +4447,21 @@ S1549 --> S1550
 | SPEC-1561 | archive | [1561-v1-nullable-owner-delivery.md](1561-v1-nullable-owner-delivery.md) |
 | SPEC-1562 | archive | [1562-v1-closure-delivery.md](1562-v1-closure-delivery.md) |
 | SPEC-1563 | archive | [1563-v1-place-and-temporary-operands.md](1563-v1-place-and-temporary-operands.md) |
+| SPEC-1564 | archive | [1564-v1-exit-joins-and-case-payloads.md](1564-v1-exit-joins-and-case-payloads.md) |
+| SPEC-1565 | archive | [1565-v1-generic-value-results.md](1565-v1-generic-value-results.md) |
+| SPEC-1566 | archive | [1566-v1-borrow-aliases-and-payload-loans.md](1566-v1-borrow-aliases-and-payload-loans.md) |
+| SPEC-1567 | archive | [1567-v1-closure-forwarding-and-capture.md](1567-v1-closure-forwarding-and-capture.md) |
+| SPEC-1568 | archive | [1568-v1-remaining-sources.md](1568-v1-remaining-sources.md) |
+| SPEC-1569 | archive | [1569-v1-adjacent-gaps.md](1569-v1-adjacent-gaps.md) |
+| SPEC-1570 | archive | [1570-v1-bound-mutating-closures.md](1570-v1-bound-mutating-closures.md) |
+| SPEC-1571 | archive | [1571-v1-remaining-expressions.md](1571-v1-remaining-expressions.md) |
+| SPEC-1572 | archive | [1572-v1-element-receivers.md](1572-v1-element-receivers.md) |
+| SPEC-1573 | archive | [1573-v1-loop-closures.md](1573-v1-loop-closures.md) |
+| SPEC-1574 | archive | [1574-v1-element-inner-containers.md](1574-v1-element-inner-containers.md) |
+| SPEC-1575 | archive | [1575-v1-nullable-value-places.md](1575-v1-nullable-value-places.md) |
+| SPEC-1576 | archive | [1576-v1-conditional-owner-drop.md](1576-v1-conditional-owner-drop.md) |
+| SPEC-1590 | archive | [1590-koven-math-big-numbers.md](1590-koven-math-big-numbers.md) |
+| SPEC-1591 | archive | [1591-standard-sources-on-demand.md](1591-standard-sources-on-demand.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1335 | active | [1335-e5-third-layered-review.md](../../specs/active/1335-e5-third-layered-review.md) |

@@ -216,7 +216,41 @@ impl Builder<'_, '_> {
             field_reads = reads;
             Some(loan)
         } else {
-            self.display_receiver_view(root, string_receiver)?
+            match self.display_receiver_view(root, string_receiver)? {
+                // 独占借用中的 `String` 只在追加片段期间转为共享读取。
+                Some(loan) if string_receiver => {
+                    let lent =
+                        self.shared_operand(super::field::OwnerLoan::unscoped(loan), operand_span)?;
+                    field_loans.extend(lent.scoped.then_some(lent.loan));
+                    Some(lent.loan)
+                }
+                view => view,
+            }
+        };
+        let view = if string_receiver
+            && let Some(slot) = view
+            && matches!(
+                self.body.slots[slot.0],
+                EntityType::Loan {
+                    kind: LoanKind::Exclusive,
+                    ..
+                }
+            ) {
+            let shared = self.shared_operand(
+                OwnerLoan {
+                    loan: slot,
+                    scoped: false,
+                    narrowed: None,
+                    undo: None,
+                },
+                operand_span,
+            )?;
+            if shared.scoped {
+                field_loans.push(shared.loan);
+            }
+            Some(shared.loan)
+        } else {
+            view
         };
         let value = if let Some(view) = view {
             view
@@ -396,14 +430,7 @@ impl Builder<'_, '_> {
             .copied()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let loan = if borrowed {
-            self.shared_operand(
-                OwnerLoan {
-                    loan: receiver,
-                    scoped: false,
-                    narrowed: None,
-                },
-                span,
-            )?
+            self.shared_operand(OwnerLoan::unscoped(receiver), span)?
         } else {
             self.lend(receiver, LoanKind::Shared, span)?
         };

@@ -433,10 +433,9 @@ fn verify_control(
 
 mod projection_gate;
 
-// The old forced oracle is unchanged. This distinct same-type sibling path
-// remains outside the newly admitted one-field owning-formal slice.
+// B12 admits MoveOnly value-class sibling field borrows as synchronous call arguments.
 #[test]
-fn owned_value_class_two_fields_remain_outside_the_one_field_route() {
+fn owned_value_class_two_fields_lower_and_verify() {
     const SOURCE: &str = "package test\nclass Resource {}\nvalue class Holder(val first: Resource, val second: Resource)\nfun inspect(resource: Resource): Unit {}\nfun entry(own holder: Holder): Unit { inspect(holder.second) }";
     for analyzed in [
         UnitSource::analyze("test/two-fields.ko", SOURCE),
@@ -446,7 +445,6 @@ fn owned_value_class_two_fields_remain_outside_the_one_field_route() {
         unit.assert_frontend_clean();
         let entry = unit.declaration("entry", SymbolKind::Function);
         let holder = unit.declaration("Holder", SymbolKind::Classifier);
-        let scope = unit.declaration_span(entry);
         let source = unit.names().names().index().declarations()[entry.index()].source_unit();
         let [argument] = unit
             .parsed()
@@ -488,17 +486,10 @@ fn owned_value_class_two_fields_remain_outside_the_one_field_route() {
             loan.kind(),
             lang_frontend::ownership_checking::LoanKind::Shared
         );
-        let (lowered, routes) = observe(|| unit.lower_entry(entry));
-        let error = lowered
-            .err()
-            .expect("the newly bounded one-field proof must not admit another field path");
-        assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
-        let rejected = error.span.expect("actual source rejection");
-        assert_eq!(rejected.source_id(), scope.source_id());
-        assert_eq!(unit.sources().slice(rejected), Ok("holder.second"));
-        assert!(!routes.values().any(|rows| {
-            rows.iter()
-                .any(|(_, start, end)| (*start, *end) == (scope.start(), scope.end()))
-        }));
+        let (lowered, _) = observe(|| unit.lower_entry(entry));
+        let (program, _) =
+            lowered.expect("MoveOnly value-class field borrow argument is now supported");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
     }
 }

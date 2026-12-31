@@ -211,6 +211,10 @@ impl Builder<'_, '_> {
             return Ok(Lowered::Value(wrapped));
         }
 
+        // `inout` 形参只读重借一次，两条边汇合后归还。
+        let (owner, reborrow) = self.shared_test_source(owner, span)?;
+        self.pending_call_loans.extend(reborrow);
+        receiver_field_loans.extend(reborrow);
         let result = self.body.slot(EntityType::Value(result_ssa));
         let present = self.body.block();
         let absent = self.body.block();
@@ -532,8 +536,8 @@ impl Builder<'_, '_> {
         if non_null {
             let raw = if builtin == BuiltinType::String {
                 let (source, created_loans, view_reads) =
-                    if let Some(loan) = self.borrowed_string_loan(receiver)? {
-                        (loan, Vec::new(), vec![receiver])
+                    if let Some((loan, created)) = self.shared_borrowed_string_loan(receiver)? {
+                        (loan, created.into_iter().collect(), vec![receiver])
                     } else if let Some(view) = self.narrowed_view(receiver)? {
                         (view, Vec::new(), vec![receiver])
                     } else {

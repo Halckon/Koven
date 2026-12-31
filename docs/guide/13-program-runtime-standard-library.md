@@ -1,8 +1,8 @@
-# Koven v0.104：程序入口、Runtime 与标准库
+# Koven v0.105：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.104） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.105） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.104 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.105 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -532,6 +532,29 @@ EINTR 自动重试，File 不产生 Interrupted。`writeBytes` 和 `writeText` �
 | `val Int.sign: Int`、`val Long.sign: Int` | 负数为 `-1`，零为 `0`，正数为 `1` |
 | `val Float.sign: Float`、`val Double.sign: Double` | 正非零为 `1.0`，负非零为 `-1.0`，`+0.0` 与 `-0.0` 保留符号返回自身，`NaN` 返回 `NaN` |
 
+#### 任意精度数值 `BigInt` 与 `BigDecimal`
+
+`koven.math`（v0.105）另由标准源 `koven/math/big.ko` 以纯 Koven 实现提供任意精度整数 `BigInt`、精确十进制 `BigDecimal`、舍入模式 `RoundingMode` 与错误类型 `MathError`，不经浮点中转。该源按需加载：只有编译单元中某个用户源写了 `import koven.math.*` 或精确导入这四个名称之一时才加入单元，否则这些名称未解析（L0080）；只导入 `koven.math` 原有函数不加载它。`BigInt`、`BigDecimal` 是 move-only `value class`，构造器不向用户公开（L0143），表示私有。默认参数为 Borrow：除 `fromParts` 的系数外，运算只借用 receiver 与操作数，结果是独立 owner，两个输入之后仍可使用；需要第二个 owner 时调用 `clone()`。
+
+| 公开接口 | 合同 |
+|---|---|
+| `BigInt.fromLong(value: Long)`、`BigDecimal.fromLong(value: Long)` | 精确转换，含 `Long.MIN_VALUE`；`BigDecimal` 的 scale 为 0 |
+| `BigInt.parse(text: String): Result<BigInt, MathError>` | 全串匹配 ASCII `[+-]?[0-9]+`，允许前导零，`-0` 得零 |
+| `BigDecimal.parse(text: String): Result<BigDecimal, MathError>` | 全串匹配 ASCII `[+-]?[0-9]+([.][0-9]+)?`，scale 为小数位数；`+00012.00` 为 `12.00`，`-0.00` 为 `0.00` |
+| `BigDecimal.fromParts(coefficient: BigInt, scale: Int): Result<BigDecimal, MathError>` | 值为 `coefficient × 10^-scale` |
+| `clone()`、`signum(): Int`、`compareTo(other): Int`、`negate()`、`abs()`、`BigInt.isZero(): Boolean`、`BigInt.toBigDecimal()` | 不失败；比较按数值，返回 -1、0、1（`1.20` 与 `1.2` 为 0）；`toBigDecimal` 的 scale 为 0 |
+| `add(other)`、`subtract(other)`、`multiply(other)` | 返回 `Result<T, MathError>` 的精确结果；`BigDecimal` 加减的 scale 取两者较大值，乘法取两者之和 |
+| `BigInt.divRem(other: BigInt): Result<Pair<BigInt, BigInt>, MathError>` | `first` 为向零截断的商，`second` 为余数：`this = first × other + second`、`abs(second) < abs(other)`，非零余数与被除数同号 |
+| `toLongExact(): Result<Long, MathError>` | 超出 `Long` 为 OutOfRange；`BigDecimal` 先按 Unnecessary 变为 scale 0，`12.00` 得 `12`，`12.01` 为 Inexact |
+| `BigDecimal.scale(): Int`、`BigDecimal.unscaledValue(): BigInt` | 返回 scale 与带符号系数的独立复制 |
+| `BigDecimal.rescale(newScale: Int, rounding: RoundingMode): Result<BigDecimal, MathError>` | 增加位数补零，减少位数按 `rounding` 舍入 |
+| `BigDecimal.divide(other: BigDecimal, targetScale: Int, rounding: RoundingMode): Result<BigDecimal, MathError>` | 结果 scale 为 `targetScale`；一次精确商余后按 `rounding` 舍入，不先近似中间商 |
+| `toString()`、`BigDecimal.toPlainString(): String` | 十进制普通格式、无科学计数法，保留 scale 位小数，零不带负号 |
+
+`RoundingMode` 为 `Down`（向零）、`Up`（远离零）、`Floor`（向负无穷）、`Ceiling`（向正无穷）、`HalfUp`（恰半远离零）、`HalfEven`（恰半取偶数末位）与 `Unnecessary`（舍去部分非零时返回 Inexact）；舍去部分为零时不进位，恰半由两倍余数与除数精确比较判定。`MathError` 是实现 `Display` 的无载荷 enum class：`InvalidFormat`（`"invalid number format"`，含空串、只有符号、小数点缺一侧、空白、分组符、指数、`NaN`、`Infinity`）、`DivideByZero`（`"division by zero"`）、`InvalidScale`（`"invalid scale"`）、`Inexact`（`"rounding necessary"`）、`OutOfRange`（`"value out of range"`）与 `LimitExceeded`（`"number size limit exceeded"`）。
+
+资源上限：每个值的有效十进制位数不超过 100000，scale 在 0 至 100000。`fromParts`、`rescale`、`divide` 的 scale 实参越界为 InvalidScale；解析或乘法得到的 scale、任一结果的位数，以及 `divide` 放大后超过 200000 位的被除数或除数为 LimitExceeded。检查在分配结果前完成；分配失败仍按现行 Abort 合同终止。`==` 沿用 value class 的结构相等：`BigInt` 即数值相等，`BigDecimal` 同时比较 scale（`1.20 == 1.2` 为 false），按数值判等用 `compareTo`。不提供运算符、科学计数法、有效数字上下文、浮点转换与 128 位原生整数。
+
 #### 时间与时长 `koven.time`
 
 `koven.time`（v0.96）由显式导入的标准源提供（须 exact 或 wildcard import），命名对齐 Kotlin `kotlin.time`：
@@ -675,33 +698,19 @@ EOF 前的孤立 CR 不是终止符，计入内容。readLine 不做库缓冲，
 `write` 返回 `Ok(0)`、`writeAll` 返回 `Ok(Unit)`、`read` 返回 `Ok(0)`，都不调用宿主、不检查 EOF；UDP 空区间发出
 零长度数据报。区间重载的借用模式与原接口相同，不承诺零复制或无分配。UDP 接收没有区间重载，仍写数组前缀。
 
-**半关闭。** `shutdownWrite()` 成功后流仍可读；之后发送非空数据返回 Err，不会重新开启写方向。已交给宿主的
-字节不由本调用回滚，对端读尽已有数据后才观察到有序 EOF。本版不保证重复调用 `shutdownWrite()` 返回 Ok。
+**半关闭。** `shutdownWrite()` 成功后流仍可读；之后发送非空数据返回 Err，不会重新开启写方向。已交给宿主的字节不由本调用回滚，对端读尽已有数据后才观察到有序 EOF。本版不保证重复调用 `shutdownWrite()` 返回 Ok。
 
-**UDP 地址与目标。** `UdpSocket` 是未连接模式：每次 `sendTo` 显式给出目标，`receiveFrom` 接收发往本端点的
-任意来源。`sendTo` 的目标地址族必须与 socket 的绑定地址族一致，不一致返回 InvalidInput，不调用宿主；目标端口 0
-同样返回 InvalidInput，不调用宿主。仅 IPv6 的 socket 收不到 IPv4 报文，`source` 也不会是 IPv4-mapped 形式。
-本版不定义发往组播地址、广播地址、未指定地址（`0.0.0.0`、`::`）或 IPv4-mapped 地址的结果，也不保证两宿主一致。
+**UDP 地址与目标。** `UdpSocket` 是未连接模式：每次 `sendTo` 显式给出目标，`receiveFrom` 接收发往本端点的任意来源。`sendTo` 的目标地址族必须与 socket 的绑定地址族一致，不一致返回 InvalidInput，不调用宿主；目标端口 0同样返回 InvalidInput，不调用宿主。仅 IPv6 的 socket 收不到 IPv4 报文，`source` 也不会是 IPv4-mapped 形式。本版不定义发往组播地址、广播地址、未指定地址（`0.0.0.0`、`::`）或 IPv4-mapped 地址的结果，也不保证两宿主一致。
 
-**数据报发送。** `sendTo` 成功表示整个数组已作为一个数据报交给宿主；宿主报告少于数组长度的计数时返回 Err
-（Other），不补发尾部。空数组是合法的零长度数据报，会调用宿主并真的发出，这与 TCP 的空写不同。成功不表示
-对端收到：UDP 可能丢失、重复或乱序，接收方缓冲区满时宿主静默丢弃；需要确认、重传或顺序时由应用协议负责。
-本版不公开数据报上限常量；超过宿主上限的数据报整报不发，返回 InvalidInput（描述为 `datagram too large`）。上限随宿主与地址族不同，可移植
-程序应使用远小于 65507 字节的报文。未连接模式不报告目标不可达：发往无人监听的端口通常仍返回 Ok。
+**数据报发送。** `sendTo` 成功表示整个数组已作为一个数据报交给宿主；宿主报告少于数组长度的计数时返回 Err（Other），不补发尾部。空数组是合法的零长度数据报，会调用宿主并真的发出，这与 TCP 的空写不同。成功不表示对端收到：UDP 可能丢失、重复或乱序，接收方缓冲区满时宿主静默丢弃；需要确认、重传或顺序时由应用协议负责。本版不公开数据报上限常量；超过宿主上限的数据报整报不发，返回 InvalidInput（描述为 `datagram too large`）。上限随宿主与地址族不同，可移植程序应使用远小于 65507 字节的报文。未连接模式不报告目标不可达：发往无人监听的端口通常仍返回 Ok。
 
-**已连接 UDP。** `ConnectedUdpSocket` 与 `UdpSocket` 之间没有转换：已连接 socket 没有 `sendTo`／`receiveFrom`，
-未连接 socket 也不能事后连接；本版没有断开、改连或指定本地端点的形状。`peer` 的端口为 0 时返回 InvalidInput
-（描述为 `peer port is 0`），不调用宿主；对端为组播、广播、未指定或 IPv4-mapped 地址时的结果本版不定义。
-已连接 socket 只交付来自对端的数据报，其他来源的报文由宿主丢弃；绑定与连接在同一次宿主调用中完成，不会收到
-连接之前排队的第三方报文。过滤不是认证：来源地址可被伪造。发送的整报、零长度与上限规则同 `sendTo`。
+**已连接 UDP。** `ConnectedUdpSocket` 与 `UdpSocket` 之间没有转换：已连接 socket 没有 `sendTo`／`receiveFrom`，未连接 socket 也不能事后连接；本版没有断开、改连或指定本地端点的形状。`peer` 的端口为 0 时返回 InvalidInput（描述为 `peer port is 0`），不调用宿主；对端为组播、广播、未指定或 IPv4-mapped 地址时的结果本版不定义。已连接 socket 只交付来自对端的数据报，其他来源的报文由宿主丢弃；绑定与连接在同一次宿主调用中完成，不会收到连接之前排队的第三方报文。过滤不是认证：来源地址可被伪造。发送的整报、零长度与上限规则同 `sendTo`。
 
 与未连接模式不同，已连接 socket 可能报告对端不可达：此前发往对端的报文被拒绝后，之后的某一次 `send` 或
 `receive` 可能返回 ConnectionRefused。该错误是异步提示：不对应某个特定报文，至多报告一次，不取走数据报、
-数组不变，报告后 socket 仍可继续使用；阻塞中的 `receive` 会被它唤醒。宿主不保证报告，因此它不能证明对端
-不存在，没有收到它也不表示对端收到了报文。对端不回复且宿主未报告拒绝时，无时限的 `receive` 永远阻塞；需要时限时用下文超时中的重载。
+数组不变，报告后 socket 仍可继续使用；阻塞中的 `receive` 会被它唤醒。宿主不保证报告，因此它不能证明对端不存在，没有收到它也不表示对端收到了报文。对端不回复且宿主未报告拒绝时，无时限的 `receive` 永远阻塞；需要时限时用下文超时中的重载。
 
-**数据报接收。** 每次成功的 `receiveFrom` 恰好取走一个数据报，报文边界保留：两次发送对应两次接收，不合并、
-不拆分。没有 EOF 概念，对端关闭不可观察。对于非空数组，`Ok(d)` 满足 `0 ≤ d.count ≤ buffer.size`，只覆盖前
+**数据报接收。** 每次成功的 `receiveFrom` 恰好取走一个数据报，报文边界保留：两次发送对应两次接收，不合并、不拆分。没有 EOF 概念，对端关闭不可观察。对于非空数组，`Ok(d)` 满足 `0 ≤ d.count ≤ buffer.size`，只覆盖前
 `d.count` 个元素，其余元素不变：
 
 - 报文长度不超过数组长度时，`count` 为报文长度，`truncated` 为 false；恰好填满不是截断。
@@ -709,31 +718,16 @@ EOF 前的孤立 CR 不是终止符，计入内容。readLine 不做库缓冲，
   接收得到下一个完整报文。本版不报告原报文长度。
 - 零长度报文得到 `Ok(Datagram(0, source, false))`；`count == 0` 只表示收到空报文，不是 EOF。
 
-空数组上的 `receiveFrom` 返回 InvalidInput，不调用宿主，也不取走任何报文，之后用非空数组仍能收到原报文；这与
-TCP 空读返回 `Ok(0)` 有意不同。`source` 是宿主在同一次调用中报告的发送方端点，不另做地址查询，也不校验来源
-是否可信：UDP 来源可被伪造，需要认证时由协议负责。
+空数组上的 `receiveFrom` 返回 InvalidInput，不调用宿主，也不取走任何报文，之后用非空数组仍能收到原报文；这与TCP 空读返回 `Ok(0)` 有意不同。`source` 是宿主在同一次调用中报告的发送方端点，不另做地址查询，也不校验来源是否可信：UDP 来源可被伪造，需要认证时由协议负责。
 
-Err 时调用方数组不变，唯一例外是宿主已取走报文、但结果无法交付的情况：来源不是 IPv4／IPv6 地址族时返回
-Unsupported；宿主报告的来源地址长度不足或计数超过数组长度时返回 Other。这三种只在宿主行为异常时出现，此时该
-报文已丢失、不能放回队列，数组前缀可能已被覆盖；带非零 scope 的 IPv6 来源以 `IpAddr.V6Scoped` 正常交付。
-无时限的 `receiveFrom` 在没有报文到达时永远阻塞：报文丢失、对端退出或无人发送都不会让它返回；带时限的重载见
-下文超时，本版没有取消或非阻塞模式。
+Err 时调用方数组不变，唯一例外是宿主已取走报文、但结果无法交付的情况：来源不是 IPv4／IPv6 地址族时返回Unsupported；宿主报告的来源地址长度不足或计数超过数组长度时返回 Other。这三种只在宿主行为异常时出现，此时该报文已丢失、不能放回队列，数组前缀可能已被覆盖；带非零 scope 的 IPv6 来源以 `IpAddr.V6Scoped` 正常交付。无时限的 `receiveFrom` 在没有报文到达时永远阻塞：报文丢失、对端退出或无人发送都不会让它返回；带时限的重载见下文超时，本版没有取消或非阻塞模式。
 
 **超时。** 上表十六个带 `timeout: Duration` 的重载与同名无时限接口的合同相同，只多一个时限；无时限接口不变，仍可能永远阻塞，没有表示「无限」的 `Duration`。每次调用开始时按单调时钟取「现在 + timeout」为唯一截止时间，宿主中断、虚假就绪、`writeAll` 的中间短写与 `connectHost` 换下一个地址都不重置它；返回 TimedOut 时单调时钟上至少已过去 `timeout`，晚多少不保证（受调度、宿主计时粒度与负载影响，不是实时保证），不足 1 毫秒按 1 毫秒等待。`timeout` 为零或负时立即返回 TimedOut，不调用宿主（`resolve` 与 `connectHost` 也不解析；零不表示无限，与 POSIX `SO_RCVTIMEO` 相反）；任何可表示的时长都合法，超过宿主单次等待上限时由标准库分段等待，调用方不可见。系统挂起期间是否计时本版不定义。输入规则先于时限检查，同无时限接口：TCP 空读或空区间读返回 `Ok(0)`、空写返回 `Ok(0)`／`Ok(Unit)`，空接收数组、越界区间、UDP 目标端口 0、不合法的 scope 与不合法的主机名返回 InvalidInput，都不等待、不调用宿主；UDP 的空数组或空区间是合法报文，时长为正时照常发出零长度数据报。时限只约束本端等待多久，不通知对端、不发送任何额外报文。带时限的 `resolve` 在后台线程向宿主解析器查询，调用方只等到截止时间：时限内完成时结果与无时限 `resolve` 相同；到期返回 TimedOut，`operation` 为 `SocketAddr.resolve`，`endpoint` 为 null。宿主查询不可取消：被放弃的那次查询在后台继续，直到宿主解析器自行放弃，随后自行释放；仍在运行的被放弃查询达到 64 个（软上限，并发调用可能短暂超出）时，新的带时限解析（含 `connectHost` 的）返回 Other（描述为 `too many pending host lookups`），不发起查询。`connectHost` 的截止时间在解析之前取、覆盖整次调用：解析按上述规则受同一截止时间约束，到期返回 TimedOut、`endpoint` 为 null、不连接；之后按解析顺序尝试，每次尝试分到「剩余时间 ÷ 剩余地址数」，最后一个地址得到全部剩余时间；某次尝试超时或失败而后面还有地址时继续下一个；轮到某个地址时已到期（含解析结束时已到期），该地址记为一次 TimedOut、不调用宿主，不再尝试后面的地址；全部失败时返回最后一次尝试的错误，`endpoint` 为该地址。
 
 TimedOut 不消费 owner，不撤销已交给宿主的字节，也不使后续调用失败：`connect` 与 `connectHost` 不交付 owner，重试须重新调用；`accept` 未取走连接，之后到达或已排队的连接由下一次 `accept` 取得；`read` 数组（区间内外）不变、未消费字节，之后到达的数据按原次序由下一次读取得到；`write` 未发送任何字节，流照常可用；`writeAll` 可能已有（区间的）前缀交给宿主、长度不报告，流仍是有效 owner，但应用协议通常已无法续接，建议关闭；`receiveFrom` 与 `ConnectedUdpSocket.receive` 未取走报文、数组不变，之后到达的报文由下一次接收得到（已连接 socket 上非对端来源的报文仍被宿主丢弃，不结束等待）；`sendTo` 与 `send` 未发出该报文（数据报不可分），socket 照常可用；`resolve` 不交付地址，被放弃的查询只按上述上限影响之后的带时限解析。至此 `koven.net` 每个可能阻塞的调用都有带时限重载。
 
 `koven.net.NetErrorKind` 独立于 `IoErrorKind`，本版公开十一个 case：InvalidInput、AddressInUse、
-AddressNotAvailable、PermissionDenied、Unsupported、Other、ConnectionRefused、ConnectionReset、BrokenPipe、
-HostNotFound 与 TimedOut。ConnectionRefused 表示目标端点拒绝连接，在已连接 UDP 上表示此前发往对端的报文被拒绝；
-ConnectionReset 表示对端重置连接，BrokenPipe 表示向写方向已关闭（本端 `shutdownWrite` 或对端断开）的连接发送
-数据；HostNotFound 表示宿主解析器明确答复没有这个名字或这个名字没有可用地址，不承诺名字真的不存在（某些网络
-对一切名字都如此答复）。TimedOut 只表示调用方给定的时限已到期（描述为 `timed out`），资源照常可用。中止、未连接、
-主机或网络不可达及宿主自行报告的超时（如连接重试耗尽、已建立连接的重传超时，那时连接已失效）等未归类的宿主错误为 Other；解析暂时失败、
-名字服务器失败、内存不足等其余解析错误也为 Other，描述各异，解析失败的描述附上主机名只为便于阅读。普通
-MoveOnly class `NetError(kind: NetErrorKind, operation: String, endpoint: SocketAddr?, description: String)` 提供
-同名公开只读字段、普通构造器与 `Display`。`operation` 是公开接口全名，例如 `TcpStream.writeAll`（其内部发送失败
-也归到 `writeAll`）；`endpoint` 在 bind 与 connect（含带时限的 connect 与 `ConnectedUdpSocket.connect` 的对端）失败时为请求地址，在
+AddressNotAvailable、PermissionDenied、Unsupported、Other、ConnectionRefused、ConnectionReset、BrokenPipe、HostNotFound 与 TimedOut。ConnectionRefused 表示目标端点拒绝连接，在已连接 UDP 上表示此前发往对端的报文被拒绝；ConnectionReset 表示对端重置连接，BrokenPipe 表示向写方向已关闭（本端 `shutdownWrite` 或对端断开）的连接发送数据；HostNotFound 表示宿主解析器明确答复没有这个名字或这个名字没有可用地址，不承诺名字真的不存在（某些网络对一切名字都如此答复）。TimedOut 只表示调用方给定的时限已到期（描述为 `timed out`），资源照常可用。中止、未连接、主机或网络不可达及宿主自行报告的超时（如连接重试耗尽、已建立连接的重传超时，那时连接已失效）等未归类的宿主错误为 Other；解析暂时失败、名字服务器失败、内存不足等其余解析错误也为 Other，描述各异，解析失败的描述附上主机名只为便于阅读。普通MoveOnly class `NetError(kind: NetErrorKind, operation: String, endpoint: SocketAddr?, description: String)` 提供同名公开只读字段、普通构造器与 `Display`。`operation` 是公开接口全名，例如 `TcpStream.writeAll`（其内部发送失败也归到 `writeAll`）；`endpoint` 在 bind 与 connect（含带时限的 connect 与 `ConnectedUdpSocket.connect` 的对端）失败时为请求地址，在
 `UdpSocket.sendTo` 失败时为目标地址，在 `TcpStream.connectHost` 连接阶段全部失败时为最后一个尝试的地址，其余接口
 （含 `SocketAddr.resolve` 与 `connectHost` 的解析阶段）为 null。UDP 不新增 case：端点已被占用为 AddressInUse，
 非本机地址为 AddressNotAvailable，目标端口 0、地址族不一致、数据报超过宿主上限与空接收数组为 InvalidInput，宿主

@@ -158,8 +158,8 @@ fn conditionally_moved_resources_are_refused() {
         )
         .expect("source write");
         let output = run([OsStr::new("run"), source.as_os_str()]);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(2), "{body}: {output:?}");
-        assert!(stderr.contains("UnsupportedNode"), "{body}: {output:?}");
+        // SPEC-1576: conditional owner drop slots lower these valid Elvis fallback chains cleanly.
+        assert_eq!(output.status.code(), Some(0), "{body}: {output:?}");
+        assert!(output.stderr.is_empty(), "{body}: {output:?}");
     }
 }

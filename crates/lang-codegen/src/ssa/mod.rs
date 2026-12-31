@@ -1,4 +1,5 @@
 #[deny(dead_code)]
+pub(crate) mod capture_slot;
 mod carry;
 mod closure;
 #[cfg(test)]

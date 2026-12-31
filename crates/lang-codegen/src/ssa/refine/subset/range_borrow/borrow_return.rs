@@ -20,7 +20,34 @@ impl Checker<'_, '_> {
 
     /// `borrow val` 的来源：`inout` 接收者的字段从独占借用再借出，接收者的其他字段仍可写入。
     pub(super) fn binding_place(&self, initializer: ExpressionId) -> bool {
-        self.projected_place(initializer, true)
+        self.projected_place(initializer, true) || self.case_payload_place(initializer)
+    }
+
+    /// 已判型枚举的载荷，或载荷对象里的字段：`borrow val q = scan.success`、`e.item.name`。
+    fn case_payload_place(&self, initializer: ExpressionId) -> bool {
+        let mut place = self.ungrouped(initializer);
+        loop {
+            let Some(field) = self.inputs.typed.aggregate_projection(self.id(place)) else {
+                return false;
+            };
+            if !self.storage_type(self.c(field.ty())) || !self.unspecialized(place) {
+                return false;
+            }
+            if self.inputs.lends_case_payload(place) {
+                return true;
+            }
+            match field.receiver() {
+                UnitAggregateProjectionReceiver::Expression(owner)
+                    if owner.source_unit() == self.inputs.source_unit
+                        && self
+                            .expression_type(owner.expression())
+                            .is_some_and(|ty| self.class(ty) || self.move_value_class(ty)) =>
+                {
+                    place = self.ungrouped(owner.expression());
+                }
+                _ => return false,
+            }
+        }
     }
 
     /// `borrow var` 的来源：lowering 会从独占 receiver 再借出共享根，所以 mutating receiver 的字段也可用。
@@ -43,6 +70,11 @@ impl Checker<'_, '_> {
                 || !self.unspecialized(root)
             {
                 return false;
+            }
+            if self.inputs.borrowed_case_field(id).is_some()
+                || self.borrowed_enum_payload(projection) == Some(true)
+            {
+                return true;
             }
             let (owner_ty, receiver_ok) = match projection.receiver() {
                 UnitAggregateProjectionReceiver::Expression(receiver) => {

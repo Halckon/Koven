@@ -3,7 +3,8 @@
 use lang_frontend::{
     name_resolution::UnitSymbolId,
     type_checking::{
-        BuiltinType, Copyability, IntrinsicTypeConstructor, NominalKind, UnitTypeId, UnitTypeKind,
+        BuiltinType, Copyability, IntrinsicTypeConstructor, NominalKind, UnitConstructionTarget,
+        UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -34,6 +35,24 @@ pub(super) enum ValueEquality {
 pub(super) struct EnumCaseEquality {
     pub(super) case: UnitSymbolId,
     pub(super) fields: Vec<(UnitTypeId, ValueEquality)>,
+}
+
+impl RefineInputs<'_> {
+    /// `expression` 就是 `subject` 的一个无载荷 case：比较只需判别值，不必构造候选。
+    pub(super) fn payloadless_case(
+        &self,
+        expression: UnitExpressionId,
+        subject: UnitTypeId,
+    ) -> bool {
+        self.typed
+            .construction(expression)
+            .filter(|descriptor| descriptor.expression() == expression)
+            .is_some_and(|descriptor| {
+                matches!(descriptor.target(), UnitConstructionTarget::EnumCase(_))
+                    && descriptor.arguments().is_empty()
+                    && self.concrete(descriptor.result_type()) == Some(subject)
+            })
+    }
 }
 
 impl ValueEquality {

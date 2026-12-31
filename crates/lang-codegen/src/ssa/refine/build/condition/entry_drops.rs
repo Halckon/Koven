@@ -2,6 +2,39 @@
 use super::*;
 
 impl Builder<'_, '_> {
+    /// 分支入口先释放这条路径上不再使用的闭包及其捕获（`if` 与 `when` 相同）。
+    pub(in super::super) fn branch_entry_drops(
+        &mut self,
+        control: UnitExpressionId,
+        branch: usize,
+    ) -> Result<(), LoweringError> {
+        let Some(ordinals) = self.if_entry_drops.get(&(control, branch)) else {
+            return Ok(());
+        };
+        let facts = ordinals
+            .iter()
+            .copied()
+            .filter(|ordinal| !self.consumed_drops.contains(ordinal))
+            .map(|ordinal| {
+                let fact = &self.inputs.owned.drops()[ordinal];
+                (ordinal, fact.target(), fact.value_origin())
+            })
+            .collect::<Vec<_>>();
+        self.emit_drops(&facts)?;
+        self.finish_drops(&facts);
+        Ok(())
+    }
+
+    /// 没有执行路径到达的分支：入口与出口的析构事实都不再要求发射。
+    pub(in super::super) fn skip_branch_drops(&mut self, control: UnitExpressionId, branch: usize) {
+        if self.if_entry_drops.contains_key(&(control, branch)) {
+            self.unreachable_drop_points
+                .push(UnitDropPoint::BranchEntry { control, branch });
+        }
+        self.unreachable_drop_points
+            .push(UnitDropPoint::BranchExit { control, branch });
+    }
+
     pub(super) fn branch_statement(
         &mut self,
         branch: StatementId,

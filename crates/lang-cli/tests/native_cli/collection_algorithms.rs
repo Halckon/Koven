@@ -632,7 +632,7 @@ fun main() {
 }
 
 #[test]
-fn mutating_sequence_map_does_not_authorize_an_ordinary_borrow_formal() {
+fn mutating_sequence_map_lends_its_callback_through_an_ordinary_formal() {
     for (ty, factory) in [("Array", "arrayOf"), ("MutableList", "mutableListOf")] {
         let source = r#"fun map(xs: TYPE<Int>, f: (Int) -> Int): List<Int> = List<Int>(xs.size) { i -> f(xs[i]) }
 fun main() {
@@ -641,8 +641,9 @@ fun main() {
     println("${ys[0]} ${calls}")
 }
 "#;
-        assert_checked_but_native_unsupported(
+        assert_both_native_entries(
             &source.replace("TYPE", ty).replace("FACTORY", factory),
+            b"4 2\n",
         );
     }
 }
@@ -769,8 +770,8 @@ fun main() {
 }
 
 #[test]
-fn mutating_list_callback_requires_an_inline_initializer_and_cannot_escape() {
-    assert_checked_but_native_unsupported(
+fn mutating_list_callback_runs_outside_the_inline_proof_and_cannot_escape() {
+    assert_both_native_entries(
         r#"fun map(xs: List<Int>, f: (Int) -> Int): List<Int> {
     val g: (Int) -> Int = { i -> f(xs[i]) }
     return List<Int>(xs.size, g)
@@ -781,15 +782,16 @@ fun main() {
     println("${ys[0]} ${calls}")
 }
 "#,
+        b"2 2\n",
     );
-    // A computed element, another call, or a different index must not
-    // acquire the private initializer proof from an otherwise identical type.
-    for operand in [
-        "xs[i]+1",
-        "xs[idx(i)]",
-        "xs[xs.size-i-1]",
-        "xs.size",
-        "xs[0]",
+    // A computed element, another call, or a different index has no private
+    // initializer proof; the callback then writes through its root slot (SPEC-1570).
+    for (operand, stdout) in [
+        ("xs[i]+1", b"3 2\n"),
+        ("xs[idx(i)]", b"2 2\n"),
+        ("xs[xs.size-i-1]", b"3 2\n"),
+        ("xs.size", b"2 2\n"),
+        ("xs[0]", b"2 2\n"),
     ] {
         let source = r#"fun idx(i: Int): Int = i
 fun collect(xs: List<Int>, f: (Int) -> Int): List<Int> = List<Int>(xs.size) { i -> f(OPERAND) }
@@ -799,7 +801,7 @@ fun main() {
     println("${ys[0]} ${calls}")
 }
 "#;
-        assert_checked_but_native_unsupported(&source.replace("OPERAND", operand));
+        assert_both_native_entries(&source.replace("OPERAND", operand), stdout);
     }
     assert_rejected_with(
         r#"fun escape(): (Int) -> Int {

@@ -25,6 +25,7 @@ impl Checker<'_, '_> {
             }
             Some(BuiltinType::String) => {
                 self.borrowed_string_name(expression)
+                    || self.borrowed_move_only_name(expression, ty)
                     || (self.inputs.interpolated_class_string_field(operand)
                         && self.interpolated_string_field(expression, ty))
                     || (target == UnitDisplayTarget::Builtin(BuiltinType::String)
@@ -36,7 +37,7 @@ impl Checker<'_, '_> {
                         && self
                             .inputs
                             .borrowed_case_field(self.id(self.ungrouped(expression)))
-                            .is_some_and(|field| self.active_borrowed_case(&field)))
+                            .is_some())
                     || self
                         .string_proof_operand(expression)
                         .unwrap_or_else(|| self.expression(expression))

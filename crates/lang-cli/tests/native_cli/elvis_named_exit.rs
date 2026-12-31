@@ -143,10 +143,6 @@ fn unsound_or_conditional_moves_stay_refused() {
             "fun f(a: Res?): Int { val r = a ?: return -1\n return r.id }",
             "L0133",
         ),
-        (
-            "fun f(own a: Res?): Int { var t = 0\n if (t == 0) { val r = a ?: return -1\n  t = r.id }\n return t }",
-            "deferred codegen facts",
-        ),
     ] {
         fs::write(
             &source,
@@ -160,4 +156,15 @@ fn unsound_or_conditional_moves_stay_refused() {
             "{body}: {output:?}"
         );
     }
+    // SPEC-1576: conditional owner drop slots lower this valid conditional move cleanly.
+    fs::write(
+        &source,
+        format!(
+            "{HELPERS}fun f(own a: Res?): Int {{ var t = 0\n if (t == 0) {{ val r = a ?: return -1\n  t = r.id }}\n return t }}\nfun main(): Unit {{ println(\"${{f(res(1))}}\") }}\n"
+        ),
+    )
+    .expect("source write");
+    let output = run([OsStr::new("run"), source.as_os_str()]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"drop 1\n1\n", "{output:?}");
 }

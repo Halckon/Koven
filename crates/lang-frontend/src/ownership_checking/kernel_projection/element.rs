@@ -1,4 +1,4 @@
-//! 顺序容器元素及其字段的读取、借用与替换（SPEC-1054、SPEC-1380）。只有同源定型的直接名称根能携带逻辑下标。
+//! 顺序容器元素及其字段的读取、借用与替换（SPEC-1054、SPEC-1380、SPEC-1574）。只有同源定型的直接名称根能携带逻辑下标。
 //! 元素权限来自容器种类，写入不改变根绑定自身的可写性、可用性或借用寿命。
 use super::expr::Operand;
 use super::source::{bytes, message};
@@ -466,12 +466,21 @@ impl Builder<'_> {
         operand: &Operand,
         mode: Mode,
     ) -> Result<Option<ElementOperand>, String> {
-        // 借出元素字段（含方法 receiver）时，访问范围是整个元素（SPEC-1380）。
-        let field_element = if mode == Mode::Shared {
-            self.element_field_base(operand.value)?
-        } else {
-            None
+        // 借出元素字段（含方法 receiver）时，访问范围是整个元素（SPEC-1380）；`&ps[1].xs` 独占整个
+        // 元素（SPEC-1574）。独占的方法 receiver 没有对应操作，仍退回范围外。
+        let field_element = match mode {
+            Mode::Shared => self.element_field_base(operand.value)?,
+            Mode::Inout if operand.marker.is_some() && !operand.receiver => {
+                self.element_field_base(operand.value)?
+            }
+            _ => None,
         };
+        if mode == Mode::Inout
+            && field_element.is_some()
+            && !self.element_field_writable(operand.value)?
+        {
+            return Err("general: exclusive borrow of a read-only element field".into());
+        }
         if field_element.is_none()
             && (operand.two_phase
                 || operand.receiver

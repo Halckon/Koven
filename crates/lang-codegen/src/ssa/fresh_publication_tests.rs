@@ -4,10 +4,10 @@ use crate::ssa::refine::fresh_loop_receipt::{PublicationStage, observe_publicati
 use lang_frontend::ownership_checking::{check_compilation_unit_ownership, with_loan_observation};
 
 fn check_unit(fails: bool) {
-    // SPEC-1561 登记的限制：Elvis 右侧移走带 `deinit` 的局部，未选中的边需要条件析构。
-    const REJECTED: &str = "maybe() ?: held";
+    // SPEC-1570 登记的限制（captured-mutating-closure）：再次捕获可写闭包。
+    const REJECTED: &str = "{ add(); add() }";
     let tail = if fails {
-        "class Held { deinit() {} }\nfun maybe():Held? = null\nfun take(own item:Held):Unit {}\nfun later(source:String,other:String,flag:Boolean):Unit { val held = Held(); take(maybe() ?: held) }"
+        "fun later(source:String,other:String,flag:Boolean):Unit { var n = 0; val add = { n += 1 }; val twice = { add(); add() }; twice() }"
     } else {
         "fun later(source:String,flag:Boolean):Unit {while(flag){borrow val x=view(source);consume(x);consume(x)}}"
     };
@@ -64,7 +64,7 @@ fn check_unit(fails: bool) {
             if fails {
                 let error = result
                     .err()
-                    .expect("a resource moved by an Elvis fallback remains unsupported in CG");
+                    .expect("capturing a mutating closure remains unsupported in CG");
                 assert_eq!(
                     error.kind,
                     crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode

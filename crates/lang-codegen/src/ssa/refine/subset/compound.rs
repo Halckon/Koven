@@ -87,10 +87,7 @@ impl Checker<'_, '_> {
         if let Some(path) = self.inputs.element_field_path(target) {
             return self.element_field_assignment(assignment, target, operator, value, &path);
         }
-        use super::receiver::Owner;
-        use lang_frontend::type_checking::{
-            UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
-        };
+        use lang_frontend::type_checking::UnitAggregateProjectionKind;
 
         let typed = self.inputs.typed;
         let (assignment_id, target_id) = (self.id(assignment), self.id(target));
@@ -112,29 +109,9 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let owner = match projection.receiver() {
-            UnitAggregateProjectionReceiver::Expression(receiver) => {
-                if receiver.source_unit() != self.inputs.source_unit {
-                    return false;
-                }
-                Owner::Expression(receiver.expression())
-            }
-            UnitAggregateProjectionReceiver::This(declaration) => Owner::This(declaration),
-        };
         let owner_ok = self
-            .nested_receiver_owner(projection.receiver())
-            .or_else(|| self.owner_type(owner, ParameterMode::Inout))
-            .is_some_and(|owner| {
-                self.class_field(owner, projection.field())
-                    || ((self.value_class(owner) || self.move_value_class(owner))
-                        && self.value_signature(owner).is_some_and(|(nominal, args)| {
-                            args.is_empty()
-                                && nominal
-                                    .fields()
-                                    .iter()
-                                    .any(|field| field.symbol() == projection.field())
-                        }))
-            });
+            .assigned_owner(projection.receiver())
+            .is_some_and(|owner| self.nominal_field(owner, projection.field()));
         if !owner_ok || !self.expression(value) {
             return false;
         }

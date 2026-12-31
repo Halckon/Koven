@@ -1,0 +1,817 @@
+package koven.math
+
+import koven.text.*
+
+// SPEC-1590：Guide v0.105 启用的任意精度数值 BigInt、BigDecimal、RoundingMode 与 MathError；语义见 Guide 13。
+// 纯 Koven 实现，不取浮点或文本原语。系数为符号加低位在前的 10^8 进制数段（MutableList<Int>）：零是空列表且
+// 不带负号，非零时最高段非零。BigInt、BigDecimal 的主构造器只对本源开放（用户调用报 L0143），因此规范化
+// 只需在本文件内维持。本文件不使用 internal：标准源与用户源同属一个编译单元，internal 对用户可见。
+// 不插值 Display 值（见 koven.net 的说明），文本一律经 StringBuilder 写出。
+
+// 资源上限：单个值的有效十进制位数与 scale；除法放大后的工作区为其两倍。
+private fun maxDigits(): Int = 100000
+
+private fun maxScale(): Int = 100000
+
+public enum class MathError : Display {
+    InvalidFormat,
+    DivideByZero,
+    InvalidScale,
+    Inexact,
+    OutOfRange,
+    LimitExceeded;
+
+    override fun toString(): String = when (this) {
+        MathError.InvalidFormat -> "invalid number format"
+        MathError.DivideByZero -> "division by zero"
+        MathError.InvalidScale -> "invalid scale"
+        MathError.Inexact -> "rounding necessary"
+        MathError.OutOfRange -> "value out of range"
+        MathError.LimitExceeded -> "number size limit exceeded"
+    }
+}
+
+public enum class RoundingMode {
+    Down,
+    Up,
+    Floor,
+    Ceiling,
+    HalfUp,
+    HalfEven,
+    Unnecessary
+}
+
+public value class BigInt(private val negative: Boolean, private val limbs: MutableList<Int>) : Display {
+    companion {
+        public fun fromLong(value: Long): BigInt = BigInt(value < 0L, magFromLong(value))
+
+        public fun parse(text: String): Result<BigInt, MathError> {
+            val bytes = text.toBytes()
+            var at = 0
+            var negative = false
+            if (bytes.size > 0 && (bytes[0].toInt() == 43 || bytes[0].toInt() == 45)) {
+                negative = bytes[0].toInt() == 45
+                at = 1
+            }
+            if (at >= bytes.size) {
+                return Err(MathError.InvalidFormat)
+            }
+            var i = at
+            var firstNonZero = -1
+            while (i < bytes.size) {
+                val c = bytes[i].toInt()
+                if (c < 48 || c > 57) {
+                    return Err(MathError.InvalidFormat)
+                }
+                if (firstNonZero < 0 && c != 48) {
+                    firstNonZero = i
+                }
+                i = i + 1
+            }
+            if (firstNonZero < 0) {
+                return Ok(BigInt(false, MutableList<Int>()))
+            }
+            if (bytes.size - firstNonZero > maxDigits()) {
+                return Err(MathError.LimitExceeded)
+            }
+            return Ok(BigInt(negative, bigDigitsToMag(bytes, firstNonZero, bytes.size)))
+        }
+    }
+
+    public fun clone(): BigInt = BigInt(this.negative, magCopy(this.limbs))
+
+    public fun signum(): Int = if (this.limbs.size == 0) 0 else if (this.negative) -1 else 1
+
+    public fun isZero(): Boolean = this.limbs.size == 0
+
+    public fun compareTo(other: BigInt): Int {
+        if (this.negative != other.negative) {
+            return if (this.negative) -1 else 1
+        }
+        val m = magCompare(this.limbs, other.limbs)
+        return if (this.negative) -m else m
+    }
+
+    public fun negate(): BigInt = BigInt(!this.negative && this.limbs.size > 0, magCopy(this.limbs))
+
+    public fun abs(): BigInt = BigInt(false, magCopy(this.limbs))
+
+    public fun add(other: BigInt): Result<BigInt, MathError> = bigSigned(this.negative, this.limbs, other.negative, other.limbs)
+
+    public fun subtract(other: BigInt): Result<BigInt, MathError> =
+        bigSigned(this.negative, this.limbs, !other.negative, other.limbs)
+
+    public fun multiply(other: BigInt): Result<BigInt, MathError> {
+        if (magDigits(this.limbs) + magDigits(other.limbs) - 1 > maxDigits()) {
+            return Err(MathError.LimitExceeded)
+        }
+        val p = magMul(this.limbs, other.limbs)
+        if (magDigits(p) > maxDigits()) {
+            return Err(MathError.LimitExceeded)
+        }
+        return Ok(BigInt(p.size > 0 && this.negative != other.negative, p))
+    }
+
+    // 商向零截断；余数与被除数同号。
+    public fun divRem(other: BigInt): Result<Pair<BigInt, BigInt>, MathError> {
+        if (other.limbs.size == 0) {
+            return Err(MathError.DivideByZero)
+        }
+        val qr = magDivRem(this.limbs, other.limbs)
+        val (first, second) = qr
+        val qNeg = first.size > 0 && this.negative != other.negative
+        val rNeg = second.size > 0 && this.negative
+        return Ok(Pair(BigInt(qNeg, first), BigInt(rNeg, second)))
+    }
+
+    // 同值、scale 0 的 BigDecimal；系数为独立复制。
+    public fun toBigDecimal(): BigDecimal = BigDecimal(this.negative, magCopy(this.limbs), 0)
+
+    public fun toLongExact(): Result<Long, MathError> {
+        val limit = if (this.negative) magFromLong(-9223372036854775807L - 1L) else magFromLong(9223372036854775807L)
+        if (magCompare(this.limbs, limit) > 0) {
+            return Err(MathError.OutOfRange)
+        }
+        var acc = 0L
+        var i = this.limbs.size - 1
+        while (i >= 0) {
+            acc = acc * 100000000L - this.limbs[i].toLong()
+            i = i - 1
+        }
+        return Ok(if (this.negative) acc else -acc)
+    }
+
+    override fun toString(): String = bigMagText(this.negative, this.limbs, 0)
+}
+
+private fun bigSigned(an: Boolean, a: MutableList<Int>, bn: Boolean, b: MutableList<Int>): Result<BigInt, MathError> {
+    if (an == bn) {
+        val s = magAdd(a, b)
+        if (magDigits(s) > maxDigits()) {
+            return Err(MathError.LimitExceeded)
+        }
+        return Ok(BigInt(an && s.size > 0, s))
+    }
+    val c = magCompare(a, b)
+    if (c == 0) {
+        return Ok(BigInt(false, MutableList<Int>()))
+    }
+    if (c > 0) {
+        return Ok(BigInt(an, magSub(a, b)))
+    }
+    return Ok(BigInt(bn, magSub(b, a)))
+}
+
+// bytes[start, end) 均为 ASCII 数字，首位非零。
+private fun bigDigitsToMag(bytes: Array<UByte>, start: Int, end: Int): MutableList<Int> {
+    var out = MutableList<Int>()
+    var hi = end
+    while (hi > start) {
+        var lo = hi - 8
+        if (lo < start) {
+            lo = start
+        }
+        var v = 0
+        var k = lo
+        while (k < hi) {
+            v = v * 10 + (bytes[k].toInt() - 48)
+            k = k + 1
+        }
+        out.add(v)
+        hi = lo
+    }
+    magTrim(&out)
+    return out
+}
+
+// 系数文本：magnitude × 10^-scale 的普通格式；零不带符号。
+private fun bigMagText(negative: Boolean, limbs: MutableList<Int>, scale: Int): String {
+    val total = magDigits(limbs)
+    return buildString { sb ->
+        if (negative && limbs.size > 0) {
+            sb.append("-")
+        }
+        // 整数部分位数；不足一位时写 0。
+        val intDigits = total - scale
+        var emitted = 0
+        if (intDigits <= 0) {
+            sb.append("0")
+            if (scale > 0) {
+                sb.append(".")
+            }
+            var z = 0
+            while (z < -intDigits) {
+                sb.append("0")
+                z = z + 1
+            }
+        }
+        var i = limbs.size - 1
+        while (i >= 0) {
+            val v = limbs[i]
+            var w = 10000000
+            if (i == limbs.size - 1) {
+                while (w > 1 && v < w) {
+                    w = w / 10
+                }
+            }
+            while (w >= 1) {
+                if (emitted == intDigits && intDigits > 0) {
+                    sb.append(".")
+                }
+                sb.append((v / w) % 10)
+                emitted = emitted + 1
+                w = w / 10
+            }
+            i = i - 1
+        }
+    }
+}
+
+
+
+// value = coefficient × 10^-scale，scale >= 0；系数为符号加数段。
+public value class BigDecimal(private val negative: Boolean, private val limbs: MutableList<Int>, private val decimals: Int) : Display {
+    companion {
+        public fun fromLong(value: Long): BigDecimal = BigDecimal(value < 0L, magFromLong(value), 0)
+
+        public fun fromParts(coefficient: BigInt, scale: Int): Result<BigDecimal, MathError> {
+            if (scale < 0 || scale > maxScale()) {
+                return Err(MathError.InvalidScale)
+            }
+            val (negative, limbs, decimals) = coefficient.toBigDecimal()
+            return Ok(BigDecimal(negative, limbs, scale))
+        }
+
+        public fun parse(text: String): Result<BigDecimal, MathError> {
+            val bytes = text.toBytes()
+            var at = 0
+            var negative = false
+            if (bytes.size > 0 && (bytes[0].toInt() == 43 || bytes[0].toInt() == 45)) {
+                negative = bytes[0].toInt() == 45
+                at = 1
+            }
+            var dot = -1
+            var i = at
+            while (i < bytes.size) {
+                val c = bytes[i].toInt()
+                if (c == 46 && dot < 0) {
+                    dot = i
+                } else if (c < 48 || c > 57) {
+                    return Err(MathError.InvalidFormat)
+                }
+                i = i + 1
+            }
+            val intEnd = if (dot < 0) bytes.size else dot
+            if (intEnd == at) {
+                return Err(MathError.InvalidFormat)
+            }
+            if (dot >= 0 && dot == bytes.size - 1) {
+                return Err(MathError.InvalidFormat)
+            }
+            val scale = if (dot < 0) 0 else bytes.size - dot - 1
+            if (scale > maxScale()) {
+                return Err(MathError.LimitExceeded)
+            }
+            // 系数数字 = 去掉小数点后的全部数字；先数有效位再分配。
+            var digits = MutableList<UByte>()
+            var significant = false
+            var k = at
+            var count = 0
+            while (k < bytes.size) {
+                if (k != dot) {
+                    if (bytes[k].toInt() != 48) {
+                        significant = true
+                    }
+                    if (significant) {
+                        count = count + 1
+                    }
+                }
+                k = k + 1
+            }
+            if (count > maxDigits()) {
+                return Err(MathError.LimitExceeded)
+            }
+            k = at
+            significant = false
+            while (k < bytes.size) {
+                if (k != dot) {
+                    if (bytes[k].toInt() != 48) {
+                        significant = true
+                    }
+                    if (significant) {
+                        digits.add(bytes[k])
+                    }
+                }
+                k = k + 1
+            }
+            val mag = decBytesToMag(digits)
+            return Ok(BigDecimal(negative && mag.size > 0, mag, scale))
+        }
+    }
+
+    public fun clone(): BigDecimal = BigDecimal(this.negative, magCopy(this.limbs), this.decimals)
+
+    public fun scale(): Int = this.decimals
+
+    public fun unscaledValue(): BigInt = decSignedInt(this.negative, magCopy(this.limbs))
+
+    public fun signum(): Int = if (this.limbs.size == 0) 0 else if (this.negative) -1 else 1
+
+    public fun compareTo(other: BigDecimal): Int {
+        val ls = this.signum()
+        val rs = other.signum()
+        if (ls != rs) {
+            return if (ls < rs) -1 else 1
+        }
+        if (ls == 0) {
+            return 0
+        }
+        // 同号非零：对齐 scale 后比较绝对值。
+        var m = 0
+        if (this.decimals == other.decimals) {
+            m = magCompare(this.limbs, other.limbs)
+        } else if (this.decimals < other.decimals) {
+            m = magCompare(magMulPow10(this.limbs, other.decimals - this.decimals), other.limbs)
+        } else {
+            m = magCompare(this.limbs, magMulPow10(other.limbs, this.decimals - other.decimals))
+        }
+        return if (this.negative) -m else m
+    }
+
+    public fun negate(): BigDecimal = BigDecimal(!this.negative && this.limbs.size > 0, magCopy(this.limbs), this.decimals)
+
+    public fun abs(): BigDecimal = BigDecimal(false, magCopy(this.limbs), this.decimals)
+
+    public fun add(other: BigDecimal): Result<BigDecimal, MathError> =
+        decAddSigned(this.negative, this.limbs, this.decimals, other.negative, other.limbs, other.decimals)
+
+    public fun subtract(other: BigDecimal): Result<BigDecimal, MathError> =
+        decAddSigned(this.negative, this.limbs, this.decimals, !other.negative, other.limbs, other.decimals)
+
+    public fun multiply(other: BigDecimal): Result<BigDecimal, MathError> {
+        val scale = this.decimals + other.decimals
+        if (scale > maxScale()) {
+            return Err(MathError.LimitExceeded)
+        }
+        if (magDigits(this.limbs) + magDigits(other.limbs) - 1 > maxDigits()) {
+            return Err(MathError.LimitExceeded)
+        }
+        val p = magMul(this.limbs, other.limbs)
+        if (magDigits(p) > maxDigits()) {
+            return Err(MathError.LimitExceeded)
+        }
+        return Ok(BigDecimal(p.size > 0 && this.negative != other.negative, p, scale))
+    }
+
+    public fun rescale(newScale: Int, rounding: RoundingMode): Result<BigDecimal, MathError> {
+        if (newScale < 0 || newScale > maxScale()) {
+            return Err(MathError.InvalidScale)
+        }
+        if (newScale >= this.decimals) {
+            val k = newScale - this.decimals
+            if (this.limbs.size > 0 && magDigits(this.limbs) + k > maxDigits()) {
+                return Err(MathError.LimitExceeded)
+            }
+            return Ok(BigDecimal(this.negative, magMulPow10(this.limbs, k), newScale))
+        }
+        return decRoundedQuotient(this.negative, this.limbs, magPow10(this.decimals - newScale), newScale, rounding)
+    }
+
+    // 结果 scale 为 targetScale；只做一次商余，按余数舍入。
+    public fun divide(other: BigDecimal, targetScale: Int, rounding: RoundingMode): Result<BigDecimal, MathError> {
+        if (other.limbs.size == 0) {
+            return Err(MathError.DivideByZero)
+        }
+        if (targetScale < 0 || targetScale > maxScale()) {
+            return Err(MathError.InvalidScale)
+        }
+        val negative = this.negative != other.negative
+        val k = targetScale + other.decimals - this.decimals
+        // 放大前按位数判断：被除数 n 位、除数 d 位时商至少 n - d 位，超过上限则不分配、不计算。
+        val numDigits = if (k >= 0 && this.limbs.size > 0) magDigits(this.limbs) + k else magDigits(this.limbs)
+        val denDigits = if (k >= 0) magDigits(other.limbs) else magDigits(other.limbs) - k
+        if (numDigits > 2 * maxDigits() || denDigits > 2 * maxDigits() || numDigits - denDigits > maxDigits()) {
+            return Err(MathError.LimitExceeded)
+        }
+        if (k >= 0) {
+            return decRoundedQuotient(negative, magMulPow10(this.limbs, k), other.limbs, targetScale, rounding)
+        }
+        return decRoundedQuotient(negative, this.limbs, magMulPow10(other.limbs, -k), targetScale, rounding)
+    }
+
+    public fun toLongExact(): Result<Long, MathError> {
+        val whole = this.rescale(0, RoundingMode.Unnecessary)
+        return when (whole) {
+            is Ok -> whole.success.unscaledValue().toLongExact()
+            is Err -> Err(whole.error)
+        }
+    }
+
+    public fun toPlainString(): String = bigMagText(this.negative, this.limbs, this.decimals)
+
+    override fun toString(): String = bigMagText(this.negative, this.limbs, this.decimals)
+}
+
+private fun decSignedInt(negative: Boolean, own limbs: MutableList<Int>): BigInt =
+    BigInt(negative && limbs.size > 0, limbs)
+
+private fun decBytesToMag(digits: MutableList<UByte>): MutableList<Int> {
+    var out = MutableList<Int>()
+    var hi = digits.size
+    while (hi > 0) {
+        var lo = hi - 8
+        if (lo < 0) {
+            lo = 0
+        }
+        var v = 0
+        var k = lo
+        while (k < hi) {
+            v = v * 10 + (digits[k].toInt() - 48)
+            k = k + 1
+        }
+        out.add(v)
+        hi = lo
+    }
+    magTrim(&out)
+    return out
+}
+
+private fun decAddSigned(
+    an: Boolean, a: MutableList<Int>, sa: Int,
+    bn: Boolean, b: MutableList<Int>, sb: Int
+): Result<BigDecimal, MathError> {
+    val scale = if (sa > sb) sa else sb
+    if (a.size > 0 && magDigits(a) + scale - sa > maxDigits() + 1) {
+        return Err(MathError.LimitExceeded)
+    }
+    if (b.size > 0 && magDigits(b) + scale - sb > maxDigits() + 1) {
+        return Err(MathError.LimitExceeded)
+    }
+    val x = magMulPow10(a, scale - sa)
+    val y = magMulPow10(b, scale - sb)
+    if (an == bn) {
+        val s = magAdd(x, y)
+        if (magDigits(s) > maxDigits()) {
+            return Err(MathError.LimitExceeded)
+        }
+        return Ok(BigDecimal(an && s.size > 0, s, scale))
+    }
+    val c = magCompare(x, y)
+    if (c == 0) {
+        return Ok(BigDecimal(false, MutableList<Int>(), scale))
+    }
+    // 对齐后的操作数可比上限多一位，相消后的差同样要检查位数。
+    val negative = if (c > 0) an else bn
+    val d = if (c > 0) magSub(x, y) else magSub(y, x)
+    if (magDigits(d) > maxDigits()) {
+        return Err(MathError.LimitExceeded)
+    }
+    return Ok(BigDecimal(negative, d, scale))
+}
+
+// |num| / |den|，按 negative 决定的方向舍入；den 非零。
+private fun decRoundedQuotient(
+    negative: Boolean, num: MutableList<Int>, den: MutableList<Int>, scale: Int, rounding: RoundingMode
+): Result<BigDecimal, MathError> {
+    // 商位数恰在临界时精确比较：商不小于 10^max 当且仅当 num >= den × 10^max；舍入进位另在末尾检查。
+    if (magDigits(num) - magDigits(den) >= maxDigits() && magCompare(num, magMulPow10(den, maxDigits())) >= 0) {
+        return Err(MathError.LimitExceeded)
+    }
+    val (first, second) = magDivRem(num, den)
+    var q = first
+    if (second.size > 0) {
+        val twice = magAdd(second, second)
+        val half = magCompare(twice, den)
+        val up = when (rounding) {
+            RoundingMode.Down -> false
+            RoundingMode.Up -> true
+            RoundingMode.Floor -> negative
+            RoundingMode.Ceiling -> !negative
+            RoundingMode.HalfUp -> half >= 0
+            RoundingMode.HalfEven -> half > 0 || (half == 0 && magIsOdd(q))
+            RoundingMode.Unnecessary -> false
+        }
+        if (rounding == RoundingMode.Unnecessary) {
+            return Err(MathError.Inexact)
+        }
+        if (up) {
+            var one = MutableList<Int>()
+            one.add(1)
+            q = magAdd(q, one)
+        }
+    }
+    if (magDigits(q) > maxDigits()) {
+        return Err(MathError.LimitExceeded)
+    }
+    return Ok(BigDecimal(negative && q.size > 0, q, scale))
+}
+
+
+// 低位在前的 10^8 进制无符号数段。零是空列表；非零时最高段非零。
+// 所有函数借用输入、返回新的独立列表。
+
+private fun magBase(): Long = 100000000L
+
+private fun magTrim(inout xs: MutableList<Int>): Unit {
+    while (xs.size > 0 && xs[xs.size - 1] == 0) {
+        val dropped = xs.removeLast()
+    }
+}
+
+private fun magZeros(n: Int): MutableList<Int> {
+    var out = MutableList<Int>()
+    var i = 0
+    while (i < n) {
+        out.add(0)
+        i = i + 1
+    }
+    return out
+}
+
+private fun magCopy(xs: MutableList<Int>): MutableList<Int> {
+    var out = MutableList<Int>()
+    var i = 0
+    while (i < xs.size) {
+        out.add(xs[i])
+        i = i + 1
+    }
+    return out
+}
+
+private fun magFromLong(x: Long): MutableList<Int> {
+    var out = MutableList<Int>()
+    var m = x
+    while (m != 0L) {
+        var limb = m % 100000000L
+        if (limb < 0L) {
+            limb = -limb
+        }
+        out.add(limb.toInt())
+        m = m / 100000000L
+    }
+    return out
+}
+
+private fun magCompare(a: MutableList<Int>, b: MutableList<Int>): Int {
+    if (a.size != b.size) {
+        return if (a.size < b.size) -1 else 1
+    }
+    var i = a.size - 1
+    while (i >= 0) {
+        if (a[i] != b[i]) {
+            return if (a[i] < b[i]) -1 else 1
+        }
+        i = i - 1
+    }
+    return 0
+}
+
+private fun magAdd(a: MutableList<Int>, b: MutableList<Int>): MutableList<Int> {
+    var out = MutableList<Int>()
+    val n = if (a.size > b.size) a.size else b.size
+    var carry = 0L
+    var i = 0
+    while (i < n) {
+        var s = carry
+        if (i < a.size) {
+            s = s + a[i].toLong()
+        }
+        if (i < b.size) {
+            s = s + b[i].toLong()
+        }
+        if (s >= 100000000L) {
+            out.add((s - 100000000L).toInt())
+            carry = 1L
+        } else {
+            out.add(s.toInt())
+            carry = 0L
+        }
+        i = i + 1
+    }
+    if (carry > 0L) {
+        out.add(1)
+    }
+    return out
+}
+
+// 要求 a >= b。
+private fun magSub(a: MutableList<Int>, b: MutableList<Int>): MutableList<Int> {
+    var out = MutableList<Int>()
+    var borrow = 0L
+    var i = 0
+    while (i < a.size) {
+        var d = a[i].toLong() - borrow
+        if (i < b.size) {
+            d = d - b[i].toLong()
+        }
+        if (d < 0L) {
+            out.add((d + 100000000L).toInt())
+            borrow = 1L
+        } else {
+            out.add(d.toInt())
+            borrow = 0L
+        }
+        i = i + 1
+    }
+    magTrim(&out)
+    return out
+}
+
+private fun magMul(a: MutableList<Int>, b: MutableList<Int>): MutableList<Int> {
+    if (a.size == 0 || b.size == 0) {
+        return MutableList<Int>()
+    }
+    var out = magZeros(a.size + b.size)
+    var i = 0
+    while (i < a.size) {
+        val x = a[i].toLong()
+        var carry = 0L
+        var j = 0
+        while (j < b.size) {
+            val t = x * b[j].toLong() + out[i + j].toLong() + carry
+            out[i + j] = (t % 100000000L).toInt()
+            carry = t / 100000000L
+            j = j + 1
+        }
+        var k = i + b.size
+        while (carry > 0L) {
+            val t = out[k].toLong() + carry
+            out[k] = (t % 100000000L).toInt()
+            carry = t / 100000000L
+            k = k + 1
+        }
+        i = i + 1
+    }
+    magTrim(&out)
+    return out
+}
+
+// 0 <= m < 10^8。
+private fun magMulSmall(a: MutableList<Int>, m: Long): MutableList<Int> {
+    var out = MutableList<Int>()
+    if (m == 0L) {
+        return out
+    }
+    var carry = 0L
+    var i = 0
+    while (i < a.size) {
+        val t = a[i].toLong() * m + carry
+        out.add((t % 100000000L).toInt())
+        carry = t / 100000000L
+        i = i + 1
+    }
+    if (carry > 0L) {
+        out.add(carry.toInt())
+    }
+    return out
+}
+
+// 乘以 10^k（k >= 0）：整段移位加一次小乘法。
+private fun magMulPow10(a: MutableList<Int>, k: Int): MutableList<Int> {
+    if (a.size == 0) {
+        return MutableList<Int>()
+    }
+    var small = 1L
+    var r = k % 8
+    while (r > 0) {
+        small = small * 10L
+        r = r - 1
+    }
+    val scaled = magMulSmall(a, small)
+    var out = magZeros(k / 8)
+    var i = 0
+    while (i < scaled.size) {
+        out.add(scaled[i])
+        i = i + 1
+    }
+    return out
+}
+
+private fun magPow10(k: Int): MutableList<Int> {
+    var one = MutableList<Int>()
+    one.add(1)
+    return magMulPow10(one, k)
+}
+
+// 商与余数；0 < d < 10^8。
+private fun magDivRemSmall(a: MutableList<Int>, d: Long): Pair<MutableList<Int>, Long> {
+    var q = magZeros(a.size)
+    var rem = 0L
+    var i = a.size - 1
+    while (i >= 0) {
+        val cur = rem * 100000000L + a[i].toLong()
+        q[i] = (cur / d).toInt()
+        rem = cur % d
+        i = i - 1
+    }
+    magTrim(&q)
+    return Pair(q, rem)
+}
+
+// Knuth D，b 至少两段且非零。
+private fun magDivRemLong(a: MutableList<Int>, b: MutableList<Int>): Pair<MutableList<Int>, MutableList<Int>> {
+    val n = b.size
+    val f = 100000000L / (b[n - 1].toLong() + 1L)
+    var u = magMulSmall(a, f)
+    val v = magMulSmall(b, f)
+    while (u.size < a.size + 1) {
+        u.add(0)
+    }
+    val m = u.size - n
+    var q = magZeros(m)
+    val vTop = v[n - 1].toLong()
+    val vNext = v[n - 2].toLong()
+    var j = m - 1
+    while (j >= 0) {
+        val num = u[j + n].toLong() * 100000000L + u[j + n - 1].toLong()
+        var qhat = num / vTop
+        var rhat = num % vTop
+        if (qhat >= 100000000L) {
+            qhat = 99999999L
+            rhat = num - qhat * vTop
+        }
+        while (rhat < 100000000L && qhat * vNext > rhat * 100000000L + u[j + n - 2].toLong()) {
+            qhat = qhat - 1L
+            rhat = rhat + vTop
+        }
+        // u[j..j+n] -= qhat * v
+        var borrow = 0L
+        var carry = 0L
+        var i = 0
+        while (i < n) {
+            val p = qhat * v[i].toLong() + carry
+            carry = p / 100000000L
+            val d = u[i + j].toLong() - (p % 100000000L) - borrow
+            if (d < 0L) {
+                u[i + j] = (d + 100000000L).toInt()
+                borrow = 1L
+            } else {
+                u[i + j] = d.toInt()
+                borrow = 0L
+            }
+            i = i + 1
+        }
+        val top = u[j + n].toLong() - carry - borrow
+        if (top < 0L) {
+            // 估计多 1：加回一次 v。
+            u[j + n] = (top + 100000000L).toInt()
+            qhat = qhat - 1L
+            var c = 0L
+            var t = 0
+            while (t < n) {
+                val s = u[t + j].toLong() + v[t].toLong() + c
+                if (s >= 100000000L) {
+                    u[t + j] = (s - 100000000L).toInt()
+                    c = 1L
+                } else {
+                    u[t + j] = s.toInt()
+                    c = 0L
+                }
+                t = t + 1
+            }
+            u[j + n] = ((u[j + n].toLong() + c) % 100000000L).toInt()
+        } else {
+            u[j + n] = top.toInt()
+        }
+        q[j] = qhat.toInt()
+        j = j - 1
+    }
+    magTrim(&q)
+    var low = MutableList<Int>()
+    var k = 0
+    while (k < n) {
+        low.add(u[k])
+        k = k + 1
+    }
+    magTrim(&low)
+    val (first, second) = magDivRemSmall(low, f)
+    return Pair(q, first)
+}
+
+// b 非零。
+private fun magDivRem(a: MutableList<Int>, b: MutableList<Int>): Pair<MutableList<Int>, MutableList<Int>> {
+    if (magCompare(a, b) < 0) {
+        return Pair(MutableList<Int>(), magCopy(a))
+    }
+    if (b.size == 1) {
+        val (first, second) = magDivRemSmall(a, b[0].toLong())
+        return Pair(first, magFromLong(second))
+    }
+    return magDivRemLong(a, b)
+}
+
+private fun magIsOdd(a: MutableList<Int>): Boolean = a.size > 0 && a[0] % 2 == 1
+
+// 十进制位数；零为 0。
+private fun magDigits(a: MutableList<Int>): Int {
+    if (a.size == 0) {
+        return 0
+    }
+    var top = a[a.size - 1]
+    var d = 0
+    while (top > 0) {
+        d = d + 1
+        top = top / 10
+    }
+    return (a.size - 1) * 8 + d
+}

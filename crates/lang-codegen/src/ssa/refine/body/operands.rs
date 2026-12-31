@@ -85,6 +85,11 @@ impl ROp {
             | Self::ReadPlace { place: slot }
             | Self::SharedReborrow { source: slot }
             | Self::ExclusiveRootReborrow { source: slot }
+            | Self::SlotOpen { value: slot }
+            | Self::SlotClose { slot }
+            | Self::SlotProject {
+                environment: slot, ..
+            }
             | Self::SharedAllocate { payload: slot, .. }
             | Self::SharedRetain { owner: slot }
             | Self::SharedPayloadPlace { owner: slot }
@@ -363,6 +368,8 @@ impl ROp {
             } => vec![*payload],
             Self::Drop { owner }
             | Self::BorrowEnd { loan: owner }
+            | Self::SlotOpen { value: owner }
+            | Self::SlotClose { slot: owner }
             | Self::StringAppend { owner, .. }
             | Self::AggregateExplode { aggregate: owner }
             | Self::HeapAllocate { payload: owner, .. }

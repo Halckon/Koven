@@ -36,6 +36,9 @@ fn spawn_and_join(capture: ClosureCaptureMode, joined_is_result: bool) -> Progra
         ClosureCaptureMode::Shared => module
             .add_shared_reference_type(integer)
             .expect("shared reference must be local"),
+        ClosureCaptureMode::Exclusive => module
+            .add_exclusive_reference_type(integer)
+            .expect("exclusive reference must be local"),
     };
     let environment = module
         .add_aggregate_type("Env", vec![environment_field])

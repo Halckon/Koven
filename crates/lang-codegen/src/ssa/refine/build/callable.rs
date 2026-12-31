@@ -51,8 +51,7 @@ pub(super) type ProjectionLoan = (Slot, Vec<Slot>, Vec<ExpressionId>);
 pub(super) enum PreparedCallee {
     DirectCaptureWorker,
     View(Slot),
-    OpenedCapture(Slot),
-    /// `Result` 载荷中的函数值，只在本次调用期间借出（SPEC-1383）。
+    /// `Result` 载荷或闭包环境中的函数值，只在本次调用期间借出（SPEC-1383、SPEC-1567）。
     Lent {
         view: Slot,
         loans: Vec<Slot>,
@@ -72,14 +71,7 @@ impl Builder<'_, '_> {
         expression: ExpressionId,
         span: Span,
     ) -> Result<LentArgument, LoweringError> {
-        let operand = self.shared_operand(
-            super::field::OwnerLoan {
-                loan: source,
-                scoped: false,
-                narrowed: None,
-            },
-            span,
-        )?;
+        let operand = self.shared_operand(super::field::OwnerLoan::unscoped(source), span)?;
         let created = operand.scoped.then_some(operand.loan).into_iter().collect();
         Ok((operand.loan, created, Some(expression)))
     }
@@ -181,6 +173,8 @@ impl Builder<'_, '_> {
             .clone_field_loan(argument, &mut loans, span)?
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         if !copied {
+            let lent = self.expression_type(argument)?;
+            let field = self.widen_lent_view(field, lent, parameter, &mut loans, span)?;
             return Ok(Some((field, loans)));
         }
         let payload = self.ssa_type(self.expression_type(argument)?, span)?;
@@ -278,7 +272,10 @@ impl Builder<'_, '_> {
             });
             self.body.parameters.push(env_slot);
             for (field, capture) in thunk.captures.iter().enumerate() {
-                // This entry ABI follows only shared reference storage. Do not
+                if self.project_capture_slot(env_slot, field, capture)? {
+                    continue;
+                }
+                // The remaining captures follow only shared reference storage. Do not
                 // turn a writable capture into a read-only loan by accident.
                 if !matches!(
                     (capture.mode, capture.borrow_kind),
@@ -337,7 +334,6 @@ impl Builder<'_, '_> {
         call: UnitExpressionId,
         entities: &[EntityId],
     ) -> Result<(), LoweringError> {
-        use crate::ssa::model::SsaTypeKind;
         use lang_frontend::ownership_checking::LoanKind as CheckedLoanKind;
 
         let missing = || error(LoweringErrorKind::MissingFact, self.inputs.span);
@@ -374,15 +370,9 @@ impl Builder<'_, '_> {
                 || capture.storage != capture.target
                 || self.symbol_type(expected) != Some(capture.ty)
                 || self.ssa_type(capture.ty, capture.span)? != capture.target
-                || !matches!(
-                    self.types.ssa_types.get(capture.target.index()),
-                    Some(
-                        SsaTypeKind::Boolean
-                            | SsaTypeKind::Char
-                            | SsaTypeKind::Integer { .. }
-                            | SsaTypeKind::Float32
-                            | SsaTypeKind::Float64
-                    )
+                || !crate::ssa::capture_slot::stores_in_slot(
+                    |ty| self.types.ssa_types.get(ty.index()),
+                    capture.target,
                 )
             {
                 return Err(error(LoweringErrorKind::InvalidModel, capture.span));
@@ -402,6 +392,7 @@ impl Builder<'_, '_> {
             }
         }
         self.bind_parameters(parameter_entities, &[])?;
+        self.narrow_captures(thunk)?;
         self.drops(UnitDropPoint::LambdaEntry(thunk.expression))
     }
 
@@ -540,8 +531,8 @@ impl Builder<'_, '_> {
             _ => None,
         };
         let scope = self.inputs.scope_span();
-        self.inputs.callables.keys().any(|lambda| {
-            Some(*lambda) != current
+        self.inputs.formed_lambdas().any(|lambda| {
+            Some(lambda) != current
                 && self
                     .inputs
                     .parsed
@@ -618,23 +609,7 @@ impl Builder<'_, '_> {
             let EntityType::Value(callable) = self.body.slots[owner.0] else {
                 return Err(error(LoweringErrorKind::InvalidModel, root_span));
             };
-            let place = self.value(
-                ROp::RootPlace { owner },
-                EntityType::Place(callable),
-                root_span,
-            )?;
-            let loan = self.value(
-                ROp::BorrowBegin {
-                    place,
-                    kind: LoanKind::Shared,
-                },
-                EntityType::Loan {
-                    kind: LoanKind::Shared,
-                    target: callable,
-                },
-                root_span,
-            )?;
-            let lent = self.value(ROp::CallableViewOf { source: loan }, view_loan, span)?;
+            let (lent, loan) = self.lend_callable_owner(owner, callable, view, root_span, span)?;
             return Ok((lent, vec![loan, lent], Some(value)));
         }
         let (owner, callable, read_arg) = if matches!(payload, Expression::Lambda { .. }) {
@@ -673,6 +648,9 @@ impl Builder<'_, '_> {
         root_span: Span,
         span: Span,
     ) -> Result<(Slot, Slot), LoweringError> {
+        if crate::ssa::capture_slot::may_reenter(self.types.ssa_types, callable) {
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        }
         let view_loan = EntityType::Loan {
             kind: LoanKind::Shared,
             target: view,
@@ -766,17 +744,27 @@ impl Builder<'_, '_> {
             )?
         } else {
             let mut captures = Vec::with_capacity(callable.captures.len());
-            let mut parent = None;
+            let mut parents = Vec::new();
             for capture in &callable.captures {
                 if let Some(view) = capture.captured_view {
-                    if callable.captures.len() != 1 || self.shared_wrapper_parent.is_some() {
-                        return Err(error(LoweringErrorKind::MissingFact, span));
+                    if let Some(&outer) = self.borrowed.get(&capture.symbol) {
+                        captures.push(self.relay_captured_view(outer, view, span)?);
+                        continue;
                     }
-                    let (source, drop) =
-                        self.shared_wrapper_binding(lambda, capture.symbol, span)?;
+                    let source = *self
+                        .bindings
+                        .get(&capture.symbol)
+                        .filter(|_| {
+                            // 经外层闭包延长的独占使用权没有不重叠的证明（ADR-0036 决策 3）。
+                            !crate::ssa::capture_slot::holds_exclusive_capture(
+                                self.types.ssa_types,
+                                capture.ty,
+                            )
+                        })
+                        .ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
                     let (view, loan) =
                         self.lend_callable_owner(source, capture.ty, view, span, span)?;
-                    parent = Some((loan, drop));
+                    parents.push(loan);
                     captures.push(view);
                 } else {
                     captures.push(self.capture_operand(capture, span)?);
@@ -799,13 +787,31 @@ impl Builder<'_, '_> {
                     .scoped_snapshot_formations
                     .insert(wrapper, snapshot);
             }
-            if let Some((loan, drop)) = parent {
-                self.shared_wrapper_parent = Some((loan, drop));
+            if !parents.is_empty() {
+                self.view_parents.insert(wrapper, parents);
             }
             wrapper
         };
         self.temporaries.insert(self.unit(lambda), slot);
         Ok(slot)
+    }
+
+    /// 外层闭包已捕获的函数值：只读借用的再借出同一个视图，移入环境的先取得视图。
+    fn relay_captured_view(
+        &mut self,
+        outer: Slot,
+        view: SsaTypeId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let loan = EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: view,
+        };
+        if self.body.slots[outer.0] == loan {
+            self.value(ROp::SharedReborrow { source: outer }, loan, span)
+        } else {
+            self.value(ROp::CallableViewOf { source: outer }, loan, span)
+        }
     }
 
     fn capture_operand(
@@ -822,20 +828,33 @@ impl Builder<'_, '_> {
             (ClosureCaptureMode::Shared, _) => {
                 if capture.borrow_kind != Some(lang_frontend::ownership_checking::LoanKind::Shared)
                 {
-                    return Err(error(LoweringErrorKind::UnsupportedNode, span));
+                    return self.lend_capture_slot(symbol, span);
                 }
-                let held = if self.inputs.is_receiver_capture(symbol) {
-                    self.receiver
+                let (held, owner) = if self.inputs.is_receiver_capture(symbol) {
+                    // `own` 接收者由本体持有，与自有局部一样就地借出。
+                    match self.receiver {
+                        Some(slot) if matches!(self.body.slots[slot.0], EntityType::Value(_)) => {
+                            (None, Some(slot))
+                        }
+                        receiver => (receiver, None),
+                    }
                 } else {
-                    self.borrowed.get(&symbol).copied()
+                    (
+                        self.borrowed.get(&symbol).copied(),
+                        self.bindings.get(&symbol).copied(),
+                    )
                 };
                 if let Some(source) = held {
+                    self.lends_exclusive |= matches!(
+                        self.body.slots[source.0],
+                        EntityType::Loan {
+                            kind: LoanKind::Exclusive,
+                            ..
+                        }
+                    );
                     return self.value(ROp::SharedReborrow { source }, shared, span);
                 }
-                let owner = *self
-                    .bindings
-                    .get(&symbol)
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                let owner = owner.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
                 let place = self.value(
                     ROp::RootPlace { owner },
                     EntityType::Place(capture.ty),
@@ -860,12 +879,12 @@ impl Builder<'_, '_> {
             (ClosureCaptureMode::Owned, ClosureCaptureEffect::Move) => {
                 // 收窄后的 owner 整体移入环境，条件打开的内值视图必须先结束。
                 self.end_views_of(symbol, span)?;
+                let owner = self
+                    .close_slot(symbol, span)?
+                    .or_else(|| self.bindings.get(&symbol).copied());
                 self.sync_dead();
                 self.dead.insert(symbol);
-                self.bindings
-                    .get(&symbol)
-                    .copied()
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
+                owner.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
             }
             _ => Err(error(LoweringErrorKind::UnsupportedNode, span)),
         }

@@ -305,21 +305,8 @@ impl Module {
             .iter()
             .map(|capture| {
                 self.check_type_id(capture.ty)?;
-                Ok(match capture.mode {
-                    ClosureCaptureMode::Owned => capture.ty,
-                    ClosureCaptureMode::Shared => self
-                        .types
-                        .iter()
-                        .enumerate()
-                        .find_map(|(index, kind)| {
-                            (*kind == SsaTypeKind::SharedReference { target: capture.ty })
-                                .then_some(SsaTypeId {
-                                    module: self.id,
-                                    index,
-                                })
-                        })
-                        .ok_or(ModelError::InvalidClosureEnvironment)?,
-                })
+                self.capture_field_type(*capture)
+                    .ok_or(ModelError::InvalidClosureEnvironment)
             })
             .collect::<Result<Vec<_>, ModelError>>()?;
         if fields != expected_fields {
@@ -334,6 +321,21 @@ impl Module {
                 captures,
             },
         ))
+    }
+
+    /// 捕获在环境中的字段类型：拥有值就地保存，两种借用各自保存对应的引用。
+    pub(crate) fn capture_field_type(&self, capture: ClosureCaptureType) -> Option<SsaTypeId> {
+        let target = capture.ty;
+        let reference = match capture.mode {
+            ClosureCaptureMode::Owned => return Some(target),
+            ClosureCaptureMode::Shared => SsaTypeKind::SharedReference { target },
+            ClosureCaptureMode::Exclusive => SsaTypeKind::ExclusiveReference { target },
+        };
+        let index = self.types.iter().position(|kind| *kind == reference)?;
+        Some(SsaTypeId {
+            module: self.id,
+            index,
+        })
     }
 
     pub(crate) fn callable_signature(&self, ty: SsaTypeId) -> Option<&CallableSignature> {
@@ -667,48 +669,50 @@ pub(in crate::ssa) mod closure_content {
         function: &Function,
         instruction: &Instruction,
     ) -> Vec<EntityId> {
-        let (receiver, arguments) = match &instruction.operation {
-            Operation::ContainerGenerateBorrowed { initializer, .. }
-            | Operation::MapWithValue {
-                action: initializer,
-                ..
-            } => {
-                return vec![EntityId::Loan(*initializer)];
-            }
-            Operation::ClosureConstruct { captures, .. } => {
-                return captures
-                    .iter()
-                    .filter_map(|capture| match capture {
-                        ClosureCaptureOperand::Shared(loan) => Some(EntityId::Loan(*loan)),
-                        ClosureCaptureOperand::Owned(_) => None,
-                    })
-                    .filter(|entity| {
-                        let target = function
-                            .entity(*entity)
-                            .expect("verified entity")
-                            .ty
-                            .semantic_type();
-                        module.callable_view_signature(target).is_some()
-                    })
-                    .collect();
-            }
-            Operation::DirectCall {
-                receiver,
-                arguments,
-                ..
-            } => (*receiver, arguments.as_slice()),
-            Operation::BorrowCall { arguments, .. } | Operation::RangeCall { arguments, .. } => {
-                (None, arguments.as_slice())
-            }
-            Operation::CallableInvoke {
-                callable,
-                arguments,
-            } => (Some(EntityId::Value(*callable)), arguments.as_slice()),
-            Operation::CallableInvokeView { view, arguments } => {
-                (Some(EntityId::Loan(*view)), arguments.as_slice())
-            }
-            _ => return Vec::new(),
-        };
+        let (receiver, arguments) =
+            match &instruction.operation {
+                Operation::ContainerGenerateBorrowed { initializer, .. }
+                | Operation::MapWithValue {
+                    action: initializer,
+                    ..
+                } => {
+                    return vec![EntityId::Loan(*initializer)];
+                }
+                Operation::ClosureConstruct { captures, .. } => {
+                    return captures
+                        .iter()
+                        .filter_map(|capture| match capture {
+                            ClosureCaptureOperand::Shared(loan) => Some(EntityId::Loan(*loan)),
+                            // 根槽中的值不是函数值，没有要核对的捕获内容。
+                            ClosureCaptureOperand::Owned(_)
+                            | ClosureCaptureOperand::Exclusive(_) => None,
+                        })
+                        .filter(|entity| {
+                            let target = function
+                                .entity(*entity)
+                                .expect("verified entity")
+                                .ty
+                                .semantic_type();
+                            module.callable_view_signature(target).is_some()
+                        })
+                        .collect();
+                }
+                Operation::DirectCall {
+                    receiver,
+                    arguments,
+                    ..
+                } => (*receiver, arguments.as_slice()),
+                Operation::BorrowCall { arguments, .. }
+                | Operation::RangeCall { arguments, .. } => (None, arguments.as_slice()),
+                Operation::CallableInvoke {
+                    callable,
+                    arguments,
+                } => (Some(EntityId::Value(*callable)), arguments.as_slice()),
+                Operation::CallableInvokeView { view, arguments } => {
+                    (Some(EntityId::Loan(*view)), arguments.as_slice())
+                }
+                _ => return Vec::new(),
+            };
         receiver
             .into_iter()
             .chain(arguments.iter().copied())
@@ -871,6 +875,9 @@ pub(in crate::ssa) mod closure_content {
                             ClosureCaptureOperand::Shared(loan) => {
                                 result.loans.insert(*loan);
                                 result.join(&content(EntityId::Loan(*loan)));
+                            }
+                            ClosureCaptureOperand::Exclusive(loan) => {
+                                result.loans.insert(*loan);
                             }
                             ClosureCaptureOperand::Owned(owner) => {
                                 result.join(&value(*owner));

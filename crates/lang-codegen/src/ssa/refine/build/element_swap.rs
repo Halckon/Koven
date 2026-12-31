@@ -179,21 +179,33 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let receiver = descriptor.receiver();
         let receiver_expr = receiver.expression();
-        let is_field = self.inputs.is_field_projection(receiver_expr);
+        let Some(address) = self.receiver_address(receiver_expr, span)? else {
+            let replaced =
+                self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
+            self.finish_drops(&replaced);
+            return Ok(Lowered::Diverged);
+        };
+        let is_field = address.0.is_some() || self.inputs.is_field_projection(receiver_expr);
         // 外围循环正借着另一个元素时不能独占整个容器，改为只独占被替换的元素；两个常量下标
-        // 不相交由验证器证明。字段与 `inout` 容器须先独占容器本身，仍不支持。
-        let beside_held = self.iterates_inside(receiver_expr)?;
-        if beside_held && is_field {
+        // 不相交由验证器证明。字段容器此时须已由循环独占。
+        // 元素之内的容器只独占它所在的元素，不经过这里。
+        let beside_held = address.0.is_none() && self.iterates_inside(receiver_expr)?;
+        // 判空后的容器须整体取出，同样不能在借着元素时改写。
+        if beside_held
+            && (is_field && self.held_container(receiver_expr)?.is_none()
+                || self
+                    .inputs
+                    .typed
+                    .non_null_use(self.unit(receiver_expr))
+                    .is_some())
+        {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
         let (symbol, inout_array) = if is_field {
             (None, None)
         } else {
             let symbol = self.named_container_symbol(receiver_expr, span)?;
-            let parent = if let Some(parent) = self.inout_loan(symbol) {
-                if beside_held {
-                    return Err(error(LoweringErrorKind::UnsupportedNode, span));
-                }
+            let parent = if let Some(parent) = self.writable_loan(receiver_expr, symbol)? {
                 if self
                     .inputs
                     .inout_mutable_element_formal(self.unit(root_target))
@@ -227,16 +239,16 @@ impl Builder<'_, '_> {
         let replacement = self.adapt(replacement, value, element_ty)?;
         self.deliver(value);
         let owned_beside = symbol
-            .filter(|_| beside_held)
+            .filter(|_| beside_held && inout_array.is_none())
             .and_then(|symbol| self.bindings.get(&symbol).copied());
-        if beside_held && owned_beside.is_none() {
+        if beside_held && !is_field && inout_array.is_none() && owned_beside.is_none() {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
         if is_field || inout_array.is_some() || beside_held {
             // Keep no address across the RHS. Both receiver kinds borrow the
             // final slot only after the replacement value has been delivered.
             let field_loans = if is_field {
-                self.nested_owner_loans(receiver_expr, span)?
+                self.projected_receiver_loans(receiver_expr, &address, span)?
             } else {
                 Vec::new()
             };
