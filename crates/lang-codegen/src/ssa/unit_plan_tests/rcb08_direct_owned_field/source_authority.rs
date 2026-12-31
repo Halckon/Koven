@@ -868,14 +868,52 @@ fn rcb08_direct_owned_field_private_resource_reachability() {
                 "same-type source decoy cannot authorize this caller: {forged:?}"
             );
         }
+        assert!(crate::ssa::unit_plan::direct_owned_field::nominate(&decoy_view, main).is_none());
+        assert!(crate::ssa::unit_plan::direct_owned_field::nominate(&decoy_view, decoy).is_none());
         let ordinary = plan_unit_instances(&sources, &inputs, &names, &te, &typed, &owned, caller);
-        let error = ordinary.expect_err("dormant probe cannot enable ordinary planning");
-        assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-        assert_eq!(
-            sources.slice(error.span.expect("actual original gate")),
-            Ok("d")
-        );
+        assert_ordinary_boundary(view, &te, request, ordinary.expect("fact-only plan"));
     }
+}
+
+// The private probe is still independent: its receipt cannot leak into the
+// legacy facts-only plan. The approved ordinary route instead nominates from
+// the same validated source and carries its own final type receipt.
+fn assert_ordinary_boundary(
+    view: lang_frontend::ownership_checking::OwnedCompilationUnitView<'_, '_>,
+    environment: &TypeEnvironment,
+    request: crate::ssa::unit_plan::direct_owned_field::Request,
+    facts_only: UnitInstancePlan,
+) {
+    use crate::ssa::unit_plan::direct_owned_field::{complete_plan, nominate, ordinary_plan};
+    assert!(!view.has_final_type_receipt());
+    assert!(
+        facts_only
+            .callable_plan()
+            .direct_owned_field_probe()
+            .is_none()
+    );
+    let private = complete_plan(&view, request).expect("independent private exact-source plan");
+    let final_types = lang_frontend::type_checking::complete_compilation_unit_types(
+        view.sources(),
+        view.inputs(),
+        view.names(),
+        environment,
+        view.types(),
+    )
+    .expect("genuine final type receipt")
+    .to_owned_receipt();
+    let view = view.with_final_types(&final_types).expect("same analysis");
+    let authority = nominate(&view, request.caller).expect("exact approved ordinary nomination");
+    let ordinary = ordinary_plan(&view, authority).expect("ordinary exact-source plan");
+    let fact = ordinary
+        .callable_plan()
+        .direct_owned_field_probe()
+        .expect("ordinary concrete field receipt");
+    assert_eq!(fact.source, request);
+    assert_eq!(
+        ordinary, private.plan,
+        "ordinary and independent authenticated plans agree"
+    );
 }
 
 mod declared_layout;
