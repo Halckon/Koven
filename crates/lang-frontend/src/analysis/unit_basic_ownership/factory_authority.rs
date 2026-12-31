@@ -166,7 +166,10 @@ mod tests {
             .add_source("src/Sink.ko", "fun sink(): Unit {}")
             .unwrap();
         let extra = sources
-            .add_source("dep/Extra.ko", "fun extra(): Unit {}")
+            .add_source(
+                "dep/dependency/Extra.ko",
+                "package dependency\nfun extra(): Unit {}",
+            )
             .unwrap();
         let (name, mut environment) = standard_environments();
         environment.authorize_text_source(&sources, extra).unwrap();
@@ -175,11 +178,26 @@ mod tests {
                 .with_project("root", &BTreeSet::from(["dep".to_owned()])),
             UnitSourceDescriptor::new("src", "Sink.ko", sibling)
                 .with_project("root", &BTreeSet::from(["dep".to_owned()])),
-            UnitSourceDescriptor::new("dep", "Extra.ko", extra)
+            UnitSourceDescriptor::new("dep", "dependency/Extra.ko", extra)
                 .with_project("dep", &BTreeSet::new()),
         ];
         let snapshot = analyze_unit_names(sources, descriptors, name).unwrap();
+        // Distinct authored packages are required by the actual Project name
+        // gate (L0173); reach the authority gate, not a malformed fixture.
+        assert!(
+            snapshot.names().diagnostics().is_empty(),
+            "{:?}",
+            snapshot.names().diagnostics()
+        );
         let names = snapshot.validated_names().unwrap();
+        let dependency = names
+            .names()
+            .index()
+            .source_units()
+            .iter()
+            .find(|unit| unit.source_id() == extra)
+            .expect("actual granted dependency source");
+        assert_eq!(dependency.project_name(), Some("dep"));
         assert_eq!(
             checked_pair(
                 &snapshot.inputs(),
