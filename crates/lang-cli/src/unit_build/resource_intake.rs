@@ -207,7 +207,7 @@ impl<'a> ResourceIntake<'a> {
         // No factory receipt may use a Single, dependency, private-test or
         // mismatched Project source capability. Existing complementary host
         // checks still run after this additional exact source guard.
-        for proof in view.callers().values() {
+        for (caller_item, proof) in view.callers() {
             let Some(factory) = proof.factory_acquisition() else {
                 return false;
             };
@@ -218,8 +218,23 @@ impl<'a> ResourceIntake<'a> {
                 let Some(issued) = proof.project_factory_sources() else {
                     return false;
                 };
-                let index = view.names().names().index();
-                let caller = proof.callable().source_unit();
+                let names = view.names().names();
+                let index = names.index();
+                let caller = caller_item.source_unit();
+                let root = proof.root();
+                let Some(binding) = names
+                    .source_units()
+                    .get(caller.index())
+                    .filter(|unit| unit.source_unit() == caller && root.source_unit() == caller)
+                    .and_then(|unit| unit.resolution().symbols().get(root.symbol().index()))
+                    .filter(|symbol| {
+                        symbol.id() == root.symbol()
+                            && symbol.kind() == lang_frontend::name_resolution::SymbolKind::Variable
+                            && !symbol.is_synthetic()
+                    })
+                else {
+                    return false;
+                };
                 let Some(sibling) = index
                     .declarations()
                     .get(declaration.index())
@@ -228,7 +243,7 @@ impl<'a> ResourceIntake<'a> {
                     return false;
                 };
                 let other = sibling.name_span().source_id();
-                let body = proof.original().source_id();
+                let body = binding.span().source_id();
                 if issued != pair
                     || body == other
                     || !pair.contains(&body)
