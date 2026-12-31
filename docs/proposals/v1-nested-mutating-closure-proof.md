@@ -51,3 +51,11 @@ fun main() {
 - `cargo test -p lang-codegen --lib ssa::unit_plan::narrow_writer_wrapper::source_nomination_uses_real_ordinary_names_types_captures_and_call_sites -- --exact`
 
 两者均为 private proof-stage：来自真实 source 的 `+=` 和 intrinsic println receipt 与 literal assignment 的 synthetic physical tape 不是同一证据。任何失败均先保留现有生产拒绝并修复对应私有证据，不改 Guide 或标准库 ABI、不降低验收断言、不修改 known-limitations。真实 native/Project、普通路径 Refine/SSA/LLVM、实际算术 overflow 和打印借用/drop 未验。
+
+### 34d55d0 首轮实际验证及源码修正
+
+实际候选 `34d55d0ea`：private synthetic physical mutations selector 1/1 PASS；source nomination selector 在第一个正例 `fun main() { var n = 0; val w = { n = 1 }; val x = { w() }; x() }` 返回 None（line 596），0/1 PASS。现有日志仅有总拒绝，无后续门的实际观察。
+
+源码复核定位第一个确定拒绝：parser 的 `FunctionForm::ImplicitUnitBlock` 是省略返回标注的普通 Unit block；旧 nomination 仅匹配 `FunctionForm::Explicit { body: FunctionBody::Block(..) }`，在读取任何 typed/capture/origin fact 之前返回 None。修正仅接受语义等价的 implicit Unit block 和 explicit block with no result-source marker；原有 checked signature 仍要求真实普通零参数、无 receiver、Owned Unit、同分析等全部条件。
+
+两种源码拼写在一/两次调用正例均分别验收；三次内调用和额外 host 调用仍明确要求拒绝。source nomination 返回第一拒绝 gate（具体区分 AST、typed assignment/print/delivery、actual call dispatch、callable origin、reference inventory），不放宽任何证明或掩盖失败。仅入私有 proof-stage；未重跑两条 selector，实际 `+=`/print physical 和生产接入继续待证。

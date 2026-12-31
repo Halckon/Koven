@@ -117,7 +117,17 @@ impl<'v, 'p: 'v> Index<'v, 'p> {
     }
 }
 
-fn nominate(index: &Index<'_, '_>, lexical: DeclarationId) -> Option<SourcePlan> {
+fn nominate(index: &Index<'_, '_>, lexical: DeclarationId) -> Result<SourcePlan, &'static str> {
+    let mut first_gate = "source declaration";
+    let plan = nominate_inner(index, lexical, &mut first_gate);
+    plan.ok_or(first_gate)
+}
+
+fn nominate_inner(
+    index: &Index<'_, '_>,
+    lexical: DeclarationId,
+    gate: &mut &'static str,
+) -> Option<SourcePlan> {
     let names = index.view.names();
     let typed = index.view.types();
     let owned: &dyn UnitLoweringFacts = index.view.ownership();
@@ -143,10 +153,13 @@ fn nominate(index: &Index<'_, '_>, lexical: DeclarationId) -> Option<SourcePlan>
     if scope.source_id() != roster.source_id() {
         return None;
     }
+    *gate = "host source block form";
     let Item::Function {
         form:
-            FunctionForm::Explicit {
+            FunctionForm::ImplicitUnitBlock(body)
+            | FunctionForm::Explicit {
                 body: FunctionBody::Block(body),
+                result_source: None,
                 ..
             },
         ..
@@ -154,6 +167,9 @@ fn nominate(index: &Index<'_, '_>, lexical: DeclarationId) -> Option<SourcePlan>
     else {
         return None;
     };
+    // Both source forms have exactly the same checked owned Unit signature; no
+    // Absent/expression body or carrier/borrow result enters this nomination.
+    *gate = "host checked owned Unit signature";
     let signature = typed.signatures().declaration(lexical)?.callable()?;
     let unit = typed.types().builtin(BuiltinType::Unit)?;
     let int = typed.types().builtin(BuiltinType::Int)?;
@@ -168,9 +184,11 @@ fn nominate(index: &Index<'_, '_>, lexical: DeclarationId) -> Option<SourcePlan>
     {
         return None;
     }
+    *gate = "host block payload";
     let Statement::Block { elements } = stmts.get(*body).ok()?.payload() else {
         return None;
     };
+    *gate = "host four statements";
     let [root_stmt, writer_stmt, wrapper_stmt, invoke_stmt] = elements.as_slice() else {
         return None;
     };
@@ -234,23 +252,30 @@ fn nominate(index: &Index<'_, '_>, lexical: DeclarationId) -> Option<SourcePlan>
             _ => None,
         }
     };
+    *gate = "root local declaration";
     let (VariableKind::Var, root_name, initial) = variable(*root_stmt)? else {
         return None;
     };
+    *gate = "root initializer exact Int literal";
     if !is_int(initial) {
         return None;
     }
+    *gate = "writer immutable local declaration";
     let (VariableKind::Val, writer_name, writer) = variable(*writer_stmt)? else {
         return None;
     };
+    *gate = "wrapper immutable local declaration";
     let (VariableKind::Val, wrapper_name, wrapper) = variable(*wrapper_stmt)? else {
         return None;
     };
     let writer_id = id(writer);
     let wrapper_id = id(wrapper);
+    *gate = "writer unique exclusive capture";
     let (root, root_capture, root_first) = index.unique_capture(writer_id, LoanKind::Exclusive)?;
+    *gate = "wrapper unique shared capture";
     let (writer_symbol, writer_capture, writer_first) =
         index.unique_capture(wrapper_id, LoanKind::Shared)?;
+    *gate = "capture source/typed root/non-move";
     if !binding(root, root_name)
         || !binding(writer_symbol, writer_name)
         || typed.symbol_type(root) != Some(int)
@@ -260,8 +285,11 @@ fn nominate(index: &Index<'_, '_>, lexical: DeclarationId) -> Option<SourcePlan>
     {
         return None;
     }
+    *gate = "writer zero-argument Unit type";
     function_unit(writer)?;
+    *gate = "wrapper zero-argument Unit type";
     function_unit(wrapper)?;
+    *gate = "writer captured binding type identity";
     if typed.symbol_type(writer_symbol) != Some(writer_capture)
         || typed.symbol_type(writer_symbol) != typed.expression_type(writer_id)
     {
@@ -286,12 +314,15 @@ fn nominate(index: &Index<'_, '_>, lexical: DeclarationId) -> Option<SourcePlan>
         };
         Some(elements)
     };
+    *gate = "writer entered non-move lambda body";
     let writer_elements = lambda(writer)?;
+    *gate = "writer body statement count";
     let (assignment, print) = match writer_elements.as_slice() {
         [assignment] => (expression(*assignment)?, None),
         [assignment, print] => (expression(*assignment)?, Some(expression(*print)?)),
         _ => return None,
     };
+    *gate = "writer assignment AST";
     let Expression::Assignment {
         target,
         operator,
@@ -309,6 +340,7 @@ fn nominate(index: &Index<'_, '_>, lexical: DeclarationId) -> Option<SourcePlan>
     {
         return None;
     }
+    *gate = "writer typed assignment";
     let assigned = typed.assignment(id(assignment))?;
     if assigned.expression() != id(assignment)
         || assigned.target() != id(*target)
@@ -319,11 +351,13 @@ fn nominate(index: &Index<'_, '_>, lexical: DeclarationId) -> Option<SourcePlan>
     {
         return None;
     }
+    *gate = "root first reference identity";
     let mut root_refs = vec![span(*target)?];
     if root_first != root_refs[0] {
         return None;
     }
     let print_receipt = if let Some(print) = print {
+        *gate = "writer intrinsic print typed delivery";
         let descriptor = typed.call(id(print))?;
         let string = typed.types().builtin(BuiltinType::String)?;
         let [delivery] = descriptor.arguments() else {
@@ -346,6 +380,7 @@ fn nominate(index: &Index<'_, '_>, lexical: DeclarationId) -> Option<SourcePlan>
         {
             return None;
         }
+        *gate = "writer print interpolation AST and reference";
         let Expression::Call {
             arguments,
             type_arguments,
@@ -384,10 +419,14 @@ fn nominate(index: &Index<'_, '_>, lexical: DeclarationId) -> Option<SourcePlan>
     } else {
         None
     };
+    *gate = "root exact reference inventory";
     if !index.exact_refs(root, &root_refs) {
         return None;
     }
-    let callable = |expression: ExpressionId, formation: UnitExpressionId| {
+    let callable = |expression: ExpressionId,
+                    formation: UnitExpressionId,
+                    gate: &mut &'static str| {
+        *gate = "invocation call AST";
         let Expression::Call {
             callee,
             arguments,
@@ -397,6 +436,7 @@ fn nominate(index: &Index<'_, '_>, lexical: DeclarationId) -> Option<SourcePlan>
         else {
             return None;
         };
+        *gate = "invocation typed function-value descriptor";
         let desc = typed.call(id(expression))?;
         if !arguments.is_empty()
             || !type_arguments.is_empty()
@@ -408,30 +448,43 @@ fn nominate(index: &Index<'_, '_>, lexical: DeclarationId) -> Option<SourcePlan>
             || desc.result_source() != CallableResultSource::Owned
             || desc.return_type() != unit
             || desc.aborts()
-            || owned.call_may_dispatch(id(expression)) != Some(true)
-            || owned.callable_origin(id(*callee))?.origin() != UnitCallableOrigin::Lambda(formation)
         {
             return None;
         }
+        *gate = "invocation actual dispatch fact";
+        if owned.call_may_dispatch(id(expression)) != Some(true) {
+            return None;
+        }
+        *gate = "invocation actual callable origin";
+        if owned.callable_origin(id(*callee))?.origin() != UnitCallableOrigin::Lambda(formation) {
+            return None;
+        }
+        *gate = "invocation exact source reference";
         Some((reference(*callee)?, span(*callee)?))
     };
+    *gate = "wrapper entered non-move lambda body";
     let wrapper_elements = lambda(wrapper)?;
+    *gate = "wrapper one or two invocations";
     if !(1..=2).contains(&wrapper_elements.len()) {
         return None;
     }
     let mut calls = Vec::new();
     let mut writer_refs = Vec::new();
     for statement in wrapper_elements {
+        *gate = "wrapper body expression statement";
         let call = expression(*statement)?;
-        let (callee, use_span) = callable(call, writer_id)?;
+        let (callee, use_span) = callable(call, writer_id, gate)?;
+        *gate = "wrapper invocation source symbol";
         if callee != writer_symbol {
             return None;
         }
         calls.push((id(call), span(call)?));
         writer_refs.push(use_span);
     }
+    *gate = "host direct invocation statement";
     let ingress = expression(*invoke_stmt)?;
-    let (wrapper_symbol, wrapper_ref) = callable(ingress, wrapper_id)?;
+    let (wrapper_symbol, wrapper_ref) = callable(ingress, wrapper_id, gate)?;
+    *gate = "writer/wrapper exact reference inventory";
     if !binding(wrapper_symbol, wrapper_name)
         || typed.symbol_type(wrapper_symbol) != typed.expression_type(wrapper_id)
         || writer_refs.first() != Some(&writer_first)
@@ -441,6 +494,7 @@ fn nominate(index: &Index<'_, '_>, lexical: DeclarationId) -> Option<SourcePlan>
     {
         return None;
     }
+    *gate = "source-qualified frozen spans";
     Some(SourcePlan {
         lexical,
         source_unit,
@@ -476,22 +530,30 @@ fn source_nomination_uses_real_ordinary_names_types_captures_and_call_sites() {
         type_checking::{complete_compilation_unit_types, standard_environments},
     };
     for rooted in [false, true] {
-        for (text, accepted) in [
+        for (text, rejected) in [
             (
                 "fun main() { var n = 0; val w = { n = 1 }; val x = { w() }; x() }",
-                true,
+                None,
+            ),
+            (
+                "fun main(): Unit { var n = 0; val w = { n = 1 }; val x = { w() }; x() }",
+                None,
             ),
             (
                 r#"fun main() { var n = 0; val w = { n += 1; println("${n}") }; val x = { w(); w() }; x() }"#,
-                true,
+                None,
+            ),
+            (
+                r#"fun main(): Unit { var n = 0; val w = { n += 1; println("${n}") }; val x = { w(); w() }; x() }"#,
+                None,
             ),
             (
                 "fun main() { var n = 0; val w = { n = 1 }; val x = { w(); w(); w() }; x() }",
-                false,
+                Some("wrapper one or two invocations"),
             ),
             (
                 "fun main() { var n = 0; val w = { n = 1 }; val x = { w() }; x(); x() }",
-                false,
+                Some("host four statements"),
             ),
         ] {
             let mut sources = SourceMap::new();
@@ -593,8 +655,12 @@ fn source_nomination_uses_real_ordinary_names_types_captures_and_call_sites() {
                 .unwrap()
                 .id();
             let selected = nominate(&index, main);
-            assert_eq!(selected.is_some(), accepted, "{text}: {selected:?}");
-            if let Some(plan) = selected {
+            assert_eq!(
+                selected.as_ref().err().copied(),
+                rejected,
+                "first rejecting nomination gate for {text}: {selected:?}"
+            );
+            if let Ok(plan) = selected {
                 assert_eq!(plan.lexical, main);
                 assert_eq!(plan.root.source_unit(), plan.source_unit);
                 assert_eq!(plan.writer_symbol.source_unit(), plan.source_unit);
