@@ -1380,6 +1380,9 @@ subgraph Gactive["现行 active"]
   S1492["S1492<br/>CB-01/CB-02 预绑定 Map 回调的有界 Refine 消费"]
   S1493["S1493<br/>BR-X02 同根普通词法派生借用后接只读游标"]
 end
+subgraph Gdrafts_v0107["v0.107（draft）"]
+  S1595["S1595<br/>IO-S3 文件元数据与目录创建"]
+end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
 end
@@ -3146,6 +3149,8 @@ S1547 --> S1548
 S1548 --> S1549
 S1549 --> S1550
 S1590 --> S1591
+S1593 --> S1595
+S1594 --> S1595
 ```
 
 ## 节点链接
@@ -4528,3 +4533,4 @@ S1590 --> S1591
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](../../specs/drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](../../specs/drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](../../specs/drafts/v0.44/0340-nullable-nominal-retest-view.md) |
+| SPEC-1595 | drafts/v0.107 | [1595-io-s3-file-metadata-and-directories.md](../../specs/drafts/v0.107/1595-io-s3-file-metadata-and-directories.md) |
