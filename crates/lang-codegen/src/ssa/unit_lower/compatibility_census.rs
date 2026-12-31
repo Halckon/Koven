@@ -37,6 +37,7 @@ mod nested_borrowed_depth;
 mod nested_while_break;
 mod non_last_borrowed_forward;
 mod old_positive_raw_routes;
+pub(in crate::ssa) use old_positive_raw_routes::assert_original_ordinary_presence_sources;
 mod operand_bypass;
 mod ordinary_catalog;
 mod ordinary_neighbor_routes;

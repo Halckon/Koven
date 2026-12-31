@@ -887,9 +887,6 @@ pub(in crate::ssa) mod rc_nullable_while_presence_identity {
     fn presence_rc_nullable_while_preserves_owner_cleanup_identity() {
         let mut observations = Vec::new();
         for (case, source, _) in crate::ssa::rc_nullable_while_bounded_tests::presence_cases() {
-            crate::ssa::rc_nullable_while_bounded_tests::memory_document::assert_presence_identity(
-                case, source,
-            );
             observations.push(
                 crate::ssa::rc_nullable_while_bounded_tests::observe_with_identity(
                     case, source, true, true,
@@ -929,7 +926,7 @@ pub(in crate::ssa) mod rc_nullable_while_presence_identity {
                     && observation.outcome.is_ok()
                     && identity.is_ok()
             }),
-            "all four Rooted controls preserve source/result owners and cleanup identities alongside the four original MemoryDocument sources"
+            "all four independent Rooted parity controls preserve source/result owners and cleanup identities"
         );
     }
 }

@@ -157,9 +157,7 @@ fn diagnose(
     }
 }
 
-#[test]
-#[ignore = "four exact original MemoryDocument Rc presence route and physical diagnostics"]
-fn original_raw_nullable_presence_actual_routes_and_physical_contract() {
+pub(in crate::ssa) fn assert_original_ordinary_presence_sources() {
     let identities = [
         ("normal-presence", 654, 0x0f7838f0ff981bf0),
         ("break-presence", 607, 0x4ca30a1ddeb0bf14),
