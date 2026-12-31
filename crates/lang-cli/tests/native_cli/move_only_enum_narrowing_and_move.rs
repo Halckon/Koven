@@ -930,3 +930,27 @@ fun main() {
 "#;
     assert_both_native_entries(source, b"72\n");
 }
+
+#[test]
+fn generic_class_nested_multi_arg_nominal_fields() {
+    let source = r#"
+class PairBox<A, B>(val p: Pair<A, B>)
+value class VPairBox<A, B>(val p: Pair<A, B>)
+class SamePair<T>(val p: Pair<T, T>)
+class Two<A, B>(val a: A, val b: B)
+class WrapTwo<A, B>(val t: Two<A, B>)
+
+fun main() {
+    val pb = PairBox(Pair(10, "hi"))
+    val vb = VPairBox(Pair(10, "hi"))
+    val sp = SamePair(Pair(7, 8))
+    val wt = WrapTwo(Two(20, "abc"))
+    val total = pb.p.first + pb.p.second.length +
+        vb.p.first + vb.p.second.length +
+        sp.p.first + sp.p.second +
+        wt.t.a + wt.t.b.length
+    println(total.toString())
+}
+"#;
+    assert_both_native_entries(source, b"62\n");
+}

@@ -511,27 +511,22 @@ fn supported_nested_runtime_field_recipe_with(
             declaration,
             arguments,
         } => {
-            matches!(
-                arguments.as_slice(),
-                [argument]
-                    if supported_nested_runtime_field_recipe_with(
-                        typed,
-                        owner,
-                        *argument,
-                        visiting,
-                    )
-            ) && typed
-                .signatures()
-                .declaration(*declaration)
-                .and_then(|signature| signature.nominal())
-                .is_some_and(|nested| {
-                    nested.type_parameters().len() == 1
-                        && (nested.kind() == NominalKind::Class
-                            || (owner.kind() == NominalKind::ValueClass
-                                && matches!(
-                                    nested.kind(),
-                                    NominalKind::ValueClass | NominalKind::EnumClass
-                                )))
+            !arguments.is_empty()
+                && typed
+                    .signatures()
+                    .declaration(*declaration)
+                    .and_then(|signature| signature.nominal())
+                    .is_some_and(|nested| {
+                        nested.type_parameters().len() == arguments.len()
+                            && matches!(
+                                nested.kind(),
+                                NominalKind::Class
+                                    | NominalKind::ValueClass
+                                    | NominalKind::EnumClass
+                            )
+                    })
+                && arguments.iter().all(|argument| {
+                    supported_nested_runtime_field_recipe_with(typed, owner, *argument, visiting)
                 })
         }
         UnitTypeKind::Builtin(_)
