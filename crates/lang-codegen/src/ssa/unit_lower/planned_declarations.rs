@@ -124,7 +124,6 @@ pub(super) fn declare(
         &mut types,
     )?;
 
-    #[cfg(test)]
     if let Some(field) = source_plan.direct_owned_field_probe() {
         // The holder's nominal storage has the constructor origin, not the
         // nested lambda formation or its captured owner.

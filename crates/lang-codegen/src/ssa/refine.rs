@@ -288,7 +288,6 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     pub(in crate::ssa) function_ids: &'a BTreeMap<UnitFunctionInstanceKey, FunctionId>,
     pub(in crate::ssa) source_plan: &'a UnitCallablePlan,
     pub(in crate::ssa) source_token: SourceToken,
-    #[cfg(test)]
     pub(in crate::ssa) direct_field_view: Option<SsaTypeId>,
     pub(in crate::ssa) direct_capture_worker: Option<DirectCaptureWorker>,
     pub(in crate::ssa) direct_capture_calls:
@@ -367,7 +366,6 @@ struct BorrowedElement {
 }
 
 impl RefineInputs<'_> {
-    #[cfg(test)]
     fn direct_field(
         &self,
     ) -> Option<(

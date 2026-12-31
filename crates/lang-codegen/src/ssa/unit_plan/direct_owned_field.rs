@@ -1,8 +1,9 @@
-//! Private direct-field planning probe. No ordinary admission or layout publication.
+//! Exact source-qualified direct-field planning and private diagnostic proof.
 //! The caller supplies an already authenticated exact source occurrence from the
 //! same sealed ordinary view; this stage consumes the actual planner/arena and
 //! deinit reachability. A type-only Result payload key is never created.
 use super::*;
+mod ordinary;
 use lang_frontend::{
     name_resolution::{ScopeKind, SymbolKind, UnitReferenceTarget},
     ownership_checking::{
@@ -13,6 +14,7 @@ use lang_frontend::{
     parser::{Expression, FunctionBody, FunctionForm, Statement, StringPart, VariableKind},
     type_checking::{UnitAggregateProjectionReceiver, UnitConstructionTarget, UnitStatementId},
 };
+pub(in crate::ssa) use ordinary::nominate;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ssa) struct Request {
@@ -33,6 +35,7 @@ pub(in crate::ssa) struct Request {
 /// Dedicated nominal field identity, bound to a real callable instance.
 /// Not a function-type keyed stored-callable recipe.
 #[derive(Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub(in crate::ssa) struct Receipt {
     pub(in crate::ssa) source: Request,
     pub(in crate::ssa) owner: SourceToken,
@@ -42,6 +45,7 @@ pub(in crate::ssa) struct Receipt {
     pub(in crate::ssa) deinit: UnitFunctionInstanceKey,
 }
 
+#[derive(Debug)]
 struct AuthenticatedSource {
     capture_type: UnitTypeId,
     return_type: UnitTypeId,
@@ -52,6 +56,7 @@ struct AuthenticatedSource {
 fn authenticate_request(
     view: &OwnedCompilationUnitView<'_, '_>,
     request: Request,
+    ordinary_lexical_proven: bool,
 ) -> Result<AuthenticatedSource, LoweringError> {
     let names = view.names();
     let typed = view.types();
@@ -221,7 +226,9 @@ fn authenticate_request(
         }
         Some(())
     };
-    lexical().ok_or_else(missing)?;
+    if !ordinary_lexical_proven {
+        lexical().ok_or_else(missing)?;
+    }
 
     let expr = |id: UnitExpressionId| selected.ast().expressions().get(id.expression()).ok();
     let Expression::Member {
@@ -434,11 +441,12 @@ fn authenticate_request(
     })
 }
 
+#[cfg(test)]
 pub(in crate::ssa) fn probe(
     view: &OwnedCompilationUnitView<'_, '_>,
     request: Request,
 ) -> Result<Receipt, LoweringError> {
-    let auth = authenticate_request(view, request)?;
+    let auth = authenticate_request(view, request, false)?;
     let names = view.names();
     let typed = view.types();
     let owned = view.ownership();
@@ -514,6 +522,7 @@ pub(in crate::ssa) fn probe(
 #[derive(Debug)]
 pub(in crate::ssa) struct WorklistRequest {
     source: Request,
+    invocations: Vec<(UnitExpressionId, UnitExpressionId)>,
     capture_type: UnitTypeId,
     return_type: UnitTypeId,
     deinit: UnitFunctionInstanceKey,
@@ -522,11 +531,31 @@ pub(in crate::ssa) struct WorklistRequest {
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::ssa) struct PlannedField {
     pub(in crate::ssa) source: Request,
+    invocations: Vec<(UnitExpressionId, UnitExpressionId)>,
     pub(in crate::ssa) owner: SourceToken,
     pub(in crate::ssa) callable: CallableToken,
     pub(in crate::ssa) capture_type: UnitTypeId,
     pub(in crate::ssa) return_type: UnitTypeId,
     pub(in crate::ssa) deinit: UnitFunctionInstanceKey,
+}
+
+impl PlannedField {
+    pub(in crate::ssa) fn invocation(&self, call: UnitExpressionId) -> Option<Request> {
+        let [(projection, invoke)] = self
+            .invocations
+            .iter()
+            .filter(|(_, invoke)| *invoke == call)
+            .copied()
+            .collect::<Vec<_>>()[..]
+        else {
+            return None;
+        };
+        Some(Request {
+            projection,
+            invoke,
+            ..self.source
+        })
+    }
 }
 
 impl WorklistRequest {
@@ -545,6 +574,7 @@ impl WorklistRequest {
     ) -> PlannedField {
         PlannedField {
             source: self.source,
+            invocations: self.invocations.clone(),
             owner,
             callable,
             capture_type: self.capture_type,
@@ -559,21 +589,50 @@ impl WorklistRequest {
 #[derive(Debug)]
 pub(in crate::ssa) struct CompletePlan {
     pub(in crate::ssa) plan: UnitInstancePlan,
+    #[cfg(test)]
     pub(in crate::ssa) source: Request,
+    #[cfg(test)]
     pub(in crate::ssa) owner: SourceToken,
+    #[cfg(test)]
     pub(in crate::ssa) callable: CallableToken,
+    #[cfg(test)]
     pub(in crate::ssa) capture_type: UnitTypeId,
+    #[cfg(test)]
     pub(in crate::ssa) deinit: UnitFunctionInstanceKey,
 }
 
+#[cfg(test)]
 pub(in crate::ssa) fn complete_plan(
     view: &OwnedCompilationUnitView<'_, '_>,
     source: Request,
 ) -> Result<CompletePlan, LoweringError> {
-    let auth = authenticate_request(view, source)?;
+    let auth = authenticate_request(view, source, false)?;
+    complete_plan_for(view, source, auth, vec![(source.projection, source.invoke)])
+}
+
+pub(in crate::ssa) fn ordinary_plan(
+    view: &OwnedCompilationUnitView<'_, '_>,
+    authority: ordinary::OrdinaryAuthority,
+) -> Result<UnitInstancePlan, LoweringError> {
+    let complete = complete_plan_for(
+        view,
+        authority.source,
+        authority.auth,
+        authority.invocations,
+    )?;
+    Ok(complete.plan)
+}
+
+fn complete_plan_for(
+    view: &OwnedCompilationUnitView<'_, '_>,
+    source: Request,
+    auth: AuthenticatedSource,
+    invocations: Vec<(UnitExpressionId, UnitExpressionId)>,
+) -> Result<CompletePlan, LoweringError> {
     let parsed = parsed_by_source_unit(view.inputs(), view.names())?;
     let request = WorklistRequest {
         source,
+        invocations: invocations.clone(),
         capture_type: auth.capture_type,
         return_type: auth.return_type,
         deinit: UnitFunctionInstanceKey::for_deinit(auth.deinit_owner),
@@ -596,7 +655,7 @@ pub(in crate::ssa) fn complete_plan(
         span: None,
     })?;
     use crate::ssa::lowering_support::callable_instances::CallableKey;
-    if fact.source != source || fact.capture_type != auth.capture_type || fact.return_type != auth.return_type
+    if fact.source != source || fact.invocations != invocations || fact.capture_type != auth.capture_type || fact.return_type != auth.return_type
         || fact.deinit != UnitFunctionInstanceKey::for_deinit(auth.deinit_owner)
         // Compare the actual source key and actual callable in this arena.
         || plan.callables.source(fact.owner) != Some(&UnitFunctionInstanceKey::for_entry(source.caller))
@@ -609,6 +668,7 @@ pub(in crate::ssa) fn complete_plan(
             span: None,
         });
     }
+    #[cfg(test)]
     let (owner, callable, capture_type, deinit) = (
         fact.owner,
         fact.callable,
@@ -617,10 +677,15 @@ pub(in crate::ssa) fn complete_plan(
     );
     Ok(CompletePlan {
         plan,
+        #[cfg(test)]
         source,
+        #[cfg(test)]
         owner,
+        #[cfg(test)]
         callable,
+        #[cfg(test)]
         capture_type,
+        #[cfg(test)]
         deinit,
     })
 }

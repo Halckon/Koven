@@ -1,7 +1,6 @@
 //! The closure family in the refined CFG (SPEC-0364, SPEC-0365, SPEC-0370, ADR-0034):
 //! lambda thunk bodies, local callable bindings, calls through callable views or local
 //! callables, and Borrow String/field loans in closure bodies.
-#[cfg(test)]
 mod direct_owned_field;
 mod entry_narrowing;
 mod invoke;

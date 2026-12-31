@@ -12,7 +12,6 @@ use crate::ssa::{refine::CallableRoute, unit_plan::ResolvedUnitCallInstance};
 pub(in crate::ssa) use pr120_verifier_diagnostics::observe_final_verifier;
 #[cfg(test)]
 mod conditional_break_intake;
-#[cfg(test)]
 pub(super) mod direct_field;
 #[cfg(test)]
 mod finite_owned_route;
@@ -66,7 +65,6 @@ pub(crate) fn lower_prepared_resource_unit(
         #[cfg(test)]
         None,
         None,
-        #[cfg(test)]
         None,
     )?;
     let id = roots.get(&entry).copied().ok_or(LoweringError {
@@ -218,7 +216,6 @@ fn lower_unit_roots_with_partial(
         #[cfg(test)]
         capture,
         None,
-        #[cfg(test)]
         None,
     )?;
     Ok((program, entries))
@@ -250,7 +247,7 @@ fn lower_unit_roots_with_display(
     )>,
     #[cfg(test)] capture: Option<&mut pr120_verifier_diagnostics::Capture>,
     identity: Option<crate::ssa::unit_plan::ordinary_identity_candidate::WorklistRequest>,
-    #[cfg(test)] direct_field: Option<crate::ssa::unit_plan::UnitInstancePlan>,
+    direct_field: Option<crate::ssa::unit_plan::UnitInstancePlan>,
 ) -> Result<LoweredRoots, LoweringError> {
     // The shared driver accepts a sealed query trait, which is implemented by
     // the raw ownership product as well as read-only adapters. Never route a
@@ -368,7 +365,6 @@ fn lower_unit_roots_with_display(
         )?)
     };
     let plan_ordinary = || {
-        #[cfg(test)]
         if let Some(plan) = direct_field {
             return direct_field::accept_plan(
                 plan,
@@ -417,7 +413,6 @@ fn lower_unit_roots_with_display(
                 display,
                 indexed_preparation,
                 None,
-                #[cfg(test)]
                 None,
             );
         }
@@ -870,7 +865,6 @@ pub(super) fn emit_thunk(
         .parameters
         .clone();
     let inputs = crate::ssa::refine::RefineInputs {
-        #[cfg(test)]
         direct_field_view: None,
         indexed_borrow_preparation: None,
         direct_capture_worker: None,

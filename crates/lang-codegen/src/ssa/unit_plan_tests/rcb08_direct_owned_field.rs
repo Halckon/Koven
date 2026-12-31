@@ -1,5 +1,4 @@
-//! RCB08 approved narrow direct field: real ordinary source and first-gate
-//! diagnostic only. This never publishes a concrete layout or authorizes an
+//! RCB08 approved narrow direct field: genuine source, ordinary lowering and verification. This never publishes a concrete layout or authorizes an
 //! arbitrary class field, a borrowed escaping closure, or a new ABI.
 use super::*;
 use lang_frontend::{
@@ -22,7 +21,6 @@ fun main(): Unit {
 "#;
 
 #[test]
-#[ignore = "RCB08 exact legal direct field first-gate evidence before any production admission"]
 fn rcb08_owned_field_intake_and_first_boundary() {
     assert_eq!(SOURCE.len(), 238);
     let rejected = SOURCE
@@ -40,9 +38,20 @@ fn rcb08_owned_field_intake_and_first_boundary() {
         }];
         let (name_environment, environment) = standard_environments();
         let (names, typed, checked) = analyze(&sources, &inputs, &name_environment, &environment);
+        let final_types = lang_frontend::type_checking::complete_compilation_unit_types(
+            &sources,
+            &inputs,
+            &names,
+            &environment,
+            typed.types(),
+        )
+        .expect("complete the genuine typed analysis")
+        .to_owned_receipt();
         let view =
             owned_compilation_unit_view(&sources, &inputs, &names, &environment, &typed, &checked)
-                .expect("genuine ordinary validated Unit");
+                .expect("genuine ordinary validated Unit")
+                .with_final_types(&final_types)
+                .expect("same final type analysis");
         let unit = view.types();
         let owned = view.ownership();
         let ast = file.ast();
@@ -140,17 +149,18 @@ fn rcb08_owned_field_intake_and_first_boundary() {
                     instances.len(),
                     demands.len()
                 );
-                let error=unit_lower::lower_owned_unit_with_entry(&view,entry).err()
-                    .expect("current ordinary physical gate still fails; later implementation changes this diagnostic");
-                println!(
-                    "RCB08 rooted={rooted} first=ordinary-lowering kind={:?} span={:?} text={:?}",
-                    error.kind,
-                    error.span,
-                    error.span.and_then(|at| sources.slice(at).ok())
-                );
-                assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
             }
         }
+        assert!(
+            crate::ssa::unit_plan::direct_owned_field::nominate(&view, entry).is_some(),
+            "exact ordinary source authority must admit the original source"
+        );
+        let (program, physical_entry) = unit_lower::lower_owned_unit_with_entry(&view, entry)
+            .expect("approved direct owning field must lower through ordinary entry");
+        crate::ssa::verify::verify_program_for_lowering(&program)
+            .expect("ordinary emitted SSA must verify");
+        crate::llvm::render_verified_program_with_entry(&program, physical_entry)
+            .expect("ordinary emitted program must render LLVM");
         assert_eq!(
             constructor.target(),
             UnitConstructionTarget::Nominal(target)
@@ -237,6 +247,25 @@ fn rcb08_owned_field_intake_and_first_boundary() {
             lang_frontend::ownership_checking::UnitDropPoint::AfterStatement(
                 lang_frontend::type_checking::UnitStatementId::new(source_unit, body)
             )
+        );
+        crate::ssa::unit_lower::direct_field_probe::verify_ordinary(
+            &program,
+            physical_entry,
+            &view,
+            crate::ssa::unit_plan::direct_owned_field::Request {
+                caller: entry,
+                captured: root,
+                resource_ctor: locate("D(7)"),
+                holder,
+                holder_type: constructor.result_type(),
+                holder_declaration: target,
+                field: field.symbol(),
+                formation,
+                constructor: ctor,
+                projection,
+                invoke,
+                lexical_exit: lang_frontend::type_checking::UnitStatementId::new(source_unit, body),
+            },
         );
     }
 

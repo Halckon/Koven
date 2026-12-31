@@ -11,7 +11,6 @@ use callable_owner::unit_callable_owner;
 mod callable_instances;
 pub(in crate::ssa) use callable_instances::scoped_borrowed::is_scalar_value_class;
 mod concrete_types;
-#[cfg(test)]
 pub(in crate::ssa) mod direct_owned_field;
 pub(in crate::ssa) mod generic_owned_identity;
 pub(super) mod indexed_borrow_route;
@@ -44,7 +43,6 @@ use lang_frontend::{
     type_checking::{TypeEnvironment, ValidatedCompilationUnitTypes},
 };
 
-#[cfg(test)]
 use super::lowering_support::parsed_by_source_unit;
 use super::{
     LoweringError, LoweringErrorKind,
@@ -424,7 +422,6 @@ pub(super) fn plan_unit_root_set_from_facts(
         None,
         None,
         None,
-        #[cfg(test)]
         None,
     )
 }
@@ -450,7 +447,6 @@ pub(super) fn plan_process_display_from_facts(
         Some(display),
         None,
         None,
-        #[cfg(test)]
         None,
     )
 }
@@ -467,7 +463,7 @@ pub(super) fn plan_unit_root_set_inner(
     process_display: Option<&ResolvedUnitCallInstance>,
     indexed_preparation: Option<&lang_frontend::ownership_checking::IndexedBorrowPreparation>,
     identity: Option<ordinary_identity_candidate::WorklistRequest>,
-    #[cfg(test)] direct_field: Option<direct_owned_field::WorklistRequest>,
+    direct_field: Option<direct_owned_field::WorklistRequest>,
 ) -> Result<UnitInstancePlan, LoweringError> {
     let templates = collect_templates(names, typed, parsed_by_source)?;
     let template_by_target = templates
@@ -752,7 +748,6 @@ pub(super) fn plan_unit_root_set_inner(
             template.span,
         )?;
         let parsed = parsed_by_source[template.source_unit.index()];
-        #[cfg(test)]
         if let Some(request) = direct_field.as_ref().filter(|r| r.is_caller(&key)) {
             callables.freeze_direct_field(request, source_token, &mut pending, template.span)?;
         }

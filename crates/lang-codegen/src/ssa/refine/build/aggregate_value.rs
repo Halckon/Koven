@@ -127,7 +127,6 @@ impl Builder<'_, '_> {
                 return Err(error(LoweringErrorKind::InvalidModel, span));
             }
             let value = self.adapt(value, value_expression, param_ty)?;
-            #[cfg(test)]
             if let Some((field, _)) = self.inputs.direct_field()
                 && id == field.source.constructor
             {

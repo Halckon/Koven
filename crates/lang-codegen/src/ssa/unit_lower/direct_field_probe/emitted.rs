@@ -383,6 +383,20 @@ fn replay(
     })
 }
 
+/// Replay the real ordinary emitted object, not the private request route.
+pub(in crate::ssa) fn verify_ordinary(
+    program: &crate::ssa::model::Program,
+    entry: FunctionId,
+    view: &OwnedCompilationUnitView<'_, '_>,
+    request: Request,
+) {
+    let verified = verify_program_for_lowering(program).expect("ordinary SSA must verify");
+    assert!(
+        replay(&verified, entry, view, request).is_some(),
+        "ordinary source, owner, invocation, return and deinit identity must match"
+    );
+}
+
 pub(in crate::ssa) fn exercise(
     view: &OwnedCompilationUnitView<'_, '_>,
     request: Request,

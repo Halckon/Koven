@@ -18,7 +18,6 @@ pub(in crate::ssa) fn lower_unit_from_facts(
         owned,
         constant_owned,
         entry,
-        #[cfg(test)]
         None,
     )
 }
@@ -90,7 +89,6 @@ pub(in crate::ssa::unit_lower) fn lower_process_display(
         #[cfg(test)]
         None,
         None,
-        #[cfg(test)]
         None,
     )?;
     let missing = || LoweringError {

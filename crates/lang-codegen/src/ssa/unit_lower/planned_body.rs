@@ -282,7 +282,6 @@ impl PlannedBodyContext<'_> {
         let identity_body = self
             .source_plan
             .requires_identity_refine(plan.instance.source_token());
-        #[cfg(test)]
         let identity_body = identity_body
             || source_plan
                 .direct_owned_field_probe()
@@ -363,7 +362,6 @@ impl PlannedBodyContext<'_> {
                 }
             };
             let inputs = crate::ssa::refine::RefineInputs {
-                #[cfg(test)]
                 direct_field_view: callable_abi.direct_field_view(plan.instance.source_token()),
                 indexed_borrow_preparation: indexed.map(|route| route.prepared),
                 direct_capture_worker: None,

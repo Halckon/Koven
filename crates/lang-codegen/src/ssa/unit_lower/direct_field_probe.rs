@@ -242,4 +242,4 @@ pub(in crate::ssa) fn observe(
 }
 
 mod emitted;
-pub(in crate::ssa) use emitted::exercise;
+pub(in crate::ssa) use emitted::{exercise, verify_ordinary};
