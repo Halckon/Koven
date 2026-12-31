@@ -17,6 +17,9 @@ struct Fixture {
     alternate: Option<LoanId>,
     alternate_callee: FunctionId,
     receipt: PrivateInlineReceipt,
+    wrong_declaration: lang_frontend::name_resolution::DeclarationId,
+    wrong_field: lang_frontend::name_resolution::UnitSymbolId,
+    wrong_call: lang_frontend::type_checking::UnitExpressionId,
 }
 
 fn synthetic_fixture(element: bool, direct: bool) -> Fixture {
@@ -82,6 +85,27 @@ fn synthetic_fixture(element: bool, direct: bool) -> Fixture {
             .unwrap();
         (append.expression(), append.receiver())
     };
+    let view = lang_frontend::ownership_checking::owned_compilation_unit_view(
+        &sources, &inputs, &names, &te, &typed, &_owned,
+    )
+    .unwrap();
+    let source_identity = crate::ssa::refine::inline_projection_authority::freeze_source_identity(
+        &view,
+        source_call,
+        operand,
+    )
+    .expect("validated source identity before SSA");
+    let wrong_declaration = declaration(&names, "p", "R");
+    let wrong_field = nominal.fields()[1].symbol();
+    let wrong_call = typed
+        .types()
+        .container_appends()
+        .iter()
+        .find(|append| append.expression() != source_call)
+        .unwrap()
+        .expression();
+    let push_decl = declaration(&names, "p", "push");
+    let push_span = names.names().index().declarations()[push_decl.index()].name_span();
     let projection_span = nodes.get(operand.expression()).unwrap().span();
     let call_span = nodes.get(source_call.expression()).unwrap().span();
     assert_eq!(
@@ -187,7 +211,9 @@ fn synthetic_fixture(element: bool, direct: bool) -> Fixture {
         kind: LoanKind::Exclusive,
         target,
     };
-    let callee = module.add_function("push", vec![], origin.clone()).unwrap();
+    let callee = module
+        .add_function("push", vec![], Origin::Source(push_span))
+        .unwrap();
     let push = module.function_mut(callee).unwrap();
     let block = push
         .add_block(
@@ -382,7 +408,10 @@ fn synthetic_fixture(element: bool, direct: bool) -> Fixture {
         use_,
         end,
     };
-    function.private_inline_receipts.insert(child, receipt);
+    function.private_inline_receipts.insert(
+        child,
+        crate::ssa::model::definition::PrivateInlineAuthorization::new(source_identity, receipt),
+    );
     Fixture {
         program,
         module: module_id,
@@ -391,6 +420,9 @@ fn synthetic_fixture(element: bool, direct: bool) -> Fixture {
         alternate,
         alternate_callee,
         receipt,
+        wrong_declaration,
+        wrong_field,
+        wrong_call,
     }
 }
 
@@ -435,12 +467,76 @@ fn private_inline_projection_exact_loan_receipt_and_inline_gep() {
             verify_program(&fixture.program).expect("bounded private physical receipt");
             let ir = crate::llvm::render_verified_program(&fixture.program)
                 .expect("verified inline GEP");
-            assert!(
-                ir.lines()
-                    .any(|line| line.contains("getelementptr inbounds")
-                        && line.contains(&format!("l{}", fixture.child.index()))),
+            let actor = format!("define internal void @f{}.f(", fixture.function.index());
+            let body = ir
+                .lines()
+                .skip_while(|line| !line.starts_with(&actor))
+                .skip(1)
+                .take_while(|line| *line != "}")
+                .map(str::trim)
+                .collect::<Vec<_>>();
+            let parent = match fixture.receipt.parent_origin {
+                PrivateInlineParent::Parameter { .. } => {
+                    format!("%l{}", fixture.receipt.parent.index())
+                }
+                PrivateInlineParent::Element { place, .. } => format!("%p{}.slot", place.index()),
+            };
+            let child = format!("%l{}", fixture.child.index());
+            let gep_prefix = format!("{child} = getelementptr inbounds ");
+            let gep_suffix = format!(", ptr {parent}, i32 0, i32 {}", fixture.receipt.field_index);
+            assert_eq!(
+                body.iter()
+                    .filter(|line| line.starts_with(&gep_prefix) && line.ends_with(&gep_suffix))
+                    .count(),
+                1,
                 "{ir}"
             );
+            match fixture.receipt.use_ {
+                PrivateInlineConsumer::Append { .. } => {
+                    let name = format!(
+                        "%append.i{}.header = load ",
+                        fixture.receipt.consumer.index()
+                    );
+                    let child_ptr = format!(", ptr {child}, align ");
+                    assert_eq!(
+                        body.iter()
+                            .filter(|line| line.starts_with(&name) && line.contains(&child_ptr))
+                            .count(),
+                        1,
+                        "{ir}"
+                    );
+                    assert_eq!(
+                        body.iter()
+                            .filter(|line| line.starts_with("store ") && line.contains(&child_ptr))
+                            .count(),
+                        1,
+                        "{ir}"
+                    );
+                }
+                PrivateInlineConsumer::Direct { callee, .. } => {
+                    let target = format!("call void @f{}.push(ptr {child}, i32 ", callee.index());
+                    assert_eq!(
+                        body.iter().filter(|line| line.starts_with(&target)).count(),
+                        1,
+                        "{ir}"
+                    );
+                }
+            }
+            for mutate in [0, 1, 2, 3] {
+                reject_contract(&fixture, |function| {
+                    let receipt = &mut function
+                        .private_inline_receipts
+                        .get_mut(&fixture.child)
+                        .unwrap()
+                        .receipt;
+                    match mutate {
+                        0 => receipt.declaration = fixture.wrong_declaration,
+                        1 => receipt.field_symbol = fixture.wrong_field,
+                        2 => receipt.source_call = fixture.wrong_call,
+                        _ => receipt.field_span = receipt.nominal_span,
+                    }
+                });
+            }
             reject_contract(&fixture, |function| {
                 function.private_inline_receipts.clear();
             });
@@ -453,17 +549,19 @@ fn private_inline_projection_exact_loan_receipt_and_inline_gep() {
                     });
             });
             reject_contract(&fixture, |function| {
-                let receipt = function
+                let receipt = &mut function
                     .private_inline_receipts
                     .get_mut(&fixture.child)
-                    .unwrap();
+                    .unwrap()
+                    .receipt;
                 receipt.call_span = receipt.field_span;
             });
             reject_contract(&fixture, |function| {
-                let receipt = function
+                let receipt = &mut function
                     .private_inline_receipts
                     .get_mut(&fixture.child)
-                    .unwrap();
+                    .unwrap()
+                    .receipt;
                 receipt.consumer = receipt.end;
             });
             reject(&fixture, |function| {

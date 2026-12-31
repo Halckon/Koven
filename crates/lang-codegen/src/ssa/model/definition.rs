@@ -93,3 +93,29 @@ pub(crate) struct PrivateInlineReceipt {
     pub(crate) use_: PrivateInlineConsumer,
     pub(crate) end: InstructionId,
 }
+
+/// Per-loan table row: the frozen source view is independent from the mutable
+/// synthetic physical receipt and is never authored by reading instructions.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PrivateInlineAuthorization {
+    source_identity: crate::ssa::refine::inline_projection_authority::PrivateSourceIdentity,
+    pub(crate) receipt: PrivateInlineReceipt,
+}
+
+#[cfg(test)]
+impl PrivateInlineAuthorization {
+    pub(in crate::ssa) fn new(
+        source_identity: crate::ssa::refine::inline_projection_authority::PrivateSourceIdentity,
+        receipt: PrivateInlineReceipt,
+    ) -> Self {
+        Self {
+            source_identity,
+            receipt,
+        }
+    }
+
+    pub(in crate::ssa) fn matches_source(self, module: &super::Module) -> bool {
+        self.source_identity.matches(&self.receipt, module)
+    }
+}

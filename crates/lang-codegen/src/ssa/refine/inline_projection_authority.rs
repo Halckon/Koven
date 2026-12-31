@@ -457,6 +457,95 @@ fn nominate(
     })
 }
 
+/// Frozen independently of physical emission, from the validated same-analysis view.
+/// The physical fixture cannot construct or alter this identity by reading its receipt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ssa) struct PrivateSourceIdentity {
+    authority: Authority,
+    nominal_span: Span,
+    field_span: Span,
+    projection_span: Span,
+    callee_span: Option<Span>,
+}
+
+pub(in crate::ssa) fn freeze_source_identity(
+    view: &OwnedCompilationUnitView<'_, '_>,
+    call: UnitExpressionId,
+    operand: UnitExpressionId,
+) -> Option<PrivateSourceIdentity> {
+    let evidence = Evidence::new(view);
+    let authority = nominate(&evidence, call, operand)?;
+    let declarations = view.names().names().index().declarations();
+    let nominal_span = declarations.get(authority.declaration.index())?.name_span();
+    let nominal = view
+        .types()
+        .signatures()
+        .declaration(authority.declaration)?
+        .nominal()?;
+    let field_span = nominal.fields().get(authority.field_index)?.span();
+    let projection_span = evidence
+        .parsed
+        .get(&operand.source_unit())
+        .copied()
+        .flatten()?
+        .ast()
+        .expressions()
+        .get(operand.expression())
+        .ok()?
+        .span();
+    let callee_span = match authority.use_ {
+        Use::Append => None,
+        Use::Direct { target, .. } => Some(declarations.get(target.index())?.name_span()),
+    };
+    Some(PrivateSourceIdentity {
+        authority,
+        nominal_span,
+        field_span,
+        projection_span,
+        callee_span,
+    })
+}
+
+impl PrivateSourceIdentity {
+    pub(in crate::ssa) fn matches(
+        self,
+        receipt: &crate::ssa::model::definition::PrivateInlineReceipt,
+        module: &crate::ssa::model::Module,
+    ) -> bool {
+        use crate::ssa::model::definition::{PrivateInlineConsumer, PrivateInlineParent};
+        receipt.declaration == self.authority.declaration
+            && receipt.field_symbol == self.authority.field
+            && receipt.field_index == self.authority.field_index
+            && receipt.source_call == self.authority.call
+            && receipt.nominal_span == self.nominal_span
+            && receipt.field_span == self.field_span
+            && receipt.projection_span == self.projection_span
+            && receipt.call_span == self.authority.call_span
+            && matches!(
+                (receipt.parent_origin, self.authority.parent),
+                (PrivateInlineParent::Parameter { .. }, Parent::Parameter(_))
+                    | (PrivateInlineParent::Element { .. }, Parent::Element { .. })
+            )
+            && match (receipt.use_, self.authority.use_) {
+                (PrivateInlineConsumer::Append { .. }, Use::Append) => true,
+                (
+                    PrivateInlineConsumer::Direct { callee, parameter },
+                    Use::Direct {
+                        parameter: source_parameter,
+                        ..
+                    },
+                ) => {
+                    parameter == source_parameter
+                        && module
+                            .function(callee)
+                            .map(|function| function.origin.span())
+                            == self.callee_span
+                }
+                _ => false,
+            }
+    }
+}
+
 #[test]
 fn concrete_value_field_authority_is_exact_and_excludes_unapproved_neighbors() {
     use crate::ssa::unit_lower_test_support::{analyze, parsed};

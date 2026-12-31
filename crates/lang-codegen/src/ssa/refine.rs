@@ -30,7 +30,7 @@ mod cursor_projection;
 #[cfg(test)]
 pub(in crate::ssa) mod initializer_probe;
 #[cfg(test)]
-mod inline_projection_authority;
+pub(in crate::ssa) mod inline_projection_authority;
 #[cfg(test)]
 pub(in crate::ssa) mod map_replacement_probe;
 #[cfg(test)]

@@ -607,7 +607,7 @@ pub(crate) struct Function {
     pub(crate) debug_locals: Vec<super::debug_locals::DebugLocal>,
     pub(crate) scoped_snapshot_origins: BTreeMap<InstructionId, ScopedSnapshotOrigin>,
     #[cfg(test)]
-    pub(crate) private_inline_receipts: BTreeMap<LoanId, definition::PrivateInlineReceipt>,
+    pub(crate) private_inline_receipts: BTreeMap<LoanId, definition::PrivateInlineAuthorization>,
     pub(crate) origin: Origin,
 }
 

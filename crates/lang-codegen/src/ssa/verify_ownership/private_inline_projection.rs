@@ -320,10 +320,15 @@ pub(super) fn verify(function: &Function, module: &Module, errors: &mut Vec<Veri
         function.private_inline_receipts.len(),
     ) {
         ([projection], 1) => match projection.results.as_slice() {
-            [EntityId::Loan(child)] => function
-                .private_inline_receipts
-                .get(child)
-                .is_some_and(|receipt| receipt_matches(module, function, *child, *receipt, &uses)),
+            [EntityId::Loan(child)] => {
+                function
+                    .private_inline_receipts
+                    .get(child)
+                    .is_some_and(|row| {
+                        row.matches_source(module)
+                            && receipt_matches(module, function, *child, row.receipt, &uses)
+                    })
+            }
             _ => false,
         },
         _ => false,
@@ -380,7 +385,8 @@ pub(super) fn apply(
 }
 
 pub(super) fn selected_append(function: &Function, loan: LoanId, operation: &Operation) -> bool {
-    function.private_inline_receipts.get(&loan).is_some_and(|receipt| {
+    function.private_inline_receipts.get(&loan).is_some_and(|row| {
+        let receipt = row.receipt;
         matches!(receipt.use_, PrivateInlineConsumer::Append { .. })
             && function.instruction(receipt.consumer).is_some_and(|inst| &inst.operation == operation)
             && matches!(operation, Operation::ContainerAppendInout { loan: actual, .. } if *actual == loan)
@@ -393,7 +399,8 @@ pub(super) fn selected_direct(
     instruction: &Instruction,
     parameter: usize,
 ) -> bool {
-    function.private_inline_receipts.get(&loan).is_some_and(|receipt| {
+    function.private_inline_receipts.get(&loan).is_some_and(|row| {
+        let receipt = row.receipt;
         receipt.consumer == instruction.id && matches!(receipt.use_, PrivateInlineConsumer::Direct { parameter: index, .. } if index == parameter)
             && matches!(&instruction.operation, Operation::DirectCall { arguments, receiver: None, .. }
                 if arguments.get(parameter) == Some(&EntityId::Loan(loan)))
