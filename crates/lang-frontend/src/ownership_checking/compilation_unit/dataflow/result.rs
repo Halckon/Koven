@@ -63,6 +63,10 @@ pub(in crate::ownership_checking::compilation_unit) struct Analysis {
         Vec<super::drop_planner::named_callable_cleanup::Receipt>,
     pub(in crate::ownership_checking::compilation_unit) computed_callee_retirements:
         Vec<super::drop_planner::computed_callee_cleanup::Receipt>,
+    pub(in crate::ownership_checking::compilation_unit) vpl01: Vec<(
+        UnitExpressionId,
+        Option<crate::ownership_checking::UnitVpl01Receipt>,
+    )>,
     pub(in crate::ownership_checking::compilation_unit) guarded_capture_inputs:
         Vec<super::drop_planner::guarded_teardown::Receipt>,
     pub(in crate::ownership_checking::compilation_unit) no_carry:
@@ -202,6 +206,7 @@ impl Analysis {
             callback_prefixes: Default::default(),
             named_callable_prefixes: Default::default(),
             computed_callee_retirements: Default::default(),
+            vpl01: Default::default(),
             guarded_capture_inputs: Default::default(),
             no_carry: Default::default(),
             borrow_return_origins: Default::default(),

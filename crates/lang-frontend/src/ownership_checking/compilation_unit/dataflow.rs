@@ -219,6 +219,7 @@ pub(super) fn analyze(
     let mut callback_prefixes = Vec::new();
     let mut named_callable_prefixes = Vec::new();
     let mut computed_callee_retirements = Vec::new();
+    let mut vpl01 = Vec::new();
     let mut guarded_capture_inputs = Vec::new();
     let mut drops = Vec::new();
     let mut iterations = Vec::new();
@@ -514,6 +515,7 @@ pub(super) fn analyze(
         callback_prefixes.extend(drop_analysis.callback_prefixes);
         named_callable_prefixes.extend(drop_analysis.named_callable_prefixes);
         computed_callee_retirements.extend(drop_analysis.computed_callee_retirements);
+        vpl01.extend(drop_analysis.vpl01);
         guarded_capture_inputs.extend(drop_analysis.guarded_capture_inputs);
         conditional_receiver_drops.extend(drop_analysis.conditional_receiver_drops);
         conditional_owners.extend(drop_analysis.conditional_owners);
@@ -762,6 +764,7 @@ pub(super) fn analyze(
         box_shared_arguments.clear();
         named_callable_prefixes.clear();
         computed_callee_retirements.clear();
+        vpl01.clear();
         guarded_capture_inputs.clear();
         no_carry = Default::default();
         for plan in &mut iterations {
@@ -846,6 +849,7 @@ pub(super) fn analyze(
         callback_prefixes,
         named_callable_prefixes,
         computed_callee_retirements,
+        vpl01,
         guarded_capture_inputs,
         no_carry,
         indexed_borrow_preparation,

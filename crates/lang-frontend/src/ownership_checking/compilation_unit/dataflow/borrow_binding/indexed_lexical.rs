@@ -11,8 +11,8 @@ use crate::{
     type_checking::{
         CompilationUnitTypes, ContainerConstructionKind, NominalKind, SequentialContainerKind,
         UnitAggregateProjectionDescriptor, UnitAggregateProjectionKind,
-        UnitAggregateProjectionReceiver, UnitElementPlaceDescriptor, UnitItemId, UnitStatementId,
-        UnitTypeId,
+        UnitAggregateProjectionReceiver, UnitContainerAppendDescriptor, UnitElementPlaceDescriptor,
+        UnitItemId, UnitStatementId, UnitTypeId,
     },
 };
 use std::{collections::BTreeMap, sync::Arc};
@@ -43,6 +43,7 @@ pub(super) fn unique<K: Ord, V>(map: &mut Unique<K, V>, key: K, value: V) {
 pub(in crate::ownership_checking::compilation_unit::dataflow) struct Index {
     pub(super) analysis: Arc<()>,
     pub(super) fields: Unique<UnitExpressionId, UnitAggregateProjectionDescriptor>,
+    appends: Unique<UnitExpressionId, UnitContainerAppendDescriptor>,
     pub(super) elements: Unique<UnitExpressionId, UnitElementPlaceDescriptor>,
     pub(super) formations:
         Unique<UnitExpressionId, crate::type_checking::UnitContainerConstructionDescriptor>,
@@ -58,6 +59,7 @@ impl Index {
         let mut result = Self {
             analysis: typed.analysis_owner().clone(),
             fields: BTreeMap::new(),
+            appends: BTreeMap::new(),
             elements: BTreeMap::new(),
             formations: BTreeMap::new(),
             bodies: BTreeMap::new(),
@@ -65,6 +67,9 @@ impl Index {
         };
         for &row in typed.aggregate_projections() {
             unique(&mut result.fields, row.expression(), row);
+        }
+        for &row in typed.container_appends() {
+            unique(&mut result.appends, row.expression(), row);
         }
         for &row in typed.element_places() {
             unique(&mut result.elements, row.expression(), row);
@@ -156,6 +161,32 @@ impl Index {
             );
         }
         result
+    }
+    // Reuse the same-analysis duplicate-aware aggregate/element indexes for
+    // the exact VPL pending loan; no new unit-wide scan per candidate.
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn vpl_field(
+        &self,
+        typed: &CompilationUnitTypes,
+        expr: UnitExpressionId,
+    ) -> Option<UnitAggregateProjectionDescriptor> {
+        Arc::ptr_eq(&self.analysis, typed.analysis_owner()).then_some(())?;
+        self.fields.get(&expr).copied().flatten()
+    }
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn vpl_element(
+        &self,
+        typed: &CompilationUnitTypes,
+        expr: UnitExpressionId,
+    ) -> Option<UnitElementPlaceDescriptor> {
+        Arc::ptr_eq(&self.analysis, typed.analysis_owner()).then_some(())?;
+        self.elements.get(&expr).copied().flatten()
+    }
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn vpl_append(
+        &self,
+        typed: &CompilationUnitTypes,
+        expr: UnitExpressionId,
+    ) -> Option<UnitContainerAppendDescriptor> {
+        Arc::ptr_eq(&self.analysis, typed.analysis_owner()).then_some(())?;
+        self.appends.get(&expr).copied().flatten()
     }
 }
 

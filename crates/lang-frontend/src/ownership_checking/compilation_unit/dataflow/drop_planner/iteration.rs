@@ -561,7 +561,6 @@ impl DropPlanner<'_, '_> {
                     super::owner_transport::origin_probe::Event::BorrowRegistered(loan.clone()),
                 );
             }
-            #[cfg(feature = "loan-observation-test-support")]
             super::receiver_loan_end::vpl01_private::record(
                 self,
                 &state.values,
@@ -629,7 +628,6 @@ impl DropPlanner<'_, '_> {
                     super::owner_transport::origin_probe::Event::ReceiverRegistered(fact.clone()),
                 );
             }
-            #[cfg(feature = "loan-observation-test-support")]
             super::receiver_loan_end::vpl01_private::record(
                 self,
                 &state.values,

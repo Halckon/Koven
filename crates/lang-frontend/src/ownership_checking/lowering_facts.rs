@@ -20,6 +20,16 @@ use crate::type_checking::{
 /// }
 /// ```
 pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
+    /// A sealed narrowly scoped VPL-01 token, only from ordinary successful Unit.
+    #[doc(hidden)]
+    fn vpl01(
+        &self,
+        _typed: &crate::type_checking::CompilationUnitTypes,
+        _call: UnitExpressionId,
+    ) -> Option<&UnitVpl01Receipt> {
+        None
+    }
+
     /// Shared Box argument proved on the ordinary direct call edge.
     fn box_shared_argument(&self, _call: UnitExpressionId) -> Option<&UnitBoxSharedArgumentFact> {
         None

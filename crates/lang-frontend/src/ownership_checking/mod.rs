@@ -293,9 +293,11 @@ pub use compilation_unit::{Mbc02Observation, Mbc02Site, observe_mbc02_private};
 pub use compilation_unit::{
     Row03EdgeObservation, Row03Observation, Row03Site, observe_row03_private,
 };
+#[doc(hidden)]
+pub use compilation_unit::{UnitVpl01Receipt, Vpl01Site};
 #[cfg(feature = "loan-observation-test-support")]
 #[doc(hidden)]
-pub use compilation_unit::{Vpl01Observation, Vpl01Site, observe_vpl01_private};
+pub use compilation_unit::{Vpl01Observation, observe_vpl01_private};
 
 #[cfg(any(test, feature = "loan-observation-test-support"))]
 mod research_borrow_frame;

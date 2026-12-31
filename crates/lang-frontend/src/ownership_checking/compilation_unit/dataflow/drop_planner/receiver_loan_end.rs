@@ -18,7 +18,6 @@ use crate::{
 use std::collections::BTreeMap;
 #[cfg(feature = "loan-observation-test-support")]
 pub(in crate::ownership_checking::compilation_unit) mod mbc02_private;
-#[cfg(feature = "loan-observation-test-support")]
 pub(in crate::ownership_checking::compilation_unit) mod vpl01_private;
 
 // Build once after checker rollback is complete. None permanently poisons a
@@ -59,7 +58,6 @@ impl DropPlanner<'_, '_> {
         };
         if pending.next().is_none() && receiver == *witness {
             self.iteration_actions.activate_receiver(receiver.clone());
-            #[cfg(feature = "loan-observation-test-support")]
             vpl01_private::record(
                 self,
                 &state.values,
@@ -456,7 +454,6 @@ impl DropPlanner<'_, '_> {
             {
                 generation.removed_end = Some(true);
             }
-            #[cfg(feature = "loan-observation-test-support")]
             vpl01_private::record(self, &state.values, &action, vpl01_private::Phase::End);
             #[cfg(feature = "loan-observation-test-support")]
             mbc02_private::record(

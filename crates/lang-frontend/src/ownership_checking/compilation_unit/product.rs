@@ -330,6 +330,22 @@ impl CompilationUnitOwnership {
             } else {
                 Default::default()
             },
+            vpl01: if successful
+                && raw_complete
+                && dataflow.deferred.is_empty()
+                && dataflow.short_circuits.is_none()
+            {
+                let mut receipts = std::collections::BTreeMap::new();
+                for (call, receipt) in dataflow.vpl01 {
+                    receipts
+                        .entry(call)
+                        .and_modify(|row| *row = None)
+                        .or_insert(receipt);
+                }
+                receipts
+            } else {
+                Default::default()
+            },
             guarded_capture_layouts: if successful && dataflow.deferred.is_empty() {
                 dataflow
                     .guarded_capture_inputs

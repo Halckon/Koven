@@ -578,6 +578,7 @@ pub struct CompilationUnitOwnership {
         std::collections::BTreeMap<UnitExpressionId, UnitNamedCallableCleanup>,
     pub(super) computed_callee_cleanups:
         std::collections::BTreeMap<UnitExpressionId, UnitComputedCalleeCleanup>,
+    pub(super) vpl01: std::collections::BTreeMap<UnitExpressionId, Option<UnitVpl01Receipt>>,
     pub(super) guarded_capture_layouts:
         std::collections::BTreeMap<UnitExpressionId, UnitGuardedCaptureLayout>,
     no_carry: loop_no_carry::CompletedNoCarry,
@@ -707,10 +708,12 @@ pub use dataflow::borrow_binding::indexed_lexical_probe::{
 pub use dataflow::drop_planner::receiver_loan_end::mbc02_private::{
     Mbc02Observation, Mbc02Site, observe_mbc02_private,
 };
+#[doc(hidden)]
+pub use dataflow::drop_planner::receiver_loan_end::vpl01_private::{UnitVpl01Receipt, Vpl01Site};
 #[cfg(feature = "loan-observation-test-support")]
 #[doc(hidden)]
 pub use dataflow::drop_planner::receiver_loan_end::vpl01_private::{
-    Vpl01Observation, Vpl01Site, observe_vpl01_private,
+    Vpl01Observation, observe_vpl01_private,
 };
 #[cfg(feature = "loan-observation-test-support")]
 pub use dataflow::drop_planner::with_1498_private_lexical_facts;

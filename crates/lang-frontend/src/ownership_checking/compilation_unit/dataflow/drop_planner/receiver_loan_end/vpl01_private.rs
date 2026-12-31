@@ -1,35 +1,58 @@
-//! Explicit test-only observation of the exact pending token registered and removed on
-//! the normal VPL-01 call edge. No action/catalog/ownership state is published or changed.
+//! Exact pending token registered and removed on the normal VPL-01 call edge.
+//! Ordinary publication is one scoped receipt; the opt-in test observer remains independent.
 use super::*;
 use crate::{
-    name_resolution::{DeclarationId, SourceUnitInput, ValidatedCompilationUnitNames},
-    ownership_checking::{CompilationUnitOwnership, OwnershipCheckingError},
+    name_resolution::DeclarationId,
     parser::{Item, NameMarker, VariableKind},
-    source::{SourceId, SourceMap, Span},
+    source::{SourceId, Span},
     type_checking::{
-        SequentialContainerKind, TypeEnvironment, UnitAggregateProjectionReceiver,
-        UnitExpressionId, ValidatedCompilationUnitTypes,
+        Copyability, IntrinsicTypeConstructor, SequentialContainerKind,
+        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitExpressionId,
     },
 };
-use std::{cell::RefCell, sync::Arc};
+use std::cell::RefCell;
+#[cfg(feature = "loan-observation-test-support")]
+use {
+    crate::{
+        name_resolution::{SourceUnitInput, ValidatedCompilationUnitNames},
+        ownership_checking::{CompilationUnitOwnership, OwnershipCheckingError},
+        source::SourceMap,
+        type_checking::{TypeEnvironment, ValidatedCompilationUnitTypes},
+    },
+    std::sync::Arc,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct Vpl01Site {
+    /// Exact parsed source identity.
     pub source: SourceId,
+    /// Exact selected normal call.
     pub call: UnitExpressionId,
+    /// Typed mutable field expression.
     pub operand: UnitExpressionId,
+    /// Typed aggregate or list element expression.
     pub parent: UnitExpressionId,
+    /// Written list index; absent for an Inout aggregate formal.
     pub index: Option<UnitExpressionId>,
+    /// Exact named storage binding.
     pub root: UnitSymbolId,
+    /// Concrete value-class identity.
     pub declaration: DeclarationId,
+    /// Exact selected mutable field symbol.
     pub field: UnitSymbolId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct Vpl01Observation {
+    /// Selected source-qualified site.
     pub site: Vpl01Site,
+    /// Actual pending loan begin span.
     pub begin: Span,
+    /// Actual normal retirement span.
     pub end: Span,
+    /// Whether the token is an activated receiver.
     pub receiver: bool,
     /// The actual token moved out of the pending queue, not reconstructed from its final descriptor.
     pub token: crate::ownership_checking::UnitIterationCleanupAction,
@@ -52,11 +75,13 @@ struct Pending {
     finished: Option<Vpl01Observation>,
 }
 
+#[cfg(feature = "loan-observation-test-support")]
 struct Request {
     typed: Arc<()>,
     sites: BTreeMap<UnitExpressionId, (Vpl01Site, Pending)>,
 }
 
+#[cfg(feature = "loan-observation-test-support")]
 thread_local! { static REQUEST: RefCell<Option<Request>> = const { RefCell::new(None) }; }
 
 fn exact(
@@ -96,7 +121,8 @@ fn exact(
     {
         return None;
     }
-    let projection = typed.aggregate_projection(site.operand)?;
+    let index = checker.indexed_lexical_index?;
+    let projection = index.vpl_field(typed, site.operand)?;
     if projection.expression() != site.operand
         || projection.field() != site.field
         || projection.receiver() != UnitAggregateProjectionReceiver::Expression(site.parent)
@@ -124,7 +150,9 @@ fn exact(
         return None;
     }
     let root_expression = if let Some(index) = site.index {
-        let element = typed.element_place(site.parent)?;
+        let element = checker
+            .indexed_lexical_index?
+            .vpl_element(typed, site.parent)?;
         if element.expression() != site.parent
             || element.index() != index
             || element.element_type() != owner
@@ -177,7 +205,7 @@ fn exact(
         .span();
     match action {
         Action::EndReceiverLoan(fact) => {
-            let append = typed.container_append(site.call)?;
+            let append = index.vpl_append(typed, site.call)?;
             let contract = checker.receiver_contracts_by_call.get(&site.call)?;
             if fact.call() != site.call
                 || append.expression() != site.call
@@ -238,7 +266,342 @@ fn exact(
     }
 }
 
+fn observe(
+    planner: &DropPlanner<'_, '_>,
+    values: &[super::super::model::OwnedValue],
+    action: &Action,
+    phase: Phase,
+    site: Vpl01Site,
+    pending: &mut Pending,
+) {
+    let Some((begin, end, receiver)) = exact(planner, site, action) else {
+        pending.poisoned = true;
+        return;
+    };
+    let root = site.root;
+    let lexical_owner = match planner.checker.symbol_kind(root) {
+        Some(SymbolKind::Variable)
+            if site.index.is_some() && planner.loan_provenance().formed_owned.contains(&root) =>
+        {
+            let mut roots = values.iter().filter(|value| value.symbol == root);
+            let Some(owner) = roots.next().filter(|v| v.indexed_generation.is_none()) else {
+                pending.poisoned = true;
+                return;
+            };
+            if roots.next().is_some() {
+                pending.poisoned = true;
+                return;
+            }
+            Some(owner.clone())
+        }
+        Some(SymbolKind::ValueParameter)
+            if planner
+                .checker
+                .bindings
+                .get(&root)
+                .is_some_and(|b| b.kind() == OwnershipBindingKind::Exclusive) =>
+        {
+            None
+        }
+        _ => {
+            pending.poisoned = true;
+            return;
+        }
+    };
+    let expected: &[Phase] = if receiver {
+        &[Phase::Begin, Phase::Activate, Phase::End]
+    } else {
+        &[Phase::Begin, Phase::End]
+    };
+    if expected.get(pending.phases.len()) != Some(&phase) {
+        pending.poisoned = true;
+        return;
+    }
+    if phase == Phase::Begin {
+        pending.first = Some(action.clone());
+        pending.lexical_owner = lexical_owner;
+    } else if pending.first.as_ref() != Some(action) || pending.lexical_owner != lexical_owner {
+        pending.poisoned = true;
+        return;
+    }
+    pending.phases.push(phase);
+    if phase == Phase::End {
+        pending.finished = Some(Vpl01Observation {
+            site,
+            begin,
+            end,
+            receiver,
+            token: action.clone(),
+        });
+    }
+}
+
+/// A proven ordinary VPL-01 release. It cannot be created from typed descriptors
+/// or by constructing an external Site; the only constructor is the planner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnitVpl01Receipt(Vpl01Observation);
+
+impl UnitVpl01Receipt {
+    /// The exact source-qualified call, operand, parent, root, and index identity.
+    pub fn site(&self) -> Vpl01Site {
+        self.0.site
+    }
+    /// The actual pending token removed on the successful normal call edge.
+    pub fn token(&self) -> &crate::ownership_checking::UnitIterationCleanupAction {
+        &self.0.token
+    }
+    /// The actual begin span, not a reconstructed source marker.
+    pub fn begin(&self) -> Span {
+        self.0.begin
+    }
+    /// The actual end span of the selected loan.
+    pub fn end(&self) -> Span {
+        self.0.end
+    }
+    /// True for the selected activated append receiver, false for an Inout argument.
+    pub fn receiver(&self) -> bool {
+        self.0.receiver
+    }
+}
+
+/// First narrow source candidate. The remaining token, owner-generation and
+/// activation checks are performed by `observe` at each actual planner transition.
+fn nominate(planner: &DropPlanner<'_, '_>, action: &Action) -> Option<Vpl01Site> {
+    let checker = planner.checker;
+    if checker.constant_control || !planner.loop_boundaries.is_empty() {
+        return None;
+    }
+    let typed = checker.typed;
+    let index = checker.indexed_lexical_index?;
+    let (call, operand) = match action {
+        Action::EndReceiverLoan(fact)
+            if fact.kind() == UnitReceiverOwnershipKind::ExclusiveLoan =>
+        {
+            let append = index.vpl_append(typed, fact.call())?;
+            (fact.call(), append.receiver())
+        }
+        Action::EndCallLoan(loan) if loan.kind() == LoanKind::Exclusive => {
+            (loan.call(), loan.argument())
+        }
+        _ => return None,
+    };
+    let projection = index.vpl_field(typed, operand)?;
+    if projection.kind() != UnitAggregateProjectionKind::Field || projection.expression() != operand
+    {
+        return None;
+    }
+    let UnitAggregateProjectionReceiver::Expression(parent) = projection.receiver() else {
+        return None;
+    };
+    let owner = typed.expression_type(parent)?;
+    let UnitTypeKind::Nominal {
+        declaration,
+        arguments,
+    } = typed.types().get(owner)?
+    else {
+        return None;
+    };
+    let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
+    let int = typed.types().builtin(BuiltinType::Int)?;
+    let is_list = |ty, element| matches!(typed.types().get(ty), Some(UnitTypeKind::Intrinsic { constructor: IntrinsicTypeConstructor::MutableList, arguments }) if arguments.as_slice() == [element]);
+    if !arguments.is_empty()
+        || !nominal.type_parameters().is_empty()
+        || nominal.kind() != NominalKind::ValueClass
+        || checker.imported_grouped_field_rows().has_non_null(parent)
+        || !is_list(projection.ty(), int)
+    {
+        return None;
+    }
+    let mut resources = 0;
+    let mut selected = 0;
+    for field in nominal.fields() {
+        if field.symbol() == projection.field() {
+            if field.ty() != projection.ty() {
+                return None;
+            }
+            selected += 1;
+            continue;
+        }
+        if typed.copyability(field.ty()) == Copyability::Copyable {
+            continue;
+        }
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = typed.types().get(field.ty())?
+        else {
+            return None;
+        };
+        let class = typed.signatures().declaration(*declaration)?.nominal()?;
+        if !arguments.is_empty() || class.kind() != NominalKind::Class || !class.has_deinit() {
+            return None;
+        }
+        resources += 1;
+    }
+    if selected != 1 || resources != 1 {
+        return None;
+    }
+    let (root_expression, index) = if let Some(element) = index.vpl_element(typed, parent) {
+        if element.expression() != parent
+            || element.container() != SequentialContainerKind::MutableList
+            || element.element_type() != owner
+            || typed.expression_type(element.index()) != Some(int)
+            || typed.expression_falls_through(element.index()) != Some(true)
+        {
+            return None;
+        }
+        (element.receiver(), Some(element.index()))
+    } else {
+        (parent, None)
+    };
+    let root = checker
+        .parsed
+        .ast()
+        .expressions()
+        .get(root_expression.expression())
+        .ok()?;
+    if !matches!(root.payload(), Expression::Name)
+        || checker
+            .imported_grouped_field_rows()
+            .has_non_null(root_expression)
+    {
+        return None;
+    }
+    let root = checker.reference_symbol(root.span())?;
+    let root_type = typed.symbol_type(root)?;
+    if index.is_some() {
+        if !is_list(root_type, owner) {
+            return None;
+        }
+    } else if root_type != owner || checker.symbol_kind(root) != Some(SymbolKind::ValueParameter) {
+        return None;
+    }
+    // Only a single mutation call. Other arguments must be plain Int values;
+    // competing loans or borrowed/returning callbacks have no receipt.
+    if let Some(append) = checker.indexed_lexical_index?.vpl_append(typed, call) {
+        if append.element_type() != int
+            || append.result_type() != typed.types().builtin(BuiltinType::Unit)?
+        {
+            return None;
+        }
+    } else {
+        let desc = typed.call(call)?;
+        if !matches!(desc.target(), UnitCallTarget::Declaration(_))
+            || desc.receiver().is_some()
+            || desc.aborts()
+            || desc.borrow_return().is_some()
+            || desc.return_type() != typed.types().builtin(BuiltinType::Unit)?
+            || !desc.instance().type_arguments().is_empty()
+            || desc
+                .arguments()
+                .iter()
+                .filter(|arg| {
+                    arg.mode() == ParameterMode::Inout && arg.parameter_type() == projection.ty()
+                })
+                .count()
+                != 1
+            || desc
+                .arguments()
+                .iter()
+                .filter(|arg| arg.mode() == ParameterMode::Inout)
+                .count()
+                != 1
+            || desc.arguments().iter().any(|arg| {
+                arg.mode() != ParameterMode::Inout
+                    && (arg.mode() != ParameterMode::Value || arg.parameter_type() != int)
+            })
+        {
+            return None;
+        }
+    }
+    let contracts = checker
+        .contracts_by_call
+        .get(&call)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let exclusive = contracts
+        .iter()
+        .filter(|contract| {
+            contract.kind()
+                == crate::ownership_checking::UnitCallArgumentOwnershipKind::ExclusiveLoan
+        })
+        .count();
+    if contracts.iter().any(|contract| {
+        contract.kind() == crate::ownership_checking::UnitCallArgumentOwnershipKind::SharedLoan
+    }) || exclusive != usize::from(matches!(action, Action::EndCallLoan(_)))
+    {
+        return None;
+    }
+    Some(Vpl01Site {
+        source: checker.parsed.source_id(),
+        call,
+        operand,
+        parent,
+        index,
+        root,
+        declaration: *declaration,
+        field: projection.field(),
+    })
+}
+
+#[derive(Default)]
+pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) struct Tracker(
+    RefCell<BTreeMap<UnitExpressionId, (Vpl01Site, Pending)>>,
+);
+
+impl Tracker {
+    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn finish(
+        self,
+    ) -> Vec<(UnitExpressionId, Option<UnitVpl01Receipt>)> {
+        self.0
+            .into_inner()
+            .into_iter()
+            .map(|(call, (_, pending))| {
+                (
+                    call,
+                    (!pending.poisoned)
+                        .then_some(pending.finished)
+                        .flatten()
+                        .map(UnitVpl01Receipt),
+                )
+            })
+            .collect()
+    }
+}
+
 pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn record(
+    planner: &DropPlanner<'_, '_>,
+    values: &[super::super::model::OwnedValue],
+    action: &Action,
+    phase: Phase,
+) {
+    let call = match action {
+        Action::EndCallLoan(loan) => Some(loan.call()),
+        Action::EndReceiverLoan(fact) => Some(fact.call()),
+        _ => None,
+    };
+    if let Some(site) = nominate(planner, action) {
+        let mut entries = planner.vpl01.0.borrow_mut();
+        let (frozen, pending) = entries
+            .entry(site.call)
+            .or_insert_with(|| (site, Pending::default()));
+        if *frozen != site {
+            pending.poisoned = true;
+        }
+        if !pending.poisoned {
+            observe(planner, values, action, phase, site, pending);
+        }
+    } else if let Some(call) = call
+        && let Some((_, pending)) = planner.vpl01.0.borrow_mut().get_mut(&call)
+    {
+        pending.poisoned = true;
+    }
+    #[cfg(feature = "loan-observation-test-support")]
+    record_test(planner, values, action, phase);
+}
+
+#[cfg(feature = "loan-observation-test-support")]
+fn record_test(
     planner: &DropPlanner<'_, '_>,
     values: &[super::super::model::OwnedValue],
     action: &Action,
@@ -266,73 +629,14 @@ pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn r
         {
             return;
         }
-        let Some((begin, end, receiver)) = exact(planner, *site, action) else {
-            pending.poisoned = true;
-            return;
-        };
-        let root = site.root;
-        let lexical_owner = match planner.checker.symbol_kind(root) {
-            Some(SymbolKind::Variable)
-                if site.index.is_some()
-                    && planner.loan_provenance().formed_owned.contains(&root) =>
-            {
-                let mut roots = values.iter().filter(|value| value.symbol == root);
-                let Some(owner) = roots.next().filter(|v| v.indexed_generation.is_none()) else {
-                    pending.poisoned = true;
-                    return;
-                };
-                if roots.next().is_some() {
-                    pending.poisoned = true;
-                    return;
-                }
-                Some(owner.clone())
-            }
-            Some(SymbolKind::ValueParameter)
-                if planner
-                    .checker
-                    .bindings
-                    .get(&root)
-                    .is_some_and(|b| b.kind() == OwnershipBindingKind::Exclusive) =>
-            {
-                None
-            }
-            _ => {
-                pending.poisoned = true;
-                return;
-            }
-        };
-        let expected: &[Phase] = if receiver {
-            &[Phase::Begin, Phase::Activate, Phase::End]
-        } else {
-            &[Phase::Begin, Phase::End]
-        };
-        if expected.get(pending.phases.len()) != Some(&phase) {
-            pending.poisoned = true;
-            return;
-        }
-        if phase == Phase::Begin {
-            pending.first = Some(action.clone());
-            pending.lexical_owner = lexical_owner;
-        } else if pending.first.as_ref() != Some(action) || pending.lexical_owner != lexical_owner {
-            pending.poisoned = true;
-            return;
-        }
-        pending.phases.push(phase);
-        if phase == Phase::End {
-            pending.finished = Some(Vpl01Observation {
-                site: *site,
-                begin,
-                end,
-                receiver,
-                token: action.clone(),
-            });
-        }
+        observe(planner, values, action, phase, *site, pending);
     });
 }
 
 /// Run ordinary ownership once inside this explicit test observer. The output product
 /// is unmodified; no missing observation confers authority. Repeated nominations poison
 /// the call rather than merging evidence.
+#[cfg(feature = "loan-observation-test-support")]
 #[doc(hidden)]
 pub fn observe_vpl01_private(
     sources: &SourceMap,

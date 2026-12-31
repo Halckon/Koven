@@ -3,6 +3,21 @@ use super::*;
 use crate::name_resolution::UnitSymbolId;
 
 impl UnitLoweringFacts for CompilationUnitOwnership {
+    fn vpl01(
+        &self,
+        typed: &crate::type_checking::CompilationUnitTypes,
+        call: UnitExpressionId,
+    ) -> Option<&UnitVpl01Receipt> {
+        self.matches_raw_types(typed).then_some(())?;
+        if self.has_constant_control_facts()
+            || !self.diagnostics().is_empty()
+            || !self.deferred().is_empty()
+        {
+            return None;
+        }
+        self.vpl01.get(&call)?.as_ref()
+    }
+
     fn box_shared_argument(&self, call: UnitExpressionId) -> Option<&UnitBoxSharedArgumentFact> {
         self.published_box_shared_argument(call)
     }

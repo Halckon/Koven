@@ -480,6 +480,7 @@ pub(super) fn finish_analyzed_planner(
             .into_values()
             .flatten()
             .collect(),
+        vpl01: planner.vpl01.finish(),
         guarded_capture_inputs,
         owner_observations: planner.owner_observations,
         loan_action_observations: planner

@@ -594,6 +594,60 @@ fun neighbor(inout x: W) { x.xs.add(6) }
         }
     }
     assert_eq!(candidates.len(), 4, "{candidates:?}");
+    use lang_frontend::ownership_checking::UnitLoweringFacts;
+    for a in &candidates {
+        let receipt = owned
+            .ownership()
+            .vpl01(typed.types(), a.call)
+            .expect("ordinary planner-issued VPL receipt");
+        let (root, index) = match a.parent {
+            Parent::Parameter(root) => (root, None),
+            Parent::Element { root, index, .. } => (root, Some(index)),
+        };
+        assert_eq!(
+            receipt.site(),
+            lang_frontend::ownership_checking::Vpl01Site {
+                source: id,
+                call: a.call,
+                operand: a.operand,
+                parent: a.parent_expression,
+                index,
+                root,
+                declaration: a.declaration,
+                field: a.field
+            }
+        );
+        assert_eq!(receipt.begin(), a.begin);
+        assert_eq!(receipt.end(), a.call_span);
+        assert_eq!(receipt.receiver(), matches!(a.use_, Use::Append));
+        match receipt.token() {
+            lang_frontend::ownership_checking::UnitIterationCleanupAction::EndReceiverLoan(
+                fact,
+            ) => assert_eq!(
+                evidence.receivers.get(&a.call).copied().flatten(),
+                Some(fact)
+            ),
+            lang_frontend::ownership_checking::UnitIterationCleanupAction::EndCallLoan(loan) => {
+                assert_eq!(
+                    evidence.loans.get(&a.call).map(Vec::as_slice),
+                    Some(&[loan][..])
+                )
+            }
+            _ => panic!("unexpected ordinary token"),
+        }
+    }
+    for call in typed
+        .types()
+        .container_appends()
+        .iter()
+        .map(|a| a.expression())
+        .chain(typed.types().calls().iter().map(|a| a.expression()))
+    {
+        if candidates.iter().all(|a| a.call != call) {
+            assert!(owned.ownership().vpl01(typed.types(), call).is_none());
+        }
+    }
+
     let names_and_spans = candidates
         .iter()
         .map(|a| {
@@ -625,6 +679,12 @@ fun neighbor(inout x: W) { x.xs.add(6) }
     assert!(nominate(&evidence, candidates[0].call, candidates[1].operand).is_none());
     let (foreign_names, foreign_typed, foreign_owned) =
         analyze(&sources, &inputs, &names_env, &types_env);
+    assert!(
+        owned
+            .ownership()
+            .vpl01(foreign_typed.types(), candidates[0].call)
+            .is_none()
+    );
     assert!(
         owned_compilation_unit_view(
             &sources,

@@ -47,6 +47,7 @@ mod indexed_lexical_address;
 mod item_traversal;
 mod iteration;
 mod lambda;
+mod live_after;
 mod loan_auxiliary_binding_region;
 mod loan_binding_region;
 mod loan_bounded_forward_region;
@@ -165,6 +166,10 @@ pub(super) struct Analysis {
     pub(super) callback_prefixes: Vec<callback_prefix_cleanup::Receipt>,
     pub(super) named_callable_prefixes: Vec<named_callable_cleanup::Receipt>,
     pub(super) computed_callee_retirements: Vec<computed_callee_cleanup::Receipt>,
+    pub(super) vpl01: Vec<(
+        UnitExpressionId,
+        Option<crate::ownership_checking::UnitVpl01Receipt>,
+    )>,
     pub(super) guarded_capture_inputs: Vec<guarded_teardown::Receipt>,
 
     pub(super) iteration_conditional_scopes:
@@ -358,6 +363,7 @@ struct DropPlanner<'a, 'checker> {
     callback_cleanup: callback_prefix_cleanup::Scope,
     named_callable_cleanup: named_callable_cleanup::Scope,
     computed_callee: computed_callee_cleanup::Scope,
+    vpl01: receiver_loan_end::vpl01_private::Tracker,
     guarded_teardown: guarded_teardown::Scope,
     checker: &'a Checker<'checker>,
     return_reads: PlannerIndex<BTreeSet<UnitExpressionId>>,
@@ -509,6 +515,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             callback_cleanup: Default::default(),
             named_callable_cleanup: named_callable_cleanup::Scope::default(),
             computed_callee: computed_callee_cleanup::Scope::default(),
+            vpl01: Default::default(),
             guarded_teardown: guarded_teardown::Scope::default(),
             checker,
             // Both origin tables were sealed by the checker before planning.
@@ -949,51 +956,6 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             .retain(|borrow| borrow.loop_depth < loop_depth);
         self.drop_pending_temporaries(point, state, |pending| pending.loop_depth >= loop_depth);
         self.drop_scope_values(point, state, |value_depth| value_depth > depth);
-    }
-
-    fn live_after(&self, point: PlannerDropPoint) -> &std::collections::BTreeSet<UnitSymbolId> {
-        match point {
-            PlannerDropPoint::BranchEntry { control, branch } => self
-                .liveness
-                .if_branch_live_in
-                .get(&control.index())
-                .and_then(|arms| arms.get(branch))
-                .or_else(|| {
-                    self.liveness
-                        .when_entry_live_in
-                        .get(&(control.index(), branch))
-                })
-                .unwrap_or(&self.liveness.expression_after[control.index()]),
-            PlannerDropPoint::AfterExpression(expression)
-            | PlannerDropPoint::AfterBinaryOperands(expression)
-            | PlannerDropPoint::CallReturn(expression)
-            | PlannerDropPoint::ControlTransfer(expression)
-            | PlannerDropPoint::BeforeReplacement(expression)
-            | PlannerDropPoint::AfterReplacement(expression)
-            | PlannerDropPoint::BranchExit {
-                control: expression,
-                ..
-            }
-            | PlannerDropPoint::WhenComparisonCompleted {
-                control: expression,
-                ..
-            }
-            | PlannerDropPoint::WhenAlternativeNoMatch {
-                control: expression,
-                ..
-            }
-            | PlannerDropPoint::WhenAlternativeMatch {
-                control: expression,
-                ..
-            } => &self.liveness.expression_after[expression.index()],
-            PlannerDropPoint::AfterStatement(statement) | PlannerDropPoint::LoopExit(statement) => {
-                &self.liveness.statement_after[statement.index()]
-            }
-            PlannerDropPoint::FunctionEntry(item) => &self.liveness.function_live_in[&item.index()],
-            PlannerDropPoint::LambdaEntry(expression) => {
-                &self.liveness.lambda_live_in[&expression.index()]
-            }
-        }
     }
 }
 
