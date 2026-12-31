@@ -481,9 +481,19 @@ fn inspect(case: Case, rooted: bool) {
         ));
         // Exact checked source and actual ordinary delivery, never infer a loan
         // from spelling or an old private observation.
-        for id in [accept, append, timeout, abort] {
-            assert!(types.types().call(id).is_some());
+        // MutableList.add is classified by the intrinsic container checker,
+        // not by the generic UnitCallDescriptor path.
+        for id in [accept, timeout, abort] {
+            one(
+                types
+                    .types()
+                    .calls()
+                    .iter()
+                    .filter(|row| row.expression() == id),
+                "actual ordinary call descriptor",
+            );
         }
+        assert!(types.types().call(append).is_none());
         let target_span = |id, expected_name, expected_path| {
             let call = types.types().call(id).unwrap();
             let span = match call.target() {
@@ -568,9 +578,22 @@ fn inspect(case: Case, rooted: bool) {
             (receiver.mode(), receiver.ty()),
             (ParameterMode::Borrow, listener.ty())
         );
-        let append_fact = typed
-            .container_append(append)
-            .expect("checked actual append");
+        let append_fact = one(
+            typed
+                .container_appends()
+                .iter()
+                .filter(|row| row.expression() == append),
+            "checked actual intrinsic append descriptor",
+        );
+        assert_eq!(append_fact.span(), append_span);
+        assert_eq!(
+            Some(append_fact.result_type()),
+            typed.types().builtin(BuiltinType::Unit)
+        );
+        assert_eq!(
+            typed.expression_type(append_fact.element()),
+            Some(append_fact.element_type())
+        );
         let size_fact = typed.container_size(size).expect("checked actual size");
         assert_eq!(reference(append_fact.receiver()), peers_symbol);
         assert_eq!(reference(size_fact.receiver()), peers_symbol);
@@ -629,6 +652,7 @@ fn inspect(case: Case, rooted: bool) {
             assert_eq!(reference(subject), root);
         }
         assert_ne!(success_projection.field(), error_projection.field());
+        assert_eq!(append_fact.element_type(), success_projection.ty());
         let delivery=one(product.value_deliveries().iter().filter(|row|row.call()==append && matches!(row.source(),lang_frontend::ownership_checking::UnitValueDeliverySource::Place(place) if place.root()==child && place.is_root())),"actual moved child delivery");
         assert_eq!(
             delivery.kind(),
