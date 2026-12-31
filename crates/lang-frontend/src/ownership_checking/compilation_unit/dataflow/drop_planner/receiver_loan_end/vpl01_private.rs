@@ -586,6 +586,7 @@ impl Tracker {
 
 pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn record(
     planner: &DropPlanner<'_, '_>,
+    lambda: Option<crate::ast::ExpressionId>,
     values: &[super::super::model::OwnedValue],
     action: &Action,
     phase: Phase,
@@ -595,6 +596,17 @@ pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn r
         Action::EndReceiverLoan(fact) => Some(fact.call()),
         _ => None,
     };
+    // A lambda planner retains the enclosing function_block_item. That is
+    // not authority for its separate callable body. Never attribute a nested
+    // lambda's local value-place token to the authored host function.
+    if lambda.is_some() {
+        if let Some(call) = call
+            && let Some((_, pending)) = planner.vpl01.0.borrow_mut().get_mut(&call)
+        {
+            pending.poisoned = true;
+        }
+        return;
+    }
     if let Some(site) = nominate(planner, action) {
         let mut entries = planner.vpl01.0.borrow_mut();
         let (frozen, pending) = entries

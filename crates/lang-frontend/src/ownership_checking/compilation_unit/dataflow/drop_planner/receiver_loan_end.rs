@@ -61,6 +61,7 @@ impl DropPlanner<'_, '_> {
             self.iteration_actions.activate_receiver(receiver.clone());
             vpl01_private::record(
                 self,
+                state.lambda,
                 &state.values,
                 &Action::EndReceiverLoan(receiver.clone()),
                 vpl01_private::Phase::Activate,
@@ -455,7 +456,13 @@ impl DropPlanner<'_, '_> {
             {
                 generation.removed_end = Some(true);
             }
-            vpl01_private::record(self, &state.values, &action, vpl01_private::Phase::End);
+            vpl01_private::record(
+                self,
+                state.lambda,
+                &state.values,
+                &action,
+                vpl01_private::Phase::End,
+            );
             #[cfg(feature = "loan-observation-test-support")]
             mbc02_private::record(
                 self,

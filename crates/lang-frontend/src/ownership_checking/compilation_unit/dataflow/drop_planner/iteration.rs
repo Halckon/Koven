@@ -563,6 +563,7 @@ impl DropPlanner<'_, '_> {
             }
             super::receiver_loan_end::vpl01_private::record(
                 self,
+                state.lambda,
                 &state.values,
                 &Action::EndCallLoan(loan.clone()),
                 super::receiver_loan_end::vpl01_private::Phase::Begin,
@@ -630,6 +631,7 @@ impl DropPlanner<'_, '_> {
             }
             super::receiver_loan_end::vpl01_private::record(
                 self,
+                state.lambda,
                 &state.values,
                 &Action::EndReceiverLoan(fact.clone()),
                 super::receiver_loan_end::vpl01_private::Phase::Begin,

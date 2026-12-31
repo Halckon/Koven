@@ -863,6 +863,8 @@ class R(var n: Int) { deinit() { println("dR") } }
 value class V(var xs: MutableList<Int>, var r: R)
 fun once(inout x: V) { x.xs.add(1) }
 fun twice(inout x: V) { x.xs.add(2); x.xs.add(3) }
+fun host() { val cb: () -> Unit = { val vs = mutableListOf(V(mutableListOf(1), R(8))); vs[0].xs.add(9); println("${vs.size}") }; cb() }
+fun hostWithOrdinary(inout x: V) { val cb: () -> Unit = { val vs = mutableListOf(V(mutableListOf(1), R(8))); vs[0].xs.add(10); println("${vs.size}") }; cb(); x.xs.add(4) }
 "#;
     for rooted in [false, true] {
         let mut sources = SourceMap::new();
@@ -873,25 +875,23 @@ fun twice(inout x: V) { x.xs.add(2); x.xs.add(3) }
             SourceUnitInput::memory_document(id, &file)
         }];
         let (ne, te) = standard_environments();
-        let (_, typed, owned) = analyze(&sources, &inputs, &ne, &te);
+        let (names, typed, owned) = analyze(&sources, &inputs, &ne, &te);
         let facts = owned.ownership();
         let descriptor = typed.types().container_appends();
-        assert_eq!(descriptor.len(), 3);
-        let mut receipts: Vec<_> = descriptor
-            .iter()
-            .map(|row| {
-                facts
-                    .vpl01(typed.types(), row.expression())
-                    .expect("actual call receipt")
-            })
-            .collect();
-        receipts.sort_by_key(|proof| proof.begin().start());
-        let [single, first, second] = receipts.as_slice() else {
-            panic!("three call receipts")
+        assert_eq!(descriptor.len(), 6);
+        let receipt = |text: &str| {
+            let row = descriptor
+                .iter()
+                .find(|row| sources.slice(row.span()).unwrap() == text)
+                .expect("actual call");
+            facts.vpl01(typed.types(), row.expression())
         };
+        let single = receipt("x.xs.add(1)").expect("actual call receipt");
+        let first = receipt("x.xs.add(2)").expect("actual first call receipt");
+        let second = receipt("x.xs.add(3)").expect("actual second call receipt");
         assert_eq!(
             facts.vpl01_in_function(typed.types(), single.function()),
-            Some(*single)
+            Some(single)
         );
         assert_eq!(first.function(), second.function());
         assert_ne!(first.function(), single.function());
@@ -899,6 +899,32 @@ fun twice(inout x: V) { x.xs.add(2); x.xs.add(3) }
             facts
                 .vpl01_in_function(typed.types(), first.function())
                 .is_none()
+        );
+        let item = |name: &str| {
+            let declaration = names
+                .names()
+                .index()
+                .declarations()
+                .iter()
+                .find(|row| sources.slice(row.name_span()).unwrap() == name)
+                .expect("host declaration");
+            lang_frontend::type_checking::UnitItemId::new(
+                declaration.source_unit(),
+                declaration.root(),
+            )
+        };
+        assert!(receipt("vs[0].xs.add(9)").is_none());
+        assert!(
+            facts
+                .vpl01_in_function(typed.types(), item("host"))
+                .is_none()
+        );
+        assert!(receipt("vs[0].xs.add(10)").is_none());
+        let actual = receipt("x.xs.add(4)").expect("unrelated ordinary host receipt survives");
+        assert_eq!(actual.function(), item("hostWithOrdinary"));
+        assert_eq!(
+            facts.vpl01_in_function(typed.types(), actual.function()),
+            Some(actual)
         );
     }
 }
