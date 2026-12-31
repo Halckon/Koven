@@ -44,6 +44,7 @@ use formed_publication::span_key;
 mod formed_tests;
 mod fresh_list_body;
 mod guarded_capture_incoming;
+mod imported_grouped_field_index;
 mod inline_range_custody;
 mod iteration;
 mod list_forms;
@@ -271,6 +272,7 @@ pub(super) fn analyze(
             .or_insert(Some(index));
     }
     let relay_roots = std::cell::OnceCell::new();
+    let imported_grouped_field_rows = std::cell::OnceCell::new();
     for source in names.index().source_units() {
         let parsed = parsed_sources.get(&source.source_id()).copied().ok_or(
             OwnershipCheckingError::InvalidUnitSource {
@@ -327,6 +329,7 @@ pub(super) fn analyze(
             }
         }
         checker.unit_relay_roots = Some(&relay_roots);
+        checker.unit_imported_grouped_field_rows = Some(&imported_grouped_field_rows);
         checker.constant_control = constant_control;
         checker.conditional_slots = closure_inputs.conditional_slots;
         {

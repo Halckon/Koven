@@ -20,6 +20,9 @@ impl DropPlanner<'_, '_> {
         // expression-body print may use its grouped leaf as projection identity.
         if self.returned_value != Some(loan.call().expression())
             || self.function_block_item.is_some()
+            || !self
+                .checker
+                .has_direct_imported_grouped_field_body(loan.call())
         {
             return None;
         }
@@ -45,20 +48,19 @@ impl DropPlanner<'_, '_> {
                 _ => return None,
             }
         };
-        // Scan each table once for the chain; reject duplicate or wrapper rows.
-        let mut rows = typed
-            .aggregate_projections()
-            .iter()
-            .filter(|row| chain.contains(&row.expression()));
-        let row = *rows.next()?;
-        (rows.next().is_none()
-            && row.expression() == leaf
+        // The same immutable Unit index serves every source and every grouped
+        // candidate. A group row (even a duplicate), missing/duplicate leaf or
+        // any non-null row on the chain/receiver still rejects exactly.
+        let rows = self.checker.imported_grouped_field_rows();
+        let row = rows.unique_projection(leaf)?;
+        (row.expression() == leaf
             && row.receiver()
                 == crate::type_checking::UnitAggregateProjectionReceiver::Expression(receiver)
-            && !typed
-                .non_null_uses()
-                .iter()
-                .any(|row| chain.contains(&row.expression()) || row.expression() == receiver))
+            && !chain.iter().any(|&expression| {
+                expression != leaf && rows.has_projection(expression)
+                    || rows.has_non_null(expression)
+            })
+            && !rows.has_non_null(receiver))
         .then_some(row)
     }
 }
