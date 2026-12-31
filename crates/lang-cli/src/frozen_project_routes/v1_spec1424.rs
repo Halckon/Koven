@@ -29,12 +29,16 @@ fn sha(bytes: &[u8]) -> String {
 }
 
 fn observe(original: Original) {
+    observe_from(original, "1acda016f2784af1ed9c27faf22a32bf3b045143");
+}
+
+fn observe_from(original: Original, source_identity: &str) {
     let source = [HEADER, original.raw].concat();
     assert_eq!(sha(original.raw), original.raw_sha);
     assert_eq!(sha(&source), original.project_sha);
     assert_eq!(sha(original.expected), original.output_sha);
     println!(
-        "spec1424-original {} frozen-source=1acda016f2784af1ed9c27faf22a32bf3b045143 raw-sha={} project-sha={} stdout-sha={} source-bytes={} stdout-bytes={}",
+        "spec1424-original {} frozen-source={source_identity} raw-sha={} project-sha={} stdout-sha={} source-bytes={} stdout-bytes={}",
         original.name,
         original.raw_sha,
         original.project_sha,
@@ -244,6 +248,42 @@ fn frozen_nested_key_actual_project_routes() {
         ],
         lambdas: &[],
     });
+}
+
+// Exact adjacent program already covered by the CG gate-only control in
+// spec1424_nested_key::expression_field_output_adjacent_sources_do_not_use_the_new_lane.
+// It differs from the frozen original only by the two authored parentheses.
+// This is an ordinary same-object Project observation, not a strict Refine
+// expectation: an old Compatibility observation is not a current route result.
+#[test]
+#[ignore = "D10-R07 existing parenthesized nested_key neighbor actual Project route observation"]
+fn frozen_nested_key_parenthesized_adjacent_actual_project_routes() {
+    let raw = include_bytes!("v1_spec1424/nested_key_parenthesized.ko.in");
+    let original = std::str::from_utf8(include_bytes!("v1_spec1424/nested_key.ko.in")).unwrap();
+    assert_eq!(original.matches("println(p.value)").count(), 1);
+    assert_eq!(
+        raw.as_slice(),
+        original
+            .replace("println(p.value)", "println((p.value))")
+            .as_bytes()
+    );
+    observe_from(
+        Original {
+            name: "spec1424-nested-key-parenthesized-adjacent",
+            raw,
+            expected: b"A\n",
+            raw_sha: "90121ea99d9348cb59d809161ed19085ca9f44b5103bcf226147b51dd33c572e",
+            project_sha: "ac9c934833329a93d65677f653b46cb90563474081724d67099f984a63bfabfd",
+            output_sha: "06f961b802bc46ee168555f066d28f4f0e9afdf3f88174c1ee6f9de004fc30a0",
+            ordinary: &[
+                ("fun read(", 83, 127),
+                ("fun show(", 128, 173),
+                ("fun main(", 175, 253),
+            ],
+            lambdas: &[],
+        },
+        "existing CG parenthesized nested_key adjacent source",
+    );
 }
 
 // Exact historical SPEC-1424 extended/loop_list.ko, not the explicit-own alternative.
