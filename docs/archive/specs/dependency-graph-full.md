@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1315 份）"]
+subgraph Garchive["已完成（archive，1316 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1324,6 +1324,7 @@ subgraph Garchive["已完成（archive，1315 份）"]
   S1591["S1591<br/>标准源按需加载"]
   S1592["S1592<br/>收窄 case 载荷作 Elvis 左侧与 borrow val 来源"]
   S1593["S1593<br/>文件输出流 FileSink"]
+  S1594["S1594<br/>文件读取流 FileSource 与宿主信息"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -4466,6 +4467,7 @@ S1590 --> S1591
 | SPEC-1591 | archive | [1591-standard-sources-on-demand.md](1591-standard-sources-on-demand.md) |
 | SPEC-1592 | archive | [1592-enum-payload-elvis-and-borrow-binding.md](1592-enum-payload-elvis-and-borrow-binding.md) |
 | SPEC-1593 | archive | [1593-file-sink.md](1593-file-sink.md) |
+| SPEC-1594 | archive | [1594-file-source-and-host-info.md](1594-file-source-and-host-info.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1335 | active | [1335-e5-third-layered-review.md](../../specs/active/1335-e5-third-layered-review.md) |

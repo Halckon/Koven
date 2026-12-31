@@ -33,6 +33,7 @@ pub(super) const PACKAGE_DEPENDENCIES: [(&str, &str); 2] = [("net", "time"), ("t
 pub(super) struct Demand {
     packages: BTreeSet<&'static str>,
     big_numbers: bool,
+    environment: bool,
 }
 
 impl Demand {
@@ -42,6 +43,7 @@ impl Demand {
         Self {
             packages: ON_DEMAND_PACKAGES.into_iter().collect(),
             big_numbers: true,
+            environment: true,
         }
     }
 
@@ -53,6 +55,11 @@ impl Demand {
     /// 是否追加 `koven/math/big.ko`。
     pub(super) const fn big_numbers(&self) -> bool {
         self.big_numbers
+    }
+
+    /// SPEC-1594：是否追加 `koven/system/environment.ko`。
+    pub(super) const fn environment(&self) -> bool {
+        self.environment
     }
 }
 
@@ -77,10 +84,17 @@ pub(super) fn demand(sources: &SourceMap, users: &[SourceId]) -> Result<Demand, 
             if is_big_number_import(&tokens[start..]) {
                 demand.big_numbers = true;
             }
+            if is_environment_reference(&tokens[start..]) {
+                demand.environment = true;
+            }
         }
     }
     if demand.big_numbers {
         demand.packages.insert("text");
+    }
+    // SPEC-1594：environment 源的 getenv 返回 `koven.io.IoError`。
+    if demand.environment {
+        demand.packages.insert("io");
     }
     loop {
         let before = demand.packages.len();
@@ -140,4 +154,32 @@ fn is_big_number_import(tokens: &[(TokenKind, &str)]) -> bool {
         return true;
     }
     tokens[5].0 == TokenKind::Identifier && BIG_NUMBER_NAMES.contains(&tokens[5].1) && !dot(6)
+}
+
+/// SPEC-1594：`tokens` 从 `koven . system . getenv`（后面不再接 `.`：import 或绝对限定引用）或
+/// `import koven . system . *` 开始时，需要 environment 源。
+fn is_environment_reference(tokens: &[(TokenKind, &str)]) -> bool {
+    let identifier = |index: usize, text: &str| {
+        tokens
+            .get(index)
+            .is_some_and(|token| token.0 == TokenKind::Identifier && token.1 == text)
+    };
+    let dot = |index: usize| {
+        tokens
+            .get(index)
+            .is_some_and(|token| token.0 == TokenKind::Symbol(Symbol::Dot))
+    };
+    let path = |at: usize| {
+        identifier(at, "koven") && dot(at + 1) && identifier(at + 2, "system") && dot(at + 3)
+    };
+    if path(0) && identifier(4, "getenv") && !dot(5) {
+        return true;
+    }
+    tokens
+        .first()
+        .is_some_and(|token| token.0 == TokenKind::Keyword(Keyword::Import))
+        && path(1)
+        && tokens
+            .get(5)
+            .is_some_and(|token| token.0 == TokenKind::Symbol(Symbol::Star))
 }

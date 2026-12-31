@@ -694,6 +694,22 @@ impl Builder<'_, '_> {
                 bytes: *bytes,
             },
             (FileOperation::Close, [handle]) => FileCall::Close { handle: *handle },
+            // SPEC-1594：凭据与名字以 shared loan 借用，上限与流编号读出为值。
+            (FileOperation::SourceOpen, [path]) => FileCall::SourceOpen { path: *path },
+            (FileOperation::SourceRead, [handle, limit]) => FileCall::SourceRead {
+                handle: *handle,
+                limit: self.text_index_slot(*limit, span)?,
+            },
+            (FileOperation::StdinReadBytes, [limit]) => FileCall::StdinReadBytes {
+                limit: self.text_index_slot(*limit, span)?,
+            },
+            (FileOperation::StreamInfo, [stream]) => FileCall::StreamInfo {
+                stream: self.text_index_slot(*stream, span)?,
+            },
+            (FileOperation::StreamIsTerminal, [stream]) => FileCall::StreamIsTerminal {
+                stream: self.text_index_slot(*stream, span)?,
+            },
+            (FileOperation::EnvironmentRead, [name]) => FileCall::EnvironmentRead { name: *name },
             _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
         })
     }

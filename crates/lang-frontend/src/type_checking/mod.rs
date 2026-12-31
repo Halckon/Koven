@@ -338,6 +338,12 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::Adopt
                     | FileOperation::SinkWrite
                     | FileOperation::Close
+                    | FileOperation::SourceOpen
+                    | FileOperation::SourceRead
+                    | FileOperation::StdinReadBytes
+                    | FileOperation::StreamInfo
+                    | FileOperation::StreamIsTerminal
+                    | FileOperation::EnvironmentRead
             )
         })
         .map(|operation| {
@@ -417,6 +423,23 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         FileOperation::Adopt,
         FileOperation::SinkWrite,
         FileOperation::Close,
+    ] {
+        let symbol = names
+            .declare_function(operation.primitive_name())
+            .expect("file primitive names must remain unique");
+        file_primitives.push((
+            symbol,
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::File(operation)),
+        ));
+    }
+    // SPEC-1594：FileSource、标准流原始字节与宿主信息原语追加在末尾，既有符号编号不变。
+    for operation in [
+        FileOperation::SourceOpen,
+        FileOperation::SourceRead,
+        FileOperation::StdinReadBytes,
+        FileOperation::StreamInfo,
+        FileOperation::StreamIsTerminal,
+        FileOperation::EnvironmentRead,
     ] {
         let symbol = names
             .declare_function(operation.primitive_name())
