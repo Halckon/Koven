@@ -10,7 +10,7 @@ use inkwell::{
 use lang_frontend::type_checking::MAX_STRING_BYTE_LENGTH;
 
 use crate::{
-    c_abi::{CFnAbiPlan, CParamPlan, CScalarType},
+    c_abi::{CFnAbiPlan, CParamPlan, CPodFieldType, CPodStructDef, CScalarType},
     llvm::runtime::AbortMessage,
 };
 
@@ -52,6 +52,56 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             &format!("{name}_char"),
             AbortMessage::Text("invalid Unicode scalar value passed to C ABI Char parameter"),
         )
+    }
+
+    pub(super) fn emit_pod_char_checks(
+        &self,
+        builder: &Builder<'ctx>,
+        wrapper: FunctionValue<'ctx>,
+        pod_structs: &[CPodStructDef],
+        struct_idx: usize,
+        struct_val: inkwell::values::BasicValueEnum<'ctx>,
+        name: &str,
+    ) -> Result<(), LlvmAdapterError> {
+        let agg = struct_val.into_struct_value();
+        for (field_idx, field) in pod_structs[struct_idx].fields.iter().enumerate() {
+            match field.ty {
+                CPodFieldType::Scalar(CScalarType::Char) => {
+                    let ch = builder
+                        .build_extract_value(
+                            agg,
+                            field_idx as u32,
+                            &format!("{name}_f{field_idx}"),
+                        )?
+                        .into_int_value();
+                    self.emit_char_scalar_check(
+                        builder,
+                        wrapper,
+                        ch,
+                        &format!("{name}_{}", field.name),
+                    )?;
+                }
+                CPodFieldType::Scalar(_) => {}
+                CPodFieldType::Struct(nested_idx) => {
+                    if pod_structs[nested_idx].has_char_field(pod_structs) {
+                        let nested = builder.build_extract_value(
+                            agg,
+                            field_idx as u32,
+                            &format!("{name}_f{field_idx}"),
+                        )?;
+                        self.emit_pod_char_checks(
+                            builder,
+                            wrapper,
+                            pod_structs,
+                            nested_idx,
+                            nested,
+                            &format!("{name}_{}", field.name),
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn lower_nullable_scalar_param(
@@ -146,6 +196,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         param: &CParamPlan,
         raw_ptr: PointerValue<'ctx>,
         slot: Option<PointerValue<'ctx>>,
+        (pod_structs, struct_idx): (&[CPodStructDef], usize),
     ) -> Result<BasicMetadataValueEnum<'ctx>, LlvmAdapterError> {
         let ssa_ty = param
             .ssa_type
@@ -172,6 +223,16 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
 
         builder.position_at_end(some_bb);
         let loaded = builder.build_load(payload_ty, raw_ptr, &format!("{}_val", param.name))?;
+        if pod_structs[struct_idx].has_char_field(pod_structs) {
+            self.emit_pod_char_checks(
+                builder,
+                wrapper,
+                pod_structs,
+                struct_idx,
+                loaded,
+                &param.name,
+            )?;
+        }
         let with_tag = builder.build_insert_value(
             nullable_ty.get_undef(),
             self.context.bool_type().const_all_ones(),
@@ -306,6 +367,24 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         Ok(slot.into())
     }
 
+    fn pod_struct_llvm_type(
+        &self,
+        pod_structs: &[CPodStructDef],
+        struct_idx: usize,
+    ) -> inkwell::types::StructType<'ctx> {
+        let field_types: Vec<inkwell::types::BasicTypeEnum<'ctx>> = pod_structs[struct_idx]
+            .fields
+            .iter()
+            .map(|field| match field.ty {
+                CPodFieldType::Scalar(scalar) => c_scalar_basic_type(self.context, scalar),
+                CPodFieldType::Struct(nested_idx) => {
+                    self.pod_struct_llvm_type(pod_structs, nested_idx).into()
+                }
+            })
+            .collect();
+        self.context.struct_type(&field_types, false)
+    }
+
     pub(super) fn lower_slice_view_param(
         &self,
         builder: &Builder<'ctx>,
@@ -313,7 +392,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         param: &CParamPlan,
         (raw_ptr, len): (PointerValue<'ctx>, IntValue<'ctx>),
         slot: PointerValue<'ctx>,
-        (elem_size, elem_align): (u64, u64),
+        (elem_size, elem_align, pod_check): (u64, u64, Option<(&[CPodStructDef], usize)>),
     ) -> Result<BasicMetadataValueEnum<'ctx>, LlvmAdapterError> {
         let ssa_ty = param.ssa_type.ok_or_else(|| {
             LlvmAdapterError::Build("missing SSA SequentialContainer type".into())
@@ -399,7 +478,10 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             )?
             .into_pointer_value();
 
-        if param.ty == Some(CScalarType::Char) {
+        let pod_char_check = pod_check.filter(|(pod_structs, struct_idx)| {
+            pod_structs[*struct_idx].has_char_field(pod_structs)
+        });
+        if param.ty == Some(CScalarType::Char) || pod_char_check.is_some() {
             let pre_bb = builder.get_insert_block().ok_or_else(|| {
                 LlvmAdapterError::Build("missing insert block before char slice loop".into())
             })?;
@@ -427,22 +509,44 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             builder.build_conditional_branch(has_more, loop_body_bb, loop_done_bb)?;
 
             builder.position_at_end(loop_body_bb);
-            let elem_ptr = unsafe {
-                builder.build_in_bounds_gep(
-                    self.context.i32_type(),
-                    safe_ptr,
-                    &[cur_idx],
-                    &format!("{}_char_ptr", param.name),
-                )?
-            };
-            let codepoint = builder
-                .build_load(
-                    self.context.i32_type(),
-                    elem_ptr,
-                    &format!("{}_char_val", param.name),
-                )?
-                .into_int_value();
-            self.emit_char_scalar_check(builder, wrapper, codepoint, &param.name)?;
+            if let Some((pod_structs, struct_idx)) = pod_char_check {
+                let elem_ty = self.pod_struct_llvm_type(pod_structs, struct_idx);
+                let elem_ptr = unsafe {
+                    builder.build_in_bounds_gep(
+                        elem_ty,
+                        safe_ptr,
+                        &[cur_idx],
+                        &format!("{}_elem_ptr", param.name),
+                    )?
+                };
+                let elem_val =
+                    builder.build_load(elem_ty, elem_ptr, &format!("{}_elem_val", param.name))?;
+                self.emit_pod_char_checks(
+                    builder,
+                    wrapper,
+                    pod_structs,
+                    struct_idx,
+                    elem_val,
+                    &param.name,
+                )?;
+            } else {
+                let elem_ptr = unsafe {
+                    builder.build_in_bounds_gep(
+                        self.context.i32_type(),
+                        safe_ptr,
+                        &[cur_idx],
+                        &format!("{}_char_ptr", param.name),
+                    )?
+                };
+                let codepoint = builder
+                    .build_load(
+                        self.context.i32_type(),
+                        elem_ptr,
+                        &format!("{}_char_val", param.name),
+                    )?
+                    .into_int_value();
+                self.emit_char_scalar_check(builder, wrapper, codepoint, &param.name)?;
+            }
             let next_idx = builder.build_int_add(
                 cur_idx,
                 size_type.const_int(1, false),

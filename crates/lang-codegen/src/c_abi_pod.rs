@@ -68,6 +68,18 @@ impl CPodStructDef {
         }
         (offset, max_align)
     }
+
+    /// Returns true if this struct or any nested POD struct contains a `Char` field.
+    #[must_use]
+    pub fn has_char_field(&self, pod_structs: &[CPodStructDef]) -> bool {
+        self.fields.iter().any(|field| match field.ty {
+            CPodFieldType::Scalar(CScalarType::Char) => true,
+            CPodFieldType::Scalar(_) => false,
+            CPodFieldType::Struct(nested_idx) => {
+                pod_structs[nested_idx].has_char_field(pod_structs)
+            }
+        })
+    }
 }
 
 /// Optional source-level metadata for an SSA `Aggregate` lowered from a Koven `value class`.
@@ -262,9 +274,9 @@ impl<'a> CPodStructRegistry<'a> {
                 return Err(Err("unknown SSA type id in POD struct field"));
             };
             let field_ty = if let Some(scalar) = CScalarType::from_ssa_kind(field_kind) {
-                if !scalar.is_numeric_slice_element() {
+                if !scalar.is_slice_view_element() {
                     return Err(Err(
-                        "POD struct fields must be fixed-width numeric scalars (excluding Boolean and Char) or nested POD structs",
+                        "POD struct fields must be fixed-width numeric scalars, Char (excluding Boolean), or nested POD structs",
                     ));
                 }
                 CPodFieldType::Scalar(scalar)
@@ -273,7 +285,7 @@ impl<'a> CPodStructRegistry<'a> {
                 CPodFieldType::Struct(nested_idx)
             } else {
                 return Err(Err(
-                    "POD struct fields must be fixed-width numeric scalars (excluding Boolean and Char) or nested POD structs",
+                    "POD struct fields must be fixed-width numeric scalars, Char (excluding Boolean), or nested POD structs",
                 ));
             };
             pod_fields.push(CPodField {

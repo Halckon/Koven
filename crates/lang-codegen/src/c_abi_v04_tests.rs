@@ -461,3 +461,148 @@ fn classifier_accepts_nullable_pod_struct_params_and_returns_and_rejects_inout()
         );
     }
 }
+
+#[test]
+fn classifier_accepts_char_fields_inside_pod_structs_and_tracks_char_input() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v04_pod_char");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let char_ty = module.intern_type(SsaTypeKind::Char);
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+
+    let entry_ty = module
+        .add_aggregate_type("CharEntry", vec![char_ty, i32_ty])
+        .expect("CharEntry");
+    let pair_ty = module
+        .add_aggregate_type("CharPair", vec![entry_ty, entry_ty])
+        .expect("CharPair");
+    let opt_entry_ty = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: entry_ty,
+        niche: false,
+    });
+    let list_pair_ty = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: pair_ty,
+    });
+    let num_ty = module
+        .add_aggregate_type("NumOnly", vec![i32_ty, i32_ty])
+        .expect("NumOnly");
+    let flag_ty = module
+        .add_aggregate_type("FlagStruct", vec![bool_ty, i32_ty])
+        .expect("FlagStruct");
+
+    let fn_id = module
+        .add_function("score_entries", vec![entry_ty], dummy_origin())
+        .expect("score_entries");
+    {
+        let f = module.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: entry_ty,
+                    },
+                    EntityType::Loan {
+                        kind: LoanKind::Exclusive,
+                        target: entry_ty,
+                    },
+                    EntityType::Value(opt_entry_ty),
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: list_pair_ty,
+                    },
+                ],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let num_fn_id = module
+        .add_function("sum_num", vec![i32_ty], dummy_origin())
+        .expect("sum_num");
+    {
+        let f = module.function_mut(num_fn_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: num_ty,
+                }],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let bad_fn_id = module
+        .add_function("bad_flag", vec![], dummy_origin())
+        .expect("bad_flag");
+    {
+        let f = module.function_mut(bad_fn_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: flag_ty,
+                }],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[CExportSpec::renamed("score_entries", "c_score_entries")],
+    )
+    .expect("POD struct with Char field should be accepted");
+    assert!(plan.has_char_input());
+    assert!(plan.has_pod_slice_view());
+    assert!(plan.needs_runtime_abort());
+    assert!(plan.pod_structs[0].has_char_field(&plan.pod_structs));
+    assert!(plan.pod_structs[1].has_char_field(&plan.pod_structs));
+    assert_eq!(plan.pod_structs[0].layout(&plan.pod_structs), (8, 4));
+    assert_eq!(plan.pod_structs[1].layout(&plan.pod_structs), (16, 4));
+
+    let num_plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[CExportSpec::renamed("sum_num", "c_sum_num")],
+    )
+    .expect("numeric POD plan");
+    assert!(!num_plan.has_char_input());
+    assert!(!num_plan.pod_structs[0].has_char_field(&num_plan.pod_structs));
+
+    let err = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[CExportSpec::same_name("bad_flag")],
+    )
+    .expect_err("Bool field in POD struct must still be rejected");
+    assert!(matches!(
+        err,
+        CAbiError::UnsupportedParameter { index: 0, .. }
+    ));
+}

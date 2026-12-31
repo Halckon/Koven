@@ -637,14 +637,21 @@ impl CLibraryExportPlan {
             .collect()
     }
 
-    /// Returns true if any exported signature accepts a `Char` input (value, `inout`, or nullable).
+    /// Returns true if any exported signature accepts a `Char` input (value, `inout`, nullable, slice, or POD field).
     #[must_use]
     pub fn has_char_input(&self) -> bool {
         self.exports.iter().any(|export| {
-            export
-                .parameters
-                .iter()
-                .any(|param| param.ty == Some(CScalarType::Char))
+            export.parameters.iter().any(|param| {
+                param.ty == Some(CScalarType::Char)
+                    || matches!(
+                        param.passing,
+                        CParamPassing::PodStructConstPtr(idx)
+                            | CParamPassing::PodStructInOutPtr(idx)
+                            | CParamPassing::NullablePodStructPtr(idx)
+                            | CParamPassing::PodStructSliceView(idx)
+                            if self.pod_structs[idx].has_char_field(&self.pod_structs)
+                    )
+            })
         })
     }
 

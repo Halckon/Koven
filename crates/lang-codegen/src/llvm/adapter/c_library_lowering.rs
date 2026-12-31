@@ -454,7 +454,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         )?;
                         call_args.push(arg);
                     }
-                    CParamPassing::NullablePodStructPtr(_) => {
+                    CParamPassing::NullablePodStructPtr(struct_idx) => {
                         let raw_ptr = wrapper
                             .get_nth_param(phys_arg_idx)
                             .expect("wrapper NullablePodStructPtr parameter")
@@ -466,6 +466,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             param,
                             raw_ptr,
                             param_slots[idx],
+                            (&export_plan.pod_structs, struct_idx),
                         )?;
                         call_args.push(arg);
                     }
@@ -509,7 +510,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             param,
                             (raw_ptr, len),
                             slot,
-                            (scalar.size_bytes() as u64, scalar.alignment() as u64),
+                            (scalar.size_bytes() as u64, scalar.alignment() as u64, None),
                         )?;
                         call_args.push(arg);
                     }
@@ -533,11 +534,15 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             param,
                             (raw_ptr, len),
                             slot,
-                            (elem_size as u64, elem_align as u64),
+                            (
+                                elem_size as u64,
+                                elem_align as u64,
+                                Some((&export_plan.pod_structs, struct_idx)),
+                            ),
                         )?;
                         call_args.push(arg);
                     }
-                    CParamPassing::PodStructConstPtr(_) => {
+                    CParamPassing::PodStructConstPtr(struct_idx) => {
                         let raw_ptr = wrapper
                             .get_nth_param(phys_arg_idx)
                             .expect("wrapper PodStructConstPtr parameter")
@@ -561,6 +566,18 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             raw_ptr,
                             &format!("{}_in", param.name),
                         )?;
+                        if export_plan.pod_structs[struct_idx]
+                            .has_char_field(&export_plan.pod_structs)
+                        {
+                            self.emit_pod_char_checks(
+                                &builder,
+                                wrapper,
+                                &export_plan.pod_structs,
+                                struct_idx,
+                                loaded,
+                                &param.name,
+                            )?;
+                        }
                         if let Some(slot) = param_slots[idx] {
                             builder.build_store(slot, loaded)?;
                             call_args.push(slot.into());
@@ -568,7 +585,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             call_args.push(loaded.into());
                         }
                     }
-                    CParamPassing::PodStructInOutPtr(_) => {
+                    CParamPassing::PodStructInOutPtr(struct_idx) => {
                         let raw_ptr = wrapper
                             .get_nth_param(phys_arg_idx)
                             .expect("wrapper PodStructInOutPtr parameter")
@@ -596,6 +613,18 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             raw_ptr,
                             &format!("{}_in", param.name),
                         )?;
+                        if export_plan.pod_structs[struct_idx]
+                            .has_char_field(&export_plan.pod_structs)
+                        {
+                            self.emit_pod_char_checks(
+                                &builder,
+                                wrapper,
+                                &export_plan.pod_structs,
+                                struct_idx,
+                                loaded,
+                                &param.name,
+                            )?;
+                        }
                         builder.build_store(slot, loaded)?;
                         call_args.push(slot.into());
                         inout_writebacks.push((
