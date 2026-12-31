@@ -41,7 +41,30 @@ KNOWN_EXIT_CODES = (0, 1, OPERATIONAL_FAILURE)
 
 # SPEC-1073 的 2359 个函数，加上 SPEC-1080 的 escape 和 probe。
 MIN_AGREEMENTS = 2361
-KNOWN_EXCLUSIONS = ()
+# PR #1018 (SPEC-1590) 引入的 math-big fixture 中从 Result 载荷移出 MoveOnly 值的既有范围外函数；
+# 内核投影暂不支持此类分量移出（general: moves a component of a value），与 PR #1015 无关。
+KNOWN_EXCLUSIONS = (
+    ("crates/lang-cli/tests/fixtures/math-big-1590/cases.ko", "bd",
+     "general: moves a component of a value"),
+    ("crates/lang-cli/tests/fixtures/math-big-1590/cases.ko", "bi",
+     "general: moves a component of a value"),
+    ("crates/lang-cli/tests/fixtures/math-big-1590/cases.ko", "take",
+     "general: moves a component of a value"),
+    ("crates/lang-cli/tests/fixtures/math-big-1590/random.ko", "bd",
+     "general: moves a component of a value"),
+    ("crates/lang-cli/tests/fixtures/math-big-1590/random.ko", "bi",
+     "general: moves a component of a value"),
+    ("crates/lang-cli/tests/fixtures/math-big-1590/random.ko", "take",
+     "general: moves a component of a value"),
+    ("crates/lang-cli/tests/fixtures/math-big-1590/ratio69.ko", "bd",
+     "general: moves a component of a value"),
+    ("crates/lang-cli/tests/fixtures/math-big-1590/ratio69.ko", "bi",
+     "general: moves a component of a value"),
+    ("crates/lang-cli/tests/fixtures/math-big-1590/ratio69.ko", "cut",
+     "general: moves a component of a value"),
+    ("crates/lang-cli/tests/fixtures/math-big-1590/ratio69.ko", "take",
+     "general: moves a component of a value"),
+)
 # 正式前端仍报 L0164 的两个既有函数（调整分类优先级后从 KNOWN_EXCLUSIONS 迁出）：
 # - crates/lang-codegen/tests/fixtures/map-provider-prerequisites/g10-borrow-return.ko: scan
 # - crates/lang-codegen/tests/fixtures/mixed_borrow/inout_result_source_boundary.ko: view
