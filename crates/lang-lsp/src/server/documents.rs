@@ -113,4 +113,19 @@ impl SessionState {
             .filter_map(|uri| uri.parse().ok())
             .collect()
     }
+
+    /// 任一打开文档处于失步状态时，完整重载必然在分析前被拒绝。
+    pub(super) fn has_out_of_sync_open_doc(&self) -> bool {
+        match self {
+            Self::SingleDocument(documents) => documents
+                .values()
+                .any(|document| document.open_text().sync_error().is_some()),
+            Self::Unit { session, fallback } => {
+                session.has_out_of_sync_open_doc()
+                    || fallback
+                        .values()
+                        .any(|document| document.open_text().sync_error().is_some())
+            }
+        }
+    }
 }

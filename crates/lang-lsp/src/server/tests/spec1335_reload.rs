@@ -191,3 +191,33 @@ fn startup_survives_a_source_that_fails_analysis() {
         stop(&client, handle);
     }
 }
+
+/// 失步期间的增量编辑不会触发无意义的完整磁盘重载（也不清除待重载标记），
+/// 直到客户端以全文替换恢复同步后才执行重载。
+#[test]
+fn out_of_sync_edits_defer_pending_reload_until_full_replacement() {
+    let fixture = Fixture::new("reload-defer-out-of-sync");
+    let (client, handle) = fixture.open_main();
+    let manifest = fixture.project.dir.join("project.toml");
+    let valid = std::fs::read_to_string(&manifest).expect("manifest");
+
+    // 制造失步并触发一次待补重载。
+    replace(&client, &fixture.main, 2, at(99, 0, 0), "x");
+    fixture.write("extra.ko", EXTRA);
+    watch(&client, &[(fixture.extra.clone(), 1)]);
+    settled(&client);
+
+    // 失步期间暂时写坏 project.toml；若增量编辑错误地重试了 discover()，会命中 Discovery 错误并清掉 reload_pending。
+    std::fs::write(&manifest, "not a manifest").expect("corrupt manifest");
+    replace(&client, &fixture.main, 3, at(0, 0, 0), "x");
+    settled(&client);
+
+    // 恢复 manifest 并以全文替换结束失步，此时应补齐重载并纳入 extra.ko。
+    std::fs::write(&manifest, valid).expect("restore manifest");
+    let text = MAIN.replace("helper()", "extra()");
+    replace(&client, &fixture.main, 4, None, &text);
+    let latest = settled(&client);
+    assert_eq!(latest.get(&fixture.main), Some(&Vec::new()));
+    assert_eq!(latest.get(&fixture.extra), Some(&Vec::new()));
+    stop(&client, handle);
+}

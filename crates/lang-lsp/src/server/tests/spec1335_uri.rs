@@ -40,6 +40,17 @@ fn symlinked_project_root_matches_the_source_set() {
     assert_project_opens_under(&format!("file://{}", link.display()));
 }
 
+#[cfg(unix)]
+#[test]
+fn symlinked_source_root_keeps_client_spelling() {
+    let project = Project::new("src-link", "real");
+    let real_src = project.dir.join("real_src");
+    let src_link = project.dir.join("src");
+    std::fs::rename(&src_link, &real_src).expect("rename src");
+    std::os::unix::fs::symlink(&real_src, &src_link).expect("symlink src");
+    assert_project_opens_under(&format!("file://{}", project.dir.display()));
+}
+
 #[test]
 fn opened_spelling_replaces_the_discovered_one() {
     let project = Project::new("adopt", "p");

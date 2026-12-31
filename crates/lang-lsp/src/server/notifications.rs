@@ -22,8 +22,10 @@ use crate::{
 /// 磁盘工作区的成员选择与尚未完成的重载。
 pub(super) struct WorkspaceSelection {
     pub(super) member: Value,
-    /// 磁盘已变化，但新配置因分析失败未能提交；每次文本或文件变化后重试。
+    /// 磁盘已变化，但新配置因分析失败未能提交；文本恢复或相关变更后重试。
     reload_pending: bool,
+    /// 当前通知已尝试过完整重载，避免在同一次通知尾部再次重试。
+    attempted_in_notification: bool,
 }
 
 impl WorkspaceSelection {
@@ -31,6 +33,7 @@ impl WorkspaceSelection {
         Self {
             member,
             reload_pending: false,
+            attempted_in_notification: false,
         }
     }
 
@@ -138,6 +141,7 @@ pub(super) fn handle_workspace(
         .iter()
         .any(|ev| is_workspace_reload_event(ev, state));
     if needs_full_reload {
+        selection.attempted_in_notification = true;
         match reload_selected(connection, state, options, initialize_params, selection) {
             Ok(()) => return Ok(()),
             // 新配置未生效，同批的普通文件变更仍须进入现有会话。
@@ -181,7 +185,10 @@ pub(super) fn retry_reload(
     initialize_params: &InitializeParams,
     selection: &mut WorkspaceSelection,
 ) -> Result<(), super::ServerError> {
+    let already_attempted = std::mem::take(&mut selection.attempted_in_notification);
     if !selection.reload_pending
+        || already_attempted
+        || state.has_out_of_sync_open_doc()
         || !(method.starts_with("textDocument/did") || method == DidChangeWatchedFiles::METHOD)
     {
         return Ok(());
