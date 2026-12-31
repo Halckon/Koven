@@ -33,9 +33,13 @@ impl Generation {
 /// the loop, binding, typed calls, Result cases and explicit source projections.
 #[derive(Clone, Copy, Debug)]
 pub struct Row03Site {
+    /// Nominated source identity for the actual unit.
     pub source: SourceId,
+    /// Nominated per-round Result owner symbol.
     pub root: UnitSymbolId,
+    /// Nominated containing loop statement.
     pub loop_statement: UnitStatementId,
+    /// Nominated terminal control expression within the loop.
     pub control: UnitExpressionId,
 }
 
@@ -54,13 +58,20 @@ struct Shape {
     argument: ExpressionId,
 }
 
+/// Snapshot of the actual planner state at one observed control edge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row03EdgeObservation {
+    /// Authored branch ordinal supplied by the planner.
     pub branch: usize,
+    /// Whether the nominated root is present in this state.
     pub root_present: bool,
+    /// Whether the actual root matches the originally formed owner and token.
     pub same_generation: bool,
+    /// Whether the planner considers this state settled.
     pub settled: bool,
+    /// Removal flag for the matching generation, absent if not retained or unknown.
     pub removed_end: Option<bool>,
+    /// Owner symbols actually retained in the planner state.
     pub owners: Vec<UnitSymbolId>,
 }
 
@@ -68,16 +79,27 @@ pub struct Row03EdgeObservation {
 /// normal-return removal of a pending loan is not a published direct-call End.
 #[derive(Clone, Debug, Default)]
 pub struct Row03Observation {
+    /// Count of matching loop-local root formations observed.
     pub formed: usize,
+    /// Root take sites and whether each matches the exact formed owner and transfer.
     pub root_takes: Vec<(UnitExpressionId, bool)>,
+    /// Count of matching payload-child bindings observed after the root take.
     pub child_bound: usize,
+    /// Authenticated append call and child symbol identified from the source shape.
     pub append: Option<(UnitExpressionId, UnitSymbolId)>,
+    /// Child take sites and whether each matches the expected append argument transfer.
     pub child_takes: Vec<(UnitExpressionId, bool)>,
+    /// Actual matching pending Shared call loans removed by the planner.
     pub removed_call_loans: Vec<UnitLoanFact>,
+    /// Number of ordinary published direct-call ends matching those removed loans.
     pub published_call_ends: usize,
+    /// Actual branch-state snapshots for each observed short-circuit control.
     pub short_circuit: Vec<Vec<Row03EdgeObservation>>,
+    /// Actual branch-state snapshots for each observed terminal control.
     pub terminal: Vec<Vec<Row03EdgeObservation>>,
+    /// Actual state snapshot at each matching natural loop-body closure.
     pub natural_body: Vec<Row03EdgeObservation>,
+    /// Named-root drop fact count at each matching natural loop-body closure.
     pub natural_root_drops: Vec<usize>,
 }
 
