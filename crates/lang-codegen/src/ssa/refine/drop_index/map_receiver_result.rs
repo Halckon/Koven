@@ -4,10 +4,11 @@ use super::{
     UnitExpressionId,
 };
 use lang_frontend::{
-    name_resolution::SourceUnitId,
+    name_resolution::{DeclarationId, SourceUnitId, UnitSymbolId, ValidatedCompilationUnitNames},
     ownership_checking::UnitReceiverOwnershipFact,
-    parser::{Expression, ParsedFile},
-    type_checking::{CompilationUnitTypes, UnitMapRequireValueDescriptor},
+    parser::{Expression, Item, NameMarker, ParsedFile, VariableKind},
+    source::Span,
+    type_checking::{CompilationUnitTypes, UnitMapRequireValueDescriptor, UnitTypeId},
 };
 
 #[derive(Default)]
@@ -16,6 +17,44 @@ pub(super) struct Rows {
     receivers: HashMap<UnitExpressionId, Option<usize>>,
 }
 type Propagations = HashMap<UnitExpressionId, Option<UnitExpressionId>>;
+type PrimaryFields = HashMap<UnitSymbolId, Option<UnitTypeId>>;
+
+fn primary_field_rows(
+    primary: impl IntoIterator<Item = (Span, bool)>,
+    typed: impl IntoIterator<Item = (UnitSymbolId, UnitTypeId, Span)>,
+    source: SourceId,
+    unit: SourceUnitId,
+) -> PrimaryFields {
+    let key = |span: Span| (span.start(), span.end());
+    let mut primary_spans = HashMap::new();
+    for (span, immutable) in primary {
+        if span.source_id() == source {
+            primary_spans
+                .entry(key(span))
+                .and_modify(|prior| *prior = None)
+                .or_insert(Some(immutable));
+        }
+    }
+    let fields: Vec<_> = typed.into_iter().collect();
+    let mut counts = HashMap::new();
+    for &(_, _, span) in &fields {
+        if span.source_id() == source {
+            *counts.entry(key(span)).or_insert(0usize) += 1;
+        }
+    }
+    let mut rows = PrimaryFields::new();
+    for (symbol, ty, span) in fields {
+        let candidate = (symbol.source_unit() == unit
+            && span.source_id() == source
+            && primary_spans.get(&key(span)) == Some(&Some(true))
+            && counts.get(&key(span)) == Some(&1))
+        .then_some(ty);
+        rows.entry(symbol)
+            .and_modify(|prior| *prior = None)
+            .or_insert(candidate);
+    }
+    rows
+}
 #[derive(Default)]
 pub(super) struct Index {
     rows: OnceCell<Rows>,
@@ -23,10 +62,68 @@ pub(super) struct Index {
     with_actions: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
     with_receivers: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
     with_origins: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
+    with_primary_fields: RefCell<HashMap<(SourceUnitId, SourceId, DeclarationId), PrimaryFields>>,
     propagations: RefCell<HashMap<(SourceUnitId, SourceId), Propagations>>,
 }
 
 impl RefineDropIndex {
+    pub(in crate::ssa::refine) fn mbc02_primary_val_type(
+        &self,
+        typed: &CompilationUnitTypes,
+        names: &ValidatedCompilationUnitNames,
+        parsed: &ParsedFile,
+        unit: SourceUnitId,
+        declaration: DeclarationId,
+        field: UnitSymbolId,
+    ) -> Option<UnitTypeId> {
+        let source = parsed.source_id();
+        let row = names
+            .names()
+            .index()
+            .declarations()
+            .get(declaration.index())?;
+        if row.id() != declaration
+            || row.source_unit() != unit
+            || row.name_span().source_id() != source
+            || field.source_unit() != unit
+        {
+            return None;
+        }
+        let mut cache = self.map_receiver.with_primary_fields.borrow_mut();
+        let fields = cache.entry((unit, source, declaration)).or_insert_with(|| {
+            let Some(nominal) = typed
+                .signatures()
+                .declaration(declaration)
+                .and_then(|row| row.nominal())
+            else {
+                return PrimaryFields::new();
+            };
+            let Ok(node) = parsed.ast().items().get(row.root()) else {
+                return PrimaryFields::new();
+            };
+            let Item::Classifier(classifier) = node.payload() else {
+                return PrimaryFields::new();
+            };
+            let Some(primary) = &classifier.primary_constructor else {
+                return PrimaryFields::new();
+            };
+            primary_field_rows(
+                primary.fields.iter().filter_map(|field| {
+                    let NameMarker::Present(span) = field.name else {
+                        return None;
+                    };
+                    Some((span, field.kind == VariableKind::Val))
+                }),
+                nominal
+                    .fields()
+                    .iter()
+                    .map(|signature| (signature.symbol(), signature.ty(), signature.span())),
+                source,
+                unit,
+            )
+        });
+        fields.get(&field).copied().flatten()
+    }
     pub(in crate::ssa::refine) fn mbc02_action<'a>(
         &self,
         typed: &'a CompilationUnitTypes,
@@ -188,4 +285,82 @@ impl RefineDropIndex {
             });
         *rows.get(&call)?
     }
+}
+
+#[test]
+fn mbc02_primary_field_index_refuses_duplicate_typed_and_authored_rows() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    let unit = UnitSource::analyze(
+        "mbc02-field-index.ko",
+        "value class V(val first: String, var second: String)
+fun entry(): Unit {}",
+    )
+    .unwrap();
+    unit.assert_frontend_clean();
+    let names = unit.names();
+    let decl = names
+        .names()
+        .index()
+        .declarations()
+        .iter()
+        .find(|row| row.name() == "V")
+        .unwrap();
+    let nominal = unit
+        .types()
+        .signatures()
+        .declaration(decl.id())
+        .unwrap()
+        .nominal()
+        .unwrap();
+    let [first, second] = nominal.fields() else {
+        panic!("two actual fields");
+    };
+    let parsed = unit.parsed();
+    let source = parsed.source_id();
+    let a = (first.symbol(), first.ty(), first.span());
+    let b = (second.symbol(), second.ty(), second.span());
+    let primary = [(first.span(), true), (second.span(), false)];
+    let index = RefineDropIndex::default();
+    for _ in 0..12 {
+        assert_eq!(
+            index.mbc02_primary_val_type(
+                unit.types(),
+                names,
+                parsed,
+                decl.source_unit(),
+                decl.id(),
+                a.0
+            ),
+            Some(a.1)
+        );
+        assert_eq!(
+            index.mbc02_primary_val_type(
+                unit.types(),
+                names,
+                parsed,
+                decl.source_unit(),
+                decl.id(),
+                b.0
+            ),
+            None
+        );
+    }
+    assert_eq!(index.map_receiver.with_primary_fields.borrow().len(), 1);
+    assert_eq!(
+        primary_field_rows(
+            [primary[0], primary[0], primary[1]],
+            [a, b],
+            source,
+            decl.source_unit()
+        )[&a.0],
+        None
+    );
+    assert_eq!(
+        primary_field_rows(primary, [a, a, b], source, decl.source_unit())[&a.0],
+        None
+    );
+    assert_eq!(
+        primary_field_rows(primary, [a, (b.0, b.1, a.2)], source, decl.source_unit())[&a.0],
+        None
+    );
 }

@@ -7,7 +7,7 @@ use lang_frontend::{
         ClosureCaptureMode, LoanKind, UnitCallableOrigin, UnitDropPoint, UnitLoanTarget,
         UnitLoweringFacts, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
     },
-    parser::{Expression, Item, NameMarker, ParsedFile, Statement, VariableKind},
+    parser::{Expression, ParsedFile, Statement},
     source::Span,
     type_checking::{
         BuiltinType, CallableResultSource, CompilationUnitTypes, Copyability, ExpressionCategory,
@@ -51,6 +51,7 @@ impl Receipt {
         };
         let string = typed.types().builtin(BuiltinType::String)?;
         let unit = typed.types().builtin(BuiltinType::Unit)?;
+        let validated_names = names;
         let names = names.names();
         if thunk.enclosing.is_some()
             || thunk.direct_capture_call.is_some()
@@ -227,14 +228,6 @@ impl Receipt {
         {
             return None;
         }
-        let classifier = names.index().declarations().get(declaration.index())?;
-        if classifier.source_unit() != unit_source {
-            return None;
-        }
-        let Item::Classifier(classifier) = ast.items().get(classifier.root()).ok()?.payload()
-        else {
-            return None;
-        };
         let mut receipt = None;
         let mut captured_print = false;
         for statement in elements {
@@ -309,19 +302,15 @@ impl Receipt {
             {
                 return None;
             }
-            let field = nominal
-                .fields()
-                .iter()
-                .find(|field| field.symbol() == projection.field() && field.ty() == string)?;
-            if !classifier
-                .primary_constructor
-                .as_ref()
-                .is_some_and(|primary| {
-                    primary.fields.iter().any(|candidate| {
-                        candidate.kind == VariableKind::Val
-                            && candidate.name == NameMarker::Present(field.span())
-                    })
-                })
+            let field = projection.field();
+            if index.mbc02_primary_val_type(
+                typed,
+                validated_names,
+                parsed,
+                unit_source,
+                *declaration,
+                field,
+            ) != Some(string)
             {
                 return None;
             }
@@ -336,7 +325,7 @@ impl Receipt {
                 || loan.begin_span() != operand_node.span()
                 || loan.end_span() != call_node.span()
                 || !matches!(loan.target(), UnitLoanTarget::Place(place)
-                    if place.root() == *formal && place.as_field_path() == Some(&[field.symbol()][..]))
+                    if place.root() == *formal && place.as_field_path() == Some(&[field][..]))
                 || end.loan() != loan
                 || end.point() != UnitDropPoint::CallReturn(call)
                 || end.preceding_drops() != 0
@@ -349,7 +338,7 @@ impl Receipt {
                 operand,
                 receiver,
                 formal: *formal,
-                field: field.symbol(),
+                field,
                 owner: map.value_type(),
                 target: string,
                 begin: operand_node.span(),

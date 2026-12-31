@@ -3,18 +3,61 @@
 use super::*;
 use crate::{
     parser::{Expression, FunctionBody, FunctionForm, Item},
-    type_checking::UnitAggregateProjectionDescriptor,
+    source::SourceId,
+    type_checking::{UnitAggregateProjectionDescriptor, UnitTypeId},
 };
 
 #[cfg(test)]
 thread_local! {
     static INDEX_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static PRIMARY_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Default)]
 pub(super) struct Rows {
     projections: BTreeMap<UnitExpressionId, Option<UnitAggregateProjectionDescriptor>>,
     non_null: BTreeSet<UnitExpressionId>,
+    /// Per concrete authored nominal. Repeated callbacks over the same large
+    /// field set query this immutable classification instead of rescanning.
+    primary_fields:
+        std::cell::RefCell<BTreeMap<(SourceUnitId, SourceId, DeclarationId), PrimaryFields>>,
+}
+type PrimaryFields = BTreeMap<UnitSymbolId, Option<UnitTypeId>>;
+
+fn primary_field_rows(
+    primary: impl IntoIterator<Item = (Span, bool)>,
+    typed: impl IntoIterator<Item = (UnitSymbolId, UnitTypeId, Span)>,
+    source: SourceId,
+    source_unit: SourceUnitId,
+) -> PrimaryFields {
+    let mut primary_spans = BTreeMap::new();
+    for (span, immutable) in primary {
+        if span.source_id() == source {
+            primary_spans
+                .entry(span_key(span))
+                .and_modify(|prior| *prior = None)
+                .or_insert(Some(immutable));
+        }
+    }
+    let fields: Vec<_> = typed.into_iter().collect();
+    let mut counts = BTreeMap::new();
+    for &(_, _, span) in &fields {
+        if span.source_id() == source {
+            *counts.entry(span_key(span)).or_insert(0usize) += 1;
+        }
+    }
+    let mut rows = PrimaryFields::new();
+    for (symbol, ty, span) in fields {
+        let candidate = (symbol.source_unit() == source_unit
+            && span.source_id() == source
+            && primary_spans.get(&span_key(span)) == Some(&Some(true))
+            && counts.get(&span_key(span)) == Some(&1))
+        .then_some(ty);
+        rows.entry(symbol)
+            .and_modify(|prior| *prior = None)
+            .or_insert(candidate);
+    }
+    rows
 }
 
 impl Rows {
@@ -65,6 +108,65 @@ impl Checker<'_> {
         self.unit_imported_grouped_field_rows
             .unwrap_or(&self.imported_grouped_field_rows)
             .get_or_init(|| Rows::new(self.typed))
+    }
+
+    /// Only a unique source-local field declared as primary-constructor val
+    /// on the selected typed nominal qualifies. No per-callback field scan.
+    pub(super) fn mbc02_primary_val_type(
+        &self,
+        declaration: DeclarationId,
+        field: UnitSymbolId,
+    ) -> Option<UnitTypeId> {
+        let source = self.parsed.source_id();
+        let unit = self.source_unit;
+        let row = self.names.index().declarations().get(declaration.index())?;
+        if row.id() != declaration
+            || row.source_unit() != unit
+            || row.name_span().source_id() != source
+            || field.source_unit() != unit
+        {
+            return None;
+        }
+        let mut cache = self
+            .imported_grouped_field_rows()
+            .primary_fields
+            .borrow_mut();
+        let fields = cache.entry((unit, source, declaration)).or_insert_with(|| {
+            #[cfg(test)]
+            PRIMARY_BUILDS.with(|count| count.set(count.get() + 1));
+            let Some(nominal) = self
+                .typed
+                .signatures()
+                .declaration(declaration)
+                .and_then(|row| row.nominal())
+            else {
+                return PrimaryFields::new();
+            };
+            let Ok(node) = self.parsed.ast().items().get(row.root()) else {
+                return PrimaryFields::new();
+            };
+            let Item::Classifier(classifier) = node.payload() else {
+                return PrimaryFields::new();
+            };
+            let Some(primary) = &classifier.primary_constructor else {
+                return PrimaryFields::new();
+            };
+            primary_field_rows(
+                primary.fields.iter().filter_map(|field| {
+                    let NameMarker::Present(span) = field.name else {
+                        return None;
+                    };
+                    Some((span, field.kind == VariableKind::Val))
+                }),
+                nominal
+                    .fields()
+                    .iter()
+                    .map(|signature| (signature.symbol(), signature.ty(), signature.span())),
+                source,
+                unit,
+            )
+        });
+        fields.get(&field).copied().flatten()
     }
 
     /// The exact call expression must also be the entire body authored in one
@@ -282,5 +384,114 @@ mod unit_work_tests {
             count, 1,
             "16 actual grouped candidates from two sources share one Unit row index"
         );
+    }
+}
+
+#[cfg(test)]
+mod mbc02_field_tests {
+    use super::*;
+    use crate::ownership_checking::compilation_unit::formed_tests::Fixture;
+
+    #[test]
+    fn mbc02_primary_fields_refuse_duplicate_span_and_symbol_rows() {
+        let fixture = Fixture::standard_source(
+            "mbc02-fields.ko",
+            "value class V(val first: String, var second: String)
+fun entry(): Unit {}",
+            true,
+        );
+        let declarations = fixture.names.names().index().declarations();
+        let declaration = declarations.iter().find(|row| row.name() == "V").unwrap();
+        let nominal = fixture
+            .typed
+            .types()
+            .signatures()
+            .declaration(declaration.id())
+            .unwrap()
+            .nominal()
+            .unwrap();
+        let [first, second] = nominal.fields() else {
+            panic!("two actual fields");
+        };
+        let source = first.span().source_id();
+        let unit = declaration.source_unit();
+        let a = (first.symbol(), first.ty(), first.span());
+        let b = (second.symbol(), second.ty(), second.span());
+        let primary = [(first.span(), true), (second.span(), false)];
+        let rows = primary_field_rows(primary, [a, b], source, unit);
+        assert_eq!(rows[&a.0], Some(a.1));
+        assert_eq!(rows[&b.0], None);
+        assert_eq!(
+            primary_field_rows([primary[0], primary[0], primary[1]], [a, b], source, unit)[&a.0],
+            None
+        );
+        assert_eq!(
+            primary_field_rows(primary, [a, a, b], source, unit)[&a.0],
+            None
+        );
+        assert_eq!(
+            primary_field_rows(primary, [a, (b.0, b.1, a.2)], source, unit)[&a.0],
+            None
+        );
+    }
+
+    #[test]
+    fn mbc02_foreign_primary_field_does_not_publish_ordinary_end() {
+        let fixture = Fixture::new(&[
+            ("provider/entry.ko", "package provider
+value class Entry(val label: String)"),
+            ("consumer/main.ko", "package consumer
+import provider.*
+fun visit(borrow m: MutableMap<String, Entry>): Boolean { return m.withValue(\"a\", { value -> println(value.label) }) }"),
+        ]);
+        let owned = fixture.shared();
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        let [loan] = owned
+            .loans()
+            .iter()
+            .filter(|loan| fixture.sources.slice(loan.begin_span()) == Ok("value.label"))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual foreign field token");
+        };
+        assert!(
+            !owned
+                .direct_call_loan_ends()
+                .iter()
+                .any(|end| end.loan() == loan)
+        );
+    }
+
+    #[test]
+    fn mbc02_repeated_callbacks_share_one_nominal_primary_index() {
+        let mut text = String::from(
+            "value class Entry(val label: String)
+",
+        );
+        for i in 0..12 {
+            text.push_str(&format!("fun visit{i}(borrow m: MutableMap<String, Entry>): Boolean {{ return m.withValue(\"a\", {{ value -> println(value.label) }}) }}
+"));
+        }
+        let fixture = Fixture::standard_source("mbc02-repeat.ko", &text, true);
+        PRIMARY_BUILDS.with(|count| count.set(0));
+        let owned = fixture.shared();
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        let fields = owned
+            .loans()
+            .iter()
+            .filter(|loan| fixture.sources.slice(loan.begin_span()) == Ok("value.label"))
+            .collect::<Vec<_>>();
+        assert_eq!(fields.len(), 12);
+        for loan in fields {
+            assert_eq!(
+                owned
+                    .direct_call_loan_ends()
+                    .iter()
+                    .filter(|end| end.loan() == loan)
+                    .count(),
+                1
+            );
+        }
+        assert_eq!(PRIMARY_BUILDS.with(|count| count.get()), 1);
     }
 }

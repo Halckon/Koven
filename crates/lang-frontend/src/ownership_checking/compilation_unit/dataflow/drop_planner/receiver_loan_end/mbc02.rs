@@ -5,8 +5,8 @@ use crate::{
     parser::{Statement, VariableKind},
     source::SourceId,
     type_checking::{
-        ExpressionCategory, IntrinsicTypeConstructor, UnitAggregateProjectionReceiver,
-        UnitExpressionId,
+        Copyability, ExpressionCategory, IntrinsicTypeConstructor, UnitAggregateProjectionKind,
+        UnitAggregateProjectionReceiver, UnitExpressionId,
     },
 };
 
@@ -32,6 +32,11 @@ pub(super) fn exact(
     let typed = checker.typed;
     let ast = checker.parsed.ast();
     if lambda != Some(site.action.expression())
+        || site.source != checker.parsed.source_id()
+        || [site.query, site.action, site.call, site.operand]
+            .iter()
+            .any(|id| id.source_unit() != checker.source_unit)
+        || site.formal.source_unit() != checker.source_unit
         || !no_iterations
         || !planner.loop_boundaries.is_empty()
         || checker.constant_control
@@ -123,10 +128,8 @@ pub(super) fn exact(
     if !arguments.is_empty()
         || !nominal.type_parameters().is_empty()
         || nominal.kind() != NominalKind::ValueClass
-        || !nominal
-            .fields()
-            .iter()
-            .any(|field| field.symbol() == site.field && field.ty() == string)
+        || typed.copyability(map.value_type()) != Copyability::MoveOnly
+        || checker.mbc02_primary_val_type(*declaration, site.field) != Some(string)
         || checker.field_kinds.get(&site.field) != Some(&VariableKind::Val)
     {
         return None;
@@ -146,16 +149,18 @@ pub(super) fn exact(
         || checker.reference_symbol(receiver_node.span()) != Some(site.formal)
         || typed.expression_type(receiver) != Some(map.value_type())
         || projection.expression() != site.operand
+        || projection.kind() != UnitAggregateProjectionKind::Field
         || projection.field() != site.field
         || projection.ty() != string
         || typed.expression_category(site.operand) != Some(ExpressionCategory::Place)
     {
         return None;
     }
-    let actual = checker.place(site.operand.expression()).ok()??;
-    if actual.root() != site.formal
-        || actual.as_field_path() != Some(&[site.field][..])
-        || !matches!(loan.target(), UnitLoanTarget::Place(place) if place == &actual)
+    // The unique typed Field, authored formal receiver and exact source loan
+    // already establish this place. Do not re-enter generic place resolution,
+    // which would rescan all aggregate projections for this same operand.
+    if !matches!(loan.target(), UnitLoanTarget::Place(place)
+        if place.root() == site.formal && place.as_field_path() == Some(&[site.field][..]))
     {
         return None;
     }
