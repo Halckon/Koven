@@ -471,7 +471,7 @@ value class W(var xs: MutableList<Int>, var s: String)
 fun push(inout xs: MutableList<Int>, own n: Int): Unit { xs.add(n) }
 fun a(inout x: V) { x.xs.add(2) }
 fun b(inout x: V) { push(&x.xs, 3) }
-fun c(i: Int) { val vs = mutableListOf(V(mutableListOf(1), R(8))); vs[i].xs.add(4); println(vs.size) }
+fun c(i: Int) { val vs = mutableListOf(V(mutableListOf(1), R(8))); vs[i].xs.add(4); println("${vs.size}") }
 fun d(inout vs: MutableList<V>) { push(&vs[0].xs, 5) }
 fun neighbor(inout x: W) { x.xs.add(6) }
 "#;
