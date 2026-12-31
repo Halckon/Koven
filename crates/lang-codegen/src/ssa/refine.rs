@@ -25,6 +25,8 @@ mod child_cycle_receipt;
 mod common_backing_preflight;
 mod conditional_alias;
 mod container_append;
+#[cfg(test)]
+mod inline_projection_authority;
 mod control_bridge_receipt;
 mod cursor_projection;
 #[cfg(test)]
