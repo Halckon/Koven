@@ -241,6 +241,98 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         Ok(())
     }
 
+    fn emit_bool_byte_check(
+        &self,
+        builder: &Builder<'ctx>,
+        wrapper: FunctionValue<'ctx>,
+        raw_byte: IntValue<'ctx>,
+        name: &str,
+    ) -> Result<(), LlvmAdapterError> {
+        let invalid_bool = builder.build_int_compare(
+            IntPredicate::UGT,
+            raw_byte,
+            self.context.i8_type().const_int(1, false),
+            &format!("{name}_invalid_bool"),
+        )?;
+        self.runtime.abort_if(
+            builder,
+            wrapper,
+            invalid_bool,
+            &format!("{name}_bool"),
+            AbortMessage::Text(
+                "invalid Boolean byte (expected 0 or 1) passed to C ABI sequence parameter",
+            ),
+        )
+    }
+
+    fn emit_pod_slice_checks(
+        &self,
+        builder: &Builder<'ctx>,
+        wrapper: FunctionValue<'ctx>,
+        pod_structs: &[CPodStructDef],
+        struct_idx: usize,
+        struct_val: inkwell::values::BasicValueEnum<'ctx>,
+        name: &str,
+    ) -> Result<(), LlvmAdapterError> {
+        let agg = struct_val.into_struct_value();
+        for (field_idx, field) in pod_structs[struct_idx].fields.iter().enumerate() {
+            match field.ty {
+                CPodFieldType::Scalar(CScalarType::Bool) => {
+                    let raw_byte = builder
+                        .build_extract_value(
+                            agg,
+                            field_idx as u32,
+                            &format!("{name}_f{field_idx}"),
+                        )?
+                        .into_int_value();
+                    self.emit_bool_byte_check(
+                        builder,
+                        wrapper,
+                        raw_byte,
+                        &format!("{name}_{}", field.name),
+                    )?;
+                }
+                CPodFieldType::Scalar(CScalarType::Char) => {
+                    let ch = builder
+                        .build_extract_value(
+                            agg,
+                            field_idx as u32,
+                            &format!("{name}_f{field_idx}"),
+                        )?
+                        .into_int_value();
+                    self.emit_char_scalar_check(
+                        builder,
+                        wrapper,
+                        ch,
+                        &format!("{name}_{}", field.name),
+                    )?;
+                }
+                CPodFieldType::Scalar(_) => {}
+                CPodFieldType::Struct(nested_idx) => {
+                    let nested_def = &pod_structs[nested_idx];
+                    if nested_def.has_char_field(pod_structs)
+                        || nested_def.has_bool_field(pod_structs)
+                    {
+                        let nested = builder.build_extract_value(
+                            agg,
+                            field_idx as u32,
+                            &format!("{name}_f{field_idx}"),
+                        )?;
+                        self.emit_pod_slice_checks(
+                            builder,
+                            wrapper,
+                            pod_structs,
+                            nested_idx,
+                            nested,
+                            &format!("{name}_{}", field.name),
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn lower_nullable_scalar_param(
         &self,
         builder: &Builder<'ctx>,
@@ -629,11 +721,12 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             )?
             .into_pointer_value();
 
-        let pod_char_check = pod_check.filter(|(pod_structs, struct_idx)| {
-            pod_structs[*struct_idx].has_char_field(pod_structs)
+        let pod_needs_check = pod_check.filter(|(pod_structs, struct_idx)| {
+            let s = &pod_structs[*struct_idx];
+            s.has_char_field(pod_structs) || s.has_bool_field(pod_structs)
         });
         let scalar_needs_loop = matches!(param.ty, Some(CScalarType::Char | CScalarType::Bool));
-        if scalar_needs_loop || pod_char_check.is_some() {
+        if scalar_needs_loop || pod_needs_check.is_some() {
             let pre_bb = builder.get_insert_block().ok_or_else(|| {
                 LlvmAdapterError::Build("missing insert block before slice check loop".into())
             })?;
@@ -661,26 +754,54 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             builder.build_conditional_branch(has_more, loop_body_bb, loop_done_bb)?;
 
             builder.position_at_end(loop_body_bb);
-            if let Some((pod_structs, struct_idx)) = pod_char_check {
-                let elem_ty = self.pod_struct_llvm_type(pod_structs, struct_idx);
-                let elem_ptr = unsafe {
-                    builder.build_in_bounds_gep(
+            if let Some((pod_structs, struct_idx)) = pod_needs_check {
+                if pod_structs[struct_idx].has_bool_field(pod_structs) {
+                    let elem_ty = self.pod_struct_c_llvm_type(pod_structs, struct_idx);
+                    let elem_ptr = unsafe {
+                        builder.build_in_bounds_gep(
+                            elem_ty,
+                            safe_ptr,
+                            &[cur_idx],
+                            &format!("{}_elem_ptr", param.name),
+                        )?
+                    };
+                    let elem_val = builder.build_load(
                         elem_ty,
-                        safe_ptr,
-                        &[cur_idx],
-                        &format!("{}_elem_ptr", param.name),
-                    )?
-                };
-                let elem_val =
-                    builder.build_load(elem_ty, elem_ptr, &format!("{}_elem_val", param.name))?;
-                self.emit_pod_char_checks(
-                    builder,
-                    wrapper,
-                    pod_structs,
-                    struct_idx,
-                    elem_val,
-                    &param.name,
-                )?;
+                        elem_ptr,
+                        &format!("{}_elem_val", param.name),
+                    )?;
+                    self.emit_pod_slice_checks(
+                        builder,
+                        wrapper,
+                        pod_structs,
+                        struct_idx,
+                        elem_val,
+                        &param.name,
+                    )?;
+                } else {
+                    let elem_ty = self.pod_struct_llvm_type(pod_structs, struct_idx);
+                    let elem_ptr = unsafe {
+                        builder.build_in_bounds_gep(
+                            elem_ty,
+                            safe_ptr,
+                            &[cur_idx],
+                            &format!("{}_elem_ptr", param.name),
+                        )?
+                    };
+                    let elem_val = builder.build_load(
+                        elem_ty,
+                        elem_ptr,
+                        &format!("{}_elem_val", param.name),
+                    )?;
+                    self.emit_pod_char_checks(
+                        builder,
+                        wrapper,
+                        pod_structs,
+                        struct_idx,
+                        elem_val,
+                        &param.name,
+                    )?;
+                }
             } else if param.ty == Some(CScalarType::Bool) {
                 let elem_ptr = unsafe {
                     builder.build_in_bounds_gep(
@@ -697,21 +818,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         &format!("{}_bool_val", param.name),
                     )?
                     .into_int_value();
-                let invalid_bool = builder.build_int_compare(
-                    IntPredicate::UGT,
-                    raw_byte,
-                    self.context.i8_type().const_int(1, false),
-                    &format!("{}_invalid_bool", param.name),
-                )?;
-                self.runtime.abort_if(
-                    builder,
-                    wrapper,
-                    invalid_bool,
-                    &format!("{}_bool", param.name),
-                    AbortMessage::Text(
-                        "invalid Boolean byte (expected 0 or 1) passed to C ABI sequence parameter",
-                    ),
-                )?;
+                self.emit_bool_byte_check(builder, wrapper, raw_byte, &param.name)?;
             } else {
                 let elem_ptr = unsafe {
                     builder.build_in_bounds_gep(

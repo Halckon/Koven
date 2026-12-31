@@ -192,10 +192,6 @@ impl<'a> CPodStructRegistry<'a> {
         }
     }
 
-    pub(crate) fn has_bool_field(&self, index: usize) -> bool {
-        self.structs[index].has_bool_field(&self.structs)
-    }
-
     pub(crate) fn finish(self) -> Vec<CPodStructDef> {
         self.structs
     }

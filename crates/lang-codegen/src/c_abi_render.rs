@@ -130,16 +130,23 @@ impl CFnAbiPlan {
                 }
                 CParamPassing::PodStructSliceView(idx) => {
                     let s = &pod_structs[idx];
-                    if s.has_char_field(pod_structs) {
-                        notes.push(format!(
+                    match (s.has_char_field(pod_structs), s.has_bool_field(pod_structs)) {
+                        (true, true) => notes.push(format!(
+                            "{} aligned {} slice (NULL+0 allowed, Unicode, bool bytes must be 0/1)",
+                            param.name, s.name
+                        )),
+                        (true, false) => notes.push(format!(
                             "{} aligned {} slice (NULL+0 allowed, Unicode)",
                             param.name, s.name
-                        ));
-                    } else {
-                        notes.push(format!(
+                        )),
+                        (false, true) => notes.push(format!(
+                            "{} aligned {} slice (NULL+0 allowed, bool bytes must be 0/1)",
+                            param.name, s.name
+                        )),
+                        (false, false) => notes.push(format!(
                             "{} aligned {} slice (NULL+0 allowed)",
                             param.name, s.name
-                        ));
+                        )),
                     }
                 }
             }

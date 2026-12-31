@@ -252,7 +252,6 @@ fn classifier_accepts_read_only_pod_struct_slice_views_and_rejects_invalid_forms
         "bad_mut_list_pod",
         "bad_inout_list_pod",
         "bad_owned_list_pod",
-        "bad_list_flag_struct",
         "bad_list_owned_struct",
     ] {
         let err = plan_c_library_exports(
@@ -266,6 +265,14 @@ fn classifier_accepts_read_only_pod_struct_slice_views_and_rejects_invalid_forms
             "unexpected error for {bad}: {err:?}"
         );
     }
+    let flag_slice_plan = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::renamed("bad_list_flag_struct", "c_flag_slice")],
+    )
+    .expect("read-only POD slice with Boolean field should be accepted");
+    assert!(flag_slice_plan.has_pod_slice_view());
+    assert!(flag_slice_plan.uses_bool());
 }
 
 #[test]
@@ -758,5 +765,81 @@ fn cross_target_v04_header_and_symbol_scripts_are_deterministic_and_exact() {
     assert_eq!(
         macos_plan.render_macho_exported_symbols_list(),
         "_c_process_mixed\n"
+    );
+}
+
+#[test]
+fn pod_bool_and_mixed_slice_views_are_accepted_with_contracts() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v04_pod_bool_slice");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let char_ty = module.intern_type(SsaTypeKind::Char);
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+
+    let flag_ty = module
+        .add_aggregate_type("FlagEntry", vec![i32_ty, bool_ty])
+        .expect("FlagEntry");
+    let mixed_ty = module
+        .add_aggregate_type("MixedEntry", vec![char_ty, bool_ty])
+        .expect("MixedEntry");
+    let list_flag_ty = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: flag_ty,
+    });
+    let array_mixed_ty = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::Array,
+        element: mixed_ty,
+    });
+
+    let f_id = module
+        .add_function("sum_flags_and_mixed", vec![i32_ty], dummy_origin())
+        .expect("sum_flags_and_mixed");
+    {
+        let f = module.function_mut(f_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: list_flag_ty,
+                    },
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: array_mixed_ty,
+                    },
+                ],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::renamed(
+            "sum_flags_and_mixed",
+            "c_sum_flags_and_mixed",
+        )],
+    )
+    .expect("POD bool/mixed slice plan");
+    assert!(plan.has_pod_slice_view());
+    let header = plan.render_c_header("KOVEN_V04_POD_BOOL_SLICE_H");
+    assert!(header.contains("#include <stddef.h>"), "{header}");
+    assert!(header.contains("#include <stdbool.h>"), "{header}");
+    assert!(
+        header.contains(
+            "/* Contract: arg0 aligned FlagEntry slice (NULL+0 allowed, bool bytes must be 0/1); arg1 aligned MixedEntry slice (NULL+0 allowed, Unicode, bool bytes must be 0/1) */"
+        ),
+        "{header}"
     );
 }
