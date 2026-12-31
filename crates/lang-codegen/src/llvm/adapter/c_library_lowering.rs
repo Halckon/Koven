@@ -2,6 +2,8 @@
 
 #[path = "c_library_lowering_helpers.rs"]
 mod helpers;
+#[path = "c_library_lowering_pod.rs"]
+mod pod_helpers;
 
 use std::path::Path;
 
