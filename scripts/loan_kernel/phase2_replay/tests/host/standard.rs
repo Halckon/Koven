@@ -215,9 +215,12 @@ fn authorize(
                 .authorize_concurrent_source(sources, id)
                 .map_err(message)
         }
-        // SPEC-0926：与 CLI 一致，file 源同时获文本原语授权。
+        // SPEC-0926：与 CLI 一致，file 源同时获文本原语授权；SPEC-1593：并独占 `FileHandle`。
         "koven/io/file.ko" => {
             types.authorize_text_source(sources, id).map_err(message)?;
+            names
+                .authorize_file_handle_source(sources, id)
+                .map_err(message)?;
             types.authorize_file_source(sources, id).map_err(message)
         }
         // SPEC-0927：与 CLI 一致，net 源独占 NetHandle 与 socket 原语；
