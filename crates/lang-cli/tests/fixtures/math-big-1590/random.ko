@@ -25,7 +25,7 @@ fun showQr(r: Result<Pair<BigInt, BigInt>, MathError>): String = when (r) {
 fun bi(text: String): BigInt {
     val r = BigInt.parse(text)
     return when (r) {
-        is Ok -> r.success
+        is Ok -> r.success.clone()
         is Err -> BigInt.fromLong(0L)
     }
 }
@@ -33,7 +33,7 @@ fun bi(text: String): BigInt {
 fun bd(text: String): BigDecimal {
     val r = BigDecimal.parse(text)
     return when (r) {
-        is Ok -> r.success
+        is Ok -> r.success.clone()
         is Err -> BigDecimal.fromLong(0L)
     }
 }
@@ -71,7 +71,7 @@ fun div(a: String, b: String, scale: Int, mode: RoundingMode): String = showDec(
 fun resc(a: String, scale: Int, mode: RoundingMode): String = showDec(bd(a).rescale(scale, mode))
 
 fun take(own r: Result<BigDecimal, MathError>): BigDecimal = when (r) {
-    is Ok -> r.success
+    is Ok -> r.success.clone()
     is Err -> BigDecimal.fromLong(-999999L)
 }
 
