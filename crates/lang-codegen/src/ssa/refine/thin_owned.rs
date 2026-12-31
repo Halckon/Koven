@@ -6,7 +6,7 @@ use crate::ssa::{
     unit_plan::{ThinOwnedExit, ThinOwnedWorker},
 };
 use lang_frontend::type_checking::{
-    BuiltinType, ParameterMode, UnitCallDescriptor, UnitExpressionId,
+    CallableResultSource, ParameterMode, UnitCallDescriptor, UnitExpressionId,
 };
 
 impl RefineInputs<'_> {
@@ -32,6 +32,8 @@ impl RefineInputs<'_> {
         (ordinal == 0
             && site.delivery.argument() == argument
             && self.owned.thin_owned_delivery_at(call) == Some(&site.delivery)
+            && descriptor.return_type() == site.delivery.result_type()
+            && descriptor.result_source() == CallableResultSource::Owned
             && self.function_ids.contains_key(key)
             && key.callable_arguments() == [(0, site.token)]
             && descriptor.target() == lang_frontend::type_checking::UnitCallTarget::Declaration(target)
@@ -65,6 +67,9 @@ impl RefineInputs<'_> {
             && forward.call() == call
             && forward.argument() == argument
             && target.delivery == forward
+            && descriptor.return_type() == forward.result_type()
+            && descriptor.result_source() == CallableResultSource::Owned
+            && current.delivery.result_type() == forward.result_type()
             && descriptor.target()
                 == lang_frontend::type_checking::UnitCallTarget::Declaration(
                     forward.destination().0,
@@ -102,6 +107,10 @@ pub(super) fn physical_formal(
     let Some(EntityType::Value(physical)) = function.entity(*entity).map(|row| row.ty) else {
         return Err(miss());
     };
+    let result = *types
+        .type_ids
+        .get(&worker.delivery.result_type())
+        .ok_or_else(miss)?;
     if inputs.function_item != Some(worker.item)
         || !matches!(inputs.body, RefineBody::Expression(tail)
             if UnitExpressionId::new(inputs.source_unit, tail) == worker.exit.site())
@@ -114,7 +123,9 @@ pub(super) fn physical_formal(
             != lang_frontend::type_checking::UnitCallableTarget::Declaration(declaration)
         || key.callable_arguments() != [(0, worker.token)]
         || inputs.function_ids.get(key) != Some(&function.id())
-        || inputs.typed.types().builtin(BuiltinType::Int) != Some(inputs.return_type)
+        || inputs.return_type != worker.delivery.result_type()
+        || function.return_types != [result]
+        || function.never_returns
         || match worker.exit {
             ThinOwnedExit::Terminal {
                 drop_ordinal, drop, ..
@@ -125,7 +136,7 @@ pub(super) fn physical_formal(
             }
         }
         || !matches!(types.ssa_types.get(physical.index()),
-            Some(SsaTypeKind::FunctionPointer { signature }) if signature.parameters.is_empty() && signature.returns.len() == 1 && !signature.never_returns)
+            Some(SsaTypeKind::FunctionPointer { signature }) if signature.parameters.is_empty() && signature.returns == [result] && !signature.never_returns)
         || function
             .block(entry)
             .is_none_or(|block| block.parameters.as_slice() != parameters)
@@ -139,8 +150,9 @@ pub(super) fn checked_body(
     inputs: &RefineInputs<'_>,
     worker: &ThinOwnedWorker,
     body: &body::RefinedBody,
+    types: &RefineTypes<'_>,
 ) -> Result<(), LoweringError> {
-    use body::{ROp, RTerm};
+    use body::ROp;
     let miss = || error(LoweringErrorKind::MissingFact, inputs.span);
     let [formal] = body.parameters.as_slice() else {
         return Err(miss());
@@ -192,8 +204,69 @@ pub(super) fn checked_body(
             result
         }
     };
-    if !matches!(&entry.terminator, Some((RTerm::Return(Some(slot)), _)) if slot == result) {
+    let result_ty = *types
+        .type_ids
+        .get(&worker.delivery.result_type())
+        .ok_or_else(miss)?;
+    if !returns_exact_result(body, entry, *result, result_ty) {
         return Err(miss());
     }
     Ok(())
+}
+
+fn returns_exact_result(
+    body: &body::RefinedBody,
+    entry: &body::RBlock,
+    result: body::Slot,
+    result_ty: SsaTypeId,
+) -> bool {
+    body.slots.get(result.0) == Some(&EntityType::Value(result_ty))
+        && matches!(&entry.terminator, Some((body::RTerm::Return(Some(slot)), _)) if *slot == result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_same_typed_substitute_or_wrong_physical_type_is_not_the_actual_returned_result() {
+        use crate::ssa::model::Program;
+        let mut program = Program::default();
+        let module_id = program.add_module("thin-result");
+        let module = program.module_mut(module_id).unwrap();
+        let string = module.intern_type(SsaTypeKind::StringOwner);
+        let float = module.intern_type(SsaTypeKind::Float32);
+        let mut sources = lang_frontend::source::SourceMap::new();
+        let source = sources.add_source("thin-result.ko", "result").unwrap();
+        let span = sources.span(source, 0, 6).unwrap();
+        for result_ty in [string, float] {
+            let mut body = body::RefinedBody::default();
+            let block = body.block();
+            let invoked = body.slot(EntityType::Value(result_ty));
+            let substitute = body.slot(EntityType::Value(result_ty));
+            body.blocks[block.0].terminator = Some((body::RTerm::Return(Some(invoked)), span));
+            assert!(returns_exact_result(
+                &body,
+                &body.blocks[block.0],
+                invoked,
+                result_ty
+            ));
+            // The result identity is part of the narrow gate; matching types alone cannot authorize this.
+            body.blocks[block.0].terminator = Some((body::RTerm::Return(Some(substitute)), span));
+            assert!(!returns_exact_result(
+                &body,
+                &body.blocks[block.0],
+                invoked,
+                result_ty
+            ));
+            body.blocks[block.0].terminator = Some((body::RTerm::Return(Some(invoked)), span));
+            let wrong_ty = if result_ty == string { float } else { string };
+            assert!(!returns_exact_result(
+                &body,
+                &body.blocks[block.0],
+                invoked,
+                wrong_ty
+            ));
+        }
+    }
 }

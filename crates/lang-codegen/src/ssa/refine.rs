@@ -559,7 +559,7 @@ pub(in crate::ssa) fn lower_routed(
         ));
     }
     if let Some(thin) = thin_owned_worker {
-        thin_owned::checked_body(inputs, thin, &body)?;
+        thin_owned::checked_body(inputs, thin, &body, types)?;
     }
     #[cfg(test)]
     two_receiver_plan_test_support::record(function.id(), &body);

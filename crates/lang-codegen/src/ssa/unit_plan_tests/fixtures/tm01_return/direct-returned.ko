@@ -1,0 +1,8 @@
+class Returned(val n: Int) { deinit() { println("drop ${this.n}") } }
+fun callOnce(own body: move () -> Returned): Returned = body()
+fun main(): Unit {
+    val value = 20
+    val result = callOnce(move { Returned(21) })
+    println("${result.n}")
+    println("${value}")
+}
