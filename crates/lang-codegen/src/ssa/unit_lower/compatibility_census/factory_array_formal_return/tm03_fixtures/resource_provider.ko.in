@@ -1,0 +1,15 @@
+package app
+class R(val n: Int) { deinit() { println("drop item") } }
+fun make(): Array<R> {
+    println("make")
+    return arrayOf(R(7), R(8), R(9))
+}
+fun f(mode: Int): Int {
+    for (item in make()) {
+        if (item.n==7) { continue }
+        if (mode == 9) { return mode }
+        println("visit")
+        if (mode == 1) { break }
+    }
+    return 0
+}

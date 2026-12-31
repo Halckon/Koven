@@ -1,0 +1,14 @@
+package app
+fun make(): Array<Float> {
+    println("make")
+    return arrayOf(7.0f, 8.25f, 9.5f)
+}
+fun f(mode: Int): Int {
+    for (item in make()) {
+        if (item==7.0f) { continue }
+        if (mode == 9) { return mode }
+        println("visit")
+        if (mode == 1) { break }
+    }
+    return 0
+}
