@@ -8,7 +8,7 @@ impl Checker<'_, '_> {
         parameter: UnitTypeId,
     ) -> bool {
         matches!(&self.inputs.body, RefineBody::Lambda(thunk)
-            if thunk.mbc02_field.as_ref().is_some_and(|proof| proof.call == self.id(call)
+            if thunk.mbc02_field.as_deref().is_some_and(|proof| proof.call == self.id(call)
                 && proof.operand == self.id(operand) && proof.target == parameter))
     }
 }

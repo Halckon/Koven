@@ -143,7 +143,7 @@ pub(in crate::ssa) struct RefineThunkCapture {
 /// A lambda thunk instance lowered by the refinement layer (ADR-0034 §1).
 #[derive(Clone, Debug)]
 pub(in crate::ssa) struct RefineThunk {
-    pub(in crate::ssa) mbc02_field: Option<mbc02_field::Receipt>,
+    pub(in crate::ssa) mbc02_field: Option<Box<mbc02_field::Receipt>>,
     pub(in crate::ssa) enclosing: Option<UnitExpressionId>,
     pub(in crate::ssa) expression: lang_frontend::type_checking::UnitExpressionId,
     pub(in crate::ssa) body: StatementId,

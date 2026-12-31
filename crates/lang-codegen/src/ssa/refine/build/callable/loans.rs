@@ -221,7 +221,7 @@ impl Builder<'_, '_> {
         if let crate::ssa::refine::RefineBody::Lambda(thunk) = &self.inputs.body
             && let Some(proof) = thunk
                 .mbc02_field
-                .as_ref()
+                .as_deref()
                 .filter(|proof| proof.operand == self.unit(expression))
         {
             let proof = proof.clone();

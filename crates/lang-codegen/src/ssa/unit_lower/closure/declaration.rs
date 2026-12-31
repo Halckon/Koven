@@ -204,6 +204,7 @@ pub(in crate::ssa::unit_lower) fn refine_map_thunk(
             &plan.parameter_modes,
             plan.return_type,
         )
+        .map(Box::new)
     });
     thunk
 }
