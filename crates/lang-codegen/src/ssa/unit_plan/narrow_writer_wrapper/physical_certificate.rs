@@ -479,7 +479,6 @@ fn writer(f: &Function, plan: &SourceTape, environment: LoanId, int: SsaTypeId) 
                 return None;
             }
         }
-        _ => return None,
     }
     Some(())
 }
