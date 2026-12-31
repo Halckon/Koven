@@ -13,6 +13,54 @@ Socket、V1 其他缺口或 E5 复审。D10-R 编号只用于这里的核销；�
 没有混入 E2/E3 后续未合代码；§7 记录 R01/R02 5/5，§8 链接 R03/R04 12/12，并单列后继 R07 九例与三 main 路由诊断。
 R05/R06 后继固定 `fb58fc45` 的 12 布局实际邻控均已定位为 Compatibility（[诊断账本](unit-retirement-d10-r05-r06-evidence.md)）；后继 [Direct Unit 条件邻控](unit-retirement-d10-evidence.md#2026-12-28普通-direct-unit-条件邻控的定向迁移) 固定 c9dc 严格1/1 PASS，两布局新增8实际Refine，保留4合法Compatibility宽邻控；以下历史分母不累加为当前全集。
 
+## 2026-12-31 · 当前主干剩余核销（优先读本节）
+
+固定 official main `5fad120a5ee3efdf84c4a8d9c311365d62d73e1e`（tree `13425ddc9e24f8f3a0c4b23910ba457c41c81e2c`，#1026 已合入，#1023 已先合入）。本节对账实际 Git 源码与已有回执，不重新运行编译器/测试/CI；以下历史 §1–8 不改写其原分母。已消缺原例不另派开发；若存在局部剩余，以精确源码而非整条老 R 行再开工。
+
+### 实际证据与当前剩余普通消费者
+
+- #1023（main `9d6c1adc6`）推进原 grouped-prefix、nested loop、cross-file value If、nullable Map、constant 和旧入口回归迁移；#1026 又清理 16 个 dead test alias（55 行），Rc 正例归入普通路径，R06 窄双输出迁移、CF-X03 ordinary 接入与 BR-X04 **私有**观察合流。合入不等于重跑所有历史回执。
+- Rc `14163d8e1f71` 定向 1/1，四个 original presence（normal/break/continue/return）各 inspect/readResult/entry = 12R/0C/0U，有实际 branch/owner/cleanup、SSA/LLVM 及变异证明；回执 `e23-p0-d10-focused-14163d8e1f71-actual-20261231-131117`，identity `f642144d3d44fc0b57f2fd3fa9e7a9082e37c0858d17a75581aa16110f99e610`，results `2e4d0acf7a71f05e966ec08ffec611f2ce540cc5af771de81ca5e678c7985f8d`。后来 `16c7b706` 去掉唯一重复 forced 正例；`0b593d32` 合流实际2/2（Rc original + BR private native），不是 BR 普通入口。本轮不再把 Rc original 或已经消失的旧正例列为待开发。
+- #1026 精确 head `592fca760b9ca4ad398eab1b3fb9df0c712b5495`（tree `833eb42ee677b0f9c2a8a13a54ad548c0758ce8e`），定向5/5：CF 普通/feature 证明（四个合法替代仅行为/Basic 合同、两个 L0131 保留），R06 两 CG 与同对象 Project（4R/0C/0U）。回执 `e23-p0-d10-focused-592fca760b9c-actual-20261231-142432`，identity `1567ed5ba7958a164afc3f6f49ab5ba2a61baa98487cbade74088f6a0f3b2bc2`，results `ac12bdafe276321b5dee6da9ad8b0dc756294c2e5abd0d626aebb224aa0f2847`。#1026 PR Code CI 的 macOS D10/E2 作业取消，汇总因 abandoned 失败；用户批准先合入后 main 补验，不记双平台全绿。
+- 下方 **历史实际 C** = 在标明旧树真实观察到 Compatibility；**当前断言** = 5fad 普通路径测试完整 route assertion，尚未在该确切合并树运行；**待辨** = 未有确切 route 或当前源/证据未复核。不得将合法的“窄路径邻接负控”当语言拒绝；这些实际可生成的邻控本身就是 D10 后继候选，不授权扩大其他语言合同。
+
+| 剩余 ID（沿用旧编号）/ 优先级 | 原样与证据状态 | 责任、依赖与核销门 |
+|---|---|---|
+| R01–R04 / P1 对账 | 本页 §7–8 各独立树已证窄 original Refine；早期 worker/main、compound/Node 等 C 均有后继普通路径实证，不回填历史，也不重复开发 | D10 核候选实际源与 5fad 同源迁移是否已交付，已有严格证据复用。仅真实缺口再开工；依共享 owner、loan、checked/abort |
+| R05 / P1 | [Peer getter](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/v1_indexed_method_1498/peer_member.rs) 与 [numberOf helper](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/v1_indexed_method_1498/helper_forward.rs)：原一字段一方法三原例已证14R/0C/0U；历史 `b6d8a82a` 两字段和多成员，各 getter/helper 两布局共8C（独立分母）；5fad 同样有明确合法普通 SSA/LLVM 后 Compatibility 的断言 | D10 先精确观察，再复用 Shared receiver/member/forward 认证，不随意扩大 generic/可变/逃逸 ABI；主实例、实际调用目标、同 incoming loan、无 incoming End/Drop、正确输出/诊断 |
+| R06 / P0 | [nonempty prefix](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/r06_projection_factory/nonempty_prefix.rs) 的 `nonempty_false_prefix_wider_neighbors_follow_actual_spec1563_route`：历史合法 true-header/dynamic-header/ordinary-call 仍 C；#1026 已证 literal false 双输出与 SPEC-1563 interpolation，不再派这个工作；新增三输出邻控。当前 strict 测试要求六形状×双 layout：2 种 R、4 种 C（8观察），含实际 f 身份、SSA/LLVM 及双输出真实物理清理 | D10 只由原失败 shape 启动；输出/条件/副作用、provider source、exit、真实 End/Drop tape 不可假设。保留窄门边界，先证明原样同对象行为和真实 route；三输出不是既授权泛化 |
+| R07 / P0 | [frozen V1 Project](../../crates/lang-cli/src/frozen_project_routes/v1_spec1424.rs) 仍有实际 `loop_list`、`borrow_try`、`builder_capture` 观察器；#1023 变更了原件/覆盖；旧9/9与冻结13不能作全部真路径已覆盖证明。其余 V1 新源按已有验收/精确观测去重，当前确切 5fad 余量待辨 | D10 路由普查；V1 owner 原程序和实际缺陷，E2/E3 真合同缺口交其原 owner。不重跑无关已证原例 |
+| R07 · nested_key / P1 | [SPEC-1424 原件](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/spec1424_nested_key.rs)：历史 `0d7eff5c` 原 expression 6R 普通、真实 Project3R、stdout2B；相邻 `println((p.value))` 两布局历史2C；5fad `expression_field_output_adjacent_sources_do_not_use_the_new_lane` 只断言不获新 lane、SSA/LLVM 成功，未断言当前 C | D10 先确认该具体来源现 route，再决定是否有真剩余；保留 child loan identity/Print/End、无 incoming formal End/Drop |
+| R08 · N08 / P1 | [普通 Result 临时借用](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/n08_main_temporary.rs) `scalar_string_result_unproven_producer_operands_stay_compatibility`：计算实参 `single(3 + 2)`、具名 `single(x = 5)`、副作用 `single(effect())` 各双 layout，当前断言普通合法 SSA/6C；[prepared Result](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/result_temporary_borrow.rs) 有 computed producer 旧 C 控制，不能与普通6行直接合计 | 原 E3/TM02 owner；普通实际 route+producer/call return/temporary End→Drop 单独证明，旧静态 receipt 缺失不等于非法。先核真实 route、准备路径不替代普通证据；TM 能力替换专项另账 |
+| R14 · grouped consumer / P1 | [grouped_prefix_while_return](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/grouped_prefix_while_return.rs) `original_grouped_prefix_consumer_reports_actual_first_gate` 两邻控：两次 println；额外 Boolean 形参。当前 assert 真实普通各两布局4C，原窄 consumer 已 R（历史真实同对象3R），不重做原迁移 | D10；先实际观察而非只看 family，保留真实 incoming Shared 借用与返回前缀、输出/effect 顺序、owner/abort |
+| R08 · 合同依赖 / P0 | P0-03/04 条件资源、BR-X04 普通借用、RCB08 普通 stored capture 和 TM01 真实 build 缺口由原 E2/E3 各线独立承担；#1026 BR 私有证明不是普通生产覆盖。TM02/03 native 8+8 pass 尚待严格普通 route/物理证明 | D10 消费既有交付证据，不复制 frontend/codegen 实施；仅在对应严格合法路径闭合后纳入 D10 census |
+| R09 / P0 | 普通/生成 emitted inventory 仍未知全集；历史276/530/冻结164、生成 initializer 对照、ScopedWorker/OwnedNested 等原证据各有独立分母 | D10 真实 Project 同对象逐 ID/role/source＋入边，普通与 generated/未知/拒绝分账；不将缺事件或未识别函数算 Refine |
+
+以上不是新语言演进清单，也不声称当前树仍恰有表中历史 C 数总和；源级断言与真实运行严格分开。任何相邻旧合法 fixture 未实际报告 route，先登记待辨再决定是否消缺；不为凑条目重测既有证据。依赖先后：R05/R06 等已经具体定位的合法路由与 R07/R09 分母完善可并行，R08 由对应 owner 完成；R10–13 生产调用边、R14–15 旧 oracle 接续，最后 R16–17 退役/验收关闭。
+
+### R14/R15 · 当前强制旧测试消费者清册（33 直接调用 / 20 文件）
+
+在上述 5fad 实际源码 `git grep -n 'with_per_family_lowering(' -- crates/lang-codegen/src`，不计间接包装/函数定义，#999 的45/26→当前33/20；#1023 的34→#1026 的33 是 Rc 正例迁移减1，剩余是实际比较、旧边界/拒绝、故障/观察控制，并非33个合法生产 fallback。以下路径相对 `crates/lang-codegen/src/`（固定 5fad 起始行），每点仍需替代或确认退役后的故障/拒绝语义，不能按数量直接删测试。
+
+| 分组 / 计数 | 文件与行 / 当前职责 |
+|---|---|
+| T01 · 3 / 2 | `project_route_observation.rs:629,638` 双向嵌套 observer 拒绝（故障/作用域）；`ssa/refine_subset_tests/scalar.rs:323` 明确 forced 控制 |
+| T02 · 7 / 5 | `llvm/debug_local_tests.rs:614` 独立 DWARF 旧布局；`native_comma_when_cleanup_tests.rs:500` dead-callable native 旧对照；`native_nullable_when_tests/sibling_route.rs:68`、`native_resource_map_loop_tests.rs:674` 旧边界；`native_return_control_tests.rs:171,199,523` 普通/forced return、RHS 与实参退出对照 |
+| T03 · 3 / 3 | `ssa/d10_loop_replay_tests.rs:164` loop replay 对照；`ssa/lower_frontend_cfg_ownership_unit_comparison_tests.rs:74` lower_roots 比较；`ssa/unit_lower/control/conditional.rs:593` cfg(test) 私有恢复/结构见证，不是独立生产入口 |
+| T04 · 9 / 8 | `ssa/lower_frontend_resource_deinit_tests.rs:328` generic receiver 拒绝；`ssa/rc_nullable_while_bounded_tests.rs:337`、`rc_nullable_while_memory_document_tests.rs:62`、`rc_nullable_while_observation_tests.rs:239,887` parity / payload 与 string-when 拒绝；`ssa/unit_field_borrow_tests.rs:932` 双路 evaluation order；`ssa/unit_field_replace_tests/temporary_copy_cleanup.rs:31` 旧路由关闭；`ssa/unit_lower_borrow_tests.rs:193`、`unit_lower_closure_tests.rs:892` unsupported 原子边界 |
+| T05 · 11 / 2 | `ssa/refine_tests/map_condition_tests.rs:389,412,536,576,624,669,717,763,831` 已退役家族的边界/拒绝；`ssa/text_extension_tests.rs:271,317` nullable String 嵌套/前缀拒绝及原 owned parameter 结果对照 |
+
+真正退役按 oracle 的合同，不是仅删除强制 wrapper：T01 故障观察保留独立等义负控；T02 先固定旧 DWARF 物理布局、真实 native/abort、cleanup；T03 需准确 branch/loop phi、loan 后继和退出；T04 需原 source/owner/loan/end/drop 和原错误；T05 保留故意不支持及旧入口关闭的检查，不得把所有 UnsupportedNode 改作通行。已删除 nested Continue/Break 的旧路径依已有 modern source/极性 oracle，Rc original 依普通清理见证，dead test alias 仅清理无消费者的适配；不重复。旧 Single 私有 checker / lower_frontend 实际测试消费者仍保留，R15 仅已证明别名等死壳可先收缩；公开 driver 同一路由、diagnostic kind/span/label/order 不能损失。
+
+### R10–R13 / R16–R17 · 删除闸门与顺序
+
+- 5fad 实际 `ssa/refine/route.rs` 仍有多处 Compatibility 选择（末端 `!accepts`，161 行）；`ssa/unit_lower/planned_body.rs:661,879` 实际生产 compatibility 标志与 `UnitExpressionLowerer` 构造，尚未退役。先维护普通/生成消费者登记，逐函数证明真实调用边空，再删仅旧 body 使用的私有实现；不要改硬错误假装关闭 fallback。
+- 固定物理规模（含空行/注释/行内测试；测试名粗筛同旧口径）`unit_lower.rs + unit_lower/**/*.rs` 208文件/88,596行，其中命名测试123/51,366，其余85/37,230；旧 `lower_frontend` 七文件866行，整个模块 test-only 仍有消费者。**37,230 行是当前审计范围，不是删除量**，不与旧3.5万或其他测试累计。当前没有已确认且可立即整块删除的生产实现；shared closure/type lowering/type planning/orchestrate/provider/preflight/const/Basic/末端 verifier 必须按真实引用保留或最小迁址。
+- R10 依 R01–R09 检查全部合法的 ordinary/generated route 归类（含 legacy-no-refine-entry，不自动为0），同时合法源码原输出、故意拒绝和资源 oracle 不退化；R11/R12 准确标记只旧实现和真共享，R13 双入口一致的实际产物/诊断，不另做 driver。R14/R15 可并行有等价 modern 证据的独立旧壳与 oracle 收缩，不破坏仍需的 parity、负控和故障合同。
+- R16 只有通过生产完整消费者图＋测试替代门后，才分批删除 `migrated_family_compatibility`、dispatcher fallback、per-family body、test-only ForcedPerFamily 及独立 Single 旧实现。R17 最终验收：当前最终树普通/扩展/实际 V1 Spec 语料及真实 Project 同对象所有合法 ordinary/generated 0 Compatibility、0 legacy、0 未归类；实际资源、SSA/LLVM、native、诊断和适用双入口/双平台、独立架构复审、工程与精确头 CI。取消不是通过。Socket Linux FD、V1 新缺口及 E5 审计独立分工。最终才同步 SPEC-0341 / Roadmap 状态；目前均保持 in-progress。
+
+本节只登记有限已知剩余和依赖，未新增设计范围、未启用任何 Spec/Guide、未实施或删除生产代码。
+
 ## 1. 当前结论与分母
 
 单文件与 Project 已在生产共用 Unit 检查/编排；仍有普通 Unit 函数体在实际准入后走 per-family

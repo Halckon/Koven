@@ -4,6 +4,8 @@
 
 早期对账基线：main `dd519fc3`（#917，Guide v0.96）。按语义能力分家族，容器或入口只作标签。与 [E2 清单](../ownership-contracts/coverage-checklist.md) 共用源码，但前端接受、Refine/SSA 和原生通过分别记账。这里不改变 Guide 或 v1.0 门槛。
 
+D10 当前剩余真实消费者、生成路由与旧 oracle 退役独立对账见 [D10 剩余核销清单](../../docs/architecture/unit-retirement-d10-checklist.md)，不改变本页历史分母。
+
 ## 交付状态与证据边界
 
 对账基线：main `aaefbdff`（#929，Guide v0.99）。
