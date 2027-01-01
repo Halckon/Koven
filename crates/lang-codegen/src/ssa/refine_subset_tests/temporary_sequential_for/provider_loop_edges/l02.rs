@@ -142,14 +142,16 @@ fun main(): Unit { f(true); println("between"); f(false) }"#;
         assert_eq!(span.source_id(), source_span.source_id());
         assert!(span.start() <= source_span.start() && source_span.end() <= span.end());
         let entry = unit.declaration("main", SymbolKind::Function);
-        let ((lowered, routes), visited) = observe_partial(&[span], || {
-            crate::ssa::refine::observe_routing(|| unit.lower_entry(entry))
+        let (((lowered, routes), completed), visited) = observe_partial(&[span], || {
+            crate::ssa::unit_lower::compatibility_census::observe(|| {
+                crate::ssa::refine::observe_routing(|| unit.lower_entry(entry))
+            })
         });
         let (program, entry) = match lowered {
             Ok(value) => value,
             Err(error) => {
                 println!(
-                    "L02 rooted={rooted} lowering-rejected visited={visited} partial-refine={routes:?} error={error:?}"
+                    "L02 rooted={rooted} lowering-rejected visited={visited} partial-refine={routes:?} partial-completed={completed:?} error={error:?}"
                 );
                 continue;
             }
@@ -166,9 +168,23 @@ fun main(): Unit { f(true); println("between"); f(false) }"#;
         let [f] = functions.as_slice() else {
             panic!("one actual original worker");
         };
-        let refine = routes.contains(&f.name);
+        let key = (f.name.clone(), span.start(), span.end());
+        let paths = completed
+            .iter()
+            .filter_map(|(&path, rows)| rows.contains(&key).then_some(path))
+            .collect::<Vec<_>>();
+        let route = match paths.as_slice() {
+            [] => "unclassified",
+            [path] => *path,
+            _ => panic!("ambiguous completed route for {key:?}: {paths:?}"),
+        };
+        assert_eq!(
+            route == "refine",
+            routes.contains(&f.name),
+            "actual Refine and completed census disagree for {key:?}"
+        );
         println!(
-            "L02 rooted={rooted} worker={:?} refine={refine} SSA/LLVM-verified visited={visited}",
+            "L02 rooted={rooted} worker={:?} span={span:?} key={key:?} actual-route={route} SSA/LLVM-verified visited={visited}",
             f.id
         );
 
@@ -226,9 +242,9 @@ fun main(): Unit { f(true); println("between"); f(false) }"#;
         println!(
             "L02 actual-owner={owner:?} root={root:?} source-loan={source_loan:?} element={element:?}"
         );
-        // Both routes must preserve custody, but only the Refine route is
-        // required to obey the existing exact ordinary Array CFG layout.
-        if refine {
+        // Only the completed Refine route uses the existing exact ordinary
+        // Array CFG oracle. Other paths report their actual cleanup tape.
+        if route == "refine" {
             assert_sequential_provider_continue_and_exhaustion(f, *owner, root, &preheader, SOURCE);
         } else {
             for block in &f.blocks {
@@ -246,7 +262,7 @@ fun main(): Unit { f(true); println("between"); f(false) }"#;
                     .map(|i| (i.origin.span(), &i.operation))
                     .collect::<Vec<_>>();
                 println!(
-                    "L02 actual-compatibility block={:?} cleanup={physical:?} terminator={:?}",
+                    "L02 actual-route={route} block={:?} cleanup-observed={physical:?} terminator={:?}",
                     block.id, block.terminator
                 );
             }
