@@ -17,6 +17,12 @@ use super::{
 };
 use crate::ssa::{LoweringError, LoweringErrorKind};
 
+#[path = "runtime_layout_predicates.rs"]
+mod predicates;
+use self::predicates::{
+    is_box_or_rc, is_heap_intrinsic, nominal_payload, nullable_scalar_field_inner,
+};
+
 pub(super) fn classify_runtime_type_demands(
     typed: &CompilationUnitTypes,
     parsed_by_source: &[&ParsedFile],
@@ -391,15 +397,8 @@ fn supported_nested_runtime_field_recipe(
             return true;
         }
         // 可空字段沿用非空字段的 recipe（SPEC-1525 堆句柄、SPEC-1561 名义类型），类型实参不另放宽。
-        let box_or_rc = matches!(
-            typed.types().get(*inner),
-            Some(UnitTypeKind::Intrinsic {
-                constructor: IntrinsicTypeConstructor::Box | IntrinsicTypeConstructor::Rc,
-                ..
-            })
-        );
         return (nominal_payload(typed, *inner)
-            || box_or_rc
+            || is_box_or_rc(typed, *inner)
             || (owner.kind() == NominalKind::Class && is_heap_intrinsic(typed, *inner)))
             && supported_nested_runtime_field_recipe_with(
                 typed,
@@ -409,62 +408,6 @@ fn supported_nested_runtime_field_recipe(
             );
     }
     supported_nested_runtime_field_recipe_with(typed, owner, template, &mut BTreeSet::new())
-}
-
-/// class、值类与枚举：它们的可空形式已有布局与析构规则。
-fn nominal_payload(typed: &CompilationUnitTypes, ty: UnitTypeId) -> bool {
-    matches!(
-        typed.types().get(ty),
-        Some(UnitTypeKind::Nominal { declaration, .. })
-            if typed
-                .signatures()
-                .declaration(*declaration)
-                .and_then(|signature| signature.nominal())
-                .is_some_and(|nominal| matches!(
-                    nominal.kind(),
-                    NominalKind::Class | NominalKind::ValueClass | NominalKind::EnumClass
-                ))
-    )
-}
-
-/// 顺序容器、Map、`Box` 与 `Rc`：它们的可空形式已有布局与析构规则。
-fn is_heap_intrinsic(typed: &CompilationUnitTypes, ty: UnitTypeId) -> bool {
-    matches!(
-        typed.types().get(ty),
-        Some(UnitTypeKind::Intrinsic {
-            constructor: IntrinsicTypeConstructor::Array
-                | IntrinsicTypeConstructor::List
-                | IntrinsicTypeConstructor::MutableList
-                | IntrinsicTypeConstructor::Map
-                | IntrinsicTypeConstructor::MutableMap
-                | IntrinsicTypeConstructor::Box
-                | IntrinsicTypeConstructor::Rc,
-            ..
-        })
-    )
-}
-
-/// SPEC-0946：直接可空字段的 Copyable 标量内层，与 `T?` 代入标量后同走 ADR-0033 内联可空布局
-/// （存在位 + 内联载荷）。`Unit?` 的载荷为零大小，仍由存在位区分空值。
-fn nullable_scalar_field_inner(typed: &CompilationUnitTypes, inner: UnitTypeId) -> bool {
-    matches!(
-        typed.types().get(inner),
-        Some(UnitTypeKind::Builtin(
-            BuiltinType::Boolean
-                | BuiltinType::Unit
-                | BuiltinType::Char
-                | BuiltinType::Float
-                | BuiltinType::Double
-                | BuiltinType::Byte
-                | BuiltinType::Short
-                | BuiltinType::Int
-                | BuiltinType::Long
-                | BuiltinType::UByte
-                | BuiltinType::UShort
-                | BuiltinType::UInt
-                | BuiltinType::ULong
-        ))
-    )
 }
 
 fn supported_nested_runtime_field_recipe_with(
