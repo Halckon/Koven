@@ -311,6 +311,28 @@ impl Checker<'_, '_> {
                 return None;
             }
         }
+        self.tm_x01_closed_worker_points(
+            scope,
+            item,
+            [*then_branch, *other],
+            [control, *condition, *yes, *no],
+        )
+    }
+
+    /// Shared source-qualified worker guard, also required by the R08 caller.
+    /// Only the independently authenticated expression worker is eligible.
+    pub(in crate::ssa::refine::subset) fn tm_x01_closed_worker_points(
+        &self,
+        scope: lang_frontend::source::Span,
+        item: lang_frontend::ast::ItemId,
+        branches: [lang_frontend::ast::StatementId; 2],
+        expressions: [lang_frontend::ast::ExpressionId; 4],
+    ) -> Option<()> {
+        let inputs = self.inputs;
+        let typed = inputs.typed;
+        let index = inputs.drop_index?;
+        let drops = inputs.owned.drops();
+        let point = UnitDropPoint::ControlTransfer(self.id(expressions[0]));
         let receiver_drops = inputs.owned.conditional_receiver_drops();
         if !index
             .conditional_candidates(inputs.names, inputs.source_unit, scope, receiver_drops)?
@@ -322,14 +344,14 @@ impl Checker<'_, '_> {
             inputs.source_unit,
             item,
         ))];
-        for stmt in [*then_branch, *other] {
+        for stmt in branches {
             let id = UnitStatementId::new(inputs.source_unit, stmt);
             points.extend([
                 UnitDropPoint::AfterStatement(id),
                 UnitDropPoint::LoopExit(id),
             ]);
         }
-        for expr in [control, *condition, *yes, *no] {
+        for expr in expressions {
             let id = self.id(expr);
             if typed.expression_falls_through(id) != Some(true)
                 || typed.call(id).is_some()

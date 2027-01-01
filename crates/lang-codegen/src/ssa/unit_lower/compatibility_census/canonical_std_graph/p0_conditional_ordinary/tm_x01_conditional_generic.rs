@@ -1,6 +1,7 @@
 //! TM-X01: source-aware original CLI probes for actual ordinary Float and String
 //! specialization. First lowering errors retain their original source span.
 use super::super::*;
+mod r08_caller;
 use crate::ssa::{refine::route_gate_trace, unit_lower::lower_owned_unit_with_entry};
 use lang_frontend::{
     ownership_checking::{
@@ -10,6 +11,7 @@ use lang_frontend::{
     parser::Expression,
     type_checking::{BuiltinType, ParameterMode, UnitCallTarget, UnitExpressionId},
 };
+use r08_caller::Variant;
 
 const CLI: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -87,8 +89,15 @@ fn inside(scope: lang_frontend::source::Span, span: lang_frontend::source::Span)
         && span.end() <= scope.end()
 }
 
-fn inspect(case: Case, explicit: bool, project: bool) {
-    let original = source(case, explicit);
+fn inspect(
+    case: Case,
+    explicit: bool,
+    project: bool,
+    caller_ledger: bool,
+    strict_r08: bool,
+    variant: Variant,
+) {
+    let original = variant.prepare(&source(case, explicit));
     let project_text = format!("package app\n{original}");
     let (root, path, text) = if project {
         ("src", "app/Main.ko", project_text.as_str())
@@ -140,7 +149,11 @@ fn inspect(case: Case, explicit: bool, project: bool) {
         assert_eq!(span.source_id(), source);
         (actor, span)
     };
-    let (pick, pick_span) = actor("pick");
+    let (pick, pick_span) = actor(if variant == Variant::Renamed {
+        "choose"
+    } else {
+        "pick"
+    });
     let (main, main_span) = actor("main");
     let owner = pick.source_unit();
     assert_eq!(main.source_unit(), owner);
@@ -282,6 +295,133 @@ fn inspect(case: Case, explicit: bool, project: bool) {
             sources.slice(drop.value_origin())
         );
     }
+    if caller_ledger {
+        use lang_frontend::{
+            ownership_checking::UnitDropPoint,
+            type_checking::{UnitItemId, UnitStatementId},
+        };
+        // Observe actual source/point facts before selecting a new route family.
+        let mut points = vec![UnitDropPoint::FunctionEntry(UnitItemId::new(
+            owner,
+            main.root(),
+        ))];
+        let mut count = (0, 0);
+        for (expr, node) in ast
+            .expressions()
+            .iter()
+            .filter(|(_, n)| inside(main_span, n.span()))
+        {
+            let id = UnitExpressionId::new(owner, expr);
+            points.extend([
+                UnitDropPoint::AfterExpression(id),
+                UnitDropPoint::AfterBinaryOperands(id),
+                UnitDropPoint::CallReturn(id),
+                UnitDropPoint::ControlTransfer(id),
+                UnitDropPoint::LambdaEntry(id),
+                UnitDropPoint::BeforeReplacement(id),
+                UnitDropPoint::AfterReplacement(id),
+            ]);
+            println!(
+                "R08 caller expr={id:?} span={:?} text={:?} type={:?} category={:?} falls={:?} completed={} refs={:?}",
+                node.span(),
+                sources.slice(node.span()),
+                typed.types().expression_type(id),
+                typed.types().expression_category(id),
+                typed.types().expression_falls_through(id),
+                product.call_argument_completed(id),
+                names.names().references_at(owner, node.span())
+            );
+            if let Some(call) = typed.types().call(id) {
+                assert_eq!(call.expression(), id);
+                if call.target() == UnitCallTarget::Declaration(pick.id()) {
+                    count.0 += 1;
+                } else if call.prints_line() {
+                    count.1 += 1;
+                } else {
+                    panic!("unexpected caller call {call:?}");
+                }
+                println!(
+                    "R08 caller call={call:?} entered={} dispatch={:?}",
+                    product.call_site_was_entered(id),
+                    product.call_may_dispatch(id)
+                );
+                assert!(product.call_site_was_entered(id));
+                assert_eq!(product.call_may_dispatch(id), Some(true));
+                for row in product.call_argument_contracts_for(id) {
+                    println!("R08 caller argument contract={row:?}");
+                }
+                for row in product.value_deliveries().iter().filter(|r| r.call() == id) {
+                    println!("R08 caller value delivery={row:?}");
+                }
+                for row in product.loans_ending_at(id) {
+                    println!("R08 caller loan={row:?}");
+                }
+            }
+        }
+        assert_eq!(count, (2, 2), "original two producer and two print calls");
+        for (stmt, node) in ast
+            .statements()
+            .iter()
+            .filter(|(_, n)| inside(main_span, n.span()))
+        {
+            let id = UnitStatementId::new(owner, stmt);
+            points.extend([
+                UnitDropPoint::AfterStatement(id),
+                UnitDropPoint::LoopExit(id),
+            ]);
+            println!("R08 caller stmt={id:?} span={:?}", node.span());
+        }
+        let name_unit = names.names().source_units().get(owner.index()).unwrap();
+        for root in product
+            .formed_owned_locals()
+            .iter()
+            .filter(|r| r.source_unit() == owner)
+        {
+            let symbol = name_unit
+                .resolution()
+                .symbols()
+                .get(root.symbol().index())
+                .unwrap();
+            if inside(main_span, symbol.span()) {
+                println!(
+                    "R08 caller formed local={root:?} span={:?} type={:?} kind={:?}",
+                    symbol.span(),
+                    typed.types().symbol_type(*root),
+                    product.binding_kind(*root)
+                );
+            }
+        }
+        for row in product
+            .drops()
+            .iter()
+            .filter(|r| points.contains(&r.point()) || inside(main_span, r.value_origin()))
+        {
+            println!("R08 caller drop={row:?}");
+        }
+        for row in product
+            .conditional_receiver_drops()
+            .iter()
+            .filter(|r| points.contains(&r.point()) || inside(main_span, r.value_origin()))
+        {
+            println!("R08 caller conditional receiver drop={row:?}");
+        }
+        for row in product
+            .direct_call_loan_ends()
+            .iter()
+            .filter(|r| points.contains(&r.point()) || inside(main_span, r.loan().begin_span()))
+        {
+            println!("R08 caller direct end={row:?}");
+        }
+        for row in product
+            .borrow_results()
+            .ends()
+            .iter()
+            .filter(|r| points.contains(&r.point()))
+        {
+            println!("R08 caller borrow binding end={row:?}");
+        }
+        println!("R08 caller ledger observed only; proposed family admission NOT proven");
+    }
     let view = owned_compilation_unit_view(sources, &inputs, names, &env, &typed, &owned)
         .expect("actual sealed ordinary Unit");
     let lower = || {
@@ -318,7 +458,14 @@ fn inspect(case: Case, explicit: bool, project: bool) {
             crate::llvm::render_verified_program_with_entry(&program, entry)
                 .expect("actual ordinary LLVM");
             println!("actual SSA/LLVM verified; native not run (observation only)");
-            if !explicit {
+            if caller_ledger {
+                r08_caller::log_tape(&program, entry, main_span);
+            }
+            if strict_r08 {
+                let checks = (&routes, explicit || variant == Variant::Reversed);
+                r08_caller::assert_caller(&program, entry, pick_span, main_span, checks);
+            }
+            if !explicit && variant != Variant::Reversed {
                 match case {
                     Case::Float => assert_float_selection(&program, entry, pick_span, &routes),
                     Case::String => {
@@ -335,7 +482,7 @@ macro_rules! observation {
         #[test]
         #[ignore = "TM-X01 original ordinary strict route and physical cleanup; native acceptance separate"]
         fn $name() {
-            inspect($case, $explicit, $project);
+            inspect($case, $explicit, $project, false, false, Variant::Original);
         }
     };
 }
@@ -345,6 +492,18 @@ observation!(string_expression_single, Case::String, false, false);
 observation!(string_expression_project, Case::String, false, true);
 observation!(float_explicit_control, Case::Float, true, false);
 observation!(string_explicit_control, Case::String, true, false);
+
+#[test]
+#[ignore = "D10 R08 caller ledger only; existing Compatibility route may remain"]
+fn r08_string_caller_ledger_single() {
+    inspect(Case::String, false, false, true, false, Variant::Original);
+}
+
+#[test]
+#[ignore = "D10 R08 caller ledger only; existing Compatibility route may remain"]
+fn r08_string_caller_ledger_project() {
+    inspect(Case::String, false, true, true, false, Variant::Original);
+}
 
 /// Walk each actual acyclic CFG edge with its own block-parameter transport.
 /// A copy/read never invents a new origin; each path must select its exact formal.

@@ -442,6 +442,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                 || checker.linear_scalar_body()
                 || checker.closed_float_scalar_loop()
                 || checker.tm_x01_conditional()
+                || checker.r08_string_conditional_driver().is_some()
                 || checker.literal_or_same_root_string_driver()
                 || checker.tm03b_owned_literal_string_driver()
                 || checker.r05_owner_driver()
