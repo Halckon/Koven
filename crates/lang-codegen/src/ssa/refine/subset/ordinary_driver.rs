@@ -2,6 +2,7 @@
 mod r01_same_root;
 mod r05_local_owners;
 mod r14_shared_output;
+mod tm03b_string;
 use super::{Checker, RefineBody, source_function_identity::source_function_item};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},

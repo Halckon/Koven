@@ -16,6 +16,7 @@ struct Row {
     factory: Vec<(Span, &'static str, bool)>,
     callbacks: Vec<&'static str>,
     expression_field_output: Vec<bool>,
+    tm03b_string_driver: Vec<bool>,
 }
 struct Observation {
     expected: Vec<Key>,
@@ -125,6 +126,30 @@ pub(in crate::ssa) fn assert_expression_field_output(scope: Span, accepted: bool
             assert!(
                 !values.contains(&true),
                 "adjacent source must not use new expression admission: {values:?}"
+            );
+        }
+    });
+}
+
+pub(in crate::ssa) fn tm03b_string_driver(span: Span, accepted: bool) {
+    record(span, |row| row.tm03b_string_driver.push(accepted));
+}
+
+pub(in crate::ssa) fn assert_tm03b_string_driver(span: Span, expected: bool) {
+    TRACE.with(|slot| {
+        let slot = slot.borrow();
+        let trace = slot.as_ref().expect("actual scoped route observation");
+        let row = trace.rows.get(&span).expect("actual caller entry");
+        if expected {
+            assert_eq!(
+                row.tm03b_string_driver,
+                [true],
+                "one actual new family admission: {row:?}"
+            );
+        } else {
+            assert!(
+                !row.tm03b_string_driver.contains(&true),
+                "adjacent source must not use the new family: {row:?}"
             );
         }
     });

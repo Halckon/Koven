@@ -35,13 +35,21 @@ fn check(
     constructor: &str,
     kind: IntrinsicTypeConstructor,
     ssa_kind: SequentialContainerKind,
+    renamed: bool,
 ) {
     let (element, seed_text, builtin) = case.input();
     let layout = if project { "project" } else { "memory" };
     println!("TM03b {element}/{container}/{layout}: start actual frontend");
     let (mut p, q) = original(container, constructor);
+    let provider_name = if renamed { "makePresence" } else { "nullable" };
+    if renamed {
+        p = p
+            .replace("nullable(own x: T)", "makePresence(own seed: T)")
+            .replace("present: T? = x", "present: T? = seed");
+        assert!(p.contains("makePresence(own seed: T)"));
+    }
     let authored_call = format!(
-        "{}nullable<{element}>({seed_text})",
+        "{}{provider_name}<{element}>({seed_text})",
         if project { "p." } else { "" }
     );
     let mut q = q.replace("p.nullable<Int>(1)", &authored_call);
@@ -75,7 +83,7 @@ fn check(
     let (name_env, type_env) = standard_environments();
     let (names, typed, owned) = analyze(&sources, &inputs, &name_env, &type_env);
     let entry = declaration(&names, if project { "q" } else { "p" }, "entry");
-    let nullable = declaration(&names, "p", "nullable");
+    let nullable = declaration(&names, "p", provider_name);
     let span = |id: DeclarationId, file: &lang_frontend::parser::ParsedFile| {
         let row = &names.names().index().declarations()[id.index()];
         assert_eq!(row.id(), id);
@@ -139,7 +147,11 @@ fn check(
     let (lowered, routes) =
         if matches!(case, Case::String) && ssa_kind == SequentialContainerKind::Array {
             let (result, visited) =
-                crate::ssa::refine::route_gate_trace::observe_partial(&[q_span], lower);
+                crate::ssa::refine::route_gate_trace::observe_partial(&[q_span], || {
+                    let result = lower();
+                    crate::ssa::refine::route_gate_trace::assert_tm03b_string_driver(q_span, true);
+                    result
+                });
             assert!(
                 visited,
                 "TM03b String/Array/{layout}: actual caller entry was not observed"
@@ -460,7 +472,15 @@ macro_rules! cases {
                     SequentialContainerKind::MutableList,
                 ),
             ] {
-                check($case, $project, container, constructor, kind, physical);
+                check(
+                    $case,
+                    $project,
+                    container,
+                    constructor,
+                    kind,
+                    physical,
+                    false,
+                );
             }
         }
     };
@@ -474,3 +494,87 @@ cases!(tm03b_string_memory, Case::String, false);
 cases!(tm03b_string_project, Case::String, true);
 cases!(tm03b_resource_memory, Case::Resource, false);
 cases!(tm03b_resource_project, Case::Resource, true);
+
+#[test]
+#[ignore = "TM03b String same generic provider and formal, renamed"]
+fn tm03b_string_renamed_provider_and_formal_both_layouts() {
+    for project in [false, true] {
+        check(
+            Case::String,
+            project,
+            "Array",
+            "arrayOf",
+            IntrinsicTypeConstructor::Array,
+            SequentialContainerKind::Array,
+            true,
+        );
+    }
+}
+
+#[test]
+#[ignore = "TM03b neighbor family observation, not a new route contract"]
+fn tm03b_string_adjacent_operands_do_not_use_narrow_family() {
+    for project in [false, true] {
+        for variant in [
+            "grouped",
+            "computed",
+            "named",
+            "extra_statement",
+            "borrowed",
+        ] {
+            let (mut p, q) = original("Array", "arrayOf");
+            let prefix = if project { "p." } else { "" };
+            let call = match variant {
+                "grouped" => format!(r#"{prefix}nullable<String>(("fresh"))"#),
+                "computed" => format!(r#"{prefix}nullable<String>("fr" + "esh")"#),
+                "named" => format!(r#"{prefix}nullable<String>(x = "fresh")"#),
+                "extra_statement" | "borrowed" => format!(r#"{prefix}nullable<String>("fresh")"#),
+                _ => unreachable!(),
+            };
+            let mut q = q.replace("p.nullable<Int>(1)", &call);
+            if variant == "borrowed" {
+                p = "package p\nfun <T> nullable(borrow x: T): Int { val empty: Array<T> = arrayOf(); return empty.size }".into();
+            }
+            if variant == "extra_statement" {
+                q = q.replace("if (", "println(\"prefix\")\n                if (");
+            }
+            if !project {
+                p.push_str(&q.replace("package q", ""));
+            }
+            let mut sources = SourceMap::new();
+            let (p_src, provider) = parsed(&mut sources, "p/provider.ko", &p);
+            let second = project.then(|| parsed(&mut sources, "q/consumer.ko", &q));
+            let consumer = second.as_ref().map_or(&provider, |(_, file)| file);
+            let q_src = second.as_ref().map_or(p_src, |(source, _)| *source);
+            let inputs = if project {
+                vec![
+                    SourceUnitInput::new("root", "p/provider.ko", p_src, &provider),
+                    SourceUnitInput::new("root", "q/consumer.ko", q_src, consumer),
+                ]
+            } else {
+                vec![SourceUnitInput::memory_document(p_src, &provider)]
+            };
+            let (name_env, type_env) = standard_environments();
+            let (names, typed, owned) = analyze(&sources, &inputs, &name_env, &type_env);
+            let entry = declaration(&names, if project { "q" } else { "p" }, "entry");
+            let row = &names.names().index().declarations()[entry.index()];
+            let scope = consumer.ast().items().get(row.root()).unwrap().span();
+            assert_eq!(scope.source_id(), q_src);
+            let (lowered, visited) =
+                crate::ssa::refine::route_gate_trace::observe_partial(&[scope], || {
+                    let result = lower_scalar_unit_with_entry(
+                        &sources, &inputs, &names, &type_env, &typed, &owned, entry,
+                    );
+                    crate::ssa::refine::route_gate_trace::assert_tm03b_string_driver(scope, false);
+                    result
+                });
+            assert!(visited, "{variant}/{project}: actual entry not observed");
+            // These are family-negative, not necessarily compiler-negative.
+            // Existing independent routes can still lower them correctly.
+            let (program, id) =
+                lowered.unwrap_or_else(|error| panic!("{variant}/{project}: {error:?}"));
+            verify_program(&program).unwrap();
+            crate::llvm::render_verified_program_with_entry(&program, id).unwrap();
+        }
+    }
+}
