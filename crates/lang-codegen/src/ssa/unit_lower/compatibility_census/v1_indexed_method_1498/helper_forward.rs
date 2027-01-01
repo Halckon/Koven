@@ -162,7 +162,7 @@ fun main(): Unit { val p = Peer(7); val n = numberOf(p); println("${n}") }
         .replace("= this.id }", "= this.id; fun other(): Int = 0 }")
         .replace(
             r#"println("${n}") }"#,
-            r#"println("${n}"); println(p.other()) }"#,
+            r#"println("${n}"); val sibling = p.other(); println("${sibling}") }"#,
         );
     let cases = [
         (body.to_owned(), "refine", false),
