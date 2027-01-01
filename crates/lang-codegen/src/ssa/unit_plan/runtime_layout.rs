@@ -160,11 +160,21 @@ fn runtime_storage_depends_on(
             .try_fold(false, |found, nested| {
                 Ok(found || runtime_storage_depends_on(typed, nested, dependent, visiting, span)?)
             }),
-        Some(UnitTypeKind::Intrinsic { arguments, .. }) => {
+        Some(UnitTypeKind::Intrinsic {
+            constructor,
+            arguments,
+        }) => {
+            let heap_indirection = matches!(
+                constructor,
+                IntrinsicTypeConstructor::Box | IntrinsicTypeConstructor::Rc
+            );
             arguments
                 .iter()
                 .copied()
                 .try_fold(false, |found, argument| {
+                    if heap_indirection && visiting.contains(&argument) {
+                        return Ok(found || argument == dependent);
+                    }
                     Ok(found
                         || runtime_storage_depends_on(typed, argument, dependent, visiting, span)?)
                 })
@@ -381,7 +391,15 @@ fn supported_nested_runtime_field_recipe(
             return true;
         }
         // 可空字段沿用非空字段的 recipe（SPEC-1525 堆句柄、SPEC-1561 名义类型），类型实参不另放宽。
+        let box_or_rc = matches!(
+            typed.types().get(*inner),
+            Some(UnitTypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::Box | IntrinsicTypeConstructor::Rc,
+                ..
+            })
+        );
         return (nominal_payload(typed, *inner)
+            || box_or_rc
             || (owner.kind() == NominalKind::Class && is_heap_intrinsic(typed, *inner)))
             && supported_nested_runtime_field_recipe_with(
                 typed,
@@ -473,6 +491,7 @@ fn supported_nested_runtime_field_recipe_with(
             constructor,
             IntrinsicTypeConstructor::List
                 | IntrinsicTypeConstructor::Array
+                | IntrinsicTypeConstructor::Box
                 | IntrinsicTypeConstructor::Rc
                 // SPEC-0919：`Channel<T>` 的端点字段只是按元素类型参数化的指针。
                 | IntrinsicTypeConstructor::Sender

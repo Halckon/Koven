@@ -116,14 +116,18 @@ impl RefineInputs<'_> {
             .declaration(*declaration)?
             .nominal()?;
         let field = projection.field();
-        if nominal.kind() != NominalKind::Class
-            || !arguments.is_empty()
-            || *declaration != current.owner
-            || !nominal
-                .fields()
-                .iter()
-                .any(|member| member.symbol() == field && member.ty() == projection.ty())
-        {
+        if nominal.kind() != NominalKind::Class || *declaration != current.owner {
+            return None;
+        }
+        let field_index = nominal
+            .fields()
+            .iter()
+            .position(|member| member.symbol() == field)?;
+        let field_types = crate::ssa::unit_plan::resolve_nominal_runtime_field_types(
+            self.typed, owner_type, nominal, arguments,
+        )
+        .ok()?;
+        if field_types.get(field_index).copied() != Some(self.concrete(projection.ty())?) {
             return None;
         }
         let mut loans = self

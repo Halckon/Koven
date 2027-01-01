@@ -237,6 +237,15 @@ impl Builder<'_, '_> {
                     loans = created;
                     receiver_reads.extend(reads);
                     loan
+                } else if let OwnerRef::Expression(expression) = owner
+                    && let Some(access) = self.box_value_access(expression)
+                    && access.payload == self.c(receiver.ty())
+                {
+                    // `box.value.method()` 与 `box.value` 作 Borrow 实参一样，借用载荷而不移出。
+                    let (loan, created, reads) = self.box_value_call_loan(access, begin_span)?;
+                    loans = created;
+                    receiver_reads.extend(reads);
+                    loan
                 } else {
                     let loan = self.owner_loan(owner, LoanKind::Shared, begin_span)?;
                     let loan = self.shared_operand(loan, begin_span)?;

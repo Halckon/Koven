@@ -798,3 +798,77 @@ fn box_unbox_moves_recursive_enum_children_out_of_the_outer_box() {
     let run = run_counted_allocations_in_order(&llvm, &[2, 1, 0]);
     assert_success(&run, b"inline-tree\n");
 }
+
+#[test]
+fn narrowed_nullable_value_class_destructuring_runs_natively_with_exact_drops() {
+    let source = r#"
+class Guard(val id: Int) { deinit() { println("drop:${this.id}") } }
+value class PairEntry(val key: String, val guard: Guard)
+fun makeEntry(flag: Boolean): PairEntry? {
+    if (flag) { return PairEntry("k1", Guard(10)) }
+    return null
+}
+fun entry(): Unit {
+    val maybe = makeEntry(true)
+    if (maybe != null) {
+        val (key, guard) = maybe
+        println("got:${key}:${guard.id}")
+    }
+    println("after")
+}
+"#;
+    let run = emit_link_and_run("narrowed-value-destructure.ko", source, "entry");
+    assert_success(&run, b"got:k1:10\ndrop:10\nafter\n");
+}
+
+#[test]
+fn narrowed_nullable_box_unbox_and_generic_recursive_box_node_run_natively() {
+    let source = r#"
+class Guard(val id: Int) { deinit() { println("drop:${this.id}") } }
+value class BoxNode<T>(val value: T, val next: Box<BoxNode<T>>?)
+class BoxStack<T>(var head: Box<BoxNode<T>>?) {
+    inout fun push(own item: T): Unit {
+        val oldHead = replace(&this.head, null)
+        this.head = Box(BoxNode(item, oldHead))
+    }
+    inout fun pop(): T? {
+        val oldHead = replace(&this.head, null)
+        if (oldHead == null) return null
+        val (value, next) = oldHead.unbox()
+        this.head = next
+        return value
+    }
+}
+fun entry(): Unit {
+    var stack: BoxStack<Guard> = BoxStack(null)
+    stack.push(Guard(1))
+    stack.push(Guard(2))
+    val top = stack.pop()
+    if (top != null) { println("top:${top.id}") }
+    println("done")
+}
+"#;
+    let run = emit_link_and_run("narrowed-box-unbox-generic.ko", source, "entry");
+    assert_success(&run, b"top:2\ndone\ndrop:2\ndrop:1\n");
+}
+
+#[test]
+fn box_value_borrow_method_receiver_works_for_param_and_recursive_enum_when() {
+    let source = r#"
+enum class Expr {
+    Num(v: Int),
+    Add(left: Box<Expr>, right: Box<Expr>);
+    borrow fun eval(): Int = when (this) {
+        is Num -> v
+        is Add -> left.value.eval() + right.value.eval()
+    }
+}
+fun evalBox(b: Box<Expr>): Int = b.value.eval()
+fun entry(): Unit {
+    val tree = Box(Expr.Add(Box(Expr.Num(13)), Box(Expr.Num(29))))
+    println("${evalBox(tree)}:${tree.value.eval()}")
+}
+"#;
+    let run = emit_link_and_run("box-value-method-receiver.ko", source, "entry");
+    assert_success(&run, b"42:42\n");
+}

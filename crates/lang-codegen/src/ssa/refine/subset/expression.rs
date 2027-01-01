@@ -238,7 +238,7 @@ impl Checker<'_, '_> {
         if self.inputs.typed.box_unbox_receiver(id).is_some() {
             let accepted = self.inputs.box_unbox_access(id).is_some_and(|access| {
                 self.box_payload(access.box_type) == Some(access.payload)
-                    && self.expression(access.receiver)
+                    && self.delivered(access.receiver)
             });
             self.migrated |= accepted;
             return accepted;

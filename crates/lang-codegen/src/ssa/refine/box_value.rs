@@ -82,14 +82,7 @@ impl RefineInputs<'_> {
                 let node = self.parsed.ast().expressions().get(root).ok()?;
                 let span = node.span();
                 let symbol = self.references.get(&(span.start(), span.end())).copied()?;
-                if !matches!(node.payload(), Expression::Name)
-                    || place.root() != symbol
-                    || self.typed.non_null_use(receiver).is_some()
-                    || self
-                        .typed
-                        .non_null_use(UnitExpressionId::new(self.source_unit, root))
-                        .is_some()
-                {
+                if !matches!(node.payload(), Expression::Name) || place.root() != symbol {
                     return None;
                 }
             }
@@ -148,7 +141,7 @@ impl RefineInputs<'_> {
             Expression::Name if self.typed.non_null_use(id(owner_expression)).is_some() => {
                 BoxValueOwner::Lent
             }
-            Expression::Member { safe: false, .. }
+            Expression::Name | Expression::Member { safe: false, .. }
                 if self
                     .typed
                     .aggregate_projection(id(owner_expression))
