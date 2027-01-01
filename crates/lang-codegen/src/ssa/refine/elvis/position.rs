@@ -406,7 +406,7 @@ pub(super) fn interpolation_operand(
 }
 
 /// N03: `expression` is an operand of a `String` `+` concatenation (left side, or right
-/// side after a plain literal/name/string).
+/// side after a left operand that completes normally).
 pub(super) fn string_concat_operand(
     inputs: &RefineInputs<'_>,
     expr: ExpressionId,
@@ -449,17 +449,10 @@ pub(super) fn string_concat_operand(
                 || branch_value(inputs, *left, expression)
                 || ungroup(*left).is_some_and(|l| string_concat_operand(inputs, l, expression))
                 || ((reads_from(inputs, *right, expression)
-                    || branch_value(inputs, *right, expression))
-                    && ungroup(*left).is_some_and(|l| {
-                        ast.expressions().get(l).is_ok_and(|n| {
-                            matches!(
-                                n.payload(),
-                                Expression::Literal(_)
-                                    | Expression::Name
-                                    | Expression::String { .. }
-                            )
-                        })
-                    }))
+                    || branch_value(inputs, *right, expression)
+                    || ungroup(*right)
+                        .is_some_and(|r| string_concat_operand(inputs, r, expression)))
+                    && inputs.typed.expression_falls_through(at(*left)) == Some(true))
         }
         _ => false,
     }
