@@ -3,6 +3,8 @@ use super::{
     LoweringErrorKind, borrow_memory_test_support::single as memory_unit,
     borrow_storage_contract_tests::unit,
 };
+#[path = "mixed_borrow_boundary_tests/tm_x03_auxiliary.rs"]
+mod tm_x03_auxiliary;
 use lang_frontend::{
     name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
     ownership_checking::check_compilation_unit_ownership,
