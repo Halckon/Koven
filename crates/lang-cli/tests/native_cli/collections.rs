@@ -256,3 +256,49 @@ fun main(): Unit {
         b"true false false 10 false true true true\ntrue 4 false true true\n",
     );
 }
+
+#[test]
+fn tree_map_supports_move_only_values_and_red_black_invariants() {
+    assert_both_native_entries(
+        r#"import koven.collections.TreeMap
+import koven.collections.treeMap
+class Token(val id: Int) {
+    deinit() { println("D${this.id}") }
+}
+fun main(): Unit {
+    var tm: TreeMap<String, Token> = treeMap<String, Token>()
+    val p1 = tm.put("b", Token(2))
+    val p2 = tm.put("a", Token(1))
+    val p3 = tm.put("c", Token(3))
+    val oldB = tm.put("b", Token(20))
+    val oldBId = if (oldB != null) oldB.id else -1
+    val p1Null = p1 == null
+    val p2Null = p2 == null
+    val p3Null = p3 == null
+    val rmA = tm.remove("a")
+    val rmAId = if (rmA != null) rmA.id else -1
+    val rmMissing = tm.remove("z") == null
+    println("${p1Null} ${p2Null} ${p3Null} ${oldBId} ${rmAId} ${rmMissing} ${tm.size()} ${tm.containsKey("a")} ${tm.containsKey("b")} ${tm.containsKey("c")} ${tm.isValidRedBlack()}")
+}
+"#,
+        b"true true true 2 1 true 2 false true true true\nD1\nD2\nD3\nD20\n",
+    );
+}
+
+#[test]
+fn trie_supports_unicode_insert_search_and_prefix_counts() {
+    assert_both_native_entries(
+        r#"import koven.collections.trie
+fun main(): Unit {
+    var tr = trie()
+    val a1 = tr.insert("app")
+    val a2 = tr.insert("apple")
+    val a3 = tr.insert("app")
+    val a4 = tr.insert("中文")
+    val a5 = tr.insert("中文测试")
+    println("${a1} ${a2} ${a3} ${a4} ${a5} ${tr.size()} ${tr.contains("app")} ${tr.contains("ap")} ${tr.startsWith("ap")} ${tr.countWithPrefix("app")} ${tr.countWithPrefix("中文")} ${tr.countWithPrefix("无")}")
+}
+"#,
+        b"true true false true true 4 true false true 2 2 0\n",
+    );
+}

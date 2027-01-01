@@ -27,7 +27,8 @@ pub(super) const ON_DEMAND_PACKAGES: [&str; 9] = [
 ];
 
 /// 标准源自身对其他按需 package 的引用（big 另计）；`standard_dependencies_match_sources` 核对它与源码一致。
-pub(super) const PACKAGE_DEPENDENCIES: [(&str, &str); 2] = [("net", "time"), ("time", "math")];
+pub(super) const PACKAGE_DEPENDENCIES: [(&str, &str); 3] =
+    [("net", "time"), ("time", "math"), ("collections", "text")];
 
 /// 一个编译单元需要追加的按需标准源。
 #[derive(Debug, Default, PartialEq, Eq)]

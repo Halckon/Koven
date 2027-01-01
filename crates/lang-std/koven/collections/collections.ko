@@ -1,9 +1,11 @@
 package koven.collections
 
+import koven.text.toCharArray
+
 // 纯 Koven 通用集合：
 // - 已通用化：Deque<T>、Stack<T>、Queue<T>、RingBuffer<T>、MinHeap<T: Comparable>、MaxHeap<T: Comparable>、
-//   HashSet<T: Hashable>、Counter<T: Hashable>、TreeSet<T: Comparable>（红黑树）
-// - 天然非泛型：UnionFind（0..n-1 节点编号）、BitSet（Long 位图）
+//   HashSet<T: Hashable>、Counter<T: Hashable>、TreeSet<T: Comparable>（红黑树）、TreeMap<K: Comparable, V>（红黑树）
+// - 天然非泛型：UnionFind（0..n-1 节点编号）、BitSet（Long 位图）、Trie（Unicode 前缀树）
 // - 暂不实现的具体类型（V1 缺口 / V2 延后登记）：
 //   * LruCache<K, V>：V1 已有 `K: Hashable`，但不蕴含 `Copyable`；`put` 同时存入 Map 与淘汰 List 触发 L0133，
 //     且 `MoveOnly` 的 V 无法由 `get` 拷贝返回拥有值。
@@ -825,3 +827,454 @@ fun <T: Comparable> treeSet(): TreeSet<T> = TreeSet(
     mutableListOf(),
     -1
 )
+
+class TreeMap<K: Comparable, V>(
+    var keys: MutableList<K>,
+    var vals: MutableList<V?>,
+    var left: MutableList<Int>,
+    var right: MutableList<Int>,
+    var parent: MutableList<Int>,
+    var isRed: MutableList<Boolean>,
+    var root: Int
+) {
+    fun size(): Int = this.keys.size
+
+    fun isEmpty(): Boolean = this.keys.size == 0
+
+    fun containsKey(key: K): Boolean {
+        var cur = this.root
+        while (cur != -1) {
+            if (key < this.keys[cur]) {
+                cur = this.left[cur]
+            } else if (key > this.keys[cur]) {
+                cur = this.right[cur]
+            } else {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun nodeIsRed(idx: Int): Boolean = if (idx == -1) false else this.isRed[idx]
+
+    private inout fun rotateLeft(x: Int): Unit {
+        val y = this.right[x]
+        val yLeft = this.left[y]
+        this.right[x] = yLeft
+        if (yLeft != -1) {
+            this.parent[yLeft] = x
+        }
+        val xp = this.parent[x]
+        this.parent[y] = xp
+        if (xp == -1) {
+            this.root = y
+        } else if (x == this.left[xp]) {
+            this.left[xp] = y
+        } else {
+            this.right[xp] = y
+        }
+        this.left[y] = x
+        this.parent[x] = y
+    }
+
+    private inout fun rotateRight(y: Int): Unit {
+        val x = this.left[y]
+        val xRight = this.right[x]
+        this.left[y] = xRight
+        if (xRight != -1) {
+            this.parent[xRight] = y
+        }
+        val yp = this.parent[y]
+        this.parent[x] = yp
+        if (yp == -1) {
+            this.root = x
+        } else if (y == this.right[yp]) {
+            this.right[yp] = x
+        } else {
+            this.left[yp] = x
+        }
+        this.right[x] = y
+        this.parent[y] = x
+    }
+
+    private inout fun insertFixup(node: Int): Unit {
+        var z = node
+        while (z != this.root && this.nodeIsRed(this.parent[z])) {
+            val p = this.parent[z]
+            val g = this.parent[p]
+            if (p == this.left[g]) {
+                val u = this.right[g]
+                if (this.nodeIsRed(u)) {
+                    this.isRed[p] = false
+                    this.isRed[u] = false
+                    this.isRed[g] = true
+                    z = g
+                } else {
+                    if (z == this.right[p]) {
+                        z = p
+                        this.rotateLeft(z)
+                    }
+                    val p2 = this.parent[z]
+                    val g2 = this.parent[p2]
+                    this.isRed[p2] = false
+                    this.isRed[g2] = true
+                    this.rotateRight(g2)
+                }
+            } else {
+                val u = this.left[g]
+                if (this.nodeIsRed(u)) {
+                    this.isRed[p] = false
+                    this.isRed[u] = false
+                    this.isRed[g] = true
+                    z = g
+                } else {
+                    if (z == this.left[p]) {
+                        z = p
+                        this.rotateRight(z)
+                    }
+                    val p2 = this.parent[z]
+                    val g2 = this.parent[p2]
+                    this.isRed[p2] = false
+                    this.isRed[g2] = true
+                    this.rotateLeft(g2)
+                }
+            }
+        }
+        if (this.root != -1) {
+            this.isRed[this.root] = false
+        }
+    }
+
+    inout fun put(own key: K, own value: V): V? {
+        var y = -1
+        var x = this.root
+        var goLeft = false
+        var found = -1
+        while (x != -1) {
+            y = x
+            if (key < this.keys[x]) {
+                x = this.left[x]
+                goLeft = true
+            } else if (key > this.keys[x]) {
+                x = this.right[x]
+                goLeft = false
+            } else {
+                found = x
+                break
+            }
+        }
+        if (found != -1) {
+            return replace(&this.vals[found], value)
+        }
+        val z = this.keys.size
+        this.keys.add(key)
+        this.vals.add(value)
+        this.left.add(-1)
+        this.right.add(-1)
+        this.parent.add(y)
+        this.isRed.add(true)
+        if (y == -1) {
+            this.root = z
+        } else if (goLeft) {
+            this.left[y] = z
+        } else {
+            this.right[y] = z
+        }
+        this.insertFixup(z)
+        return null
+    }
+
+    private inout fun swapRemovedWithLast(removed: Int): V? {
+        val last = this.keys.size - 1
+        if (removed != last) {
+            val lp = this.parent[last]
+            val ll = this.left[last]
+            val lr = this.right[last]
+            val lRed = this.isRed[last]
+            if (lp == -1) {
+                this.root = removed
+            } else if (this.left[lp] == last) {
+                this.left[lp] = removed
+            } else {
+                this.right[lp] = removed
+            }
+            if (ll != -1) {
+                this.parent[ll] = removed
+            }
+            if (lr != -1) {
+                this.parent[lr] = removed
+            }
+            this.keys.swap(removed, last)
+            this.vals.swap(removed, last)
+            this.parent[removed] = lp
+            this.left[removed] = ll
+            this.right[removed] = lr
+            this.isRed[removed] = lRed
+        }
+        val _k = this.keys.removeLast()
+        val removedVal = this.vals.removeLast()
+        val _l = this.left.removeLast()
+        val _r = this.right.removeLast()
+        val _p = this.parent.removeLast()
+        val _c = this.isRed.removeLast()
+        return removedVal
+    }
+
+    private inout fun deleteFixup(node: Int, nodeParent: Int): Unit {
+        var x = node
+        var xp = nodeParent
+        while (x != this.root && !this.nodeIsRed(x)) {
+            if (x == this.left[xp]) {
+                var w = this.right[xp]
+                if (this.nodeIsRed(w)) {
+                    this.isRed[w] = false
+                    this.isRed[xp] = true
+                    this.rotateLeft(xp)
+                    w = this.right[xp]
+                }
+                if (!this.nodeIsRed(this.left[w]) && !this.nodeIsRed(this.right[w])) {
+                    this.isRed[w] = true
+                    x = xp
+                    xp = this.parent[x]
+                } else {
+                    if (!this.nodeIsRed(this.right[w])) {
+                        val wl = this.left[w]
+                        if (wl != -1) {
+                            this.isRed[wl] = false
+                        }
+                        this.isRed[w] = true
+                        this.rotateRight(w)
+                        w = this.right[xp]
+                    }
+                    this.isRed[w] = this.isRed[xp]
+                    this.isRed[xp] = false
+                    val wr = this.right[w]
+                    if (wr != -1) {
+                        this.isRed[wr] = false
+                    }
+                    this.rotateLeft(xp)
+                    x = this.root
+                }
+            } else {
+                var w = this.left[xp]
+                if (this.nodeIsRed(w)) {
+                    this.isRed[w] = false
+                    this.isRed[xp] = true
+                    this.rotateRight(xp)
+                    w = this.left[xp]
+                }
+                if (!this.nodeIsRed(this.right[w]) && !this.nodeIsRed(this.left[w])) {
+                    this.isRed[w] = true
+                    x = xp
+                    xp = this.parent[x]
+                } else {
+                    if (!this.nodeIsRed(this.left[w])) {
+                        val wr = this.right[w]
+                        if (wr != -1) {
+                            this.isRed[wr] = false
+                        }
+                        this.isRed[w] = true
+                        this.rotateLeft(w)
+                        w = this.left[xp]
+                    }
+                    this.isRed[w] = this.isRed[xp]
+                    this.isRed[xp] = false
+                    val wl = this.left[w]
+                    if (wl != -1) {
+                        this.isRed[wl] = false
+                    }
+                    this.rotateRight(xp)
+                    x = this.root
+                }
+            }
+        }
+        if (x != -1) {
+            this.isRed[x] = false
+        }
+    }
+
+    inout fun remove(key: K): V? {
+        var z = this.root
+        while (z != -1) {
+            if (key < this.keys[z]) {
+                z = this.left[z]
+            } else if (key > this.keys[z]) {
+                z = this.right[z]
+            } else {
+                break
+            }
+        }
+        if (z == -1) {
+            return null
+        }
+        var target = z
+        if (this.left[z] != -1 && this.right[z] != -1) {
+            var succ = this.right[z]
+            while (this.left[succ] != -1) {
+                succ = this.left[succ]
+            }
+            this.keys.swap(z, succ)
+            this.vals.swap(z, succ)
+            target = succ
+        }
+        val child = if (this.left[target] != -1) this.left[target] else this.right[target]
+        val tp = this.parent[target]
+        val removedRed = this.isRed[target]
+        if (tp == -1) {
+            this.root = child
+        } else if (target == this.left[tp]) {
+            this.left[tp] = child
+        } else {
+            this.right[tp] = child
+        }
+        if (child != -1) {
+            this.parent[child] = tp
+        }
+        if (!removedRed && this.root != -1) {
+            this.deleteFixup(child, tp)
+        }
+        return this.swapRemovedWithLast(target)
+    }
+
+    private fun checkSubtree(idx: Int, expectedParent: Int): Int {
+        if (idx == -1) {
+            return 1
+        }
+        if (this.parent[idx] != expectedParent) {
+            return -1
+        }
+        val l = this.left[idx]
+        val r = this.right[idx]
+        if (this.isRed[idx] && (this.nodeIsRed(l) || this.nodeIsRed(r))) {
+            return -1
+        }
+        if (l != -1 && this.keys[l] >= this.keys[idx]) {
+            return -1
+        }
+        if (r != -1 && this.keys[r] <= this.keys[idx]) {
+            return -1
+        }
+        val lb = this.checkSubtree(l, idx)
+        if (lb < 0) {
+            return -1
+        }
+        val rb = this.checkSubtree(r, idx)
+        if (rb < 0 || lb != rb) {
+            return -1
+        }
+        return lb + (if (this.isRed[idx]) 0 else 1)
+    }
+
+    fun isValidRedBlack(): Boolean {
+        if (this.root == -1) {
+            return this.keys.size == 0
+        }
+        if (this.isRed[this.root]) {
+            return false
+        }
+        return this.checkSubtree(this.root, -1) >= 1
+    }
+}
+
+fun <K: Comparable, V> treeMap(): TreeMap<K, V> = TreeMap(
+    mutableListOf(),
+    mutableListOf(),
+    mutableListOf(),
+    mutableListOf(),
+    mutableListOf(),
+    mutableListOf(),
+    -1
+)
+
+class Trie(
+    var edges: MutableMap<Long, Int>,
+    var isEnd: MutableList<Boolean>,
+    var passCount: MutableList<Int>,
+    var wordCount: Int
+) {
+    fun size(): Int = this.wordCount
+
+    fun isEmpty(): Boolean = this.wordCount == 0
+
+    private fun edgeKey(node: Int, ch: Char): Long = (node.toLong() shl 32L) or ch.code.toLong()
+
+    inout fun insert(word: String): Boolean {
+        if (this.contains(word)) {
+            return false
+        }
+        val chars = word.toCharArray()
+        var cur = 0
+        var i = 0
+        while (i < chars.size) {
+            val key = this.edgeKey(cur, chars[i])
+            val next = this.edges.get(key)
+            if (next != null) {
+                cur = next
+            } else {
+                val created = this.isEnd.size
+                this.isEnd.add(false)
+                this.passCount.add(0)
+                this.edges.put(key, created)
+                cur = created
+            }
+            this.passCount[cur] = this.passCount[cur] + 1
+            i = i + 1
+        }
+        this.isEnd[cur] = true
+        this.wordCount = this.wordCount + 1
+        return true
+    }
+
+    fun contains(word: String): Boolean {
+        val chars = word.toCharArray()
+        var cur = 0
+        var i = 0
+        while (i < chars.size) {
+            val next = this.edges.get(this.edgeKey(cur, chars[i]))
+            if (next == null) {
+                return false
+            }
+            cur = next
+            i = i + 1
+        }
+        return this.isEnd[cur]
+    }
+
+    fun startsWith(prefix: String): Boolean {
+        val chars = prefix.toCharArray()
+        var cur = 0
+        var i = 0
+        while (i < chars.size) {
+            val next = this.edges.get(this.edgeKey(cur, chars[i]))
+            if (next == null) {
+                return false
+            }
+            cur = next
+            i = i + 1
+        }
+        return true
+    }
+
+    fun countWithPrefix(prefix: String): Int {
+        val chars = prefix.toCharArray()
+        var cur = 0
+        var i = 0
+        while (i < chars.size) {
+            val next = this.edges.get(this.edgeKey(cur, chars[i]))
+            if (next == null) {
+                return 0
+            }
+            cur = next
+            i = i + 1
+        }
+        return this.passCount[cur]
+    }
+}
+
+fun trie(): Trie {
+    var isEnd: MutableList<Boolean> = mutableListOf()
+    isEnd.add(false)
+    var passCount: MutableList<Int> = mutableListOf()
+    passCount.add(0)
+    return Trie(mutableMapOf(), isEnd, passCount, 0)
+}

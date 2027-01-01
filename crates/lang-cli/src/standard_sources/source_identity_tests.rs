@@ -536,7 +536,7 @@ fn standard_packages_are_demanded_by_imports_and_qualified_names() {
         ),
         (
             "import koven.collections.*\nfun main(): Unit {}\n",
-            &[COLLECTIONS_PATH],
+            &[TEXT_PATH, COLLECTIONS_PATH],
         ),
     ];
     for (text, demanded) in cases {
