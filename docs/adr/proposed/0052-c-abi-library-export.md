@@ -163,18 +163,15 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
 
 ---
 
-## C ABI v0.5 演进草案（待评审，不改变 v0.4 行为）
+## C ABI v0.5 演进（进行中）
 
-以下能力涉及跨边界所有权转移、可变缓冲或重入生命周期协议，需在实现前独立评审确认：
-
-1. **调用方缓冲的 `inout String`**：
+1. **调用方缓冲的 `inout String`（已实现，零前端变更）**：
    - C 侧签名：`int32_t fn(..., uint8_t *argN_ptr, size_t argN_cap, size_t *argN_len)`（`0=ok`、`1=buffer_too_small`）。
-   - 入口校验 `argN_len != NULL`、`*argN_len <= argN_cap`、`(argN_ptr != NULL || *argN_len == 0)` 及初始 UTF-8 合法性；将输入拷贝至入口临时 `StringOwner` 槽位调用内部函数，返回时写回 `*argN_len`，若长度不超过 `argN_cap` 则 `memcpy` 回 `argN_ptr` 并 `drop` 临时所有权。
-2. **不透明资源句柄（Opaque Handle）**：
-   - 仅限显式导出的非 `Copyable` 堆类型 `T`，头文件发射 `typedef struct Koven_T Koven_T;`；构造/销毁配对输出 `Koven_T *<type>_new(...)` 与 `void <type>_free(Koven_T *handle)`（`NULL` 安全空操作）。
-   - 句柄销毁与借用参数（`const Koven_T *` / `Koven_T *`）不得在内部缓存逃逸指针；跨动态库边界统一走分配器配对的 `free` 符号。
-3. **只读回调（`fn` + `user_data`）**：
-   - 首期仅限同步借用回调（不得在导出函数返回后保留函数指针或 `user_data`），禁止跨越 C 栈帧展开异常。
-   - 回调签名按 v0.4 标量/POD/只读视图规则映射，附带 `void *user_data`；参数命名复用 `fresh_c_param_name` 避免遮蔽 `typedef`。
-4. **验证门禁**：
-   - Linux x86_64 真实 ELF `.so` 端到端链接与 `--version-script` 符号可见性校验（补充 CI 矩阵覆盖）。
+   - 当前仅限 `Unit` 返回函数（组合非 `Unit` 返回时编译期硬拒绝）；支持同一函数中多个 `inout String` 以及与标量 `inout` 混用。
+   - 入口校验 `argN_len != NULL`、`*argN_len <= argN_cap`、`(argN_ptr != NULL || *argN_len == 0)`、`*argN_len <= MAX_STRING_BYTE_LENGTH` 及初始 UTF-8 合法性；将输入拷贝至入口临时 `StringOwner` 槽位（空串使用 sentinel，无堆分配）调用内部函数。
+   - 返回时按参数从左到右顺序回写所有 `*argN_len`；若新长度 `<= argN_cap` 且非空则 `memcpy` 回 `argN_ptr`，不足时置位 `status = 1`；无论是否溢出均 `drop` 临时 `StringOwner` 所有权。
+2. **Linux x86_64 ELF CI 门禁（已新增 workflow）**：
+   - 新增 `.github/workflows/c-abi-linux-elf.yml`，在 `ubuntu-26.04` 固定工具链容器中运行 `lang-codegen --lib c_abi`、`lang-cli --tests c_library_` 及 `nm -D --defined-only` 动态符号可见性检查。
+3. **待评审项（尚未实现）**：
+   - **不透明资源句柄（Opaque Handle）**：仅限显式导出的非 `Copyable` 堆类型 `T`，头文件发射 `typedef struct Koven_T Koven_T;`；构造/销毁配对输出 `Koven_T *<type>_new(...)` 与 `void <type>_free(Koven_T *handle)`（`NULL` 安全空操作），跨动态库边界统一走分配器配对的 `free` 符号。
+   - **只读回调（`fn` + `user_data`）**：首期仅限同步借用回调（不得在导出函数返回后保留函数指针或 `user_data`），禁止跨越 C 栈帧展开异常；回调签名按 v0.4 标量/POD/只读视图规则映射，附带 `void *user_data`；参数命名复用 `fresh_c_param_name` 避免遮蔽 `typedef`。

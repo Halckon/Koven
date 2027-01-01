@@ -61,6 +61,11 @@ fun growBoth(inout a: String, inout b: String) {
     a = a + "!"
     b = b + "???"
 }
+
+fun tagAndCount(inout s: String, inout count: Int, suffix: String) {
+    s = s + suffix
+    count = count + 1
+}
 "#;
 
 const C11_INOUT_STRING_HOST: &str = r#"
@@ -138,7 +143,76 @@ int main(int argc, char **argv) {
         return 5;
     }
 
+    // 6. Multi-byte UTF-8 roundtrip and too-small check
+    uint8_t ubuf[32] = "\xe4\xbd\xa0\xe5\xa5\xbd";
+    len = 6;
+    const uint8_t *usfx = (const uint8_t *)" \xf0\x9f\x9a\x80";
+    rc = c_append_suffix(ubuf, sizeof(ubuf), &len, usfx, 5);
+    if (rc != 0 || len != 11 || memcmp(ubuf, "\xe4\xbd\xa0\xe5\xa5\xbd \xf0\x9f\x9a\x80", 11) != 0) {
+        fprintf(stderr, "utf8 roundtrip mismatch: rc=%d len=%zu\n", rc, len);
+        return 6;
+    }
+    uint8_t usmall[8] = "\xe4\xbd\xa0\xe5\xa5\xbd";
+    len = 6;
+    rc = c_append_suffix(usmall, sizeof(usmall), &len, usfx, 5);
+    if (rc != 1 || len != 11 || memcmp(usmall, "\xe4\xbd\xa0\xe5\xa5\xbd", 6) != 0) {
+        fprintf(stderr, "utf8 too_small mismatch: rc=%d len=%zu\n", rc, len);
+        return 7;
+    }
+
+    // 7. Combined inout String + inout Int writeback
+    uint8_t tbuf[16] = "v";
+    size_t tlen = 1;
+    int32_t count = 4;
+    rc = c_tag_and_count(tbuf, sizeof(tbuf), &tlen, &count, (const uint8_t *)"0.5", 3);
+    if (rc != 0 || tlen != 4 || memcmp(tbuf, "v0.5", 4) != 0 || count != 5) {
+        fprintf(stderr, "tag_and_count mismatch: rc=%d tlen=%zu count=%d\n", rc, tlen, count);
+        return 8;
+    }
+
+    // 8. 1000-iteration loop regression
+    for (int i = 0; i < 1000; i++) {
+        uint8_t lbuf[16] = "k";
+        size_t llen = 1;
+        if (c_append_suffix(lbuf, sizeof(lbuf), &llen, (const uint8_t *)"oven", 4) != 0 || llen != 5) {
+            return 9;
+        }
+        uint8_t lsmall[3] = "k";
+        size_t slen = 1;
+        if (c_append_suffix(lsmall, sizeof(lsmall), &slen, (const uint8_t *)"oven", 4) != 1 || slen != 5) {
+            return 10;
+        }
+    }
+
     printf("c11_v05_inout_string ok\n");
+    return 0;
+}
+"#;
+
+const CPP17_INOUT_STRING_HOST: &str = r#"
+#include "v05_inout_string.h"
+#include <cstdint>
+#include <cstring>
+#include <iostream>
+
+int main() {
+    uint8_t buf[16] = "hi";
+    size_t len = 2;
+    const char *sfx = " c++";
+    if (c_append_suffix(buf, sizeof(buf), &len, reinterpret_cast<const uint8_t *>(sfx), 4) != 0) {
+        return 1;
+    }
+    if (len != 6 || std::memcmp(buf, "hi c++", 6) != 0) {
+        return 2;
+    }
+    int32_t count = 10;
+    if (c_tag_and_count(buf, sizeof(buf), &len, &count, reinterpret_cast<const uint8_t *>("17"), 2) != 0) {
+        return 3;
+    }
+    if (len != 8 || std::memcmp(buf, "hi c++17", 8) != 0 || count != 11) {
+        return 4;
+    }
+    std::cout << "cpp17_v05_inout_string ok\n";
     return 0;
 }
 "#;
@@ -167,6 +241,8 @@ fn cli_builds_v05_inout_string_and_enforces_guards() {
             "appendSuffix:c_append_suffix",
             "--export",
             "growBoth:c_grow_both",
+            "--export",
+            "tagAndCount:c_tag_and_count",
         ]);
         assert_eq!(
             out.status.code(),
@@ -187,6 +263,12 @@ fn cli_builds_v05_inout_string_and_enforces_guards() {
     assert!(
         header.contains(
             "KOVEN_API int32_t c_grow_both(uint8_t *arg0_ptr, size_t arg0_cap, size_t *arg0_len, uint8_t *arg1_ptr, size_t arg1_cap, size_t *arg1_len);"
+        ),
+        "{header}"
+    );
+    assert!(
+        header.contains(
+            "KOVEN_API int32_t c_tag_and_count(uint8_t *arg0_ptr, size_t arg0_cap, size_t *arg0_len, int32_t *arg1, const uint8_t *arg2_ptr, size_t arg2_len);"
         ),
         "{header}"
     );
@@ -296,6 +378,44 @@ fn cli_builds_v05_inout_string_and_enforces_guards() {
     assert_eq!(
         String::from_utf8_lossy(&run_c_shared.stdout).trim(),
         "c11_v05_inout_string ok"
+    );
+
+    let host_cpp = dir.path().join("host.cpp");
+    fs::write(&host_cpp, CPP17_INOUT_STRING_HOST).expect("write host.cpp");
+    let cpp_shared_exe = dir.path().join("cpp_shared");
+    let cxx_shared = Command::new("c++")
+        .args([
+            "-std=c++17",
+            "-O0",
+            "-fno-lto",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wpedantic",
+            "-I",
+            dist_str,
+        ])
+        .arg(&host_cpp)
+        .arg("-L")
+        .arg(dist_str)
+        .arg("-lv05_inout_string")
+        .arg(format!("-Wl,-rpath,{dist_str}"))
+        .arg("-o")
+        .arg(&cpp_shared_exe)
+        .output()
+        .expect("compile C++17 shared host");
+    assert!(
+        cxx_shared.status.success(),
+        "C++17 shared link failed:\n{}",
+        String::from_utf8_lossy(&cxx_shared.stderr)
+    );
+    let run_cpp = Command::new(&cpp_shared_exe)
+        .output()
+        .expect("run C++17 shared");
+    assert_eq!(run_cpp.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&run_cpp.stdout).trim(),
+        "cpp17_v05_inout_string ok"
     );
 
     let reject_src = dir.path().join("bad_non_unit.ko");
