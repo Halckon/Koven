@@ -279,6 +279,8 @@ pub enum CParamPassing {
     NullableScalarPtr,
     /// Read-only UTF-8 byte slice (`const uint8_t *argN_ptr, size_t argN_len`) for `s: String`.
     StringView,
+    /// Caller-buffered mutable UTF-8 string (`uint8_t *argN_ptr, size_t argN_cap, size_t *argN_len`) for `inout s: String`.
+    InOutStringBuffer,
     /// Read-only numeric scalar sequence view (`const T *argN_ptr, size_t argN_len`) for `List<T>` / `Array<T>`.
     ScalarSliceView,
     /// Read-only non-null pointer to POD struct (`const S *argN`) indexed into `pod_structs`.
@@ -422,6 +424,24 @@ pub struct CFnAbiPlan {
 }
 
 impl CFnAbiPlan {
+    /// Returns true if any parameter is a caller-buffered `inout String`.
+    #[must_use]
+    pub fn has_inout_string(&self) -> bool {
+        self.parameters
+            .iter()
+            .any(|param| param.passing == CParamPassing::InOutStringBuffer)
+    }
+
+    /// Standard C return type spelling for the exported wrapper.
+    #[must_use]
+    pub fn c_return_type_name(&self) -> &'static str {
+        if self.has_inout_string() {
+            "int32_t"
+        } else {
+            self.result.c_type_name()
+        }
+    }
+
     /// Builds a symmetric call-site binding plan for either export wrapping or reverse import.
     #[must_use]
     pub fn call_site_plan(&self, direction: CCallDirection) -> CCallSitePlan {
@@ -622,6 +642,12 @@ impl CLibraryExportPlan {
         })
     }
 
+    /// Returns true if any exported signature contains a caller-buffered `inout String` parameter.
+    #[must_use]
+    pub fn has_inout_string(&self) -> bool {
+        self.exports.iter().any(CFnAbiPlan::has_inout_string)
+    }
+
     /// Returns true if any exported signature returns a `String` via fixed-buffer output.
     #[must_use]
     pub fn has_string_buffer_return(&self) -> bool {
@@ -632,11 +658,22 @@ impl CLibraryExportPlan {
 
     /// Returns SSA `StringOwner` type ids that C export wrappers must drop after copying.
     pub(crate) fn string_buffer_return_types(&self) -> BTreeSet<SsaTypeId> {
-        self.exports
+        let mut types: BTreeSet<SsaTypeId> = self
+            .exports
             .iter()
             .filter(|export| export.result == CResultPlan::StringBuffer)
             .filter_map(|export| export.result_ssa_type)
-            .collect()
+            .collect();
+        for export in &self.exports {
+            for param in &export.parameters {
+                if param.passing == CParamPassing::InOutStringBuffer
+                    && let Some(ty) = param.ssa_type
+                {
+                    types.insert(ty);
+                }
+            }
+        }
+        types
     }
 
     /// Returns true if any exported signature accepts a `Char` input (value, `inout`, nullable, slice, or POD field).
@@ -720,6 +757,7 @@ impl CLibraryExportPlan {
     pub fn needs_runtime_abort(&self) -> bool {
         self.has_inout_pointer()
             || self.has_string_view()
+            || self.has_inout_string()
             || self.has_string_buffer_return()
             || self.has_char_input()
             || self.has_nullable_scalar_return()
@@ -730,13 +768,17 @@ impl CLibraryExportPlan {
     /// Returns true if any C export wrapper needs the non-null empty-view sentinel.
     #[must_use]
     pub fn needs_empty_string_sentinel(&self) -> bool {
-        self.has_string_view() || self.has_scalar_slice_view() || self.has_pod_slice_view()
+        self.has_string_view()
+            || self.has_inout_string()
+            || self.has_scalar_slice_view()
+            || self.has_pod_slice_view()
     }
 
     /// Returns true if any exported signature uses `size_t` (requiring `<stddef.h>`).
     #[must_use]
     pub fn uses_stddef(&self) -> bool {
         self.has_string_view()
+            || self.has_inout_string()
             || self.has_string_buffer_return()
             || self.has_scalar_slice_view()
             || self.has_pod_slice_view()
@@ -874,3 +916,7 @@ mod v03_tests;
 #[cfg(test)]
 #[path = "c_abi_v04_tests.rs"]
 mod v04_tests;
+
+#[cfg(test)]
+#[path = "c_abi_v05_tests.rs"]
+mod v05_tests;

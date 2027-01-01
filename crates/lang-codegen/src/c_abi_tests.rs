@@ -492,7 +492,10 @@ fn classifier_accepts_shared_and_exclusive_scalar_loans_and_rejects_place_and_no
                 module.function(exclusive_str_id).expect("exclusive_str"),
                 "exclusive_str_bad",
             ),
-            Err(CAbiError::UnsupportedParameter { index: 0, .. })
+            Err(CAbiError::UnsupportedReturn {
+                reason: "inout String parameters are only supported on Unit-returning functions",
+                ..
+            })
         ));
         assert!(matches!(
             classify_c_fn_abi(

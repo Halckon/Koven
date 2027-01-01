@@ -57,6 +57,42 @@ fn fresh_c_slice_names(
     }
 }
 
+fn fresh_c_inout_string_names(
+    stem: &str,
+    typedef_names: &BTreeSet<&str>,
+    used: &mut BTreeSet<String>,
+) -> (String, String, String) {
+    let mut suffix = 0usize;
+    loop {
+        let (ptr_name, cap_name, len_name) = if suffix == 0 {
+            (
+                format!("{stem}_ptr"),
+                format!("{stem}_cap"),
+                format!("{stem}_len"),
+            )
+        } else {
+            (
+                format!("{stem}_p{suffix}_ptr"),
+                format!("{stem}_p{suffix}_cap"),
+                format!("{stem}_p{suffix}_len"),
+            )
+        };
+        if !typedef_names.contains(ptr_name.as_str())
+            && !typedef_names.contains(cap_name.as_str())
+            && !typedef_names.contains(len_name.as_str())
+            && !used.contains(&ptr_name)
+            && !used.contains(&cap_name)
+            && !used.contains(&len_name)
+        {
+            used.insert(ptr_name.clone());
+            used.insert(cap_name.clone());
+            used.insert(len_name.clone());
+            return (ptr_name, cap_name, len_name);
+        }
+        suffix += 1;
+    }
+}
+
 fn pod_contract_tag(pod_structs: &[CPodStructDef], idx: usize) -> &'static str {
     let s = &pod_structs[idx];
     match (s.has_char_field(pod_structs), s.has_bool_field(pod_structs)) {
@@ -97,6 +133,12 @@ impl CFnAbiPlan {
                 }
                 CParamPassing::StringView => {
                     notes.push(format!("{} UTF-8 view (NULL+0 allowed)", param.name));
+                }
+                CParamPassing::InOutStringBuffer => {
+                    notes.push(format!(
+                        "{} caller-buffered inout UTF-8 string (len non-null, *len<=cap, NULL+0 allowed)",
+                        param.name
+                    ));
                 }
                 CParamPassing::ScalarSliceView => {
                     if param.ty == Some(super::CScalarType::Char) {
@@ -151,6 +193,9 @@ impl CFnAbiPlan {
                 }
             }
         }
+        if self.has_inout_string() {
+            notes.push("returns 0=ok/1=buffer_too_small".to_owned());
+        }
         match self.result {
             CResultPlan::StringBuffer => {
                 notes.push("returns 0=ok/1=buffer_too_small (out_len non-null)".to_owned());
@@ -202,6 +247,11 @@ impl CFnAbiPlan {
                     let (ptr_name, len_name) =
                         fresh_c_slice_names(&param.name, &typedef_names, &mut used_names);
                     format!("const uint8_t *{ptr_name}, size_t {len_name}")
+                }
+                CParamPassing::InOutStringBuffer => {
+                    let (ptr_name, cap_name, len_name) =
+                        fresh_c_inout_string_names(&param.name, &typedef_names, &mut used_names);
+                    format!("uint8_t *{ptr_name}, size_t {cap_name}, size_t *{len_name}")
                 }
                 CParamPassing::ScalarSliceView => {
                     let (ptr_name, len_name) =
@@ -257,7 +307,7 @@ impl CFnAbiPlan {
         };
         format!(
             "KOVEN_API {} {}({});",
-            self.result.c_type_name(),
+            self.c_return_type_name(),
             self.export_name,
             params
         )

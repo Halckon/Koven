@@ -153,6 +153,11 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         param_types.push(ptr_type.into());
                         param_types.push(size_type.into());
                     }
+                    CParamPassing::InOutStringBuffer => {
+                        param_types.push(ptr_type.into());
+                        param_types.push(size_type.into());
+                        param_types.push(ptr_type.into());
+                    }
                 }
             }
 
@@ -170,17 +175,23 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 CResultPlan::Void | CResultPlan::Direct { .. } => {}
             }
 
-            let fn_type = match export.result {
-                CResultPlan::Void | CResultPlan::PodStructOut { .. } => {
-                    self.context.void_type().fn_type(&param_types, false)
-                }
-                CResultPlan::Direct { ty, .. } => {
-                    c_scalar_basic_type(self.context, ty).fn_type(&param_types, false)
-                }
-                CResultPlan::StringBuffer => self.context.i32_type().fn_type(&param_types, false),
-                CResultPlan::NullableScalarOut { .. }
-                | CResultPlan::NullablePodStructOut { .. } => {
-                    self.context.bool_type().fn_type(&param_types, false)
+            let fn_type = if export.has_inout_string() {
+                self.context.i32_type().fn_type(&param_types, false)
+            } else {
+                match export.result {
+                    CResultPlan::Void | CResultPlan::PodStructOut { .. } => {
+                        self.context.void_type().fn_type(&param_types, false)
+                    }
+                    CResultPlan::Direct { ty, .. } => {
+                        c_scalar_basic_type(self.context, ty).fn_type(&param_types, false)
+                    }
+                    CResultPlan::StringBuffer => {
+                        self.context.i32_type().fn_type(&param_types, false)
+                    }
+                    CResultPlan::NullableScalarOut { .. }
+                    | CResultPlan::NullablePodStructOut { .. } => {
+                        self.context.bool_type().fn_type(&param_types, false)
+                    }
                 }
             };
 
@@ -220,6 +231,14 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             len_param.set_name(&format!("{}_len", param.name));
                         }
                         phys_idx += 2;
+                    }
+                    CParamPassing::InOutStringBuffer => {
+                        for (offset, suffix) in [(0, "ptr"), (1, "cap"), (2, "len")] {
+                            if let Some(p) = wrapper.get_nth_param(phys_idx + offset) {
+                                p.set_name(&format!("{}_{suffix}", param.name));
+                            }
+                        }
+                        phys_idx += 3;
                     }
                 }
             }
@@ -324,6 +343,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         param_slots.push(Some(slot));
                     }
                     CParamPassing::StringView
+                    | CParamPassing::InOutStringBuffer
                     | CParamPassing::ScalarSliceView
                     | CParamPassing::PodStructSliceView(_)
                     | CParamPassing::PodStructInOutPtr(_) => {
@@ -359,6 +379,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 InOutWritebackKind<'ctx>,
                 &str,
             )> = Vec::new();
+            let mut inout_string_writebacks = Vec::new();
             let mut phys_arg_idx = 0u32;
             for (idx, param) in export.parameters.iter().enumerate() {
                 match param.passing {
@@ -488,6 +509,42 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             &builder, wrapper, param, raw_ptr, len, slot,
                         )?;
                         call_args.push(arg);
+                    }
+                    CParamPassing::InOutStringBuffer => {
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper InOutStringBuffer ptr parameter")
+                            .into_pointer_value();
+                        let cap = wrapper
+                            .get_nth_param(phys_arg_idx + 1)
+                            .expect("wrapper InOutStringBuffer cap parameter")
+                            .into_int_value();
+                        let len_ptr = wrapper
+                            .get_nth_param(phys_arg_idx + 2)
+                            .expect("wrapper InOutStringBuffer len parameter")
+                            .into_pointer_value();
+                        phys_arg_idx += 3;
+                        let slot = param_slots[idx]
+                            .expect("InOutStringBuffer parameter always has an entry stack slot");
+                        let ssa_ty = param.ssa_type.ok_or_else(|| {
+                            LlvmAdapterError::Build("missing SSA StringOwner type".into())
+                        })?;
+                        let arg = self.lower_inout_string_param(
+                            &builder,
+                            wrapper,
+                            param,
+                            (raw_ptr, cap, len_ptr),
+                            slot,
+                        )?;
+                        call_args.push(arg);
+                        inout_string_writebacks.push((
+                            raw_ptr,
+                            cap,
+                            len_ptr,
+                            slot,
+                            ssa_ty,
+                            param.name.as_str(),
+                        ));
                     }
                     CParamPassing::ScalarSliceView => {
                         let raw_ptr = wrapper
@@ -806,7 +863,16 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
 
             match export.result {
                 CResultPlan::Void => {
-                    builder.build_return(None)?;
+                    if inout_string_writebacks.is_empty() {
+                        builder.build_return(None)?;
+                    } else {
+                        let status = self.lower_inout_string_writebacks(
+                            &builder,
+                            wrapper,
+                            &inout_string_writebacks,
+                        )?;
+                        builder.build_return(Some(&status))?;
+                    }
                 }
                 CResultPlan::Direct { .. } => {
                     let ret_val = match call_site.try_as_basic_value() {

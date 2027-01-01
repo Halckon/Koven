@@ -151,6 +151,38 @@ fn classify_c_fn_abi_with_pods(
             });
             continue;
         }
+        if matches!(kind, SsaTypeKind::StringOwner) && is_exclusive_loan {
+            let ptr_slot = CPhysicalSlot {
+                logical_index: index,
+                physical_index: next_physical_index,
+                kind: CSlotKind::MutableBytePtr,
+                extension: CArgExtension::None,
+            };
+            let cap_slot = CPhysicalSlot {
+                logical_index: index,
+                physical_index: next_physical_index + 1,
+                kind: CSlotKind::SizeT,
+                extension: CArgExtension::None,
+            };
+            let len_slot = CPhysicalSlot {
+                logical_index: index,
+                physical_index: next_physical_index + 2,
+                kind: CSlotKind::MutableSizeTPtr,
+                extension: CArgExtension::None,
+            };
+            next_physical_index += 3;
+            parameters.push(CParamPlan {
+                logical_index: index,
+                name: format!("arg{index}"),
+                ty: None,
+                passing: CParamPassing::InOutStringBuffer,
+                extension: CArgExtension::None,
+                physical_slots: vec![ptr_slot, cap_slot, len_slot],
+                internal_shared_slot: true,
+                ssa_type: Some(ty_id),
+            });
+            continue;
+        }
         if let SsaTypeKind::SequentialContainer {
             kind: container_kind,
             element,
@@ -452,6 +484,17 @@ fn classify_c_fn_abi_with_pods(
             });
         }
     };
+
+    if result != CResultPlan::Void
+        && parameters
+            .iter()
+            .any(|param| param.passing == CParamPassing::InOutStringBuffer)
+    {
+        return Err(CAbiError::UnsupportedReturn {
+            export_name: export_name.to_owned(),
+            reason: "inout String parameters are only supported on Unit-returning functions",
+        });
+    }
 
     Ok(CFnAbiPlan {
         family: AbiFamily::C,
