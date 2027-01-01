@@ -310,7 +310,7 @@ pub fn verify_original_poll(
         )
     })?;
     crate::llvm::verify_without_native_entry(&program)
-        .map_err(|error| format!("P003 LLVM verification: {error}"))?;
+        .map_err(|error| format!("P003 LLVM verification: {error:?}"))?;
     Ok(receipt)
 }
 
