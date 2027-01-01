@@ -119,4 +119,12 @@
 
 **有限收尾顺序**：P0 X01/C05 先真实探针而不是假定新缺陷；其余 P0 既有候选等已安排的实际验证。P1 优先消化已有证据，CL04、L01、TM-07（具名/consumer/receiver lender，固定真实调用及 Long/Float 返回，String/Resource fresh caller owner 另核，见上节静态锚点）和上述具体余项按来源相同的小组推进。闭包所有权、循环、容器各自的非法负控与 P2 设计边界不得改作正例。仅真实首拒或合法已证缺项才拆开发任务。
 
+## 2027-01-01 当前串行验收增量（仅实际切片）
+
+- **实际身份**：上述 `1705813` / `54304d7` 串行运行 FE 4/4、CG 15/18。不能将其移记为修正后候选或 #1032 的运行结果。
+- **TM-03b**：Int 为原 baseline；Long/Float/Resource 在 Array、List、MutableList × memory/project 的 18 次严格观察全部 Refine。String 的 Array 两次 caller 实际仍为 Compatibility，worker 为 Refine，SSA/LLVM 及清理验证成功；String 的 List/MutableList 四次尚未运行。只登记这些已观察切片，不宣布整个类型族、容器或双入口验收通过。
+- **D10 R05/R06/R08**：R05 direct 与原例实际通过；helper 测试源码的 L0084 已修正但复验未跑。R06 严格 3/3，Project 验收待跑；R08 FE/CG 严格已通过，实际 native 待跑。退役状态以 D10 主清册为准。
+- **P0-03**：feature 测试的私有诊断 E0277 已修正，实际 backend 尚未运行；局部修正不等于普通入口或完整事务产物证明。
+- **修正版与 CI**：本地 `acf3` 的上述修正尚未复验（STOP75），不能接续计为通过。#1032 最新 `37c` F5/F6 已通过，Code CI 仍待结果。保留未运行、静态修正和实际通过的独立状态，不重复已有固定身份的无关验证。
+
 核销不得依赖一个具体类型名就宣告整个能力族通过。只有标明固定版本、实际双入口、严格 SSA/LLVM 与普通 route/必要物理清理证据的合法切片才能升级对应状态；D10 全局退役还须继续使用真实消费者清册。不因本表 native 回执归整或固定语料通过而提前删除 Compatibility。
