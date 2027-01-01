@@ -457,3 +457,43 @@ fn selector_cfg_reaches(f: &crate::ssa::model::Function, start: BlockId, target:
     }
     false
 }
+
+#[test]
+fn map_field_when_membership_borrows_field_without_moving_owner() {
+    for relation in ["in", "!in"] {
+        let source = format!(
+            r#"package p
+class H(val m: Map<String, Int>)
+class O(val h: H)
+fun f(h: H, k: String): Int = when (k) {{
+    {relation} h.m -> 1
+    else -> 0
+}}
+fun g(o: O, k: String): Int = when (k) {{
+    {relation} o.h.m -> 1
+    else -> 0
+}}
+"#
+        );
+        let mut sources = SourceMap::new();
+        let (source_id, file) = parsed(&mut sources, "p/main.ko", &source);
+        let inputs = [SourceUnitInput::new("root", "p/main.ko", source_id, &file)];
+        for name in ["f", "g"] {
+            let (program, routed) = lower(&sources, &inputs, name);
+            let program = program.expect("map field when membership lowers cleanly");
+            crate::ssa::verify::verify_program(&program).expect("map field when SSA verifies");
+            let function = program.modules[0]
+                .functions
+                .iter()
+                .find(|f| f.name.starts_with(&format!("koven.p.{name}.d")))
+                .unwrap();
+            assert!(routed.contains(&function.name));
+            assert!(
+                function
+                    .instructions
+                    .iter()
+                    .any(|i| matches!(i.operation, Operation::MapContains { .. }))
+            );
+        }
+    }
+}

@@ -30,6 +30,9 @@ impl Checker<'_, '_> {
                 self.map_kv(map).is_some_and(|(map_key, _)| map_key == key)
                     && (self.named_container_owner(*expression, map, true).is_some()
                         || self.narrowed_container(*expression, map)
+                        || (self.inputs.is_field_projection(*expression)
+                            && !self.inputs.is_case_payload(*expression)
+                            && self.shared_field_read_type(*expression, None) == Some(map))
                         || self.expression(*expression)),
             );
         }
