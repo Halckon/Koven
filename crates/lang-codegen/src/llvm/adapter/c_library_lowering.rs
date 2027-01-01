@@ -387,12 +387,21 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         param_slots.push(Some(slot));
                     }
                     CParamPassing::CallbackFn(_) => {
-                        let ctx_ty = self.context.struct_type(&[ptr_type.into(), ptr_type.into()], false);
+                        let ctx_ty = self
+                            .context
+                            .struct_type(&[ptr_type.into(), ptr_type.into()], false);
                         cb_ctx_slots.resize(param_slots.len(), None);
-                        cb_ctx_slots.push(Some(builder.build_alloca(ctx_ty, &format!("{}_cb_ctx", param.name))?));
+                        cb_ctx_slots.push(Some(
+                            builder.build_alloca(ctx_ty, &format!("{}_cb_ctx", param.name))?,
+                        ));
                         param_slots.push(if param.internal_shared_slot {
-                            let ssa_ty = param.ssa_type.ok_or_else(|| LlvmAdapterError::Build("missing SSA callback type".into()))?;
-                            Some(builder.build_alloca(self.type_map.basic_type(ssa_ty)?, &format!("{}_slot", param.name))?)
+                            let ssa_ty = param.ssa_type.ok_or_else(|| {
+                                LlvmAdapterError::Build("missing SSA callback type".into())
+                            })?;
+                            Some(builder.build_alloca(
+                                self.type_map.basic_type(ssa_ty)?,
+                                &format!("{}_slot", param.name),
+                            )?)
                         } else {
                             None
                         });
@@ -780,8 +789,14 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         ));
                     }
                     CParamPassing::CallbackFn(cb_idx) => {
-                        let c_fn_ptr = wrapper.get_nth_param(phys_arg_idx).expect("cb fn").into_pointer_value();
-                        let user_data = wrapper.get_nth_param(phys_arg_idx + 1).expect("cb data").into_pointer_value();
+                        let c_fn_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("cb fn")
+                            .into_pointer_value();
+                        let user_data = wrapper
+                            .get_nth_param(phys_arg_idx + 1)
+                            .expect("cb data")
+                            .into_pointer_value();
                         phys_arg_idx += 2;
                         let ctx_slot = cb_ctx_slots[idx].expect("CallbackFn always has ctx_slot");
                         let arg = self.lower_callback_param(
@@ -794,17 +809,40 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         call_args.push(arg);
                     }
                     CParamPassing::OpaqueHandlePtr(_) => {
-                        let raw_ptr = wrapper.get_nth_param(phys_arg_idx).expect("handle").into_pointer_value();
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("handle")
+                            .into_pointer_value();
                         phys_arg_idx += 1;
                         let slot = param_slots[idx].expect("OpaqueHandlePtr slot");
-                        call_args.push(self.lower_opaque_handle_param(&builder, wrapper, raw_ptr, slot, &param.name)?);
+                        call_args.push(self.lower_opaque_handle_param(
+                            &builder,
+                            wrapper,
+                            raw_ptr,
+                            slot,
+                            &param.name,
+                        )?);
                     }
                     CParamPassing::OpaqueHandleInOutPtr(_) => {
-                        let pp = wrapper.get_nth_param(phys_arg_idx).expect("inout handle").into_pointer_value();
+                        let pp = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("inout handle")
+                            .into_pointer_value();
                         phys_arg_idx += 1;
                         let slot = param_slots[idx].expect("OpaqueHandleInOutPtr slot");
-                        call_args.push(self.lower_opaque_handle_inout_param(&builder, wrapper, pp, slot, &param.name)?);
-                        inout_writebacks.push((pp, slot, InOutWritebackKind::OpaqueHandle, &param.name));
+                        call_args.push(self.lower_opaque_handle_inout_param(
+                            &builder,
+                            wrapper,
+                            pp,
+                            slot,
+                            &param.name,
+                        )?);
+                        inout_writebacks.push((
+                            pp,
+                            slot,
+                            InOutWritebackKind::OpaqueHandle,
+                            &param.name,
+                        ));
                     }
                 }
             }
@@ -921,41 +959,16 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 CResultPlan::PodStructOut { struct_index } => {
                     let out_val =
                         out_pod_ptr.expect("PodStructOut return always has out_val pointer");
-                    let ret_val = match call_site.try_as_basic_value() {
-                        ValueKind::Basic(value) => value,
-                        ValueKind::Instruction(_) => {
-                            return Err(LlvmAdapterError::Build(format!(
-                                "C export `{}` expected POD struct return value from internal function",
-                                export.export_name
-                            )));
-                        }
-                    };
-                    if export_plan.pod_structs[struct_index]
-                        .has_bool_field(&export_plan.pod_structs)
-                    {
-                        let c_ty =
-                            self.pod_struct_c_llvm_type(&export_plan.pod_structs, struct_index);
-                        let c_val = self.pod_struct_to_c_value(
-                            &builder,
-                            (&export_plan.pod_structs, struct_index),
-                            c_ty,
-                            ret_val,
-                            "out_pod",
-                        )?;
-                        builder.build_store(out_val, c_val)?;
-                    } else {
-                        builder.build_store(out_val, ret_val)?;
-                    }
-                    if inout_string_writebacks.is_empty() {
-                        builder.build_return(None)?;
-                    } else {
-                        let status = self.lower_inout_string_writebacks(
-                            &builder,
-                            wrapper,
-                            &inout_string_writebacks,
-                        )?;
-                        builder.build_return(Some(&status))?;
-                    }
+                    self.lower_pod_struct_return(
+                        &builder,
+                        wrapper,
+                        export,
+                        &export_plan.pod_structs,
+                        struct_index,
+                        call_site,
+                        out_val,
+                        &inout_string_writebacks,
+                    )?;
                 }
                 CResultPlan::OpaqueHandleOut { .. } => {
                     let ret_val = match call_site.try_as_basic_value() {

@@ -2,15 +2,20 @@
 
 use inkwell::{
     AddressSpace, IntPredicate,
+    attributes::{Attribute, AttributeLoc},
     builder::Builder,
     module::Linkage,
-    attributes::{Attribute, AttributeLoc},
     types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum},
-    values::{BasicMetadataValueEnum, FunctionValue, IntValue, PointerValue, ValueKind},
+    values::{
+        BasicMetadataValueEnum, CallSiteValue, FunctionValue, IntValue, PointerValue, ValueKind,
+    },
 };
 
 use crate::{
-    c_abi::{CArgExtension, CCallbackSignature, COpaqueHandleDef, CPodStructDef, CScalarType, CTarget},
+    c_abi::{
+        CArgExtension, CCallbackSignature, CFnAbiPlan, COpaqueHandleDef, CPodStructDef,
+        CScalarType, CTarget,
+    },
     llvm::runtime::AbortMessage,
 };
 
@@ -66,9 +71,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             wrapper,
             null_with_cap,
             "out_ptr",
-            AbortMessage::Text(
-                "null out_ptr passed with non-zero out_cap to C ABI String return",
-            ),
+            AbortMessage::Text("null out_ptr passed with non-zero out_cap to C ABI String return"),
         )?;
         Ok((out_ptr, out_cap, out_len))
     }
@@ -195,7 +198,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         }
         let ptr_type = self.context.ptr_type(AddressSpace::default());
         let mut tramp_params: Vec<BasicMetadataTypeEnum<'ctx>> = vec![ptr_type.into()];
-        let mut c_params: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::with_capacity(cb_sig.params.len() + 1);
+        let mut c_params: Vec<BasicMetadataTypeEnum<'ctx>> =
+            Vec::with_capacity(cb_sig.params.len() + 1);
         for p in &cb_sig.params {
             let scalar_ty = c_scalar_basic_type(self.context, p.ty);
             if p.is_loan {
@@ -225,12 +229,16 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             }
         };
 
-        let tramp = self.llvm.add_function(&name, tramp_fn_ty, Some(Linkage::Internal));
+        let tramp = self
+            .llvm
+            .add_function(&name, tramp_fn_ty, Some(Linkage::Internal));
         let builder = self.context.create_builder();
         let entry_bb = self.context.append_basic_block(tramp, "entry");
         builder.position_at_end(entry_bb);
 
-        let ctx_ty = self.context.struct_type(&[ptr_type.into(), ptr_type.into()], false);
+        let ctx_ty = self
+            .context
+            .struct_type(&[ptr_type.into(), ptr_type.into()], false);
         let env_ptr = tramp.get_nth_param(0).expect("env").into_pointer_value();
         let c_fn_slot = builder.build_struct_gep(ctx_ty, env_ptr, 0, "cb_fn_slot")?;
         let data_slot = builder.build_struct_gep(ctx_ty, env_ptr, 1, "cb_data_slot")?;
@@ -249,7 +257,11 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 .expect("trampoline param");
             let val = if p.is_loan {
                 let scalar_ty = c_scalar_basic_type(self.context, p.ty);
-                builder.build_load(scalar_ty, arg_val.into_pointer_value(), &format!("cb_arg{i}"))?
+                builder.build_load(
+                    scalar_ty,
+                    arg_val.into_pointer_value(),
+                    &format!("cb_arg{i}"),
+                )?
             } else {
                 arg_val
             };
@@ -340,7 +352,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             AbortMessage::Text("null callback function pointer passed to C ABI parameter"),
         )?;
         let ptr_type = self.context.ptr_type(AddressSpace::default());
-        let ctx_ty = self.context.struct_type(&[ptr_type.into(), ptr_type.into()], false);
+        let ctx_ty = self
+            .context
+            .struct_type(&[ptr_type.into(), ptr_type.into()], false);
         let mut ctx_val = ctx_ty.const_zero();
         ctx_val = builder
             .build_insert_value(ctx_val, c_fn_ptr, 0, &format!("{name}_ctx_fn"))?
@@ -352,7 +366,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
 
         let tramp = self.define_callback_trampoline(cb_idx, cb_sig, target)?;
         let tramp_ptr = tramp.as_global_value().as_pointer_value();
-        let view_ty = self.context.struct_type(&[ptr_type.into(), ptr_type.into()], false);
+        let view_ty = self
+            .context
+            .struct_type(&[ptr_type.into(), ptr_type.into()], false);
         let mut view_val = view_ty.const_zero();
         view_val = builder
             .build_insert_value(view_val, tramp_ptr, 0, &format!("{name}_view_code"))?
@@ -417,5 +433,56 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         )?;
         builder.build_store(slot, loaded_handle)?;
         Ok(slot.into())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lower_pod_struct_return(
+        &self,
+        builder: &Builder<'ctx>,
+        wrapper: FunctionValue<'ctx>,
+        export: &CFnAbiPlan,
+        pod_structs: &[CPodStructDef],
+        struct_index: usize,
+        call_site: CallSiteValue<'ctx>,
+        out_val: PointerValue<'ctx>,
+        inout_string_writebacks: &[(
+            PointerValue<'ctx>,
+            IntValue<'ctx>,
+            PointerValue<'ctx>,
+            PointerValue<'ctx>,
+            crate::ssa::model::SsaTypeId,
+            &str,
+        )],
+    ) -> Result<(), LlvmAdapterError> {
+        let ret_val = match call_site.try_as_basic_value() {
+            ValueKind::Basic(value) => value,
+            ValueKind::Instruction(_) => {
+                return Err(LlvmAdapterError::Build(format!(
+                    "C export `{}` expected POD struct return value from internal function",
+                    export.export_name
+                )));
+            }
+        };
+        if pod_structs[struct_index].has_bool_field(pod_structs) {
+            let c_ty = self.pod_struct_c_llvm_type(pod_structs, struct_index);
+            let c_val = self.pod_struct_to_c_value(
+                builder,
+                (pod_structs, struct_index),
+                c_ty,
+                ret_val,
+                "out_pod",
+            )?;
+            builder.build_store(out_val, c_val)?;
+        } else {
+            builder.build_store(out_val, ret_val)?;
+        }
+        if inout_string_writebacks.is_empty() {
+            builder.build_return(None)?;
+        } else {
+            let status =
+                self.lower_inout_string_writebacks(builder, wrapper, inout_string_writebacks)?;
+            builder.build_return(Some(&status))?;
+        }
+        Ok(())
     }
 }

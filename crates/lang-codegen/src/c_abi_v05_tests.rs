@@ -299,7 +299,9 @@ fn classifier_accepts_opaque_handle_and_renders_typedef_and_free() {
         bits: 32,
         signed: true,
     });
-    let counter_ty = module.declare_heap_owner("Counter").expect("declare Counter");
+    let counter_ty = module
+        .declare_heap_owner("Counter")
+        .expect("declare Counter");
     let payload_ty = module
         .add_aggregate_type("Counter.payload", vec![i32_ty])
         .expect("payload");
@@ -498,9 +500,8 @@ fn classifier_accepts_readonly_callback_and_renders_trampoline_contract() {
         "{header}"
     );
     assert!(
-        header.contains(
-            "non-null synchronous borrowed callback (must not escape, bool-normalized)"
-        ),
+        header
+            .contains("non-null synchronous borrowed callback (must not escape, bool-normalized)"),
         "{header}"
     );
 }

@@ -42,7 +42,10 @@ pub(crate) fn extract_opaque_handle_metadata(
     let declarations = names.names().index().declarations();
 
     for (index, kind) in module.types.iter().enumerate() {
-        let SsaTypeKind::HeapOwner { name, boxed: false, .. } = kind else {
+        let SsaTypeKind::HeapOwner {
+            name, boxed: false, ..
+        } = kind
+        else {
             continue;
         };
         let Some(decl_idx) = parse_class_decl_index(name) else {
@@ -120,11 +123,15 @@ impl<'a> COpaqueHandleRegistry<'a> {
             ..
         }) = module.type_kind(ty_id)
         else {
-            return Err(Err("only non-boxed heap class opaque handles are supported"));
+            return Err(Err(
+                "only non-boxed heap class opaque handles are supported",
+            ));
         };
         let meta = self.meta.and_then(|map| map.get(&ty_id));
         if meta.is_some_and(|m| m.is_generic) {
-            return Err(Err("generic classes are excluded from C ABI opaque handles"));
+            return Err(Err(
+                "generic classes are excluded from C ABI opaque handles",
+            ));
         }
         let name = meta
             .map(|m| m.name.as_str())

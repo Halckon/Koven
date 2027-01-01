@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use super::{
-    CCallbackSignature, CFnAbiPlan, CLibraryExportPlan, COpaqueHandleDef, CParamPassing, CPodFieldType, CPodStructDef,
-    CResultPlan, symbols,
+    CCallbackSignature, CFnAbiPlan, CLibraryExportPlan, COpaqueHandleDef, CParamPassing,
+    CPodFieldType, CPodStructDef, CResultPlan, symbols,
 };
 
 fn fresh_c_param_name(
@@ -376,7 +376,9 @@ impl CFnAbiPlan {
                 let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
                 parts.push(format!("{} *{out_val}", ty.c_type_name()));
             }
-            CResultPlan::Void | CResultPlan::Direct { .. } | CResultPlan::OpaqueHandleOut { .. } => {}
+            CResultPlan::Void
+            | CResultPlan::Direct { .. }
+            | CResultPlan::OpaqueHandleOut { .. } => {}
         }
         let params = if parts.is_empty() {
             "void".to_owned()
@@ -455,13 +457,19 @@ impl CLibraryExportPlan {
             ));
         }
         for export in &self.exports {
-            if let Some(comment) =
-                export.render_c_contract_comment(&self.pod_structs, &self.opaque_handles, &self.callbacks)
-            {
+            if let Some(comment) = export.render_c_contract_comment(
+                &self.pod_structs,
+                &self.opaque_handles,
+                &self.callbacks,
+            ) {
                 out.push_str(&comment);
                 out.push('\n');
             }
-            out.push_str(&export.render_c_prototype(&self.pod_structs, &self.opaque_handles, &self.callbacks));
+            out.push_str(&export.render_c_prototype(
+                &self.pod_structs,
+                &self.opaque_handles,
+                &self.callbacks,
+            ));
             out.push('\n');
         }
         out.push_str("\n#ifdef __cplusplus\n}\n#endif\n\n");

@@ -515,7 +515,9 @@ impl CFnAbiPlan {
                     extension: CArgExtension::None,
                 });
             }
-            CResultPlan::Void | CResultPlan::Direct { .. } | CResultPlan::OpaqueHandleOut { .. } => {}
+            CResultPlan::Void
+            | CResultPlan::Direct { .. }
+            | CResultPlan::OpaqueHandleOut { .. } => {}
         }
         CCallSitePlan {
             family: self.family,
@@ -952,10 +954,10 @@ mod render;
 #[path = "c_abi_symbols.rs"]
 mod symbols;
 
+pub use callback::{CCallbackParam, CCallbackSignature};
 pub(crate) use classify::plan_c_library_exports_by_id_with_meta;
 #[cfg(test)]
 pub(crate) use classify::{classify_c_fn_abi, plan_c_library_exports};
-pub use callback::{CCallbackParam, CCallbackSignature};
 pub use handle::COpaqueHandleDef;
 pub(crate) use handle::extract_opaque_handle_metadata;
 pub(crate) use pod::extract_pod_struct_metadata;

@@ -33,14 +33,12 @@ pub struct CCallbackSignature {
 impl CCallbackSignature {
     /// Returns true if any callback parameter or return type uses `bool`.
     pub fn needs_stdbool(&self) -> bool {
-        self.ret == Some(CScalarType::Bool)
-            || self.params.iter().any(|p| p.ty == CScalarType::Bool)
+        self.ret == Some(CScalarType::Bool) || self.params.iter().any(|p| p.ty == CScalarType::Bool)
     }
 
     /// Returns true if any callback parameter or return type uses `Char`.
     pub fn needs_unicode_check(&self) -> bool {
-        self.ret == Some(CScalarType::Char)
-            || self.params.iter().any(|p| p.ty == CScalarType::Char)
+        self.ret == Some(CScalarType::Char) || self.params.iter().any(|p| p.ty == CScalarType::Char)
     }
 
     /// Renders the C function-pointer parameter declaration `ret (*name)(..., void *user_data)`.
@@ -73,9 +71,17 @@ pub(crate) fn classify_callback_signature(
     for param in &signature.parameters {
         let (ty_id, is_loan) = match param {
             EntityType::Value(ty) => (*ty, false),
-            EntityType::Loan { kind: LoanKind::Shared, target } => (*target, true),
-            EntityType::Loan { kind: LoanKind::Exclusive, .. } => {
-                return Err("inout parameters inside read-only callback signatures are excluded from C ABI");
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target,
+            } => (*target, true),
+            EntityType::Loan {
+                kind: LoanKind::Exclusive,
+                ..
+            } => {
+                return Err(
+                    "inout parameters inside read-only callback signatures are excluded from C ABI",
+                );
             }
             EntityType::Place(_) => {
                 return Err("place parameters inside callback signatures are excluded from C ABI");
@@ -113,7 +119,9 @@ pub(crate) fn classify_callback_signature(
             }
         }
         _ => {
-            return Err("multiple return values inside callback signatures are excluded from C ABI");
+            return Err(
+                "multiple return values inside callback signatures are excluded from C ABI",
+            );
         }
     };
     Ok(CCallbackSignature {

@@ -984,20 +984,15 @@ fn assert_build_entry_count(
     );
 }
 
-#[path = "native_cli/v1_indexed_shared_member_1498.rs"]
-mod v1_indexed_shared_member_1498;
-
-#[path = "native_cli/value_class_places.rs"]
-mod value_class_places;
-
-#[path = "native_cli/value_place_primitives.rs"]
-mod value_place_primitives;
-
-#[path = "native_cli/v1_lines_provider_1499.rs"]
-mod v1_lines_provider_1499;
-
-#[path = "native_cli/v1_join_terminal_regression.rs"]
-mod v1_join_terminal_regression;
-
 #[path = "native_cli/replace_sibling_element.rs"]
 mod replace_sibling_element;
+#[path = "native_cli/v1_indexed_shared_member_1498.rs"]
+mod v1_indexed_shared_member_1498;
+#[path = "native_cli/v1_join_terminal_regression.rs"]
+mod v1_join_terminal_regression;
+#[path = "native_cli/v1_lines_provider_1499.rs"]
+mod v1_lines_provider_1499;
+#[path = "native_cli/value_class_places.rs"]
+mod value_class_places;
+#[path = "native_cli/value_place_primitives.rs"]
+mod value_place_primitives;

@@ -75,9 +75,9 @@ jobs:
             --lib-kind shared \
             --lib-name koven_elf_smoke \
             --out-dir "$work/dist" \
-            --export publicAdd:koven_public_add
+            --export publicAdd:demo_public_add
           so="$work/dist/libkoven_elf_smoke.so"
           test -f "$so"
-          exports="$(nm -D --defined-only "$so" | awk '{print $3}' | grep -E '^(koven_public_add|internalHelper)$' | sort -u)"
+          exports="$(nm -D --defined-only "$so" | awk '{print $3}' | grep -E '^(demo_public_add|internalHelper)$' | sort -u)"
           printf 'Matched dynamic exports:\n%s\n' "$exports"
-          test "$exports" = "koven_public_add"
+          test "$exports" = "demo_public_add"

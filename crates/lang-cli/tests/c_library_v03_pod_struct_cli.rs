@@ -407,8 +407,7 @@ fn cli_builds_v03_pod_structs_and_enforces_null_and_type_guards() {
         "expected v0.5 opaque handle acceptance for `badHeap`:\n{}",
         String::from_utf8_lossy(&handle_out.stderr)
     );
-    let handle_header =
-        fs::read_to_string(dist.join("heap_handle.h")).expect("read heap_handle.h");
+    let handle_header = fs::read_to_string(dist.join("heap_handle.h")).expect("read heap_handle.h");
     assert!(
         handle_header.contains("typedef struct Koven_HeapBox Koven_HeapBox;")
             && handle_header.contains("const Koven_HeapBox *arg0"),

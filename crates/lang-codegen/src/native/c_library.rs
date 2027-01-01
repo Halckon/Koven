@@ -139,7 +139,7 @@ fn emit_c_library_program(
         Some(&pod_meta),
         Some(&handle_meta),
     )
-            .map_err(|err| native_error(NativeObjectErrorKind::InvalidEntry, err.to_string()))?;
+    .map_err(|err| native_error(NativeObjectErrorKind::InvalidEntry, err.to_string()))?;
     let temporary = SiblingObject::reserve(output)?;
     llvm::emit_verified_library_object(program, sources, &export_plan, temporary.path())
         .map_err(|error| map_backend_error(sources, program, error))?;

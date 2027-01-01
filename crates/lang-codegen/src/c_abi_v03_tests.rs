@@ -284,7 +284,11 @@ fn classifier_accepts_read_only_numeric_scalar_slice_views_and_rejects_mutable_o
     assert!(char_plan.uses_stddef());
     assert_eq!(char_plan.min_sentinel_alignment(), 4);
     assert_eq!(
-        char_plan.exports[0].render_c_prototype(&char_plan.pod_structs, &char_plan.opaque_handles, &char_plan.callbacks),
+        char_plan.exports[0].render_c_prototype(
+            &char_plan.pod_structs,
+            &char_plan.opaque_handles,
+            &char_plan.callbacks
+        ),
         "KOVEN_API void c_count_chars(const uint32_t *arg0_ptr, size_t arg0_len);"
     );
 
@@ -337,7 +341,11 @@ fn classifier_accepts_read_only_numeric_scalar_slice_views_and_rejects_mutable_o
     assert!(bool_plan.uses_stddef());
     assert_eq!(bool_plan.min_sentinel_alignment(), 1);
     assert_eq!(
-        bool_plan.exports[0].render_c_prototype(&bool_plan.pod_structs, &bool_plan.opaque_handles, &bool_plan.callbacks),
+        bool_plan.exports[0].render_c_prototype(
+            &bool_plan.pod_structs,
+            &bool_plan.opaque_handles,
+            &bool_plan.callbacks
+        ),
         "KOVEN_API void c_count_flags(const bool *arg0_ptr, size_t arg0_len);"
     );
 
@@ -473,7 +481,10 @@ fn classifier_accepts_nested_numeric_pod_structs_and_rejects_invalid_aggregates(
         let expected_proto =
             "KOVEN_API void c_transform(const Segment *arg0, Point *arg1, Point *out_val);";
         assert!(header.contains(expected_proto), "{header}");
-        assert_eq!(export.render_c_prototype(&plan.pod_structs, &plan.opaque_handles, &plan.callbacks), expected_proto);
+        assert_eq!(
+            export.render_c_prototype(&plan.pod_structs, &plan.opaque_handles, &plan.callbacks),
+            expected_proto
+        );
     }
 
     // Export function name colliding with a typedef struct name must be rejected.
@@ -562,11 +573,19 @@ fn rendered_header_avoids_parameter_names_shadowing_pod_typedefs() {
     .expect("plan should succeed");
 
     assert_eq!(
-        plan.exports[0].render_c_prototype(&plan.pod_structs, &plan.opaque_handles, &plan.callbacks),
+        plan.exports[0].render_c_prototype(
+            &plan.pod_structs,
+            &plan.opaque_handles,
+            &plan.callbacks
+        ),
         "KOVEN_API void f(int32_t arg0_p, arg0 *out_val_p);"
     );
     assert_eq!(
-        plan.exports[1].render_c_prototype(&plan.pod_structs, &plan.opaque_handles, &plan.callbacks),
+        plan.exports[1].render_c_prototype(
+            &plan.pod_structs,
+            &plan.opaque_handles,
+            &plan.callbacks
+        ),
         "KOVEN_API void g(int32_t arg0_p, out_val *out_val_p);"
     );
 

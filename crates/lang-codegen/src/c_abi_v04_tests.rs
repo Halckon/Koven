@@ -245,7 +245,10 @@ fn classifier_accepts_read_only_pod_struct_slice_views_and_rejects_invalid_forms
         let header = plan.render_c_header("KOVEN_V04_POD_SLICE_H");
         assert!(header.contains("#include <stddef.h>"), "{header}");
         assert!(header.contains(expected_proto), "{header}");
-        assert_eq!(export.render_c_prototype(&plan.pod_structs, &plan.opaque_handles, &plan.callbacks), expected_proto);
+        assert_eq!(
+            export.render_c_prototype(&plan.pod_structs, &plan.opaque_handles, &plan.callbacks),
+            expected_proto
+        );
     }
 
     for bad in [
@@ -321,7 +324,11 @@ fn pod_slice_view_avoids_shadowing_typedef_named_arg0_ptr() {
     )
     .expect("plan");
 
-    let proto = plan.exports[0].render_c_prototype(&plan.pod_structs, &plan.opaque_handles, &plan.callbacks);
+    let proto = plan.exports[0].render_c_prototype(
+        &plan.pod_structs,
+        &plan.opaque_handles,
+        &plan.callbacks,
+    );
     assert_eq!(
         proto,
         "KOVEN_API int32_t c_consume(const arg0_ptr *arg0_p1_ptr, size_t arg0_p1_len);"
@@ -452,7 +459,10 @@ fn classifier_accepts_nullable_pod_struct_params_and_returns_and_rejects_inout()
         let header = plan.render_c_header("KOVEN_V04_NULLABLE_POD_H");
         assert!(header.contains("#include <stdbool.h>"), "{header}");
         assert!(header.contains(expected_proto), "{header}");
-        assert_eq!(export.render_c_prototype(&plan.pod_structs, &plan.opaque_handles, &plan.callbacks), expected_proto);
+        assert_eq!(
+            export.render_c_prototype(&plan.pod_structs, &plan.opaque_handles, &plan.callbacks),
+            expected_proto
+        );
     }
 
     let bad = "bad_inout_opt_pod";
