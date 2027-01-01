@@ -577,6 +577,8 @@ mod receiver_receipts {
 
 #[path = "loan_receipt_tests/named_route_identity.rs"]
 mod named_route_identity;
+#[path = "loan_receipt_tests/tm07_named_numeric.rs"]
+mod tm07_named_numeric;
 
 mod named_route {
     //! Ordinary source-only P3 route capability; no native execution or faults.
