@@ -233,7 +233,7 @@ fn inspect(
         ordinary.deferred()
     );
     assert!(ordinary.diagnostics().is_empty());
-    assert!(variant != Variant::ExplicitLedger || ordinary.deferred().is_empty());
+    assert!(!explicit || ordinary.deferred().is_empty());
     let owned = if ordinary.deferred().is_empty() {
         ordinary.validate().expect("ordinary ownership product")
     } else {
@@ -253,8 +253,7 @@ fn inspect(
     };
     let product = owned.ownership();
     assert!(product.diagnostics().is_empty() && product.deferred().is_empty());
-    if variant == Variant::ExplicitLedger {
-        assert!(explicit);
+    if explicit {
         explicit_ledger::assert_facts(
             input.parsed(),
             names.names(),
