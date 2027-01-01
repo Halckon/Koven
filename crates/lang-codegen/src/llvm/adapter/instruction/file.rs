@@ -196,6 +196,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     ],
                 )
             }
+            // SPEC-1600：调用名 helper 只在入口记录 argc／argv 时定义；占位实参不传给宿主。
+            FileCall::InvocationName { .. } => (files.invocation_name()?, Vec::new()),
+            FileCall::CurrentDirectory { .. } => (files.current_directory, Vec::new()),
             FileCall::Adopt { .. } => {
                 return Err(LlvmAdapterError::Build("file.adopt lowered twice".into()));
             }
@@ -219,6 +222,8 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 | FileCall::Metadata { .. }
                 | FileCall::HandleMetadata { .. }
                 | FileCall::DirectoryCreate { .. }
+                | FileCall::InvocationName { .. }
+                | FileCall::CurrentDirectory { .. }
         ) {
             self.abort_on_file_allocation_failure(value, &name)?;
         }
