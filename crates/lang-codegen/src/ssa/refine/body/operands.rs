@@ -464,7 +464,33 @@ impl ROp {
                 captures.iter().copied().filter(is_value).collect()
             }
 
+            Self::Net(call) => call.consumed_handle().into_iter().collect(),
+            Self::File(call) => call.consumed_handle().into_iter().collect(),
+
             _ => Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retired_slots_include_closed_net_and_file_handles() {
+        let handle = Slot(0);
+        assert_eq!(
+            ROp::Net(crate::ssa::model::NetCall::Close { handle }).retired_slots(&[]),
+            vec![handle]
+        );
+        assert_eq!(
+            ROp::File(crate::ssa::model::FileCall::Close { handle }).retired_slots(&[]),
+            vec![handle]
+        );
+        assert!(
+            ROp::Net(crate::ssa::model::NetCall::Adopt { descriptor: handle })
+                .retired_slots(&[])
+                .is_empty()
+        );
     }
 }
