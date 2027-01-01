@@ -69,6 +69,9 @@ pub struct CCallbackSignature {
     pub(crate) ret_pod_struct: Option<(usize, SsaTypeId)>,
     /// When `Some((kind, ssa_type))`, the callback returns `bool` and writes its value to `out_val`.
     pub(crate) ret_nullable: Option<(CCallbackNullableRet, SsaTypeId)>,
+    /// When `Some(ssa_type)`, the callback returns a UTF-8 `String` via the 2-stage caller buffer
+    /// protocol `int32_t (*cb)(..., uint8_t *out_ptr, size_t out_cap, size_t *out_len, void *user_data)`.
+    pub(crate) ret_string: Option<SsaTypeId>,
     /// True for `SsaTypeKind::CallableView` (`{ code, env }`), false for `FunctionPointer`.
     pub is_callable_view: bool,
 }
@@ -90,14 +93,15 @@ impl CCallbackSignature {
 
     /// Returns true if any callback parameter expands to a `size_t` slot (requiring `<stddef.h>`).
     pub fn needs_stddef(&self) -> bool {
-        self.params.iter().any(|p| {
-            matches!(
-                p.kind,
-                CCallbackParamKind::StringView
-                    | CCallbackParamKind::ScalarSliceView(_)
-                    | CCallbackParamKind::PodStructSliceView(_)
-            )
-        })
+        self.ret_string.is_some()
+            || self.params.iter().any(|p| {
+                matches!(
+                    p.kind,
+                    CCallbackParamKind::StringView
+                        | CCallbackParamKind::ScalarSliceView(_)
+                        | CCallbackParamKind::PodStructSliceView(_)
+                )
+            })
     }
 
     /// Returns true if any callback parameter or return type uses `Char`.
@@ -124,7 +128,9 @@ impl CCallbackSignature {
         pod_structs: &[CPodStructDef],
         opaque_handles: &[COpaqueHandleDef],
     ) -> String {
-        let ret_ty = if self.ret_nullable.is_some() {
+        let ret_ty = if self.ret_string.is_some() {
+            "int32_t"
+        } else if self.ret_nullable.is_some() {
             "bool"
         } else {
             match self.ret {
@@ -153,7 +159,11 @@ impl CCallbackSignature {
                 }
             })
             .collect();
-        if let Some((struct_idx, _)) = self.ret_pod_struct {
+        if self.ret_string.is_some() {
+            arg_types.push("uint8_t *out_ptr".to_owned());
+            arg_types.push("size_t out_cap".to_owned());
+            arg_types.push("size_t *out_len".to_owned());
+        } else if let Some((struct_idx, _)) = self.ret_pod_struct {
             arg_types.push(format!("{} *out_val", pod_structs[struct_idx].name));
         } else if let Some((kind, _)) = self.ret_nullable {
             match kind {
@@ -295,17 +305,18 @@ pub(crate) fn classify_callback_signature(
             ssa_type: ty_id,
         });
     }
-    let (ret, ret_pod_struct, ret_nullable) = match signature.returns.as_slice() {
-        [] => (None, None, None),
+    let (ret, ret_pod_struct, ret_nullable, ret_string) = match signature.returns.as_slice() {
+        [] => (None, None, None, None),
         [ty_id] => {
             let Some(kind) = module.type_kind(*ty_id) else {
                 return Err(Err("unknown SSA return type inside callback signature"));
             };
             match kind {
-                SsaTypeKind::Unit => (None, None, None),
+                SsaTypeKind::Unit => (None, None, None, None),
+                SsaTypeKind::StringOwner => (None, None, None, Some(*ty_id)),
                 SsaTypeKind::Aggregate { .. } => {
                     let struct_idx = pods.register(module, *ty_id)?;
-                    (None, Some((struct_idx, *ty_id)), None)
+                    (None, Some((struct_idx, *ty_id)), None, None)
                 }
                 SsaTypeKind::InlineNullable {
                     inner,
@@ -317,6 +328,7 @@ pub(crate) fn classify_callback_signature(
                             None,
                             None,
                             Some((CCallbackNullableRet::Scalar(scalar), *ty_id)),
+                            None,
                         )
                     }
                     Some(SsaTypeKind::Aggregate { .. }) => {
@@ -325,6 +337,7 @@ pub(crate) fn classify_callback_signature(
                             None,
                             None,
                             Some((CCallbackNullableRet::PodStruct(struct_idx), *ty_id)),
+                            None,
                         )
                     }
                     _ => {
@@ -336,10 +349,10 @@ pub(crate) fn classify_callback_signature(
                 _ => {
                     let Some(scalar) = CScalarType::from_ssa_kind(kind) else {
                         return Err(Err(
-                            "callback return type currently supports Unit, fixed-width integers, Boolean, Char, Float, Double, POD value classes, and nullable scalars/POD value classes",
+                            "callback return type currently supports Unit, fixed-width integers, Boolean, Char, Float, Double, String, POD value classes, and nullable scalars/POD value classes",
                         ));
                     };
-                    (Some(scalar), None, None)
+                    (Some(scalar), None, None, None)
                 }
             }
         }
@@ -354,6 +367,7 @@ pub(crate) fn classify_callback_signature(
         ret,
         ret_pod_struct,
         ret_nullable,
+        ret_string,
         is_callable_view,
     })
 }

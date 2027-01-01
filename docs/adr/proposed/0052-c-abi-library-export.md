@@ -199,9 +199,10 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - 回调参数模型 `CCallbackParamKind` 扩展支持 `StringView`（`(const uint8_t *, size_t)`）、`ScalarSliceView(CScalarType)`（`List<T>` / `Array<T>` -> `(const T *, size_t)`）、`PodStructSliceView(usize)`（`List<S>` / `Array<S>` -> `(const S *, size_t)`，按需包含 `<stddef.h>`/`<stdbool.h>`）、`NullableScalar(CScalarType)`（`const T *`，`NULL` 表示 `null`，`Boolean` 按 `0/1` 规范化）、`PodStruct(usize)`（`const S *`）、`NullablePodStruct(usize)`（`const S *`，`NULL` 表示 `null`）与 `OpaqueHandle(usize)`（`const Koven_T *`），显式拒绝回调签名中的按值消费 `String` / 句柄参数。
    - Trampoline（已独立拆分为 `c_library_lowering_cb.rs`）对 `StringView`、`ScalarSliceView` 与 `PodStructSliceView` 解包 `{ ptr, len }` 双槽并按物理 C 参数下标绑定 `signext`/`zeroext` 属性；对可空标量 / 可空 POD 在 `present == true` 分支写入栈槽并执行 `Boolean` `i1 -> i8` 转换，否则传 `NULL`；对含 `Boolean` 字段的 POD 结构体自动在入口栈槽完成 `i1 -> i8`（`0/1`）转换后再传递给 C 回调；对借用不透明句柄解引用 loan 槽位后直接透传 `const Koven_T *`。
    - 头文件 `/* Contract: ... */` 注释对回调参数补齐 `writes non-null out_val`、`bool-normalized` 与 `Unicode` 契约说明。
-3. **只读回调支持返回 POD 值类结构体与可空标量/POD（`out_val`）**：
+3. **只读回调支持返回 `String` 缓冲、POD 值类结构体与可空标量/POD**：
+   - `String` 返回 C 侧签名：`int32_t (*argN_fn)(..., uint8_t *out_ptr, size_t out_cap, size_t *out_len, void *user_data)`（两阶段协议：先以 `(NULL, 0, &out_len)` 探测长度，返回 `0` 且 `*out_len == 0` 时零分配返回空串；返回 `1` 且 `*out_len > 0` 时按精确长度调用 `malloc` 并二次调用拷贝，校验状态码 `0`、长度一致及 RFC 3629 UTF-8，非法返回触发运行时 `abort()`）。
    - POD 返回 C 侧签名：`void (*argN_fn)(..., S *out_val, void *user_data)`（避免 SysV AMD64 / AAPCS64 按值返回结构体 ABI 差异）。
    - 可空返回 C 侧签名：`bool (*argN_fn)(..., T/S *out_val, void *user_data)`（`true` 表示写入 `*out_val` 并按 `i8 != 0 -> i1` / Unicode 规则规范化或校验）。
-   - Trampoline 在入口块预分配栈槽并在 `void *user_data` 前传入 `out_val`。
-4. **v0.6 端到端验证矩阵（12 项）**：
-   - 覆盖 `c_library_v06_inout_string_handle_cli`、`c_library_v06_callback_pod_handle_cli`、`c_library_v06_callback_string_cli`、`c_library_v06_callback_nullable_cli`、`c_library_v06_callback_pod_ret_cli`、`c_library_v06_callback_nullable_ret_cli`、`c_library_v06_callback_slice_cli`、`c_library_v06_callback_pod_slice_cli`、`c_library_v06_callback_char_cli`、`c_library_v06_negative_cli`、`c_library_v06_concurrency_cli`（4 线程 × 500 轮）与 `c_library_v06_combined_cli`（多文件 `[c-library]` + `.pc` + C11/C++17 RAII）。
+   - Trampoline 在入口块预分配栈槽并在 `void *user_data` 前传入 `out_val` / `(out_ptr, out_cap, out_len)`。
+4. **v0.6 端到端验证矩阵（13 项）**：
+   - 覆盖 `c_library_v06_inout_string_handle_cli`、`c_library_v06_callback_pod_handle_cli`、`c_library_v06_callback_string_cli`、`c_library_v06_callback_string_ret_cli`、`c_library_v06_callback_nullable_cli`、`c_library_v06_callback_pod_ret_cli`、`c_library_v06_callback_nullable_ret_cli`、`c_library_v06_callback_slice_cli`、`c_library_v06_callback_pod_slice_cli`、`c_library_v06_callback_char_cli`、`c_library_v06_negative_cli`、`c_library_v06_concurrency_cli`（4 线程 × 500 轮）与 `c_library_v06_combined_cli`（多文件 `[c-library]` + `.pc` + C11/C++17 RAII）。

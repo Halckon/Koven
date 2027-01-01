@@ -835,6 +835,7 @@ impl CLibraryExportPlan {
             || self.has_inout_string()
             || self.has_scalar_slice_view()
             || self.has_pod_slice_view()
+            || self.callbacks.iter().any(|cb| cb.ret_string.is_some())
     }
 
     /// Returns true if any exported signature uses `size_t` (requiring `<stddef.h>`).

@@ -634,3 +634,64 @@ fn classifier_accepts_pod_slice_view_callback_param() {
         "{header}"
     );
 }
+
+#[test]
+fn classifier_accepts_string_buffer_callback_return() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v06_cb_str_ret");
+    let module = program.module_mut(module_id).expect("module");
+    let str_ty = module.add_string_owner_type();
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let cb_ty = module.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![EntityType::Value(i32_ty)],
+            returns: vec![str_ty],
+            never_returns: false,
+        },
+    });
+    let fn_id = module
+        .add_function("fetch_label", vec![i32_ty], dummy_origin())
+        .expect("fetch_label");
+    {
+        let f = module.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Value(i32_ty), EntityType::Value(cb_ty)],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
+        let plan = plan_c_library_exports(
+            target,
+            module,
+            &[CExportSpec::renamed("fetch_label", "c_fetch_label")],
+        )
+        .expect("callback String return should be accepted");
+        assert!(plan.uses_stddef());
+        assert_eq!(plan.callbacks[0].ret, None);
+        assert_eq!(plan.callbacks[0].ret_string, Some(str_ty));
+        let header = plan.render_c_header("KOVEN_V06_CB_STR_RET_H");
+        assert!(header.contains("#include <stddef.h>"), "{header}");
+        assert!(
+            header.contains(
+                "KOVEN_API int32_t c_fetch_label(int32_t arg0, int32_t (*arg1_fn)(int32_t, uint8_t *out_ptr, size_t out_cap, size_t *out_len, void *user_data), void *arg1_data);"
+            ),
+            "{header}"
+        );
+        assert!(
+            header.contains("2-stage UTF-8 out buffer, 0=ok/1=buffer_too_small"),
+            "{header}"
+        );
+    }
+}
