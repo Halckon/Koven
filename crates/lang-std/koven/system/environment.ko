@@ -45,17 +45,17 @@ private fun hostText(handle: Long, operation: String): Result<String, IoError> {
     val bytes = Array<UByte>(fileLoadedSize(handle), { index -> fileLoadedByte(handle, index) })
     fileRelease(handle)
     if (textUtf8ErrorOffset(bytes) >= 0) {
-        return Err(IoError(IoErrorKind.InvalidEncoding, operation.clone(), null, "value is not valid UTF-8"))
+        return Err(IoError(IoErrorKind.InvalidEncoding, operation.clone(), null, "value is not valid UTF-8", IoErrorReason.Unspecified))
     }
     return Ok(textCopyBytes(bytes))
 }
 
 // 宿主负分类码到 IoError；只有 currentDirectory 会得到 NotFound 与 PermissionDenied。
 private fun hostFailure(code: Long, operation: String): IoError {
-    if (code == -1L) { return IoError(IoErrorKind.NotFound, operation.clone(), null, "current directory not found") }
-    if (code == -2L) { return IoError(IoErrorKind.PermissionDenied, operation.clone(), null, "permission denied") }
-    if (code == -3L) { return IoError(IoErrorKind.LimitExceeded, operation.clone(), null, "value exceeds the String length limit") }
-    return IoError(IoErrorKind.Other, operation.clone(), null, "host query failed")
+    if (code == -1L) { return IoError(IoErrorKind.NotFound, operation.clone(), null, "current directory not found", IoErrorReason.Unspecified) }
+    if (code == -2L) { return IoError(IoErrorKind.PermissionDenied, operation.clone(), null, "permission denied", IoErrorReason.Unspecified) }
+    if (code == -3L) { return IoError(IoErrorKind.LimitExceeded, operation.clone(), null, "value exceeds the String length limit", IoErrorReason.Unspecified) }
+    return IoError(IoErrorKind.Other, operation.clone(), null, "host query failed", IoErrorReason.Unspecified)
 }
 
 // 进程启动时收到的原始 argv[0]，不取 basename、不解析路径；不等同于可执行文件路径或工作目录。
