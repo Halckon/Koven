@@ -2,12 +2,12 @@
 use super::{SymbolKind, UnitSource, generated_routes, observe};
 use crate::ssa::model::{
     EntityId, EntityType, Function, FunctionId, Instruction, LoanKind, Operation, Origin,
-    ScalarConstant,
+    ScalarConstant, SsaTypeKind,
 };
 use lang_frontend::{
     ownership_checking::{LoanKind as CheckedLoanKind, UnitClosureCaptureSource, UnitLoanTarget},
     parser::Expression,
-    type_checking::{UnitCallTarget, UnitCallableTarget, UnitExpressionId},
+    type_checking::{BuiltinType, UnitCallTarget, UnitCallableTarget, UnitExpressionId},
 };
 
 const CLI: &str = include_str!(concat!(
@@ -30,6 +30,7 @@ fn source() -> &'static str {
         .0;
     assert_eq!(raw.len(), 299);
     assert_eq!(&raw[162..178], "helper(step, xs)");
+    assert_eq!(raw.find("{ x -> calls = calls + 1;"), Some(241));
     raw
 }
 
@@ -146,9 +147,86 @@ fn literal_list(function: &Function, list: EntityId, unit: &UnitSource) -> Optio
 #[test]
 #[ignore = "RCB07 exact original two-layout actual source / private SSA witness"]
 fn non_last_callback_forward_uses_actual_incoming_suffix_and_hidden_capture_once() {
+    check(source(), BuiltinType::Int, &[true, false]);
+}
+
+// TM06a: keep the original function bodies, hidden capture, callback
+// parameter and List<Int> suffix; only change the Copyable result/accumulator.
+fn adapted(result: &str, zero: &str, convert: &str) -> String {
     let raw = source();
-    for analyze in [UnitSource::analyze_rooted, UnitSource::analyze] {
-        let unit = analyze("non-last.ko", raw).expect("original legal source");
+    assert_eq!(raw.matches("step: (Int) -> Int").count(), 2);
+    assert_eq!(raw.matches("): Int").count(), 2);
+    assert_eq!(raw.matches("var t = 0;").count(), 1);
+    assert_eq!(raw.matches("; x };").count(), 1);
+    raw.replace("step: (Int) -> Int", &format!("step: (Int) -> {result}"))
+        .replace("): Int", &format!("): {result}"))
+        .replace("var t = 0;", &format!("var t = {zero};"))
+        .replace("; x };", &format!("; x.{convert}() }};"))
+}
+
+fn result_kind(expected: BuiltinType) -> SsaTypeKind {
+    match expected {
+        BuiltinType::Int => SsaTypeKind::Integer {
+            bits: 32,
+            signed: true,
+        },
+        BuiltinType::Long => SsaTypeKind::Integer {
+            bits: 64,
+            signed: true,
+        },
+        BuiltinType::Float => SsaTypeKind::Float32,
+        _ => panic!("only the three Copyable numeric cases"),
+    }
+}
+
+#[test]
+#[ignore = "TM06a strict ordinary memory Long return probe"]
+fn tm06a_long_memory() {
+    check(
+        &adapted("Long", "0L", "toLong"),
+        BuiltinType::Long,
+        &[false],
+    );
+}
+
+#[test]
+#[ignore = "TM06a strict rooted Project Long return probe"]
+fn tm06a_long_project() {
+    check(&adapted("Long", "0L", "toLong"), BuiltinType::Long, &[true]);
+}
+
+#[test]
+#[ignore = "TM06a strict ordinary memory Float return probe"]
+fn tm06a_float_memory() {
+    check(
+        &adapted("Float", "0.0f", "toFloat"),
+        BuiltinType::Float,
+        &[false],
+    );
+}
+
+#[test]
+#[ignore = "TM06a strict rooted Project Float return probe"]
+fn tm06a_float_project() {
+    check(
+        &adapted("Float", "0.0f", "toFloat"),
+        BuiltinType::Float,
+        &[true],
+    );
+}
+
+fn check(raw: &str, expected: BuiltinType, layouts: &[bool]) {
+    let lambda_marker = "{ x -> calls = calls + 1;";
+    assert_eq!(raw.matches(lambda_marker).count(), 1);
+    let lambda_start = raw.find(lambda_marker).unwrap();
+    for &project in layouts {
+        println!("RCB07/TM06a {expected:?} project={project}: actual frontend");
+        let unit = if project {
+            UnitSource::analyze_rooted("non-last.ko", raw)
+        } else {
+            UnitSource::analyze("non-last.ko", raw)
+        }
+        .expect("legal same-contract source");
         unit.assert_frontend_clean();
         let names = unit.names().names();
         let source = names.index().source_units()[0].id();
@@ -169,6 +247,8 @@ fn non_last_callback_forward_uses_actual_incoming_suffix_and_hidden_capture_once
         let outer = unit.declaration("outer", SymbolKind::Function);
         let main = unit.declaration("main", SymbolKind::Function);
         assert_eq!(call.target(), UnitCallTarget::Declaration(helper));
+        let expected_type = unit.types().types().builtin(expected).unwrap();
+        assert_eq!(call.return_type(), expected_type);
         let [a, b] = call.arguments() else {
             panic!("both exact arguments");
         };
@@ -194,6 +274,7 @@ fn non_last_callback_forward_uses_actual_incoming_suffix_and_hidden_capture_once
             .unwrap()
             .callable()
             .unwrap();
+        assert_eq!(sig.return_type(), expected_type);
         let roots = [
             sig.parameters()[1].symbol().unwrap(),
             sig.parameters()[0].symbol().unwrap(),
@@ -265,7 +346,8 @@ fn non_last_callback_forward_uses_actual_incoming_suffix_and_hidden_capture_once
             .expressions()
             .iter()
             .filter_map(|(id, node)| {
-                (matches!(node.payload(), Expression::Lambda { .. }) && node.span().start() == 241)
+                (matches!(node.payload(), Expression::Lambda { .. })
+                    && node.span().start() == lambda_start)
                     .then_some((UnitExpressionId::new(source, id), node.span()))
             })
             .collect::<Vec<_>>()[..]
@@ -532,6 +614,51 @@ fn non_last_callback_forward_uses_actual_incoming_suffix_and_hidden_capture_once
         assert_eq!(unit.sources().slice(invoke.origin.span()), Ok("step(x)"));
         assert!(helper.instructions.iter().all(|row| !matches!(row.operation,Operation::BorrowEnd{loan}
             if crate::ssa::refine_subset_tests::from_same_producer(helper,EntityId::Loan(loan),EntityId::Loan(*root)))));
+        if expected != BuiltinType::Int {
+            for (actor, call) in [
+                (worker, &worker.instructions[call_index]),
+                (physical_main, site),
+                (helper, invoke),
+            ] {
+                let [value @ EntityId::Value(_)] = call.results.as_slice() else {
+                    panic!("actual numeric callback return");
+                };
+                let ty = actor.entity(*value).unwrap().ty.semantic_type();
+                assert_eq!(module.type_kind(ty), Some(&result_kind(expected)));
+            }
+            // The same temporary List owner must be cleaned after its
+            // actual short borrowed call. No type-only cleanup search.
+            let [EntityId::Value(list_owner)] =
+                physical_main.instructions[list_index].results.as_slice()
+            else {
+                panic!("actual literal List owner");
+            };
+            let EntityId::Loan(list_loan) = *list else {
+                unreachable!();
+            };
+            let [end] = physical_main
+                .instructions
+                .iter()
+                .filter(|row| row.operation == Operation::BorrowEnd { loan: list_loan })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual List loan end");
+            };
+            let [drop] = physical_main
+                .instructions
+                .iter()
+                .filter(|row| {
+                    matches!(row.operation, Operation::Drop { owner }
+                    if crate::ssa::refine_subset_tests::from_same_producer(
+                        physical_main, EntityId::Value(owner), EntityId::Value(*list_owner)))
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual List owner drop");
+            };
+            assert_eq!((end.block, drop.block), (site.block, site.block));
+            assert!(site.id.index() < end.id.index() && end.id.index() < drop.id.index());
+        }
         let list = *list;
         // Mutate only the actual operand row in the original program, verify
         // the ordinary ABI, then restore it before the independent mutation.
