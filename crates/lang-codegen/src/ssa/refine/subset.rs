@@ -73,6 +73,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tagged::receiver;
 struct Checker<'i, 'a> {
     inputs: &'i RefineInputs<'a>,
+    flattened_remove_roots: std::cell::OnceCell<map::FlattenedRemoveRoots>,
     vpl_call: Option<UnitExpressionId>,
     /// Parameters and locals declared so far, with whether they are `var`.
     indexed_member_list_owners: BTreeSet<UnitSymbolId>,
@@ -560,6 +561,7 @@ impl<'i, 'a> Checker<'i, 'a> {
     ) -> Self {
         Self {
             inputs,
+            flattened_remove_roots: std::cell::OnceCell::new(),
             vpl_call: None,
             indexed_member_list_owners: BTreeSet::new(),
             known,
