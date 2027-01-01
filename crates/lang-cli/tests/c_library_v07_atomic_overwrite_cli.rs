@@ -89,10 +89,11 @@ fn cli_v07_failed_rebuild_preserves_existing_artifacts_and_emits_json_diagnostic
     let orig_archive = fs::read(dist.join("libpreserve_demo.a")).expect("read v1 archive");
     let orig_pc = fs::read(dist.join("preserve_demo.pc")).expect("read v1 pc");
 
-    // Introduce a type error and verify rebuild fails while leaving v1 artifacts untouched.
+    // Introduce a type error and rebuild with global `--message-format=json` before `build`.
     fs::write(&ko, "fun answer(): Int { return \"not an int\" }\n").expect("write broken v2");
     let fail = run_kovenc(
         &[
+            "--message-format=json",
             "build",
             ko_str,
             "--lib-kind",
@@ -113,9 +114,13 @@ fn cli_v07_failed_rebuild_preserves_existing_artifacts_and_emits_json_diagnostic
         "expected exit code 1 for frontend diagnostic\nstderr: {}",
         String::from_utf8_lossy(&fail.stderr)
     );
+    let stderr = String::from_utf8_lossy(&fail.stderr);
+    let has_json = stderr
+        .lines()
+        .any(|line| line.trim_start().starts_with('{') && line.contains("\"severity\""));
     assert!(
-        !String::from_utf8_lossy(&fail.stderr).is_empty(),
-        "expected non-empty frontend diagnostic on stderr"
+        has_json,
+        "expected JSON Lines diagnostic on stderr:\nstderr: {stderr}"
     );
 
     assert_eq!(
