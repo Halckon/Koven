@@ -54,18 +54,18 @@
 | P2 | 单文档恢复链四类内部失败：`f{}else`、`class{class`、`enum e{r(public`、`class Shape fun(s Shape)=when{*s.r}is` | 已修；独立复核通过 |
 | P3 | `println`、`mutableListOf` 等内建名裸写或取成员：check 以内部错误退出，LSP 整体失败 | 已修：报 L0165，LSP 不再整体失败；`2714cc0c5` 补修 `println!!`，`d00d89001` 将裸写函数名 L0165 改为可读提示并发布至 LSP；独立复核通过 |
 | B1 | 项目含任一 `const val` 时，`m ?: "k"`、`mk() ?: R(1)`：check 通过，构建报 UnsupportedNode | 已修：覆盖绑定、直接打印、字段读取与早退；调用实参、容器元素与链式 Elvis 见 G3 |
-| B2 | 可空的带资源聚合（`Msg?`、`W?`、`MutableList<Tok>?`、`Result<Tok, String>`）：同上；通道因此不能接收这类消息 | 归 v1 分支线 SPEC-1394，合入后复测 |
-| B3 | 闭包体内再写 lambda（不捕获外层局部，含线程体内 `thread`、`Array(n, { … })`）：同上 | 能力缺口，v1 线待排 |
+| B2 | 可空的带资源聚合（`Msg?`、`W?`、`MutableList<Tok>?`、`Result<Tok, String>`）：同上；通道因此不能接收这类消息 | 归 v1 分支线 SPEC-1394；第 8 轮复测 `Tok?`、`MutableList<Tok>?`、`Result<Tok, String>` 与 `Result<Tok, String>?` 均构建运行通过（含 `deinit`） |
+| B3 | 闭包体内再写 lambda（不捕获外层局部，含线程体内 `thread`、`Array(n, { … })`）：同上 | 第 8 轮复测闭包内嵌 lambda 及 `Array<Int>(n, { ... })` 均通过（`42`、`4`） |
 | B4 | 方法、关联函数、函数值返回的临时 class 直接读字段（`P.make().a`）：构建报 InvalidModel | 由 v1 分支线 SPEC-1379 修复 |
 | B5 | 两个 class 互相持有可空字段：构建报 UnsupportedNode | 能力缺口，待排 |
-| B6 | 临时值 `is Ok` 作条件；`when (z)` 的 Err 分支读 class 载荷的 String 字段：同上 | 能力缺口，待排 |
+| B6 | 临时值 `is Ok` 作条件；`when (z)` 的 Err 分支读 class 载荷的 String 字段：同上 | 第 8 轮复测临时 `Result` 匹配及 `when (z)` 的 `Result.Err` 读 `z.error.msg`（借用/打印/`.length`）均通过（直接移出非 `Copyable` 字段仍报预期 L0132） |
 | B7 | 程序任一处实例化 Map 查询后，无关函数的 `mb() ?: return`（`List<Int>?`）报 MissingFact | 已修；独立复核通过 |
 | B8 | MoveOnly enum 的 `when` 以值形式写无载荷 case（`E.B ->`）：构建报 UnsupportedNode，Guide 06 允许 | 已修：与 SPEC-1338 合为一份实现；独立复核通过 |
 | B9 | `for` 直接遍历临时的可空元素容器：构建报 MissingFact | 已修；独立复核通过 |
 | B10 | `set(&l[1])` 与 `l[1][1]`、`l[1].size`：构建报 UnsupportedNode，前者 Guide 12 明确允许 | 已修；独立复核未见误编译。`25d868ddc` 补修嵌套下标内层求值修改外层容器漏报 L0135；独立复核通过 |
-| B11 | mutating closure 写非标量变量或返回堆类型；函数值容器与字段、`own` 函数类型参数、`String?` 形参或结果的 lambda：构建失败 | 能力缺口，v1 线待排 |
-| B12 | 投影作借用实参：value class 的非 String MoveOnly 字段、两层 class 字段、`Box.value.f`：构建报 UnsupportedNode | 能力缺口，待排 |
-| B13 | 具名 MoveOnly 可空值 `val r = a ?: return`：构建失败 | 归 v1 分支线 SPEC-1384 |
+| B11 | mutating closure 写非标量变量或返回堆类型；函数值容器与字段、`own` 函数类型参数、`String?` 形参或结果的 lambda：构建失败 | 部分已通：第 8 轮复测可变闭包写 `Box`/`Int` 与返回 `String`、`String?` 形参/结果 lambda 均通过；`own` 非 `move` 函数参数与容器/字段存函数值仍为 v1 能力边界（预期 L0145/未实现） |
+| B12 | 投影作借用实参：value class 的非 String MoveOnly 字段、两层 class 字段、`Box.value.f`：构建报 UnsupportedNode | 第 8 轮复测两层 class 字段、`Box.value.inner` 与 value class 非 `String` MoveOnly 字段作借用实参均通过（含 `deinit`） |
+| B13 | 具名 MoveOnly 可空值 `val r = a ?: return`：构建失败 | 归 v1 分支线 SPEC-1384；第 8 轮复测 `val r = a ?: return -1` 构建运行通过（`drop:7` / `-1:7`） |
 
 ### 复核登记的既有缺口
 
@@ -77,7 +77,7 @@
 | G2 | `for` 绑定的可空 MoveOnly 元素直接 `== null`；`Int?` 元素直接 `x ?: 100` |
 | G3 | 带 `deinit` 的可空值作 Elvis 左侧；`a ?: b ?: c`；`m.remove(k) ?: …`；class Elvis 直接作实参或容器元素 |
 | G4 | 泛型标量 `inout`；`&m[0][1]`、`&this.m[0]`；字段来源或判空后来源的嵌套读取；`m[0][0].k` |
-| G5 | MoveOnly enum 主体来自字段、`inout` 形参、`for` 元素、`Box.value` 或可空值；分支内移走主体；`is` 形式同样失败 | 第 8 轮已修：可空 MoveOnly 枚举 `when` 载荷读取与 `inout` 主体（`29606470c`）、自有可空 MoveOnly 枚举载荷移出（`193fae982`）、Elvis 汇合（`d687ad5eb`）、发散 Elvis（`1dfec360e`）与可空枚举 `is`/`!is` 及 Copyable 窄化（`c37d0943c`）；字段与 `Box.value` 主体仍为前端 L0113 限制 |
+| G5 | MoveOnly enum 主体来自字段、`inout` 形参、`for` 元素、`Box.value` 或可空值；分支内移走主体；`is` 形式同样失败 | 第 8 轮已修：可空 MoveOnly 枚举 `when` 载荷读取与 `inout` 主体（`29606470c`）、自有可空 MoveOnly 枚举载荷移出（`193fae982`）、Elvis 汇合（`d687ad5eb`）、发散 Elvis（`1dfec360e`）与可空枚举 `is`/`!is` 及 Copyable 窄化（`c37d0943c`）；复测 `inout` `is` 与 `for` 元素（含可空）的 `when`/`is` 均通过；字段与 `Box.value` 主体仍为前端 L0113 限制 |
 | G6 | value class 可空字段判空后调用方法；判空后的 `List<Int>?` 再 `drop` 传参：报 InvalidModel |
 | G7 | `m[0].l.size` 等元素字段容器使 check 以内部错误退出；归 v1 分支线 SPEC-1380 |
 | G8 | LSP：重载待补期间每次通知重试完整重载；`src` 本身是符号链接时返回真实路径；同名 `private` 接口的 L0093 与 hover 不区分文件 | 已修并由 `lang-lsp` `spec1335_` 测试覆盖（25/25 通过，含 `out_of_sync_edits_defer_pending_reload_until_full_replacement`、`unrelated_out_of_sync_fallback_doc_does_not_block_reload`、`symlinked_source_root_keeps_client_spelling`、`same_package_private_interface_l0093_and_hover_distinguish_files`） |
@@ -106,4 +106,5 @@
 | B10 / P3 补丁定向测试（`25d868ddc`、`d00d89001`）：`ownership_containers`、`final_type_admission`、`type_iteration_unit`、`final_admission::message::tests`、`lang-lsp`（`file_private_names`、`missing_names`）、`lang-cli` `check_cli` | 56（合流后 62）、71、14、1、5、20 通过，0 失败 | 全量由 PR 的 CI 覆盖 |
 | 第 8 轮 E5/G5/B11（`8fa054017`–`c37d0943c`）：`generic_enum_case_value`、`elvis_fallback_operands`、`enum_unit_case_when`；`rustfmt --check`；`lang-codegen --lib` clippy `-D warnings` | `enum_unit_case_when` 8 通过，0 失败（含发散 Elvis 与可空枚举 `is`/`!is`）；`rustfmt` 与 `clippy` 通过（0 warnings） | 全量与 Linux 由 PR 的 CI 覆盖 |
 | G8 复核：`cargo test --locked --offline -p lang-lsp -- spec1335_` | 25 通过，0 失败 | 全量与 Linux 由 PR 的 CI 覆盖 |
+| 第 8 轮 B/G 探针复测（`target/debug/koven build` + 运行） | B2/B3/B6/B11/B12/B13 与 G5 `inout`/`for` 元素共 21 例通过（含 `deinit`），0 例 `rc=2` | 仅覆盖本机 macOS 探针；全量与 Linux 由 PR 的 CI 覆盖 |
 | 合流后门禁（`481407956`）：`cargo fmt --all -- --check`、`cargo clippy -p lang-frontend -p lang-codegen -p lang-lsp -p lang-cli --all-targets -- -D warnings`、`cargo test -p lang-frontend --tests`、`python3 scripts/check_docs.py`、`test_check_docs.py` | fmt、四 crate clippy、frontend 全部集成测试、`check_docs.py`（2891 文件）、`test_check_docs.py`（41/41）均通过 | Linux 与全量测试套件由 PR 的 CI 覆盖 |
