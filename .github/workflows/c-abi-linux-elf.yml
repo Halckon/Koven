@@ -78,6 +78,7 @@ jobs:
             --export publicAdd:demo_public_add
           so="$work/dist/libkoven_elf_smoke.so"
           test -f "$so"
-          exports="$(nm -D --defined-only "$so" | awk '{print $3}' | grep -E '^(demo_public_add|internalHelper)$' | sort -u)"
+          nm -D --defined-only "$so"
+          exports="$(nm -D --defined-only "$so" | awk '{print $3}' | sed 's/@@.*$//' | grep -E '^(demo_public_add|internalHelper)$' | sort -u)"
           printf 'Matched dynamic exports:\n%s\n' "$exports"
           test "$exports" = "demo_public_add"
