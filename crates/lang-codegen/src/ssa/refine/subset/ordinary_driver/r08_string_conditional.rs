@@ -182,10 +182,10 @@ impl Checker<'_, '_> {
         let site = inputs.source_plan.call_site(inputs.source_token, call)?;
         let dispatch = site.dispatch_key()?;
         let worker = *inputs.function_ids.get(dispatch)?;
-        if inputs
+        let caller = *inputs
             .function_ids
-            .get(inputs.source_plan.source(inputs.source_token)?)
-            == Some(&worker)
+            .get(inputs.source_plan.source(inputs.source_token)?)?;
+        if caller == worker
             || dispatch.target() != UnitCallableTarget::Declaration(target)
             || dispatch.type_arguments() != [string]
             || dispatch.static_self().is_some()
