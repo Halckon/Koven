@@ -121,9 +121,34 @@ fn check_copyable_loop(long: bool, bare: bool, rooted: bool) {
     };
     assert_eq!(decl.name_span().source_id(), sid);
     let span = file.ast().items().get(decl.root()).unwrap().span();
-    let (lowered, routes) = observe_routing(|| {
-        lower_scalar_unit_with_entry(&sources, &inputs, &names, &types, &typed, &owned, decl.id())
-    });
+    let lower = || {
+        observe_routing(|| {
+            lower_scalar_unit_with_entry(
+                &sources,
+                &inputs,
+                &names,
+                &types,
+                &typed,
+                &owned,
+                decl.id(),
+            )
+        })
+    };
+    let ((lowered, routes), completed) = if long {
+        (lower(), None)
+    } else {
+        // The prior strict Float probe verified the artifact but had no
+        // Refine completion names. Observe the *same* actual ordinary attempt
+        // and distinguish an explicit fallback from a missing observer row.
+        let ((result, completed), visited) =
+            crate::ssa::refine::route_gate_trace::observe_partial(&[span], || {
+                crate::ssa::unit_lower::compatibility_census::observe(lower)
+            });
+        println!(
+            "L01 {ty}/{head}/{layout}: actual gate entry visited={visited}; completed={completed:?}"
+        );
+        (result, Some(completed))
+    };
     let (program, entry) = lowered
         .unwrap_or_else(|error| panic!("L01 {ty}/{head}/{layout}: {error:?}; routes={routes:?}"));
     verify_program(&program).unwrap();
@@ -131,6 +156,26 @@ fn check_copyable_loop(long: bool, bare: bool, rooted: bool) {
     let module = program.module(entry.module()).unwrap();
     let function = module.function(entry).unwrap();
     assert_eq!(function.origin, Origin::Source(span));
+    if let Some(completed) = completed {
+        let key = (function.name.clone(), span.start(), span.end());
+        let paths = completed
+            .iter()
+            .filter_map(|(&path, rows)| rows.contains(&key).then_some(path))
+            .collect::<Vec<_>>();
+        let [path] = paths.as_slice() else {
+            panic!(
+                "L01 {ty}/{head}/{layout}: missing or ambiguous actual completed route for {key:?}: {completed:?}"
+            );
+        };
+        println!(
+            "L01 {ty}/{head}/{layout}: actual completed entry={entry:?} span={span:?} route={path}"
+        );
+        assert_eq!(
+            *path == "refine",
+            routes.contains(&function.name),
+            "refine observation and completed path disagree"
+        );
+    }
     assert!(
         routes.contains(&function.name),
         "L01 {ty}/{head}/{layout}: {routes:?}"
