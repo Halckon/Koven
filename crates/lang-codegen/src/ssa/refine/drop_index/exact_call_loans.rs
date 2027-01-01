@@ -416,13 +416,40 @@ fn indexed_owned_value_field_loans_do_not_alias_sibling_paths_or_sources() {
     }
 }
 
+#[derive(Default)]
+pub(super) struct NonSourceInoutRows {
+    handoffs: std::cell::OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
+    string_operations: std::cell::OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
+}
+
 impl super::RefineDropIndex {
+    /// Authenticate the actual typed clone descriptor once per immutable Unit.
+    /// Ownership effects are checked by the existing ordinary StringClone gate.
+    pub(in crate::ssa::refine) fn non_source_inout_string_operation(
+        &self,
+        typed: &lang_frontend::type_checking::CompilationUnitTypes,
+        expression: UnitExpressionId,
+    ) -> Option<lang_frontend::type_checking::UnitStringOperationDescriptor> {
+        let facts = typed.string_operations();
+        let rows = self.non_source_inout.string_operations.get_or_init(|| {
+            let mut rows = HashMap::new();
+            for (ordinal, fact) in facts.iter().enumerate() {
+                rows.entry(fact.expression())
+                    .and_modify(|entry| *entry = None)
+                    .or_insert(Some(ordinal));
+            }
+            rows
+        });
+        let fact = *facts.get((*rows.get(&expression)?)?)?;
+        (fact.expression() == expression).then_some(fact)
+    }
+
     pub(in crate::ssa::refine) fn non_source_inout_handoff<'a>(
         &self,
         call: UnitExpressionId,
         facts: &'a [lang_frontend::ownership_checking::UnitBorrowCallHandoffFact],
     ) -> Option<&'a lang_frontend::ownership_checking::UnitBorrowCallHandoffFact> {
-        let rows = self.non_source_inout_handoffs.get_or_init(|| {
+        let rows = self.non_source_inout.handoffs.get_or_init(|| {
             let mut rows = std::collections::HashMap::new();
             for (ordinal, fact) in facts.iter().enumerate() {
                 rows.entry(fact.source_loan().call())

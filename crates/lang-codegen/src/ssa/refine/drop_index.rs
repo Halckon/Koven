@@ -81,7 +81,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     temporary_unwinds: OnceCell<TemporaryUnwindIndex>,
     fresh_non_null_uses: OnceCell<HashMap<UnitExpressionId, usize>>,
     exact_call_loans: OnceCell<exact_call_loans::Rows>,
-    non_source_inout_handoffs: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
+    non_source_inout: exact_call_loans::NonSourceInoutRows,
     map_direct_keys: RefCell<HashMap<(SourceUnitId, SourceId), map_direct_key::SourceRows>>,
     argument_contracts: OnceCell<argument_contracts::Rows>,
     value_deliveries: OnceCell<argument_contracts::Rows>,

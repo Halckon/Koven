@@ -3,14 +3,14 @@ use super::RefineInputs;
 use crate::ssa::borrow_result_support::non_source_inout::{self, NonSourceInoutCallProof};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
-    name_resolution::{ScopeKind, SymbolKind, UnitReferenceTarget, UnitSymbolId},
+    name_resolution::{ScopeKind, SourceUnitId, SymbolKind, UnitReferenceTarget, UnitSymbolId},
     ownership_checking::{
         BorrowBindingStorage, LoanKind, OwnershipBindingKind, UnitCallArgumentOwnershipKind,
         UnitDropPoint, UnitLoanTarget,
     },
     parser::{
         AssignmentOperator, Expression, FunctionBody, FunctionForm, Item, NameMarker,
-        ParameterModeMarker, Statement, StringPart, VariableKind,
+        ParameterModeMarker, ParsedFile, Statement, StringPart, VariableKind,
     },
     type_checking::{
         BuiltinType, CallableResultSource, ExpressionCategory, ParameterMode, StringOperationKind,
@@ -60,14 +60,20 @@ impl RefineInputs<'_> {
             return None;
         };
         let names = i.names.names();
-        let name_unit = names.source_units().get(i.source_unit.index())?;
-        let source_unit = names.index().source_units().get(i.source_unit.index())?;
-        if source_unit.id() != i.source_unit
-            || source_unit.source_id() != i.parsed.source_id()
-            || name_unit.source_unit() != i.source_unit
-        {
+        let parsed_by_source = i.parsed_by_source?;
+        let parsed_for = |unit: SourceUnitId| -> Option<&ParsedFile> {
+            let indexed = names.index().source_units().get(unit.index())?;
+            let parsed = *parsed_by_source.get(unit.index())?;
+            let name_unit = names.source_units().get(unit.index())?;
+            (indexed.id() == unit
+                && indexed.source_id() == parsed.source_id()
+                && name_unit.source_unit() == unit)
+                .then_some(parsed)
+        };
+        if !std::ptr::eq(parsed_for(i.source_unit)?, i.parsed) {
             return None;
         }
+        let name_unit = names.source_units().get(i.source_unit.index())?;
         let caller = i.source_plan.source(i.source_token)?;
         let UnitCallableTarget::Declaration(caller_decl) = caller.target() else {
             return None;
@@ -78,9 +84,10 @@ impl RefineInputs<'_> {
         let ordinary = |decl: lang_frontend::name_resolution::DeclarationId| {
             let row = names.index().declarations().get(decl.index())?;
             let signature = i.typed.signatures().declaration(decl)?.callable()?;
+            let unit = row.source_unit();
+            let parsed = parsed_for(unit)?;
             if row.id() != decl
                 || row.kind() != SymbolKind::Function
-                || row.source_unit() != i.source_unit
                 || signature.target() != UnitCallableTarget::Declaration(decl)
                 || signature.name_span() != row.name_span()
                 || signature.receiver().is_some()
@@ -92,7 +99,7 @@ impl RefineInputs<'_> {
             {
                 return None;
             }
-            let item = ast.items().get(row.root()).ok()?;
+            let item = parsed.ast().items().get(row.root()).ok()?;
             let Item::Function {
                 name: NameMarker::Present(name),
                 extension_receiver: None,
@@ -115,12 +122,27 @@ impl RefineInputs<'_> {
             };
             (*name == row.name_span()
                 && type_parameters.is_empty()
-                && item.span().source_id() == i.parsed.source_id())
-            .then_some((row.root(), parameters.as_slice(), signature, block))
+                && item.span().source_id() == parsed.source_id())
+            .then_some((
+                unit,
+                parsed,
+                row.root(),
+                parameters.as_slice(),
+                signature,
+                block,
+            ))
         };
-        let (caller_item, caller_parameters, caller_signature, caller_body) =
-            ordinary(caller_decl)?;
-        if Some(caller_item) != i.function_item
+        let (
+            caller_unit,
+            caller_parsed,
+            caller_item,
+            caller_parameters,
+            caller_signature,
+            caller_body,
+        ) = ordinary(caller_decl)?;
+        if caller_unit != i.source_unit
+            || !std::ptr::eq(caller_parsed, i.parsed)
+            || Some(caller_item) != i.function_item
             || caller_body != body
             || !caller_parameters.is_empty()
             || !caller_signature.parameters().is_empty()
@@ -135,13 +157,18 @@ impl RefineInputs<'_> {
         let (actual_decl, string, formal_source, formal_aux) =
             non_source_inout::signature(i.typed, signature)?;
         let declaration = names.index().declarations().get(decl.index())?;
+        let provider_unit = declaration.source_unit();
+        let provider = parsed_for(provider_unit)?;
+        let provider_item = provider.ast().items().get(declaration.root()).ok()?;
         if decl != actual_decl
             || declaration.id() != decl
             || declaration.kind() != SymbolKind::Function
-            || declaration.source_unit() != i.source_unit
             || declaration.name_span() != signature.name_span()
-            || formal_source.source_unit() != i.source_unit
-            || formal_aux.source_unit() != i.source_unit
+            || declaration.name_span().source_id() != provider.source_id()
+            || provider_item.span().source_id() != provider.source_id()
+            || !matches!(provider_item.payload(), Item::Function { name: NameMarker::Present(marker), .. } if *marker == declaration.name_span())
+            || formal_source.source_unit() != provider_unit
+            || formal_aux.source_unit() != provider_unit
             || descriptor.expression() != call
             || descriptor.receiver().is_some()
             || descriptor.aborts()
@@ -155,7 +182,14 @@ impl RefineInputs<'_> {
         }
         let site = i.source_plan.call_site(i.source_token, call)?;
         let key = site.dispatch_key()?;
-        if key.target() != UnitCallableTarget::Declaration(decl)
+        let provider_token = i.source_plan.checked_registered_direct_source(
+            caller_decl,
+            i.source_token,
+            call,
+            decl,
+        )?;
+        if i.source_plan.source(provider_token)? != key
+            || key.target() != UnitCallableTarget::Declaration(decl)
             || key.is_specialized()
             || key.deinit_owner().is_some()
             || !site.delegation().is_empty()
@@ -200,19 +234,21 @@ impl RefineInputs<'_> {
         {
             return None;
         }
-        let root = |id: ExpressionId| {
-            let node = ast.expressions().get(id).ok()?;
-            let [reference] = names.references_at(i.source_unit, node.span()) else {
+        let qualified_root = |parsed: &ParsedFile, unit: SourceUnitId, id: ExpressionId| {
+            let node = parsed.ast().expressions().get(id).ok()?;
+            let [reference] = names.references_at(unit, node.span()) else {
                 return None;
             };
             let UnitReferenceTarget::Symbol(symbol) = reference.target() else {
                 return None;
             };
             (matches!(node.payload(), Expression::Name)
-                && reference.source_unit() == i.source_unit
-                && symbol.source_unit() == i.source_unit)
+                && node.span().source_id() == parsed.source_id()
+                && reference.source_unit() == unit
+                && symbol.source_unit() == unit)
                 .then_some(*symbol)
         };
+        let root = |id| qualified_root(i.parsed, i.source_unit, id);
         let (source_root, aux_root) = (root(a.value)?, root(b.value)?);
         if source_root == aux_root {
             return None;
@@ -267,8 +303,9 @@ impl RefineInputs<'_> {
             else {
                 return None;
             };
-            let descriptor = i.typed.string_operation(id)?;
-            let effect = i.owned.string_effect(id)?;
+            // The ordinary subset's StringClone gate independently validates
+            // its ownership effect. Do not rescan the Unit effect table here.
+            let descriptor = index.non_source_inout_string_operation(i.typed, id)?;
             (arguments.is_empty()
                 && type_arguments.is_empty()
                 && matches!(ast.expressions().get(*receiver).ok()?.payload(),
@@ -281,11 +318,6 @@ impl RefineInputs<'_> {
                 && descriptor.result_mode() == ParameterMode::Value
                 && descriptor.receiver_type() == string
                 && descriptor.result_type() == string
-                && effect.expression() == id
-                && effect.receiver() == descriptor.receiver()
-                && effect.receiver_type() == string
-                && effect.result_type() == string
-                && effect.kind() == descriptor.kind()
                 && i.typed.expression_type(at(*receiver)) == Some(string)
                 && i.typed.expression_type(id) == Some(string)
                 && i.typed.expression_category(id) == Some(ExpressionCategory::Temporary))
@@ -527,7 +559,14 @@ impl RefineInputs<'_> {
                 let dispatch = i.source_plan.call_site(i.source_token, at(expression))?;
                 let key = dispatch.dispatch_key()?;
                 let fid = *i.function_ids.get(key)?;
-                if !matches!(callee_node.payload(), Expression::Name)
+                let target_token = i.source_plan.checked_registered_direct_source(
+                    caller_decl,
+                    i.source_token,
+                    at(expression),
+                    target,
+                )?;
+                if i.source_plan.source(target_token)? != key
+                    || !matches!(callee_node.payload(), Expression::Name)
                     || reference.source_unit() != i.source_unit
                     || reference.target() != &UnitReferenceTarget::Declaration(target)
                     || key.target() != UnitCallableTarget::Declaration(target)
@@ -540,7 +579,12 @@ impl RefineInputs<'_> {
                     return None;
                 }
                 consume_target = Some((target, fid));
-                let (_, syntax, sig, consume_body) = ordinary(target)?;
+                let (unit, parsed, _, syntax, sig, consume_body) = ordinary(target)?;
+                if unit != provider_unit {
+                    return None;
+                }
+                let consume_ast = parsed.ast();
+                let consume_names = names.source_units().get(unit.index())?;
                 let [formal] = sig.parameters() else {
                     return None;
                 };
@@ -549,14 +593,14 @@ impl RefineInputs<'_> {
                 let NameMarker::Present(marker) = parameter.name else {
                     return None;
                 };
-                let row = name_unit
+                let row = consume_names
                     .resolution()
                     .symbols()
                     .get(formal_root.symbol().index())?;
                 if formal.mode() != ParameterMode::Value
                     || formal.ty() != string
                     || !matches!(parameter.mode_marker, Some(ParameterModeMarker::Own(_)))
-                    || formal_root.source_unit() != i.source_unit
+                    || formal_root.source_unit() != unit
                     || row.id() != formal_root.symbol()
                     || row.kind() != SymbolKind::ValueParameter
                     || row.span() != marker
@@ -567,38 +611,45 @@ impl RefineInputs<'_> {
                     return None;
                 }
                 let Statement::Block { elements } =
-                    ast.statements().get(consume_body).ok()?.payload()
+                    consume_ast.statements().get(consume_body).ok()?.payload()
                 else {
                     return None;
                 };
                 let [print_stmt] = elements.as_slice() else {
                     return None;
                 };
-                let print_id = statement_expr(*print_stmt)?;
+                let Statement::Expression {
+                    expression: print_id,
+                } = consume_ast.statements().get(*print_stmt).ok()?.payload()
+                else {
+                    return None;
+                };
+                let print_id = *print_id;
+                let print_key = UnitExpressionId::new(unit, print_id);
                 let Expression::Call {
                     callee,
                     arguments,
                     type_arguments,
                     ..
-                } = ast.expressions().get(print_id).ok()?.payload()
+                } = consume_ast.expressions().get(print_id).ok()?.payload()
                 else {
                     return None;
                 };
                 let [arg] = arguments.as_slice() else {
                     return None;
                 };
-                let print = i.typed.call(at(print_id))?;
+                let print = i.typed.call(print_key)?;
                 let [mapping] = print.arguments() else {
                     return None;
                 };
                 if !matches!(
-                    ast.expressions().get(*callee).ok()?.payload(),
+                    consume_ast.expressions().get(*callee).ok()?.payload(),
                     Expression::Name
                 ) || !type_arguments.is_empty()
                     || arg.mode_marker.is_some()
                     || arg.named_prefix.is_some()
-                    || root(arg.value) != Some(formal_root)
-                    || print.expression() != at(print_id)
+                    || qualified_root(parsed, unit, arg.value) != Some(formal_root)
+                    || print.expression() != print_key
                     || !print.prints_line()
                     || print.aborts()
                     || print.receiver().is_some()
