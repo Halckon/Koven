@@ -278,3 +278,31 @@ fn nested_rc_copyable_payload_read_preserves_moved_owner_diagnostic() {
         assert!(owned.clone().validate().is_err());
     }
 }
+
+#[test]
+fn move_only_nullable_field_of_rc_payload_cannot_be_moved_by_elvis() {
+    for expr in ["owner.value.s", "(owner.value).s", "owner.value.nested.s"] {
+        let text = format!(
+            "class Inner(val s: String?)
+            class Payload(val s: String?, val nested: Inner)
+            fun run(): String {{
+                val owner = Rc(Payload(\"hi\", Inner(\"lo\")))
+                return {expr} ?: \"none\"
+            }}"
+        );
+        for (_, owned) in checked(&text) {
+            assert_eq!(codes(owned.diagnostics()), ["L0132"], "{expr}");
+            assert!(owned.clone().validate().is_err(), "{expr}");
+        }
+    }
+    let moved = r#"class Payload(val s: String?)
+        fun run(): String {
+            val owner = Rc(Payload("hi"))
+            val taken = owner
+            return owner.value.s ?: "none"
+        }"#;
+    for (_, owned) in checked(moved) {
+        assert_eq!(codes(owned.diagnostics()), ["L0131"]);
+        assert!(owned.clone().validate().is_err());
+    }
+}

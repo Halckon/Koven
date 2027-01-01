@@ -319,12 +319,7 @@ impl Checker<'_> {
                             !place.is_root()
                                 || self.symbol_kind(place.root())
                                     == Some(crate::name_resolution::SymbolKind::Field)
-                        }) || self
-                            .typed
-                            .rc_operation(self.unit_expression(left))
-                            .is_some_and(|op| {
-                                op.kind() == crate::type_checking::RcOperationKind::Value
-                            })) =>
+                        }) || self.rc_value_receiver(left)?.is_some()) =>
                 {
                     // A resolved field/element must pass the usual partial-move
                     // checks before it could select an owned result.
