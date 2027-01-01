@@ -74,6 +74,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 | CParamPassing::PodStructInOutPtr(_)
                 | CParamPassing::NullablePodStructPtr(_)
                 | CParamPassing::OpaqueHandlePtr(_)
+                | CParamPassing::NullableOpaqueHandlePtr(_)
                 | CParamPassing::OpaqueHandleInOutPtr(_) => {
                     param_types.push(ptr_type.into());
                 }
@@ -106,14 +107,17 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             | CResultPlan::NullablePodStructOut { .. } => {
                 param_types.push(ptr_type.into());
             }
-            CResultPlan::Direct { .. } | CResultPlan::OpaqueHandleOut { .. }
+            CResultPlan::Direct { .. }
+            | CResultPlan::OpaqueHandleOut { .. }
+            | CResultPlan::NullableOpaqueHandleOut { .. }
                 if export.has_inout_string() =>
             {
                 param_types.push(ptr_type.into());
             }
             CResultPlan::Void
             | CResultPlan::Direct { .. }
-            | CResultPlan::OpaqueHandleOut { .. } => {}
+            | CResultPlan::OpaqueHandleOut { .. }
+            | CResultPlan::NullableOpaqueHandleOut { .. } => {}
         }
 
         let fn_type = if export.has_inout_string() {
@@ -133,7 +137,10 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 | CResultPlan::NullablePodStructOut { .. } => {
                     self.context.bool_type().fn_type(&param_types, false)
                 }
-                CResultPlan::OpaqueHandleOut { .. } => ptr_type.fn_type(&param_types, false),
+                CResultPlan::OpaqueHandleOut { .. }
+                | CResultPlan::NullableOpaqueHandleOut { .. } => {
+                    ptr_type.fn_type(&param_types, false)
+                }
             }
         };
 
@@ -153,6 +160,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 | CParamPassing::PodStructInOutPtr(_)
                 | CParamPassing::NullablePodStructPtr(_)
                 | CParamPassing::OpaqueHandlePtr(_)
+                | CParamPassing::NullableOpaqueHandlePtr(_)
                 | CParamPassing::OpaqueHandleInOutPtr(_) => {
                     if let Some(llvm_param) = wrapper.get_nth_param(phys_idx) {
                         llvm_param.set_name(&param.name);
@@ -229,7 +237,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             || (export.has_inout_string()
                 && matches!(
                     export.result,
-                    CResultPlan::Direct { .. } | CResultPlan::OpaqueHandleOut { .. }
+                    CResultPlan::Direct { .. }
+                        | CResultPlan::OpaqueHandleOut { .. }
+                        | CResultPlan::NullableOpaqueHandleOut { .. }
                 )) {
             let idx = phys_idx;
             if let Some(p) = wrapper.get_nth_param(idx) {
@@ -259,7 +269,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             | CResultPlan::StringBuffer
             | CResultPlan::NullableStringBuffer
             | CResultPlan::PodStructOut { .. }
-            | CResultPlan::OpaqueHandleOut { .. } => {}
+            | CResultPlan::OpaqueHandleOut { .. }
+            | CResultPlan::NullableOpaqueHandleOut { .. } => {}
         }
 
         Ok(DeclaredWrapper {

@@ -290,6 +290,8 @@ pub enum CParamPassing {
     PodStructSliceView(usize),
     /// Borrowed non-null opaque handle (`const Koven_T *argN`) for `h: T`.
     OpaqueHandlePtr(usize),
+    /// Borrowed nullable opaque handle (`const Koven_T *argN`, `NULL` = `null`) for `h: T?`.
+    NullableOpaqueHandlePtr(usize),
     /// Exclusive non-null opaque handle (`Koven_T *argN`) for `inout h: T`.
     OpaqueHandleInOutPtr(usize),
     /// Read-only synchronous borrowed callback (`ret (*argN_fn)(..., void *user_data), void *argN_data`).
@@ -399,6 +401,11 @@ pub enum CResultPlan {
         /// Index into `CLibraryExportPlan::opaque_handles`.
         handle_index: usize,
     },
+    /// Nullable owned opaque heap-class handle (`Koven_T *`, `NULL` = `null`); release non-null with `<T>_free`.
+    NullableOpaqueHandleOut {
+        /// Index into `CLibraryExportPlan::opaque_handles`.
+        handle_index: usize,
+    },
 }
 
 impl CResultPlan {
@@ -410,7 +417,7 @@ impl CResultPlan {
             Self::Direct { ty, .. } => ty.c_type_name(),
             Self::StringBuffer | Self::NullableStringBuffer => "int32_t",
             Self::NullableScalarOut { .. } | Self::NullablePodStructOut { .. } => "bool",
-            Self::OpaqueHandleOut { .. } => "void *",
+            Self::OpaqueHandleOut { .. } | Self::NullableOpaqueHandleOut { .. } => "void *",
         }
     }
 }
@@ -515,7 +522,10 @@ impl CFnAbiPlan {
                     extension: CArgExtension::None,
                 });
             }
-            CResultPlan::OpaqueHandleOut { handle_index } if self.has_inout_string() => {
+            CResultPlan::OpaqueHandleOut { handle_index }
+            | CResultPlan::NullableOpaqueHandleOut { handle_index }
+                if self.has_inout_string() =>
+            {
                 physical_arguments.push(CPhysicalSlot {
                     logical_index: self.parameters.len(),
                     physical_index: physical_arguments.len(),
@@ -525,7 +535,8 @@ impl CFnAbiPlan {
             }
             CResultPlan::Void
             | CResultPlan::Direct { .. }
-            | CResultPlan::OpaqueHandleOut { .. } => {}
+            | CResultPlan::OpaqueHandleOut { .. }
+            | CResultPlan::NullableOpaqueHandleOut { .. } => {}
         }
         CCallSitePlan {
             family: self.family,

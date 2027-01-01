@@ -61,7 +61,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     c_params.push(ptr_type.into());
                     c_params.push(self.runtime.size_type().into());
                 }
-                CCallbackParamKind::OpaqueHandle(_) => {
+                CCallbackParamKind::OpaqueHandle(_)
+                | CCallbackParamKind::NullableOpaqueHandle(_) => {
                     tramp_params.push(ptr_type.into());
                     c_params.push(ptr_type.into());
                 }
@@ -390,7 +391,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     };
                     call_args.push(val.into());
                 }
-                CCallbackParamKind::OpaqueHandle(_) => {
+                CCallbackParamKind::OpaqueHandle(_)
+                | CCallbackParamKind::NullableOpaqueHandle(_) => {
                     let val = builder.build_load(
                         ptr_type,
                         arg_val.into_pointer_value(),

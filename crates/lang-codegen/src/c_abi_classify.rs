@@ -442,6 +442,57 @@ fn classify_c_fn_abi_with_registries(
             });
             continue;
         }
+        if let SsaTypeKind::NullableHandle { inner }
+        | SsaTypeKind::InlineNullable { inner, niche: true } = kind
+            && matches!(
+                module.type_kind(*inner),
+                Some(SsaTypeKind::HeapOwner { boxed: false, .. })
+            )
+        {
+            if is_exclusive_loan {
+                return Err(CAbiError::UnsupportedParameter {
+                    export_name: export_name.to_owned(),
+                    index,
+                    reason: "inout nullable opaque handle parameters are excluded from C ABI",
+                });
+            }
+            if !is_shared_loan {
+                return Err(CAbiError::UnsupportedParameter {
+                    export_name: export_name.to_owned(),
+                    index,
+                    reason: "by-value consuming nullable opaque handle parameters are excluded from C ABI; pass borrowed",
+                });
+            }
+            let handle_index = match handles.register(module, *inner) {
+                Ok(idx) => idx,
+                Err(Ok(err)) => return Err(err),
+                Err(Err(reason)) => {
+                    return Err(CAbiError::UnsupportedParameter {
+                        export_name: export_name.to_owned(),
+                        index,
+                        reason,
+                    });
+                }
+            };
+            let physical_index = next_physical_index;
+            next_physical_index += 1;
+            parameters.push(CParamPlan {
+                logical_index: index,
+                name: format!("arg{index}"),
+                ty: None,
+                passing: CParamPassing::NullableOpaqueHandlePtr(handle_index),
+                extension: CArgExtension::None,
+                physical_slots: vec![CPhysicalSlot {
+                    logical_index: index,
+                    physical_index,
+                    kind: CSlotKind::ConstHandlePtr(handle_index),
+                    extension: CArgExtension::None,
+                }],
+                internal_shared_slot: true,
+                ssa_type: Some(ty_id),
+            });
+            continue;
+        }
         if matches!(kind, SsaTypeKind::Aggregate { .. }) {
             let struct_index = match pods.register(module, ty_id) {
                 Ok(idx) => idx,
@@ -539,6 +590,28 @@ fn classify_c_fn_abi_with_registries(
                     if matches!(module.type_kind(*inner), Some(SsaTypeKind::StringOwner)) =>
                 {
                     (CResultPlan::NullableStringBuffer, Some(*ty_id))
+                }
+                SsaTypeKind::NullableHandle { inner }
+                | SsaTypeKind::InlineNullable { inner, niche: true }
+                    if matches!(
+                        module.type_kind(*inner),
+                        Some(SsaTypeKind::HeapOwner { boxed: false, .. })
+                    ) =>
+                {
+                    let handle_index = match handles.register(module, *inner) {
+                        Ok(idx) => idx,
+                        Err(Ok(err)) => return Err(err),
+                        Err(Err(reason)) => {
+                            return Err(CAbiError::UnsupportedReturn {
+                                export_name: export_name.to_owned(),
+                                reason,
+                            });
+                        }
+                    };
+                    (
+                        CResultPlan::NullableOpaqueHandleOut { handle_index },
+                        Some(*ty_id),
+                    )
                 }
                 SsaTypeKind::HeapOwner { boxed: false, .. } => {
                     let handle_index = match handles.register(module, *ty_id) {

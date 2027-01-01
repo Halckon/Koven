@@ -202,6 +202,12 @@ impl CFnAbiPlan {
                         param.name, opaque_handles[idx].c_typedef
                     ));
                 }
+                CParamPassing::NullableOpaqueHandlePtr(idx) => {
+                    notes.push(format!(
+                        "{} nullable const {}*",
+                        param.name, opaque_handles[idx].c_typedef
+                    ));
+                }
                 CParamPassing::OpaqueHandleInOutPtr(idx) => {
                     notes.push(format!(
                         "{} non-null inout {}** (*arg non-null)",
@@ -269,7 +275,9 @@ impl CFnAbiPlan {
                 );
             } else if matches!(
                 self.result,
-                CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. }
+                CResultPlan::NullableScalarOut { .. }
+                    | CResultPlan::NullablePodStructOut { .. }
+                    | CResultPlan::NullableOpaqueHandleOut { .. }
             ) {
                 notes.push(
                     "returns 0=ok/1=buffer_too_small/2=null/3=buffer_too_small+null (writes non-null out_val on 0/1; untouched on 2/3)"
@@ -303,6 +311,13 @@ impl CFnAbiPlan {
                     opaque_handles[handle_index].free_symbol
                 ));
             }
+            CResultPlan::NullableOpaqueHandleOut { handle_index } if !self.has_inout_string() => {
+                notes.push(format!(
+                    "returns nullable owned handle; release non-null with {}",
+                    opaque_handles[handle_index].free_symbol
+                ));
+            }
+            CResultPlan::NullableOpaqueHandleOut { .. } => {}
             CResultPlan::PodStructOut { .. } | CResultPlan::Void | CResultPlan::Direct { .. } => {}
         }
         if notes.is_empty() {
@@ -384,7 +399,8 @@ impl CFnAbiPlan {
                         pod_structs[idx].name
                     )
                 }
-                CParamPassing::OpaqueHandlePtr(idx) => {
+                CParamPassing::OpaqueHandlePtr(idx)
+                | CParamPassing::NullableOpaqueHandlePtr(idx) => {
                     let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
                     format!("const {} *{name}", opaque_handles[idx].c_typedef)
                 }
@@ -432,7 +448,10 @@ impl CFnAbiPlan {
                 let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
                 parts.push(format!("{} *{out_val}", ty.c_type_name()));
             }
-            CResultPlan::OpaqueHandleOut { handle_index } if self.has_inout_string() => {
+            CResultPlan::OpaqueHandleOut { handle_index }
+            | CResultPlan::NullableOpaqueHandleOut { handle_index }
+                if self.has_inout_string() =>
+            {
                 let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
                 parts.push(format!(
                     "{} **{out_val}",
@@ -441,7 +460,8 @@ impl CFnAbiPlan {
             }
             CResultPlan::Void
             | CResultPlan::Direct { .. }
-            | CResultPlan::OpaqueHandleOut { .. } => {}
+            | CResultPlan::OpaqueHandleOut { .. }
+            | CResultPlan::NullableOpaqueHandleOut { .. } => {}
         }
         let params = if parts.is_empty() {
             "void".to_owned()
@@ -449,7 +469,10 @@ impl CFnAbiPlan {
             parts.join(", ")
         };
         let ret_ty = match self.result {
-            CResultPlan::OpaqueHandleOut { handle_index } if !self.has_inout_string() => {
+            CResultPlan::OpaqueHandleOut { handle_index }
+            | CResultPlan::NullableOpaqueHandleOut { handle_index }
+                if !self.has_inout_string() =>
+            {
                 format!("{} *", opaque_handles[handle_index].c_typedef)
             }
             _ => self.c_return_type_name().to_owned(),

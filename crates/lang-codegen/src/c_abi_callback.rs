@@ -36,6 +36,8 @@ pub enum CCallbackParamKind {
     NullablePodStruct(usize),
     /// Read-only borrowed opaque resource handle passed as `const Koven_T *`.
     OpaqueHandle(usize),
+    /// Read-only borrowed nullable opaque resource handle passed as `const Koven_T *` (`NULL` = `null`).
+    NullableOpaqueHandle(usize),
 }
 
 /// Nullable return kind written via out-pointer in a `bool (*cb)(..., T/S *out_val, void *user_data)` callback.
@@ -170,7 +172,8 @@ impl CCallbackSignature {
                 CCallbackParamKind::PodStruct(idx) | CCallbackParamKind::NullablePodStruct(idx) => {
                     format!("const {} *", pod_structs[idx].name)
                 }
-                CCallbackParamKind::OpaqueHandle(idx) => {
+                CCallbackParamKind::OpaqueHandle(idx)
+                | CCallbackParamKind::NullableOpaqueHandle(idx) => {
                     format!("const {} *", opaque_handles[idx].c_typedef)
                 }
             })
@@ -247,6 +250,20 @@ pub(crate) fn classify_callback_signature(
         };
         let param_kind = if let Some(scalar) = CScalarType::from_ssa_kind(kind) {
             CCallbackParamKind::Scalar(scalar)
+        } else if let SsaTypeKind::NullableHandle { inner }
+        | SsaTypeKind::InlineNullable { inner, niche: true } = kind
+            && matches!(
+                module.type_kind(*inner),
+                Some(SsaTypeKind::HeapOwner { boxed: false, .. })
+            )
+        {
+            if !is_loan {
+                return Err(Err(
+                    "by-value consuming nullable opaque handle parameters inside callback signatures are excluded from C ABI",
+                ));
+            }
+            let handle_idx = handles.register(module, *inner)?;
+            CCallbackParamKind::NullableOpaqueHandle(handle_idx)
         } else if let SsaTypeKind::InlineNullable {
             inner,
             niche: false,
@@ -264,7 +281,7 @@ pub(crate) fn classify_callback_signature(
                 }
                 _ => {
                     return Err(Err(
-                        "nullable callback parameters currently support scalar types and POD value classes",
+                        "nullable callback parameters currently support scalar types, POD value classes, and borrowed opaque handles",
                     ));
                 }
             }

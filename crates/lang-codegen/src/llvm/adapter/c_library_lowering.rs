@@ -166,6 +166,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     | CParamPassing::PodStructSliceView(_)
                     | CParamPassing::PodStructInOutPtr(_)
                     | CParamPassing::OpaqueHandlePtr(_)
+                    | CParamPassing::NullableOpaqueHandlePtr(_)
                     | CParamPassing::OpaqueHandleInOutPtr(_) => {
                         let ssa_ty = param.ssa_type.ok_or_else(|| {
                             LlvmAdapterError::Build("missing SSA slot type".into())
@@ -617,6 +618,16 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             &param.name,
                         )?);
                     }
+                    CParamPassing::NullableOpaqueHandlePtr(_) => {
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("nullable handle")
+                            .into_pointer_value();
+                        phys_arg_idx += 1;
+                        let slot = param_slots[idx].expect("NullableOpaqueHandlePtr slot");
+                        builder.build_store(slot, raw_ptr)?;
+                        call_args.push(slot.into());
+                    }
                     CParamPassing::OpaqueHandleInOutPtr(_) => {
                         let pp = wrapper
                             .get_nth_param(phys_arg_idx)
@@ -801,7 +812,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         &inout_string_writebacks,
                     )?;
                 }
-                CResultPlan::OpaqueHandleOut { .. } => {
+                CResultPlan::OpaqueHandleOut { .. }
+                | CResultPlan::NullableOpaqueHandleOut { .. } => {
                     self.lower_opaque_handle_return(
                         &builder,
                         wrapper,
@@ -809,6 +821,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         call_site,
                         out_pod_ptr,
                         &inout_string_writebacks,
+                        matches!(export.result, CResultPlan::NullableOpaqueHandleOut { .. }),
                     )?;
                 }
             }
