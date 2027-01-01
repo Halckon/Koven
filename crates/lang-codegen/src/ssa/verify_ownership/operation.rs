@@ -375,6 +375,7 @@ pub(super) fn apply_operation(
                 errors,
             );
         }
+        Operation::PrivateExclusiveInlineFieldLoan(_) => {}
         Operation::ExclusiveHeapFieldLoan { .. }
         | Operation::SharedHeapFieldLoan { .. }
         | Operation::HeapReceiverFieldExchange { .. } => receiver_field_exchange::apply(

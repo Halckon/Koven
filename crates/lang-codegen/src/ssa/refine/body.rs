@@ -427,6 +427,10 @@ pub(super) enum ROp {
         base: Slot,
         field: usize,
     },
+    VplInlineFieldLoan {
+        base: Slot,
+        field: usize,
+    },
     /// Store the replacement and return the previous value under a temporary Inout loan.
     InoutExchange {
         loan: Slot,
@@ -694,6 +698,12 @@ pub(super) struct RBlock {
 /// Block 0 is the function entry; `parameters` are defined there.
 #[derive(Clone, Debug, Default)]
 pub(super) struct RefinedBody {
+    pub(super) narrow_writer: super::narrow_writer_wrapper::Slots,
+    pub(super) vpl_formations: std::collections::BTreeMap<Slot, super::emit::vpl01::Planned>,
+    pub(super) vpl_issued: std::collections::BTreeMap<
+        lang_frontend::type_checking::UnitExpressionId,
+        super::emit::vpl01::IssuedSlots,
+    >,
     pub(super) scoped_snapshot_formations:
         std::collections::BTreeMap<Slot, super::emit::scoped_snapshot_origin::Planned>,
     pub(super) child_cycle_plans: super::child_cycle_receipt::Plans,

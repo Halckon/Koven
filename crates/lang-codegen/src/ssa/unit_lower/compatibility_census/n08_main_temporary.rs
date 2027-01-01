@@ -1,5 +1,7 @@
 //! Strict actual Refine route and temporary cleanup of the unchanged SPEC-1283 main caller.
 use super::*;
+#[path = "n08_result_payload_census.rs"]
+mod payload_census;
 use crate::ssa::unit_plan::{MAX_UNIT_GENERIC_INSTANCES, plan_unit_instances_from_facts};
 use lang_frontend::{
     analysis::UnitNameSnapshot,
@@ -55,6 +57,157 @@ fun main(): Unit {
     }
 }
 
+// The exact four authored capability probes (single source) used for the
+// historical native replay on main 9d6c1adc. The project layout splits that
+// source immediately before main and adds the original package declaration
+// to each file; it does not rewrite bodies or narrow the input.
+const RESULT_LONG: &str = r#"fun mk(ok: Boolean): Result<Long, String> = if (ok) Ok(7L) else Err("err")
+fun show(x: Result<Long, String>): Unit {
+    when (x) {
+        is Ok -> if (x.success == 7L) { println("ok") } else { error("bad payload") }
+        is Err -> println(x.error)
+    }
+}
+fun main(): Unit {
+    show(mk(true))
+    show(mk(false))
+}
+"#;
+
+const RESULT_FLOAT: &str = r#"fun mk(ok: Boolean): Result<Float, String> = if (ok) Ok(7.25f) else Err("err")
+fun show(x: Result<Float, String>): Unit {
+    when (x) {
+        is Ok -> if (x.success == 7.25f) { println("ok") } else { error("bad payload") }
+        is Err -> println(x.error)
+    }
+}
+fun main(): Unit {
+    show(mk(true))
+    show(mk(false))
+}
+"#;
+
+const RESULT_STRING: &str = r#"fun mk(ok: Boolean): Result<String, String> = if (ok) Ok("ok text") else Err("err text")
+fun show(x: Result<String, String>): Unit {
+    when (x) {
+        is Ok -> println(x.success)
+        is Err -> println(x.error)
+    }
+}
+fun main(): Unit {
+    show(mk(true))
+    show(mk(false))
+}
+"#;
+
+const RESULT_RESOURCE: &str = r#"class Fresh(val n: Int) { deinit() { println("drop ${this.n}") } }
+fun mkA(ok: Boolean): Result<Fresh, String> = if (ok) Ok(Fresh(7)) else Err("error A")
+fun mkB(ok: Boolean): Result<String, Fresh> = if (ok) Ok("ok B") else Err(Fresh(8))
+fun showA(x: Result<Fresh, String>): Unit { when (x) {
+    is Ok -> println("ok A")
+    is Err -> println(x.error)
+} }
+fun showB(x: Result<String, Fresh>): Unit { when (x) {
+    is Ok -> println(x.success)
+    is Err -> println("err B")
+} }
+fun main(): Unit {
+    showA(mkA(true))
+    showA(mkA(false))
+    showB(mkB(true))
+    showB(mkB(false))
+}
+"#;
+
+fn census_capability_source(source: &str, cases: &[CallCase<'_>], project: bool) {
+    if project {
+        let (provider, tail) = source.split_once("fun main(): Unit {").unwrap();
+        let provider = format!("package app\n{provider}");
+        let main = format!("package app\nfun main(): Unit {{{tail}");
+        check_main_cases("src", &main, Some(&provider), cases, false);
+    } else {
+        check_main_cases("single", source, None, cases, false);
+    }
+}
+
+fn simple_capability_source(source: &str, success: BuiltinType, project: bool) {
+    let cases = ["mk(true)", "mk(false)"].map(|spelling| CallCase {
+        consumer: "show",
+        producer: "mk",
+        spelling,
+        payloads: [
+            Payload::Builtin(success),
+            Payload::Builtin(BuiltinType::String),
+        ],
+    });
+    census_capability_source(source, &cases, project);
+}
+
+#[test]
+#[ignore = "explicit TM02 actual ordinary route and physical cleanup census"]
+fn tm02_long_result_temporary_single_actual_route() {
+    simple_capability_source(RESULT_LONG, BuiltinType::Long, false);
+}
+
+#[test]
+#[ignore = "explicit TM02 actual ordinary route and physical cleanup census"]
+fn tm02_long_result_temporary_project_actual_route() {
+    simple_capability_source(RESULT_LONG, BuiltinType::Long, true);
+}
+
+#[test]
+#[ignore = "explicit TM02 actual ordinary route and physical cleanup census"]
+fn tm02_float_result_temporary_single_actual_route() {
+    simple_capability_source(RESULT_FLOAT, BuiltinType::Float, false);
+}
+
+#[test]
+#[ignore = "explicit TM02 actual ordinary route and physical cleanup census"]
+fn tm02_float_result_temporary_project_actual_route() {
+    simple_capability_source(RESULT_FLOAT, BuiltinType::Float, true);
+}
+
+#[test]
+#[ignore = "explicit TM02 actual ordinary route and physical cleanup census"]
+fn tm02_string_result_temporary_single_actual_route() {
+    simple_capability_source(RESULT_STRING, BuiltinType::String, false);
+}
+
+#[test]
+#[ignore = "explicit TM02 actual ordinary route and physical cleanup census"]
+fn tm02_string_result_temporary_project_actual_route() {
+    simple_capability_source(RESULT_STRING, BuiltinType::String, true);
+}
+
+#[test]
+#[ignore = "explicit TM02 actual ordinary route and physical cleanup census"]
+fn tm02_resource_result_temporary_single_actual_route() {
+    resource_capability_source(false);
+}
+
+#[test]
+#[ignore = "explicit TM02 actual ordinary route and physical cleanup census"]
+fn tm02_resource_result_temporary_project_actual_route() {
+    resource_capability_source(true);
+}
+
+fn resource_capability_source(project: bool) {
+    let string = Payload::Builtin(BuiltinType::String);
+    let cases = [
+        ("showA", "mkA", "mkA(true)", [Payload::Fresh, string]),
+        ("showA", "mkA", "mkA(false)", [Payload::Fresh, string]),
+        ("showB", "mkB", "mkB(true)", [string, Payload::Fresh]),
+        ("showB", "mkB", "mkB(false)", [string, Payload::Fresh]),
+    ]
+    .map(|(consumer, producer, spelling, payloads)| CallCase {
+        consumer,
+        producer,
+        spelling,
+        payloads,
+    });
+    census_capability_source(RESULT_RESOURCE, &cases, project);
+}
+
 #[track_caller]
 fn contextual_one<'a, T>(items: &'a [T], context: std::fmt::Arguments<'_>) -> &'a T {
     eprintln!("n08-main-receipt {context}: candidates={}", items.len());
@@ -68,10 +221,24 @@ fn contextual_one<'a, T>(items: &'a [T], context: std::fmt::Arguments<'_>) -> &'
 }
 
 fn load_main(root: &str, text: &str) -> (UnitNameSnapshot, TypeEnvironment, SourceId) {
+    let (unit, types, source, _) = load_main_with_provider(root, text, None);
+    (unit, types, source)
+}
+
+fn load_main_with_provider(
+    root: &str,
+    text: &str,
+    provider: Option<&str>,
+) -> (UnitNameSnapshot, TypeEnvironment, SourceId, SourceId) {
     const STD: &str = "koven-std";
     const RESULT_PATH: &str = "koven/core/result.ko";
     let mut sources = SourceMap::new();
-    let source = sources.add_source("main.ko", text).unwrap();
+    let main_path = if provider.is_some() {
+        "app/Main.ko"
+    } else {
+        "main.ko"
+    };
+    let source = sources.add_source(main_path, text).unwrap();
     let result = sources
         .add_source(
             "koven-std/koven/core/result.ko",
@@ -79,9 +246,17 @@ fn load_main(root: &str, text: &str) -> (UnitNameSnapshot, TypeEnvironment, Sour
         )
         .unwrap();
     let mut descriptors = vec![
-        UnitSourceDescriptor::new(root, "main.ko", source),
+        UnitSourceDescriptor::new(root, main_path, source),
         UnitSourceDescriptor::new(STD, RESULT_PATH, result),
     ];
+    let provider_source = if let Some(text) = provider {
+        let path = "app/Provider.ko";
+        let id = sources.add_source(path, text).unwrap();
+        descriptors.push(UnitSourceDescriptor::new(root, path, id));
+        id
+    } else {
+        source
+    };
     let (mut names, mut types) = standard_environments();
     names.authorize_builtin_source(&sources, result).unwrap();
     let text_source = sources
@@ -98,11 +273,47 @@ fn load_main(root: &str, text: &str) -> (UnitNameSnapshot, TypeEnvironment, Sour
     ));
     append_builtin_display(&mut sources, &mut descriptors, &mut names, STD).unwrap();
     let unit = analyze_unit_names(sources, descriptors, names).unwrap();
-    (unit, types, source)
+    (unit, types, source, provider_source)
+}
+
+#[derive(Clone, Copy)]
+enum Payload {
+    Builtin(BuiltinType),
+    Fresh,
+}
+
+#[derive(Clone, Copy)]
+struct CallCase<'a> {
+    consumer: &'a str,
+    producer: &'a str,
+    spelling: &'a str,
+    payloads: [Payload; 2],
 }
 
 fn check_main(root: &str, text: &str, success_type: BuiltinType, originals: &[(&str, &str)]) {
-    let (unit, types, source) = load_main(root, text);
+    let calls: Vec<_> = originals
+        .iter()
+        .map(|&(producer, spelling)| CallCase {
+            consumer: "show",
+            producer,
+            spelling,
+            payloads: [
+                Payload::Builtin(success_type),
+                Payload::Builtin(BuiltinType::String),
+            ],
+        })
+        .collect();
+    check_main_cases(root, text, None, &calls, true);
+}
+
+fn check_main_cases(
+    root: &str,
+    text: &str,
+    provider: Option<&str>,
+    originals: &[CallCase<'_>],
+    strict_original: bool,
+) {
+    let (unit, types, source, provider_source) = load_main_with_provider(root, text, provider);
     let names = unit.validated_names().expect("original source names");
     let sources = unit.sources();
     let inputs = unit.inputs();
@@ -120,26 +331,23 @@ fn check_main(root: &str, text: &str, success_type: BuiltinType, originals: &[(&
         .find(|unit| unit.source_id() == source)
         .unwrap()
         .id();
-    let declaration = |name| {
+    let declaration = |kind, name, declared_source| {
         let rows: Vec<_> = names
             .names()
             .index()
             .declarations()
             .iter()
             .filter(|d| {
-                d.kind() == SymbolKind::Function
-                    && d.source_unit() == source_unit
-                    && d.name() == name
+                d.kind() == kind && d.name_span().source_id() == declared_source && d.name() == name
             })
             .collect();
         *contextual_one(
             &rows,
-            format_args!("{root} {name} source declaration in {source_unit:?}"),
+            format_args!("{root} {name} declaration in {declared_source:?}"),
         )
     };
-    let main = declaration("main");
+    let main = declaration(SymbolKind::Function, "main", source);
     let main_span = ast.items().get(main.root()).unwrap().span();
-    let show = declaration("show");
     let typed = check_compilation_unit_types(sources, &inputs, names, &types).unwrap();
     let final_types = complete_compilation_unit_types(sources, &inputs, names, &types, &typed)
         .expect("strict original type admission")
@@ -185,15 +393,21 @@ fn check_main(root: &str, text: &str, success_type: BuiltinType, originals: &[(&
     .source_token();
     let plan = instances.callable_plan();
     let int = typed_facts.types().builtin(BuiltinType::Int).unwrap();
-    let string = typed_facts.types().builtin(BuiltinType::String).unwrap();
     let boolean = typed_facts.types().builtin(BuiltinType::Boolean).unwrap();
     let unit_type = typed_facts.types().builtin(BuiltinType::Unit).unwrap();
     let ids = |expr| UnitExpressionId::new(source_unit, expr);
     let mut receipts = Vec::new();
-    let success = typed_facts.types().builtin(success_type).unwrap();
-    for &(producer_name, spelling) in originals {
-        let producer = declaration(producer_name);
-        let call_spelling = format!("show({spelling})");
+    let mut front_end_receipts = Vec::new();
+    for &CallCase {
+        consumer,
+        producer: producer_name,
+        spelling,
+        payloads,
+    } in originals
+    {
+        let producer = declaration(SymbolKind::Function, producer_name, provider_source);
+        let show = declaration(SymbolKind::Function, consumer, provider_source);
+        let call_spelling = format!("{consumer}({spelling})");
         let candidates: Vec<_> = ast
             .expressions()
             .iter()
@@ -261,14 +475,32 @@ fn check_main(root: &str, text: &str, success_type: BuiltinType, originals: &[(&
         }
         let carrier = prod.return_type();
         let Some(UnitTypeKind::Nominal {
-            declaration,
+            declaration: carrier_declaration,
             arguments,
         }) = typed_facts.types().get(carrier)
         else {
             panic!("trusted Result carrier");
         };
-        assert_eq!(Some(*declaration), names.builtin_result_declaration());
-        assert_eq!(arguments.as_slice(), [success, string]);
+        assert_eq!(
+            Some(*carrier_declaration),
+            names.builtin_result_declaration()
+        );
+        assert_eq!(arguments.len(), 2);
+        for (&actual, expected) in arguments.iter().zip(payloads) {
+            match expected {
+                Payload::Builtin(builtin) => {
+                    assert_eq!(typed_facts.types().builtin(builtin), Some(actual))
+                }
+                Payload::Fresh => {
+                    let fresh = declaration(SymbolKind::Classifier, "Fresh", provider_source);
+                    assert!(matches!(typed_facts.types().get(actual),
+                        Some(UnitTypeKind::Nominal { declaration, arguments })
+                            if *declaration == fresh.id() && arguments.is_empty()));
+                    assert_eq!(typed_facts.copyability(actual), Copyability::MoveOnly);
+                    assert_eq!(typed_facts.is_resource_type(actual), Some(true));
+                }
+            }
+        }
         assert_eq!(typed_facts.copyability(carrier), Copyability::MoveOnly);
         assert_eq!(cons.return_type(), unit_type);
         let [mapping] = cons.arguments() else {
@@ -358,33 +590,34 @@ fn check_main(root: &str, text: &str, success_type: BuiltinType, originals: &[(&
             ends.len(),
             drops.len()
         );
-        let loan = *contextual_one(
-            &loans,
-            format_args!(
-                "{root} {call_spelling} Shared temporary loan at {:?}",
-                node.span()
-            ),
-        );
-        assert_eq!(loan.argument(), temporary);
-        assert_eq!(loan.kind(), SourceLoanKind::Shared);
-        assert_eq!(loan.target(), &UnitLoanTarget::Temporary(temporary));
-        assert_eq!(loan.begin_span(), producer_node.span());
-        assert_eq!(loan.end_span(), node.span());
-        let end = *contextual_one(
-            &ends,
-            format_args!("{root} {call_spelling} direct loan end at {point:?}"),
-        );
-        assert_eq!(end.loan(), loan);
-        assert_eq!(end.preceding_drops(), 0);
-        assert_eq!(end.preceding_call_loan_ends(), 0);
-        let drop = *contextual_one(
-            &drops,
-            format_args!("{root} {call_spelling} unconditional drop at {point:?}"),
-        );
-        assert_eq!(drop.target(), UnitDropTarget::Temporary(temporary));
-        assert_eq!(drop.value_origin(), loan.begin_span());
-        assert!(!drop.is_conditional_temporary());
-        receipts.push((producer.id(), producer_node.span(), node.span()));
+        front_end_receipts.push((
+            call_spelling,
+            temporary,
+            producer_node.span(),
+            node.span(),
+            loans,
+            ends,
+            drops,
+        ));
+        let boolean = if strict_original {
+            None
+        } else {
+            let [argument] = producer_arguments.as_slice() else {
+                panic!("one authored Boolean operand")
+            };
+            let literal = ast.expressions().get(argument.value).unwrap();
+            let Expression::Literal(LiteralKind::Boolean(expected)) = literal.payload() else {
+                panic!("actual authored Boolean operand")
+            };
+            Some((literal.span(), *expected))
+        };
+        receipts.push((
+            producer.id(),
+            show.id(),
+            producer_node.span(),
+            node.span(),
+            boolean,
+        ));
     }
 
     let view = owned_compilation_unit_view(sources, &inputs, names, &types, &typed, &owned)
@@ -412,10 +645,14 @@ fn check_main(root: &str, text: &str, success_type: BuiltinType, originals: &[(&
         main_span.start(),
         main_span.end()
     );
-    assert_eq!(route, "refine", "actual ordinary entry {key:?}");
     let emitted = |declaration: DeclarationId| {
         let decl = &names.names().index().declarations()[declaration.index()];
-        let origin = Origin::Source(ast.items().get(decl.root()).unwrap().span());
+        let parsed = unit
+            .parsed_files()
+            .iter()
+            .find(|parsed| parsed.source_id() == decl.name_span().source_id())
+            .unwrap();
+        let origin = Origin::Source(parsed.ast().items().get(decl.root()).unwrap().span());
         let rows: Vec<_> = module
             .functions
             .iter()
@@ -427,17 +664,90 @@ fn check_main(root: &str, text: &str, success_type: BuiltinType, originals: &[(&
         )
         .id()
     };
-    let show = emitted(show.id());
-    assert_eq!(
-        body.instructions
+    if !strict_original {
+        let callees: BTreeSet<_> = receipts
             .iter()
-            .filter(|row| matches!(row.operation,
-        Operation::DirectCall { callee, .. } if callee == show))
-            .count(),
-        receipts.len()
-    );
-    for (producer, producer_span, consumer_span) in receipts {
+            .flat_map(|&(producer, consumer, _, _, _)| [emitted(producer), emitted(consumer)])
+            .collect();
+        for callee in callees {
+            let function = module.function(callee).unwrap();
+            let span = function.origin.span();
+            let key = (function.name.clone(), span.start(), span.end());
+            let completed: Vec<_> = routes
+                .iter()
+                .filter_map(|(&route, entries)| entries.contains(&key).then_some(route))
+                .collect();
+            let actual = contextual_one(
+                &completed,
+                format_args!("{root} actual source-qualified {callee:?} route"),
+            );
+            println!(
+                "tm02-callee-route\t{root}\t{actual}\t{}\t{span:?}",
+                function.name
+            );
+        }
+    }
+    // Census rows require valid actual emission, but do not pre-assign Refine.
+    if strict_original {
+        assert_eq!(route, "refine", "actual ordinary entry {key:?}");
+    } else {
+        crate::llvm::render_verified_program_with_entry(&program, entry)
+            .expect("actual ordinary Unit LLVM");
+    }
+    for (call_spelling, temporary, producer_span, consumer_span, loans, ends, drops) in
+        front_end_receipts
+    {
+        let loan = *contextual_one(
+            &loans,
+            format_args!("{root} {call_spelling} Shared temporary loan at {consumer_span:?}"),
+        );
+        assert_eq!(loan.argument(), temporary);
+        assert_eq!(loan.kind(), SourceLoanKind::Shared);
+        assert_eq!(loan.target(), &UnitLoanTarget::Temporary(temporary));
+        assert_eq!(loan.begin_span(), producer_span);
+        assert_eq!(loan.end_span(), consumer_span);
+        // The direct-end receipt is a bounded admission proof, not an inference
+        // from the actual route. The physical End -> Drop is always checked below.
+        if strict_original || !ends.is_empty() {
+            let end = *contextual_one(
+                &ends,
+                format_args!("{root} {call_spelling} direct call loan end"),
+            );
+            assert_eq!(end.loan(), loan);
+            assert_eq!(end.preceding_drops(), 0);
+            assert_eq!(end.preceding_call_loan_ends(), 0);
+        }
+        let drop = *contextual_one(
+            &drops,
+            format_args!("{root} {call_spelling} unconditional call-return drop"),
+        );
+        assert_eq!(drop.target(), UnitDropTarget::Temporary(temporary));
+        assert_eq!(drop.value_origin(), loan.begin_span());
+        assert!(!drop.is_conditional_temporary());
+        if !strict_original {
+            println!(
+                "tm02-source-receipt\t{root}\t{call_spelling}\tdirect-end={}\tcall-return-drop=1",
+                ends.len()
+            );
+        }
+    }
+    let mut consumers = BTreeMap::new();
+    for &(_, consumer, _, _, _) in &receipts {
+        *consumers.entry(emitted(consumer)).or_insert(0) += 1;
+    }
+    for (consumer, count) in consumers {
+        assert_eq!(
+            body.instructions
+                .iter()
+                .filter(|row| matches!(row.operation,
+            Operation::DirectCall { callee, .. } if callee == consumer))
+                .count(),
+            count
+        );
+    }
+    for (producer, consumer, producer_span, consumer_span, boolean) in receipts {
         let producer = emitted(producer);
+        let show = emitted(consumer);
         let calls: Vec<_> = body.instructions.iter().filter(|row|
             row.origin.span() == consumer_span && matches!(row.operation, Operation::DirectCall { callee, .. } if callee == show)).collect();
         let call = *contextual_one(
@@ -499,6 +809,9 @@ fn check_main(root: &str, text: &str, success_type: BuiltinType, originals: &[(&
             matches!(rows[produced].operation, Operation::DirectCall { callee, receiver: None, .. } if callee == producer)
         );
         assert_eq!(rows[produced].origin.span(), producer_span);
+        if let Some((literal_span, expected)) = boolean {
+            payload_census::assert_boolean_argument(body, rows[produced], literal_span, expected);
+        }
         let invoked = pos("consumer", &|row| row.id == call.id);
         let ended = pos("loan end", &|row| {
             row.operation == Operation::BorrowEnd { loan: *loan }
@@ -518,6 +831,39 @@ fn check_main(root: &str, text: &str, success_type: BuiltinType, originals: &[(&
                 .count(),
             1
         );
+        if !strict_original {
+            assert_eq!(
+                body.instructions
+                    .iter()
+                    .filter(|row| row.operation == Operation::BorrowEnd { loan: *loan })
+                    .count(),
+                1
+            );
+            println!(
+                "tm02-physical-receipt\t{root}\t{producer_span:?}\t{consumer_span:?}\tshared-end=1\towner-drop=1"
+            );
+        }
+    }
+    if !strict_original {
+        // Only the String-valued arms actually read a MoveOnly payload.
+        // The Fresh arms print literals; they are not field-borrow evidence.
+        let mut payloads = BTreeSet::new();
+        for case in originals {
+            let consumer = declaration(SymbolKind::Function, case.consumer, provider_source);
+            for (variant, payload) in case.payloads.iter().enumerate() {
+                if matches!(payload, Payload::Builtin(BuiltinType::String)) {
+                    payloads.insert((emitted(consumer.id()), variant));
+                }
+            }
+        }
+        for (consumer, variant) in payloads {
+            payload_census::assert_string_payload_cleanup(
+                module.function(consumer).unwrap(),
+                &unit,
+                typed_facts,
+                variant,
+            );
+        }
     }
 }
 

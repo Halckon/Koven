@@ -1,7 +1,9 @@
 //! Test-only canonical standard-source graph for the previously unobserved originals.
 //! This mirrors the non-colliding CLI source graph, not a public driver entry or a
 //! new Project bridge. No native execution, forced route or new observer.
+mod mbc01_map_receiver;
 mod net_guard_gate;
+mod p0_conditional_ordinary;
 mod r01_same_root_residual;
 mod rcb_generic_own;
 #[cfg(feature = "loan-observation-test-support")]
@@ -94,8 +96,7 @@ macro_rules! asset {
         )
     };
 }
-// The current CLI appends Display after text, followed by the remaining
-// canonical assets. Include exactly the real shared files, not fixture copies.
+// After text, CLI appends Display then the remaining real canonical assets, never fixture copies.
 const STANDARD: [(&str, &str); 19] = [
     asset!("koven/algorithms/ranges.ko"),
     asset!("koven/core/result.ko"),
@@ -251,8 +252,7 @@ fn register_standard_roster(
     );
 }
 
-// A stable non-cryptographic content fingerprint, independently recomputed
-// from registered bytes. The actual text equality checks are authoritative.
+// Independently recompute a stable non-cryptographic fingerprint of registered bytes; text equality is authoritative.
 pub(super) fn fingerprint(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)

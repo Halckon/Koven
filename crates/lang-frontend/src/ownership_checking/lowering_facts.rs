@@ -20,8 +20,37 @@ use crate::type_checking::{
 /// }
 /// ```
 pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
+    /// A sealed narrowly scoped VPL-01 token, only from ordinary successful Unit.
+    #[doc(hidden)]
+    fn vpl01(
+        &self,
+        _typed: &crate::type_checking::CompilationUnitTypes,
+        _call: UnitExpressionId,
+    ) -> Option<&UnitVpl01Receipt> {
+        None
+    }
+
+    /// Exact sole VPL-01 formation in this actual authored ordinary function.
+    #[doc(hidden)]
+    fn vpl01_in_function(
+        &self,
+        _typed: &crate::type_checking::CompilationUnitTypes,
+        _function: crate::type_checking::UnitItemId,
+    ) -> Option<&UnitVpl01Receipt> {
+        None
+    }
+
     /// Shared Box argument proved on the ordinary direct call edge.
     fn box_shared_argument(&self, _call: UnitExpressionId) -> Option<&UnitBoxSharedArgumentFact> {
+        None
+    }
+
+    /// Sealed exact readonly indexed lexical borrow from this same typed analysis.
+    fn indexed_lexical_borrow(
+        &self,
+        _typed: &crate::type_checking::CompilationUnitTypes,
+        _item: crate::type_checking::UnitItemId,
+    ) -> Option<&UnitIndexedLexicalBorrow> {
         None
     }
 

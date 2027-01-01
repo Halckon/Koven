@@ -90,7 +90,6 @@ pub(in crate::ssa::unit_lower) fn lower_process_display(
         #[cfg(test)]
         None,
         None,
-        #[cfg(test)]
         None,
     )?;
     let missing = || LoweringError {

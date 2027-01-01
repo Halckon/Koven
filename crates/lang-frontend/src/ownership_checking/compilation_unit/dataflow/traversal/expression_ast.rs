@@ -108,7 +108,11 @@ impl Checker<'_> {
                 } else {
                     ExpressionUse::Read
                 };
-                let mut flows = self.check_expression(value, state, usage)?;
+                let propagation = self.unit_expression(id);
+                let previous = self.map_receiver_propagation.replace(propagation);
+                let checked = self.check_expression(value, state, usage);
+                self.map_receiver_propagation = previous;
+                let mut flows = checked?;
                 if self
                     .typed
                     .expression_falls_through(self.unit_expression(id))

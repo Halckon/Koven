@@ -42,6 +42,7 @@ use crate::ssa::{
 };
 
 pub(super) struct ClosureLoans {
+    narrow_writer: Option<(crate::ssa::model::InstructionId, LoanId)>,
     by_owner: BTreeMap<ValueId, BTreeSet<LoanId>>,
     take_sources: BTreeMap<crate::ssa::model::InstructionId, ValueId>,
     owners_by_loan: BTreeMap<LoanId, Vec<ValueId>>,
@@ -148,6 +149,7 @@ impl ClosureLoans {
             }
         }
         Self {
+            narrow_writer: capture_types.narrow_writer(function.id),
             by_owner,
             take_sources,
             owners_by_loan,
@@ -372,10 +374,18 @@ pub(super) fn apply_construct(
                     .borrowed_contents
                     .get(&(instruction, EntityId::Loan(*loan)))
                     .is_some_and(|content| {
-                        content
-                            .loans
-                            .iter()
-                            .any(|&held| super::loan_kind(function, held) == LoanKind::Exclusive)
+                        let mut exclusive = content.loans.iter().copied().filter(|&held| {
+                            super::loan_kind(function, held) == LoanKind::Exclusive
+                        });
+                        let Some(held) = exclusive.next() else {
+                            return false;
+                        };
+                        // ADR-0036 narrow exception is issued independently by the module
+                        // verifier for this exact formation and whole-slot loan only. Any
+                        // additional exclusive capture still triggers the original refusal.
+                        closure_loans.narrow_writer != Some((instruction, held))
+                            || exclusive.next().is_some()
+                            || !state.loans.contains(&held)
                     })
                 {
                     errors.push(error(

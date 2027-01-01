@@ -1,0 +1,8 @@
+fun callOnce(own callback: move () -> Float): Float = callback()
+fun relay(own relayBody: move () -> Float): Float = callOnce(relayBody)
+fun main(): Unit {
+    val value = 20
+    val result = relay(move { 21.5f })
+    println("${result}")
+    println("${value}")
+}

@@ -16,6 +16,10 @@ use crate::{
     },
 };
 use std::collections::BTreeMap;
+mod mbc02;
+#[cfg(feature = "loan-observation-test-support")]
+pub(in crate::ownership_checking::compilation_unit) mod mbc02_private;
+pub(in crate::ownership_checking::compilation_unit) mod vpl01_private;
 
 // Build once after checker rollback is complete. None permanently poisons a
 // duplicate call, even if the repeated facts are identical. Borrow the actual
@@ -55,6 +59,13 @@ impl DropPlanner<'_, '_> {
         };
         if pending.next().is_none() && receiver == *witness {
             self.iteration_actions.activate_receiver(receiver.clone());
+            vpl01_private::record(
+                self,
+                state.lambda,
+                &state.values,
+                &Action::EndReceiverLoan(receiver.clone()),
+                vpl01_private::Phase::Activate,
+            );
         }
     }
 
@@ -445,6 +456,21 @@ impl DropPlanner<'_, '_> {
             {
                 generation.removed_end = Some(true);
             }
+            vpl01_private::record(
+                self,
+                state.lambda,
+                &state.values,
+                &action,
+                vpl01_private::Phase::End,
+            );
+            #[cfg(feature = "loan-observation-test-support")]
+            mbc02_private::record(
+                self,
+                state.lambda,
+                state.iterations.is_empty(),
+                &action,
+                false,
+            );
             self.retained_map_drain(call, &action);
             if let Action::EndReceiverLoan(receiver) = &action {
                 on_removed_receiver(receiver);
@@ -482,6 +508,16 @@ impl DropPlanner<'_, '_> {
                         .end_receiver(UnitReceiverCallReturnEndFact { receiver });
                 }
                 Action::EndCallLoan(loan) => {
+                    if self.mbc02_inline_field_return(
+                        state.lambda,
+                        state.iterations.is_empty(),
+                        &loan,
+                    ) {
+                        // This exact actual normal removal is the receipt, not a
+                        // reconstruction from the final typed projection.
+                        self.iteration_actions
+                            .push_projected_print_end(loan.clone());
+                    }
                     if let Some(scope) = self.active_same_backing_scope {
                         scope.end(
                             crate::ownership_checking::UnitDropPoint::CallReturn(call),

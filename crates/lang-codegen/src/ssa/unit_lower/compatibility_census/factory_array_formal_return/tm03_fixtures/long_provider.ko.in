@@ -1,0 +1,14 @@
+package app
+fun make(): Array<Long> {
+    println("make")
+    return arrayOf(7L, 8L, 9L)
+}
+fun f(mode: Int): Int {
+    for (item in make()) {
+        if (item==7L) { continue }
+        if (mode == 9) { return mode }
+        println("visit")
+        if (mode == 1) { break }
+    }
+    return 0
+}

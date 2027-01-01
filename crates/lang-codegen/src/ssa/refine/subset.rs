@@ -40,6 +40,7 @@ pub(in crate::ssa) use scoped_transfer::assert_lines_action_mutations;
 mod selected_string_output;
 mod shared_string_scalar_forward;
 mod source_function_identity;
+mod vpl01;
 mod when_control;
 mod while_route;
 mod whole_nominal_exit;
@@ -71,6 +72,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tagged::receiver;
 struct Checker<'i, 'a> {
     inputs: &'i RefineInputs<'a>,
+    vpl_call: Option<UnitExpressionId>,
     /// Parameters and locals declared so far, with whether they are `var`.
     indexed_member_list_owners: BTreeSet<UnitSymbolId>,
     known: BTreeSet<UnitSymbolId>,
@@ -143,6 +145,8 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         known.extend(thunk.captures.iter().map(|capture| capture.symbol));
     }
     let mut checker = Checker::new(inputs, known, loop_route);
+    checker.vpl_call = super::inline_projection_authority::source_gate::select(inputs)
+        .map(|proof| proof.site().call);
     if let RefineBody::Lambda(thunk) = &inputs.body {
         // 外层已判空的捕获在闭包体内按需重新取得视图；能否按非空读取仍由前端事实决定。
         checker.view_symbols = thunk
@@ -493,9 +497,9 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         (signature, body_ok, accepted),
         [loop_ok, temporary_ok, drops_ok, family_ok],
     );
+    let accepted = accepted && checker.vpl_call.is_none();
     (accepted, signature && checker.loop_route_retry)
 }
-
 /// Reuse the exact existing bounded shape without consulting observation products.
 pub(super) fn bounded_receiver_call(inputs: &RefineInputs<'_>) -> Option<UnitExpressionId> {
     if !query_checker(inputs).bounded_receiver_route() {
@@ -539,11 +543,9 @@ pub(super) fn observe_abandoned_prefix_probe(inputs: &RefineInputs<'_>) {
         .is_some();
     abandoned_prefix::record(inputs.span, id, span, nominated);
 }
-
 fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
     Checker::new(inputs, BTreeSet::new(), LoopRoute::Existing)
 }
-
 impl<'i, 'a> Checker<'i, 'a> {
     fn new(
         inputs: &'i RefineInputs<'a>,
@@ -552,6 +554,7 @@ impl<'i, 'a> Checker<'i, 'a> {
     ) -> Self {
         Self {
             inputs,
+            vpl_call: None,
             indexed_member_list_owners: BTreeSet::new(),
             known,
             initialized_int_vals: BTreeSet::new(),
@@ -589,7 +592,6 @@ impl<'i, 'a> Checker<'i, 'a> {
         }
     }
 }
-
 /// Every storage type an accepted body uses, plus nullable inners and Boolean flags.
 pub(super) fn type_demands(inputs: &RefineInputs<'_>) -> Vec<UnitTypeId> {
     let checker = query_checker(inputs);
@@ -670,7 +672,6 @@ pub(super) fn type_demands(inputs: &RefineInputs<'_>) -> Vec<UnitTypeId> {
     }
     ordered
 }
-
 pub(in crate::ssa) use crate::ssa::lowering_support::is_integer_builtin as integer;
 
 impl Checker<'_, '_> {
@@ -945,7 +946,12 @@ impl Checker<'_, '_> {
                 }
                 true
             }
-            Statement::Expression { expression } => self.expression(expression),
+            Statement::Expression { expression } => {
+                if self.vpl_call == Some(self.id(expression)) {
+                    return self.vpl_statement(expression);
+                }
+                self.expression(expression)
+            }
             Statement::LocalVariable { declaration } => self.local_variable(statement, declaration),
             Statement::While {
                 condition, body, ..

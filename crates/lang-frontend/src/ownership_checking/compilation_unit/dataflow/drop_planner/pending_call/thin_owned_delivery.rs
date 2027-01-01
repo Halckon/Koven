@@ -6,8 +6,8 @@ use crate::{
     ownership_checking::{UnitCallableOrigin, UnitValueDeliveryKind},
     parser::Expression,
     type_checking::{
-        BuiltinType, CompilationUnitTypes, ExpressionCategory, ParameterMode, UnitCallTarget,
-        UnitCallableTarget, UnitTypeKind,
+        BuiltinType, CallableResultSource, CompilationUnitTypes, Copyability, ExpressionCategory,
+        NominalKind, ParameterMode, UnitCallTarget, UnitCallableTarget, UnitTypeId, UnitTypeKind,
     },
 };
 pub(in crate::ownership_checking::compilation_unit) use ingress::retain_direct_only_relays;
@@ -20,6 +20,7 @@ pub struct UnitThinOwnedDelivery {
     argument: UnitExpressionId,
     declaration: DeclarationId,
     formal: UnitSymbolId,
+    result_type: UnitTypeId,
     origin: Span,
     relay: Option<Relay>,
 }
@@ -48,6 +49,12 @@ impl UnitThinOwnedDelivery {
     #[must_use]
     pub const fn destination(self) -> (DeclarationId, UnitSymbolId) {
         (self.declaration, self.formal)
+    }
+
+    /// Canonical owned result shared by the formal signature, call and worker.
+    #[must_use]
+    pub const fn result_type(self) -> UnitTypeId {
+        self.result_type
     }
 
     /// Actual owner-formation span from the removed temporary.
@@ -149,7 +156,7 @@ impl UnitThinOwnedDelivery {
         let [formal] = signature.parameters() else {
             return None;
         };
-        let int = checker.typed.types().builtin(BuiltinType::Int)?;
+        let result_type = thin_owned_result(checker.typed, formal.ty())?;
         if source.value != argument.expression()
             || source.mode_marker.is_some()
             || source.named_prefix.is_some()
@@ -176,21 +183,19 @@ impl UnitThinOwnedDelivery {
             || contract.argument_span() != pending.origin
             || contract.parameter_span() != Some(formal.span())
             || typed.receiver().is_some()
-            || typed.borrow_return().is_some()
+            || typed.result_source() != CallableResultSource::Owned
             || typed.aborts()
             || !typed.instance().type_arguments().is_empty()
-            || typed.return_type() != int
+            || typed.return_type() != result_type
             || signature.target() != UnitCallableTarget::Declaration(declaration)
             || signature.receiver().is_some()
             || !signature.type_parameters().is_empty()
             || !signature.has_body()
-            || signature.return_type() != int
+            || signature.return_type() != result_type
+            || signature.result_source() != CallableResultSource::Owned
             || formal.mode() != ParameterMode::Value
             || formal.ty() != mapped.parameter_type()
             || checker.typed.expression_type(argument) != Some(formal.ty())
-            || !matches!(checker.typed.types().get(formal.ty()),
-                Some(UnitTypeKind::Function { move_only: true, parameters, return_type })
-                    if parameters.is_empty() && *return_type == int)
         {
             return None;
         }
@@ -199,6 +204,7 @@ impl UnitThinOwnedDelivery {
             argument,
             declaration,
             formal: formal.symbol()?,
+            result_type,
             origin: pending.origin,
             relay,
         })
@@ -213,13 +219,7 @@ impl UnitThinOwnedDelivery {
         argument: UnitExpressionId,
     ) -> Option<Relay> {
         let ty = checker.typed.expression_type(argument)?;
-        let int = checker.typed.types().builtin(BuiltinType::Int)?;
-        if !matches!(checker.typed.types().get(ty),
-            Some(UnitTypeKind::Function {move_only: true, parameters, return_type})
-                if parameters.is_empty() && *return_type == int)
-        {
-            return None;
-        }
+        let result_type = thin_owned_result(checker.typed, ty)?;
         let declaration = checker.thin_relay_expression_owner(call)?;
         let signature = checker
             .typed
@@ -234,8 +234,8 @@ impl UnitThinOwnedDelivery {
         if signature.target() != UnitCallableTarget::Declaration(declaration)
             || !signature.type_parameters().is_empty()
             || signature.receiver().is_some()
-            || signature.borrow_return().is_some()
-            || signature.return_type() != int
+            || signature.result_source() != CallableResultSource::Owned
+            || signature.return_type() != result_type
             || formal.mode() != ParameterMode::Value
             || checker.typed.expression_type(argument) != Some(formal.ty())
             || symbol.source_unit() != checker.source_unit
@@ -256,6 +256,67 @@ impl UnitThinOwnedDelivery {
     }
 }
 
+// The narrow result contract admits only a concrete, representation-ready value:
+// Copyable primitive scalars, an owned String, or a concrete resource class with
+// its own authenticated deinit. It does not admit any borrowed/carrier result,
+// generic or type-erased representation, Unit, Nothing, or callable result.
+fn thin_owned_result(typed: &CompilationUnitTypes, callable: UnitTypeId) -> Option<UnitTypeId> {
+    let Some(UnitTypeKind::Function {
+        move_only: true,
+        parameters,
+        return_type,
+    }) = typed.types().get(callable)
+    else {
+        return None;
+    };
+    if !parameters.is_empty() {
+        return None;
+    }
+    let result = *return_type;
+    let allowed = match typed.types().get(result)? {
+        UnitTypeKind::Builtin(
+            BuiltinType::Byte
+            | BuiltinType::Short
+            | BuiltinType::Int
+            | BuiltinType::Long
+            | BuiltinType::UByte
+            | BuiltinType::UShort
+            | BuiltinType::UInt
+            | BuiltinType::ULong
+            | BuiltinType::Float
+            | BuiltinType::Double
+            | BuiltinType::Boolean
+            | BuiltinType::Char,
+        ) => typed.copyability(result) == Copyability::Copyable,
+        UnitTypeKind::Builtin(BuiltinType::String) => {
+            typed.copyability(result) == Copyability::MoveOnly
+                && typed.is_resource_type(result) == Some(false)
+        }
+        UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } if arguments.is_empty() => {
+            typed.copyability(result) == Copyability::MoveOnly
+                && typed.is_resource_type(result) == Some(true)
+                && typed
+                    .signatures()
+                    .declaration(*declaration)
+                    .and_then(|row| row.nominal())
+                    .is_some_and(|nominal| {
+                        nominal.kind() == NominalKind::Class
+                            && nominal.type_parameters().is_empty()
+                            && nominal.deinit().is_some_and(|deinit| {
+                                deinit.owner() == *declaration
+                                    && deinit.receiver_type() == result
+                                    && deinit.receiver_mode() == ParameterMode::Borrow
+                            })
+                    })
+        }
+        _ => false,
+    };
+    allowed.then_some(result)
+}
+
 /// Publish only undisputed receipts from the same successful ordinary Unit.
 pub(in crate::ownership_checking::compilation_unit) fn publish_thin_owned_deliveries(
     receipts: Vec<UnitThinOwnedDelivery>,
@@ -268,6 +329,10 @@ pub(in crate::ownership_checking::compilation_unit) fn publish_thin_owned_delive
         if !provenance.entered_calls.contains(&call)
             || provenance.call_dispatch.get(&call) != Some(&true)
             || !provenance.completed_arguments.contains(&receipt.argument())
+            || typed.call(call).is_none_or(|row| {
+                row.return_type() != receipt.result_type()
+                    || row.result_source() != CallableResultSource::Owned
+            })
         {
             continue;
         }
@@ -362,7 +427,9 @@ pub(in crate::ownership_checking::compilation_unit) fn publish_thin_owned_delive
             continue;
         }
         let Some(incoming_receipt) = published.get(&predecessor).filter(|previous| {
-            previous.is_direct() && previous.destination() == (relay.declaration, relay.formal)
+            previous.is_direct()
+                && previous.destination() == (relay.declaration, relay.formal)
+                && previous.result_type() == receipt.result_type()
         }) else {
             continue;
         };
@@ -400,6 +467,15 @@ mod tests {
         };
         assert_eq!(fact.call(), call);
         assert_eq!(fact.argument(), formation);
+        assert_eq!(
+            fact.result_type(),
+            fixture
+                .typed
+                .types()
+                .types()
+                .builtin(BuiltinType::Int)
+                .unwrap()
+        );
         assert_eq!(fact.destination(), (callee, fixture.symbol(0, "body")));
         assert_eq!(fixture.sources.slice(fact.origin()), Ok("move { 21 }"));
         assert!(owner.thin_owned_delivery_at(formation).is_none());
@@ -419,6 +495,133 @@ mod tests {
                 .is_empty(),
             "a prefabricated receipt cannot give dispatch authority"
         );
+    }
+
+    #[test]
+    fn typed_owning_result_is_bound_to_each_actual_delivery_and_relay() {
+        const CASES: &[(&str, &str, &str, bool)] = &[
+            (
+                include_str!(
+                    "../../../../../../../lang-codegen/src/ssa/unit_plan_tests/fixtures/tm01_return/direct-long.ko"
+                ),
+                "21L",
+                "Long",
+                false,
+            ),
+            (
+                include_str!(
+                    "../../../../../../../lang-codegen/src/ssa/unit_plan_tests/fixtures/tm01_return/direct-float.ko"
+                ),
+                "21.5f",
+                "Float",
+                false,
+            ),
+            (
+                include_str!(
+                    "../../../../../../../lang-codegen/src/ssa/unit_plan_tests/fixtures/tm01_return/direct-string.ko"
+                ),
+                "\"fresh\".clone()",
+                "String",
+                false,
+            ),
+            (
+                include_str!(
+                    "../../../../../../../lang-codegen/src/ssa/unit_plan_tests/fixtures/tm01_return/direct-returned.ko"
+                ),
+                "Returned(21)",
+                "Returned",
+                false,
+            ),
+            (
+                include_str!(
+                    "../../../../../../../lang-codegen/src/ssa/unit_plan_tests/fixtures/tm01_return/relay-long.ko"
+                ),
+                "21L",
+                "Long",
+                true,
+            ),
+            (
+                include_str!(
+                    "../../../../../../../lang-codegen/src/ssa/unit_plan_tests/fixtures/tm01_return/relay-float.ko"
+                ),
+                "21.5f",
+                "Float",
+                true,
+            ),
+            (
+                include_str!(
+                    "../../../../../../../lang-codegen/src/ssa/unit_plan_tests/fixtures/tm01_return/relay-string.ko"
+                ),
+                "\"fresh\".clone()",
+                "String",
+                true,
+            ),
+            (
+                include_str!(
+                    "../../../../../../../lang-codegen/src/ssa/unit_plan_tests/fixtures/tm01_return/relay-returned.ko"
+                ),
+                "Returned(21)",
+                "Returned",
+                true,
+            ),
+        ];
+        for &(source, value, family, relay) in CASES {
+            let fixture = Fixture::new(&[("tm01.ko", source)]);
+            let checked = fixture.shared().validate().expect("valid ordinary facts");
+            let ownership = checked.ownership();
+            let typed = fixture.typed.types();
+            let callee = if relay { "relay" } else { "callOnce" };
+            let formation = checker_id(&fixture, &format!("move {{ {value} }}"));
+            let call = checker_id(&fixture, &format!("{callee}(move {{ {value} }})"));
+            let actual = typed.call(call).unwrap();
+            let receipt = *ownership.thin_owned_delivery_at(call).expect(family);
+            assert_eq!(receipt.argument(), formation);
+            assert_eq!(actual.result_source(), CallableResultSource::Owned);
+            assert_eq!(receipt.result_type(), actual.return_type());
+            let signature = typed
+                .signatures()
+                .declaration(receipt.destination().0)
+                .unwrap()
+                .callable()
+                .unwrap();
+            let [formal] = signature.parameters() else {
+                panic!("one formal")
+            };
+            assert_eq!(formal.symbol(), Some(receipt.destination().1));
+            assert_eq!(
+                thin_owned_result(typed, formal.ty()),
+                Some(receipt.result_type())
+            );
+
+            let mut wrong = receipt;
+            wrong.result_type = typed.types().builtin(BuiltinType::Int).unwrap();
+            assert_ne!(wrong.result_type(), receipt.result_type());
+            assert!(
+                publish_thin_owned_deliveries(vec![wrong], &ownership.callable_provenance, typed)
+                    .is_empty(),
+                "wrong canonical result must not publish",
+            );
+
+            if relay {
+                let forwarded = checker_id(&fixture, "callOnce(relayBody)");
+                let hop = *ownership.thin_owned_forward_at(forwarded).expect(family);
+                assert_eq!(hop.result_type(), receipt.result_type());
+                assert_eq!(
+                    hop.relay_source(),
+                    Some((
+                        call,
+                        formation,
+                        receipt.destination().0,
+                        receipt.destination().1
+                    ))
+                );
+                assert_eq!(
+                    typed.call(forwarded).unwrap().return_type(),
+                    receipt.result_type()
+                );
+                assert!(ownership.thin_owned_delivery_at(forwarded).is_none());
+            }
+        }
     }
 
     #[test]

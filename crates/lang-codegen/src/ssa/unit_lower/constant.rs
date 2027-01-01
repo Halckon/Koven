@@ -70,6 +70,12 @@ pub(crate) fn lower_owned_unit_with_entry(
     if let Some(lowered) = orchestrate::try_lower_identity(unit, entry)? {
         return Ok(lowered);
     }
+    if let Some(lowered) = orchestrate::direct_field::try_lower(unit, entry)? {
+        return Ok(lowered);
+    }
+    if let Some(lowered) = orchestrate::direct_field::try_lower_narrow_writer(unit, entry)? {
+        return Ok(lowered);
+    }
     lower_unit_from_facts(
         unit.sources(),
         unit.inputs(),

@@ -6,6 +6,7 @@ use std::{cell::RefCell, collections::BTreeSet, path::Path};
 mod box_capture;
 #[cfg(feature = "loan-observation-test-support")]
 mod brx04_lexical;
+mod brx04_ordinary;
 mod c1_asymmetric_nullable;
 pub(in crate::ssa) mod canonical_std_graph;
 mod cb_prebound_map;

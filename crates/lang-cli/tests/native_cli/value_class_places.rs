@@ -148,15 +148,6 @@ fun main() { var a = K(mutableListOf(1)); a.xs.add(1) }"#,
             "L0135",
         ),
         (
-            r#"fun main() { val vs = mutableListOf(v(1)); vs[0].xs.add(1) }"#,
-            "UnsupportedNode",
-        ),
-        (
-            r#"fun f(inout a: V): Unit { a.xs.add(1) }
-fun main() { var a = v(1); f(&a) }"#,
-            "UnsupportedNode",
-        ),
-        (
             r#"fun main() { var a = v(1); mix(&a.n, a.r) }"#,
             "UnsupportedNode",
         ),
@@ -169,4 +160,60 @@ fun main() { var a = v(1); f(&a) }"#,
             "UnsupportedNode",
         ),
     ]);
+}
+
+/// SPEC-1575 VPL-01: one exclusive inline List field of a concrete value
+/// with a non-vacant Resource sibling. The previously rejected two exact
+/// programs remain, now as positives with observable writeback and cleanup.
+#[test]
+fn nonvacant_value_class_single_list_projection_native() {
+    both(&[
+        (
+            r#"fun main() { val vs = mutableListOf(v(1)); vs[0].xs.add(1) }"#,
+            "dR1\n",
+        ),
+        (
+            r#"fun f(inout a: V): Unit { a.xs.add(1) }
+fun main() { var a = v(1); f(&a) }"#,
+            "dR1\n",
+        ),
+        (
+            r#"fun f(inout a: V): Unit { push(&a.xs, 4) }
+fun main() { var a = v(8); f(&a); println("${a.xs.size} ${a.xs[1]} ${a.r.n}") }"#,
+            "2 4 8\ndR8\n",
+        ),
+        (
+            r#"fun main() { val vs = mutableListOf(V(1, mutableListOf(1), R(8))); vs[idx(0)].xs.add(arg(4)); println("${vs[0].xs.size} ${vs[0].xs[1]} ${vs[0].r.n}") }"#,
+            "i0\na4\n2 4 8\ndR8\n",
+        ),
+        (
+            r#"fun f(inout vs: MutableList<V>) { push(&vs[idx(0)].xs, arg(5)) }
+fun main() { var vs = mutableListOf(v(7)); f(&vs); println("${vs[0].xs.size} ${vs[0].xs[1]} ${vs[0].r.n}") }"#,
+            "i0\na5\n2 5 7\ndR7\n",
+        ),
+    ]);
+}
+
+/// Preserve index evaluation before the later argument, including on the
+/// aborting edge: arg() must not print and the call must not dispatch.
+#[test]
+fn nonvacant_value_class_projection_bounds_precede_later_argument() {
+    let program = format!(
+        r#"{VALUES}fun f(inout vs: MutableList<V>) {{ push(&vs[idx(1)].xs, arg(5)) }}
+fun main() {{ var vs = mutableListOf(v(7)); f(&vs); println("unexpected") }}"#
+    );
+    for output in run_single_and_project("check", &program) {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+    for output in run_single_and_project("run", &program) {
+        assert_eq!(output.status.code(), Some(134), "{output:?}");
+        assert_eq!(output.stdout, b"i1\n", "{output:?}");
+        assert!(
+            output
+                .stderr
+                .starts_with(b"abort: index 1 out of bounds for size 1\n"),
+            "{output:?}"
+        );
+    }
 }

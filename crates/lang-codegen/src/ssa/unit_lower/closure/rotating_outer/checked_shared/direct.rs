@@ -248,6 +248,7 @@ pub(super) fn declare_shared_arm(
         (
             thunk,
             RefineThunk {
+                mbc02_field: None,
                 direct_capture_call: None,
                 enclosing: None,
                 expression,

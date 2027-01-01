@@ -242,4 +242,6 @@ pub(in crate::ssa) fn observe(
 }
 
 mod emitted;
-pub(in crate::ssa) use emitted::exercise;
+pub(in crate::ssa) use emitted::{
+    OwnedReturnSource, exercise, verify_ordinary, verify_ordinary_owned_returns,
+};

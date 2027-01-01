@@ -25,6 +25,10 @@ pub(super) struct Checker<'a> {
     pub(super) active_indexed_copy_use: Option<ExpressionId>,
     pub(super) indexed_caller_item: Option<crate::type_checking::UnitItemId>,
     pub(super) indexed_copy_reads: BTreeMap<UnitExpressionId, UnitSymbolId>,
+    pub(super) indexed_lexical_index: Option<&'a borrow_binding::indexed_lexical::Index>,
+    pub(super) indexed_lexical_formed: BTreeSet<UnitSymbolId>,
+    pub(super) indexed_lexical_committed:
+        BTreeMap<UnitExpressionId, Option<borrow_binding::indexed_lexical::Candidate>>,
     pub(super) element_field_reads:
         BTreeMap<UnitExpressionId, element_field_read::ElementFieldRead>,
     pub(super) indexed_publication_obligations:
@@ -108,6 +112,9 @@ pub(super) struct Checker<'a> {
     pub(super) nested_borrow_returns: nested_borrow_return::Returns,
     pub(super) nested_range: inline_range_custody::nested_range_binding::Selection,
     pub(super) allowed_borrow_call: Option<ExpressionId>,
+    pub(super) map_receiver_propagation: Option<UnitExpressionId>,
+    pub(super) map_receiver_requires:
+        BTreeMap<UnitExpressionId, Option<crate::type_checking::UnitMapRequireValueDescriptor>>,
     pub(super) inline_range: Option<inline_range_custody::Scope>,
     pub(super) no_carry: Option<no_carry::Session>,
     pub(super) no_carry_prefix: no_carry_prefix::Evidence,
@@ -145,6 +152,11 @@ pub(super) struct Checker<'a> {
     pub(super) source_construction_base: usize,
     pub(super) lp_composite_constructions:
         std::cell::OnceCell<BTreeMap<UnitExpressionId, Option<usize>>>,
+    pub(super) unit_imported_grouped_field_rows:
+        Option<&'a std::cell::OnceCell<imported_grouped_field_index::Rows>>,
+    pub(super) imported_grouped_field_rows: std::cell::OnceCell<imported_grouped_field_index::Rows>,
+    pub(super) imported_grouped_field_bodies:
+        std::cell::OnceCell<BTreeMap<UnitExpressionId, Option<ItemId>>>,
     pub(super) unit_relay_roots: Option<&'a std::cell::OnceCell<thin_relay_index::RelayRoots>>,
     pub(super) relay_roots: std::cell::OnceCell<thin_relay_index::RelayRoots>,
     pub(super) relay_deliveries: std::cell::OnceCell<thin_relay_index::RelayDeliveries>,

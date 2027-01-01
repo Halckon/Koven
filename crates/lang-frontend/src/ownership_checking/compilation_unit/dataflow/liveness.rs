@@ -796,6 +796,11 @@ impl Builder<'_, '_> {
             }
             Expression::Member { receiver, .. } => {
                 let member = self.checker.unit_expression(id);
+                if let Some(address) =
+                    super::borrow_binding::indexed_lexical::address(self.checker, member)
+                {
+                    return self.expression(address, ExpressionUse::Read, live_after);
+                }
                 #[cfg(any(test, feature = "loan-observation-test-support"))]
                 if let Some(address) =
                     super::borrow_binding::indexed_lexical_probe::address(self.checker, member)

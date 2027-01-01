@@ -1,5 +1,7 @@
 //! Observe the actual worker route beside the shared native fixture.
 use super::{SymbolKind, UnitSource, observe};
+
+mod tm03;
 use crate::ssa::model::{Operation, Origin};
 
 #[path = "../../../../../lang-cli/tests/fixtures/factory_array_formal_return.rs"]

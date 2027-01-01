@@ -2,7 +2,6 @@
 
 #[path = "support/numeric_iteration_run.rs"]
 mod bounded_iteration_run;
-
 #[path = "support/build_outputs.rs"]
 mod build_outputs;
 
@@ -68,6 +67,8 @@ mod conditional_resource;
 mod compound_assignment;
 #[path = "project_cli/indexed_borrow_return.rs"]
 mod indexed_borrow_return;
+#[path = "project_cli/indexed_lexical_borrow.rs"]
+mod indexed_lexical_borrow;
 #[cfg(unix)]
 #[path = "project_cli/inout_array_assignment.rs"]
 mod inout_array_assignment;

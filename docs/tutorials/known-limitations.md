@@ -34,27 +34,10 @@ fun main(): Unit { val k = K(mutableListOf(mutableListOf(1), mutableListOf(2)), 
 
 ### 修改外部变量的闭包再被另一个闭包捕获
 
-修改外部 `var` 的 lambda 可以绑定到局部、反复调用，也可以传给借用形参；再由另一个 lambda 捕获还不能编译。
-
-```koven limit-captured-mutating-closure
-fun main(): Unit { var c = 0
-    val add = { c += 1
-        println("${c}") }
-    val twice = { add()
-        add() }
-    twice() }
-```
-
-绕行：
-
-```koven fix-captured-mutating-closure
-fun run(action: () -> Unit): Unit { action()
-    action() }
-fun main(): Unit { var c = 0
-    val add = { c += 1
-        println("${c}") }
-    run(add) }
-```
+已解除原用例：同一词法函数内，一个已形成的 writer 只捕获唯一可写的 `Int` 局部根，
+由另一只读闭包同步顺序调用一次或两次，wrapper 自身仅直接调用一次。原教程用例已通过双入口原生验收。
+这不代表一般嵌套可写闭包、重入、逃逸或其他未证明的组合均已支持；本节保留供旧链接定位，
+不再列为实测限制。
 
 ## 不在本页实测范围内的边界
 
