@@ -163,7 +163,7 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
 
 ---
 
-## C ABI v0.5 演进（进行中）
+## C ABI v0.5 演进（核心已合入 `main`：PR #1034 / `6a1ad38c7`）
 
 1. **调用方缓冲的 `inout String`（已实现，零前端变更）**：
    - C 侧签名：`int32_t fn(..., uint8_t *argN_ptr, size_t argN_cap, size_t *argN_len)`（`0=ok`、`1=buffer_too_small`）。
@@ -180,3 +180,8 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - 回调参数与返回类型当前覆盖 `Unit`、8 种定宽整数、`Boolean`、`Char`、`Float`、`Double`（含按需包含 `<stdbool.h>` 与契约注释 `non-null synchronous borrowed callback`）。
 4. **Linux x86_64 ELF CI 门禁（已新增 workflow）**：
    - 新增 `.github/workflows/c-abi-linux-elf.yml`，在 `ubuntu-26.04` 固定工具链容器中运行 `lang-codegen --lib c_abi`、`lang-cli --tests c_library_` 及 `nm -D --defined-only` 动态符号可见性检查。
+5. **后续回归矩阵（已补齐）**：
+   - 多文件声明式综合项目 `crates/lang-cli/tests/c_library_v05_combined_cli.rs`：联合验证 mixed POD `value class`、不透明句柄、`inout String` + 句柄借用 + 标量 `out_val`、`List<Double>` 视图 + 只读回调（含非规范 `bool` 返回字节 `2` 规范化），由 C11 静态/动态、C++17 动态、Python `ctypes` 调用并校验动态库导出符号白名单无内部泄漏。
+   - 组合与边界专项：`crates/lang-cli/tests/c_library_v05_callback_edge_cli.rs`（`Char` 回调返回 Unicode 校验与多回调 `user_data` 隔离）、`crates/lang-cli/tests/c_library_v05_callback_scalars_cli.rs`（窄整数/64 位整数/`Float`/`Double` 回调 `signext`/`zeroext` 端到端验证）、`crates/lang-cli/tests/c_library_v05_multi_handle_cli.rs`（双独立不透明句柄并发借用/独立释放与 `nm` 符号白名单）、`crates/lang-cli/tests/c_library_v05_inout_callback_cli.rs`（`inout String` + 只读回调 + 标量 `out_val`、`(Char) -> Int` 与 `(Boolean) -> Boolean` 回调）、`crates/lang-cli/tests/c_library_v05_inout_handle_pod_cli.rs`（`inout String` + 句柄借用 + 混合 `PodStructOut` 返回与空指针中止探针）、`crates/lang-cli/tests/c_library_v05_colink_cli.rs`（双独立 v0.5 静态库共链无内部符号冲突）、`crates/lang-cli/tests/c_library_v05_concurrency_cli.rs`（4 线程 × 500 次 `pthread` 并发压力测试，覆盖句柄分配/修改/释放、回调 `user_data` 与 `inout String` 无共享可变全局状态）、`crates/lang-cli/tests/c_library_v05_workspace_cli.rs`（workspace 成员声明式 `[c-library]` 导出句柄/回调/`inout String`/`.pc`）、`crates/lang-cli/tests/c_library_v05_alias_utf8_cli.rs`（多别名导出、空 `inout String` 与多字节 UTF-8 往返）、`crates/lang-cli/tests/c_library_v05_cpp_raii_cli.rs`（C++17 `std::unique_ptr` RAII、`std::string` 扩容重试与无捕获 lambda 回调）。
+   - 独立负例矩阵 `crates/lang-cli/tests/c_library_v05_negative_cli.rs`（10 项）：每项使用独立最小源码并精确断言 C ABI 拒绝原因（`inout String` 非法返回、泛型 `class` 句柄、`Koven_T`/`T_free` 碰撞、回调 `String`/POD 参数与 `String` 返回值）及前端阶段拒绝（`inout` 回调 `UnsupportedNode`）。
+   - 纯 SSA 层直测（`crates/lang-codegen/src/c_abi_v05_tests.rs`）：覆盖 `inout_callback_param_is_rejected_at_ssa_layer`、`exclusive_loan_callback_param_is_rejected` 与 `never_returning_and_multi_return_callbacks_are_rejected_at_ssa_layer`。

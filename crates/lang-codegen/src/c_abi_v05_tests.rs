@@ -558,3 +558,152 @@ fn exclusive_loan_callback_param_is_rejected() {
         "unexpected error: {err:?}"
     );
 }
+
+#[test]
+fn inout_callback_param_is_rejected_at_ssa_layer() {
+    use crate::ssa::model::CallableSignature;
+    let mut program = Program::default();
+    let module_id = program.add_module("v05_cb_inout_param");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let cb_ty = module.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![EntityType::Value(i32_ty)],
+            returns: vec![i32_ty],
+            never_returns: false,
+        },
+    });
+    let fn_id = module
+        .add_function("bad_inout_cb", vec![], dummy_origin())
+        .expect("bad_inout_cb");
+    {
+        let f = module.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Exclusive,
+                    target: cb_ty,
+                }],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+    let err = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::same_name("bad_inout_cb")],
+    )
+    .expect_err("inout callback parameter must be rejected");
+    assert!(
+        matches!(
+            err,
+            CAbiError::UnsupportedParameter {
+                reason: "inout callback parameters are excluded from C ABI; pass as read-only borrowed callback",
+                ..
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+}
+
+#[test]
+fn never_returning_and_multi_return_callbacks_are_rejected_at_ssa_layer() {
+    use crate::ssa::model::CallableSignature;
+
+    let mut never_prog = Program::default();
+    let mid = never_prog.add_module("v05_cb_never");
+    let m = never_prog.module_mut(mid).expect("module");
+    let cb_never = m.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![],
+            returns: vec![],
+            never_returns: true,
+        },
+    });
+    let fn_id = m
+        .add_function("bad_never_cb", vec![], dummy_origin())
+        .expect("fn");
+    {
+        let f = m.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(cb_never)], dummy_origin())
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+    let err = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        m,
+        &[CExportSpec::same_name("bad_never_cb")],
+    )
+    .expect_err("never-returning callback must be rejected");
+    assert!(
+        matches!(
+            err,
+            CAbiError::UnsupportedParameter {
+                reason: "never-returning callback signatures are excluded from C ABI",
+                ..
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+
+    let mut multi_prog = Program::default();
+    let mid2 = multi_prog.add_module("v05_cb_multi_ret");
+    let m2 = multi_prog.module_mut(mid2).expect("module");
+    let i32_ty = m2.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let cb_multi = m2.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![],
+            returns: vec![i32_ty, i32_ty],
+            never_returns: false,
+        },
+    });
+    let fn_id2 = m2
+        .add_function("bad_multi_cb", vec![], dummy_origin())
+        .expect("fn2");
+    {
+        let f = m2.function_mut(fn_id2).expect("f2");
+        let entry = f
+            .add_block(vec![EntityType::Value(cb_multi)], dummy_origin())
+            .expect("entry2");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term2");
+    }
+    let err2 = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        m2,
+        &[CExportSpec::same_name("bad_multi_cb")],
+    )
+    .expect_err("multi-return callback must be rejected");
+    assert!(
+        matches!(
+            err2,
+            CAbiError::UnsupportedParameter {
+                reason: "multiple return values inside callback signatures are excluded from C ABI",
+                ..
+            }
+        ),
+        "unexpected error: {err2:?}"
+    );
+}
