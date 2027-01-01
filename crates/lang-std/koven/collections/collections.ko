@@ -5,14 +5,14 @@ import koven.text.toCharArray
 // 纯 Koven 通用集合：
 // - 已通用化：Deque<T>、Stack<T>、Queue<T>、RingBuffer<T>、MinHeap<T: Comparable>、MaxHeap<T: Comparable>、
 //   HashSet<T: Hashable>、Counter<T: Hashable>、TreeSet<T: Comparable>（红黑树）、TreeMap<K: Comparable, V>（红黑树）、
-//   PriorityQueue<T, C: Cmp<T>>、FenwickTree<T, G: Group<T>>、SegmentTree<T, M: Monoid<T>>（静态策略 interface + 具名 object）
+//   PriorityQueue<T, C: Cmp<T>>、FenwickTree<T, G: Group<T>>、SegmentTree<T, M: Monoid<T>>、
+//   SparseTable<T, M: Monoid<T>>（静态策略 interface + 具名 object）
 // - 天然非泛型：UnionFind（0..n-1 节点编号）、BitSet（Long 位图）、Trie（Unicode 前缀树）
 // - 暂不实现的具体类型（V1 缺口 / V2 延后登记）：
 //   * LruCache<K: Hashable, V>：V1 已有 `K: Hashable`，但不蕴含 `Copyable`；缺乏 Map 条目句柄、
 //     公开哈希接口与更广泛类型系统扩展，暂不强行交付或引入公开 KeyCloner 参数，登记为 V2 依赖（G-DS-012）。
-//   * SparseTable<T>：静态 RMQ 查询需要返回元素值，无 `Copyable` 双上界时 `String` 等 `MoveOnly` 类型触发 L0136。
-//   * MinHeap/MaxHeap/PriorityQueue 暂不提供 `peek(): T?`：因 `String` 为 `MoveOnly`，`this.data[0]` 读出触发 L0136，
-//     需 borrow-return（G-DS-008/G-DS-009）或 `Copyable` 双上界后补齐。
+//   * MinHeap/MaxHeap/PriorityQueue 暂不提供 `peek(): T?`（已提供回调式 `withTop`）：因 `String` 为 `MoveOnly`，
+//     直接返回 `this.data[0]` 触发 L0136，需 borrow-return（G-DS-008/G-DS-009）或 `Copyable` 双上界后补齐。
 // 不申请任何 runtime intrinsic 授权，仅在用户源引用 `koven.collections` 时按需加载。
 
 class UnionFind(
@@ -149,6 +149,14 @@ class MinHeap<T: Comparable>(var data: MutableList<T>) {
 
     fun isEmpty(): Boolean = this.data.size == 0
 
+    borrow fun withTop(action: (borrow T) -> Unit): Boolean {
+        if (this.data.size == 0) {
+            return false
+        }
+        action(this.data[0])
+        return true
+    }
+
     inout fun push(own value: T): Unit {
         this.data.add(value)
         var i = this.data.size - 1
@@ -201,6 +209,14 @@ class MaxHeap<T: Comparable>(var data: MutableList<T>) {
     fun size(): Int = this.data.size
 
     fun isEmpty(): Boolean = this.data.size == 0
+
+    borrow fun withTop(action: (borrow T) -> Unit): Boolean {
+        if (this.data.size == 0) {
+            return false
+        }
+        action(this.data[0])
+        return true
+    }
 
     inout fun push(own value: T): Unit {
         this.data.add(value)
@@ -1295,6 +1311,14 @@ class PriorityQueue<T, C: Cmp<T>>(
 
     fun isEmpty(): Boolean = this.data.size == 0
 
+    borrow fun withTop(action: (borrow T) -> Unit): Boolean {
+        if (this.data.size == 0) {
+            return false
+        }
+        action(this.data[0])
+        return true
+    }
+
     inout fun push(own item: T): Unit {
         this.data.add(item)
         var i = this.data.size - 1
@@ -1453,4 +1477,59 @@ fun <T, M: Monoid<T>> segmentTree(n: Int, own monoid: M): SegmentTree<T, M> {
         i = i + 1
     }
     return SegmentTree(tree, safeN, monoid)
+}
+
+class SparseTable<T, M: Monoid<T>>(
+    var table: MutableList<T>,
+    val length: Int,
+    val levels: Int,
+    val monoid: M
+) {
+    fun size(): Int = this.length
+
+    fun query(l: Int, r: Int): T {
+        if (l > r || l < 0 || r >= this.length || this.length == 0) {
+            return this.monoid.identity()
+        }
+        val spanLen = r - l + 1
+        var k = 0
+        var p = 1
+        while (p * 2 <= spanLen) {
+            p = p * 2
+            k = k + 1
+        }
+        val base = k * this.length
+        return this.monoid.combine(this.table[base + l], this.table[base + r - p + 1])
+    }
+}
+
+fun <T, M: Monoid<T>> sparseTable(items: MutableList<T>, own monoid: M): SparseTable<T, M> {
+    val n = items.size
+    var table: MutableList<T> = mutableListOf()
+    if (n == 0) {
+        return SparseTable(table, 0, 0, monoid)
+    }
+    var i = 0
+    while (i < n) {
+        table.add(monoid.combine(monoid.identity(), items[i]))
+        i = i + 1
+    }
+    var levels = 1
+    var half = 1
+    while (half * 2 <= n) {
+        val prev = (levels - 1) * n
+        val limit = n - half * 2
+        var j = 0
+        while (j < n) {
+            if (j <= limit) {
+                table.add(monoid.combine(table[prev + j], table[prev + j + half]))
+            } else {
+                table.add(monoid.identity())
+            }
+            j = j + 1
+        }
+        half = half * 2
+        levels = levels + 1
+    }
+    return SparseTable(table, n, levels, monoid)
 }

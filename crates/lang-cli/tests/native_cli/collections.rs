@@ -379,3 +379,65 @@ fun main(): Unit {
         b"5:6:9\n5:9\nabc\n",
     );
 }
+
+#[test]
+fn sparse_table_and_heap_with_top_work_with_static_policies() {
+    assert_both_native_entries(
+        r#"import koven.collections.Cmp
+import koven.collections.Monoid
+import koven.collections.maxHeap
+import koven.collections.minHeap
+import koven.collections.priorityQueue
+import koven.collections.sparseTable
+object IntMinMonoid : Monoid<Int> {
+    override borrow fun identity(): Int = 2147483647
+    override borrow fun combine(a: Int, b: Int): Int = if (a <= b) a else b
+}
+object StrMinMonoid : Monoid<String> {
+    override borrow fun identity(): String = "~"
+    override borrow fun combine(a: String, b: String): String = if (a < b) a + "" else b + ""
+}
+object IntDescCmp : Cmp<Int> {
+    override borrow fun compare(a: Int, b: Int): Int = b - a
+}
+fun main(): Unit {
+    var nums: MutableList<Int> = mutableListOf()
+    nums.add(5)
+    nums.add(2)
+    nums.add(8)
+    nums.add(1)
+    nums.add(9)
+    nums.add(3)
+    val st = sparseTable<Int, IntMinMonoid>(nums, IntMinMonoid)
+    println("${st.size()}:${st.query(0, 2)}:${st.query(1, 4)}:${st.query(4, 5)}:${st.query(0, 5)}")
+
+    var words: MutableList<String> = mutableListOf()
+    words.add("pear")
+    words.add("apple")
+    words.add("mango")
+    val wst = sparseTable<String, StrMinMonoid>(words, StrMinMonoid)
+    println("${wst.query(0, 1)}:${wst.query(1, 2)}:${wst.query(0, 2)}")
+
+    var minH = minHeap<String>()
+    val minEmpty = minH.withTop({ v -> println(v) })
+    minH.push("beta")
+    minH.push("alpha")
+    val minOk = minH.withTop({ v -> println("min:${v}") })
+
+    var maxH = maxHeap<String>()
+    maxH.push("alpha")
+    maxH.push("zeta")
+    val maxOk = maxH.withTop({ v -> println("max:${v}") })
+
+    var pq = priorityQueue<Int, IntDescCmp>(IntDescCmp)
+    pq.push(10)
+    pq.push(30)
+    pq.push(20)
+    val pqOk = pq.withTop({ v -> println("pq:${v}") })
+
+    println("${minEmpty}:${minOk}:${maxOk}:${pqOk}")
+}
+"#,
+        b"6:2:1:3:1\napple:apple:apple\nmin:alpha\nmax:zeta\npq:30\nfalse:true:true:true\n",
+    );
+}
