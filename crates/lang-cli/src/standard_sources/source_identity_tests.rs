@@ -26,6 +26,7 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         (ITERATION_PATH, "koven.algorithms"),
         (TIME_PATH, "koven.time"),
         (MEMBERS_PATH, "koven.builtin"),
+        (COLLECTIONS_PATH, "koven.collections"),
     ] {
         let mut sources = SourceMap::new();
         let (spelling, expression) = match path {
@@ -78,6 +79,7 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
             members,
             _big,
             environment,
+            collections,
         ] = &descriptors[4..]
         else {
             panic!(
@@ -90,6 +92,15 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         assert!(types.is_authorized_text_source(environment.source_id()));
         assert!(!types.is_authorized_environment_source(system.source_id()));
         assert!(!types.is_authorized_system_source(environment.source_id()));
+        // 纯 Koven koven.collections 不取得任何原语或可信扩展授权。
+        assert_eq!(collections.logical_path(), Some(COLLECTIONS_PATH));
+        assert_ne!(collections.source_id(), user);
+        assert_eq!(
+            sources.source_text(collections.source_id()).unwrap(),
+            COLLECTIONS_TEXT
+        );
+        assert!(!types.is_authorized_text_source(collections.source_id()));
+        assert!(!types.is_trusted_extension_source(collections.source_id()));
         // SPEC-1326：内建只读成员只取得文本原语与可信扩展身份，同键用户源不取得。
         assert_eq!(members.logical_path(), Some(MEMBERS_PATH));
         assert_ne!(members.source_id(), user);
@@ -462,7 +473,7 @@ fn standard_packages_are_demanded_by_imports_and_qualified_names() {
         SYSTEM_PATH,
         ENV_PATH,
     ];
-    let cases: [(&str, &[&str]); 20] = [
+    let cases: [(&str, &[&str]); 21] = [
         ("fun main(): Unit {}\n", &[]),
         (
             "// koven.net koven.io\nfun main(): Unit { val s = \"koven.text\" }\n",
@@ -523,6 +534,10 @@ fn standard_packages_are_demanded_by_imports_and_qualified_names() {
             "import koven.system.getenv.sub.*\nfun main(): Unit {}\n",
             &[SYSTEM_PATH],
         ),
+        (
+            "import koven.collections.*\nfun main(): Unit {}\n",
+            &[TEXT_PATH, COLLECTIONS_PATH],
+        ),
         // SPEC-1600：调用名与工作目录同样由 environment 源提供。
         (
             "import koven.system.invocationName\nfun main(): Unit {}\n",
@@ -573,6 +588,7 @@ fn standard_dependencies_match_sources() {
         ("system", SYSTEM_TEXT),
         ("algorithms", ITERATION_TEXT),
         ("time", TIME_TEXT),
+        ("collections", COLLECTIONS_TEXT),
     ];
     // 常驻源只可引用自身所在 package（ranges 的 `package koven.algorithms`）。
     let resident = [

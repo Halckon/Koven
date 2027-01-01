@@ -351,7 +351,7 @@ fn standard_display_without_collision_keeps_the_canonical_name() {
     let (mut environment, mut types) = standard_environments();
     append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
         .unwrap();
-    assert_eq!(descriptors.len(), 20);
+    assert_eq!(descriptors.len(), 21);
     assert_eq!(descriptors[0], original);
     let standard = descriptors[1].source_id();
     assert_ne!(standard, user);
@@ -380,7 +380,7 @@ fn standard_display_collision_preserves_the_user_source_and_standard_key() {
     let (mut environment, mut types) = standard_environments();
     append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
         .unwrap();
-    assert_eq!(descriptors.len(), 20);
+    assert_eq!(descriptors.len(), 21);
     assert_eq!(descriptors[0], original);
     let standard = descriptors[1].source_id();
     assert_ne!(standard, user);
@@ -429,7 +429,7 @@ fn standard_display_collision_reaches_the_last_bounded_candidate() {
         let (mut environment, mut types) = standard_environments();
         append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
             .unwrap();
-        assert_eq!(descriptors.len(), 22);
+        assert_eq!(descriptors.len(), 23);
         assert_eq!(&descriptors[..3], originals.as_slice());
         let standard = descriptors[3].source_id();
         for (original, index) in originals.iter().zip(order) {
@@ -480,7 +480,7 @@ fn standard_display_collision_uses_the_first_free_candidate() {
     let (mut environment, mut types) = standard_environments();
     append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
         .unwrap();
-    assert_eq!(descriptors.len(), 22);
+    assert_eq!(descriptors.len(), 23);
     assert_eq!(&descriptors[..3], originals.as_slice());
     let standard = descriptors[3].source_id();
     for (original, (display, text, _)) in originals.iter().zip(users) {
@@ -513,7 +513,7 @@ fn standard_display_collision_keeps_complete_user_diagnostic_locations() {
     let (mut environment, mut types) = standard_environments();
     append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
         .unwrap();
-    assert_eq!(descriptors.len(), 20);
+    assert_eq!(descriptors.len(), 21);
     assert_eq!(descriptors[0], original);
     let standard = descriptors[1].source_id();
     assert_ne!(user, standard);
@@ -591,7 +591,7 @@ fn standard_display_collision_preserves_range_call_source_identities() {
     let (mut environment, mut types) = standard_environments();
     append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
         .unwrap();
-    assert_eq!(descriptors.len(), 20);
+    assert_eq!(descriptors.len(), 21);
     assert_eq!(descriptors[0], original);
     let standard = descriptors[1].source_id();
     assert_ne!(user, standard);
@@ -736,7 +736,7 @@ fn loaded_result_source_alone_receives_builtin_name_authority() {
     let (mut environment, mut types) = standard_environments();
     append_all_standard_sources(&mut sources, &mut descriptors, &mut environment, &mut types)
         .unwrap();
-    assert_eq!(descriptors.len(), 20);
+    assert_eq!(descriptors.len(), 21);
     assert_eq!(descriptors[0], original);
     assert_eq!(
         descriptors[1].logical_path().expect("rooted source"),
