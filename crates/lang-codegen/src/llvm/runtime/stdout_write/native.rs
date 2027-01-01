@@ -11,6 +11,10 @@ const SUCCESS: i32 = 0;
 const PERMISSION_DENIED: i32 = 1;
 const LIMIT_EXCEEDED: i32 = 2;
 const OTHER: i32 = 3;
+/// SPEC-1597：非阻塞标准流暂时不能写（EAGAIN／EWOULDBLOCK）；对外仍是 Other，另补原因。
+const WOULD_BLOCK: i32 = 4;
+/// SPEC-1597：标准流描述符不可用（EBADF，如已关闭或只读）；对外仍是 Other，另补原因。
+const BAD_HANDLE: i32 = 5;
 
 #[cfg(target_os = "macos")]
 pub(in super::super) const ERRNO_ACCESSOR: &str = "__error";
@@ -224,8 +228,29 @@ pub(in super::super) fn define<'ctx>(
         )?;
         let quota = same(errno, libc::EDQUOT, "quota")?;
         let limited = b.build_or(too_large, quota, "limited")?;
+        let blocked = b.build_or(
+            same(errno, libc::EAGAIN, "again")?,
+            same(errno, libc::EWOULDBLOCK, "would_block")?,
+            "blocked",
+        )?;
+        let reason_or_other = b
+            .build_select(blocked, constant(WOULD_BLOCK), other, "blocked_or_other")?
+            .into_int_value();
+        let reason_or_other = b
+            .build_select(
+                same(errno, libc::EBADF, "bad_handle")?,
+                constant(BAD_HANDLE),
+                reason_or_other,
+                "handle_or_other",
+            )?
+            .into_int_value();
         let limit_or_other = b
-            .build_select(limited, constant(LIMIT_EXCEEDED), other, "limit_or_other")?
+            .build_select(
+                limited,
+                constant(LIMIT_EXCEEDED),
+                reason_or_other,
+                "limit_or_other",
+            )?
             .into_int_value();
         b.build_select(
             denied,

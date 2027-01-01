@@ -78,12 +78,8 @@ fun main(args: Array<String>): Result<Unit, E> { ... }
 - 显式 `--entry <name>` 使用 `() -> Unit` 或 `() -> Result<Unit, E>` 契约，并完全关闭
   conventional lookup；它只选择该文件声明、满足该形状的顶层函数，包括名为 `main` 的函数。
   文件内 `private` 候选保持可选；不复用 project 的 public/internal 筛选来缩窄单文件入口。
-- `main(args)` 收到不含可执行文件名的命令行参数，保持原顺序。native wrapper 拥有新建的
-  `Array<String>`，在 entry 调用期间建立 Borrow，并在返回后按逆序析构；源平台参数不能转换
-  为合法 UTF-8 时，在调用 Koven entry 前形成 operational failure，不以替换字符静默改写；该预检不检查 argv[0]，原始 argv[0] 与当前工作目录经[进程调用名与工作目录](#进程调用名与工作目录)查询。
-- 退出码：返回 `Unit` 或 `Ok(Unit)` 时为 `0`。返回 `Err(e)` 时，先写出未写出的标准输出，再向
-  stderr 写 `error: ` 加 `e.toString()` 加换行，然后析构 `e`，退出码为 `1`；写 stderr 失败时忽略。
-  `error()`/abort 按 [Abort 输出合同](09-nullability-errors.md#abort-输出合同) 以 SIGABRT 终止。
+- `main(args)` 收到不含可执行文件名的命令行参数，保持原顺序。native wrapper 拥有新建的 `Array<String>`，在 entry 调用期间建立 Borrow，并在返回后按逆序析构；源平台参数不能转换为合法 UTF-8 时，在调用 Koven entry 前形成 operational failure，不以替换字符静默改写；该预检不检查 argv[0]，原始 argv[0] 与当前工作目录经[进程调用名与工作目录](#进程调用名与工作目录)查询。
+- 退出码：返回 `Unit` 或 `Ok(Unit)` 时为 `0`。返回 `Err(e)` 时，先写出未写出的标准输出，再向 stderr 写 `error: ` 加 `e.toString()` 加换行，然后析构 `e`，退出码为 `1`；写 stderr 失败时忽略。`error()`/abort 按 [Abort 输出合同](09-nullability-errors.md#abort-输出合同) 以 SIGABRT 终止。
   链接失败和启动失败沿用既有边界。v1 不允许 `main` 返回整数、`Nothing` 或异步结果，
   也不定义多个 package 的全局 main 搜索；主动结束进程用下面的 `exitProcess`。
 
@@ -325,7 +321,7 @@ v1 的用户源码中没有 `unsafe`、`extern` 与裸指针；标准库如何�
 
 ## 文本字节与严格解析
 
-文本函数、TextError、ParseError 与 String、Char 扩展由 `koven.text` 显式导入；File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、DirectoryEntry、DirectoryEntryKind 由 `koven.io` 显式导入。
+文本函数、TextError、ParseError 与 String、Char 扩展由 `koven.text` 显式导入；File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、IoErrorReason、DirectoryEntry、DirectoryEntryKind 由 `koven.io` 显式导入。
 这些名称不新增关键字，也不绕过标准源码的可信身份与普通可见性。
 
 默认参数为 Borrow；表中所有 String、Array 返回值都是独立 owner，不借用 receiver 的存储。
@@ -401,11 +397,12 @@ Long 的十进制格式化复用既有 Display 合同，不新增竞争的格式
 | `stdin.readLine(maxBytes: Int): Result<String?, IoError>` | EOF 前无字节为 null，空行为空 String；LF／CRLF 去终止符；EOF 的剩余字节仍返回一行 |
 | `File.source(path: String): Result<FileSource, IoError>`（v0.107） | 返回前只读打开并拒绝目录；`read` 与 `own close` 见[文件读取流](#文件读取流-filesource-与标准输入原始字节) |
 | `stdin.readBytes(maxBytes: Int): Result<Array<UByte>?, IoError>`（v0.107） | 一次读取原始字节，EOF 为 null，可与 readLine 按调用顺序混用 |
+| `stdin.awaitBytes(maxBytes: Int): Result<Array<UByte>?, IoError>`（v0.109） | 同 readBytes，但非阻塞标准输入暂时无数据时[等到可读](#文件读取流-filesource-与标准输入原始字节)再读 |
 | `stdin`／`stdout`／`stderr` 的 `info()`、`isTerminal()`（v0.107） | 只读的[标准流信息](#标准流信息与环境变量)，不公开描述符 |
 | `File.metadata(path: String)`／`File.linkMetadata(path: String)`：`Result<FileMetadata, IoError>`（v0.108） | stat／lstat 快照：种类、普通文件大小与修改时间纳秒，见[文件元数据与目录创建](#文件元数据与目录创建) |
 | `Directory.create(path: String)`／`Directory.createAll(path: String)`：`Result<Unit, IoError>`（v0.108） | 单级／逐级创建目录；`File.isSameFile` 与读写流的 `metadata()` 同节 |
 
-`koven.io.IoErrorKind` 公开七个稳定 case：InvalidInput、NotFound、PermissionDenied、InvalidEncoding、LimitExceeded、Interrupted 与 Other。普通 MoveOnly class `IoError(kind: IoErrorKind, operation: String, path: String?, description: String)` 提供同名公开只读字段与普通构造器，并实现预声明接口 `Display`（`toString()` 返回 `"<operation>: <description>"`，可直接作为 `main(): Result<Unit, IoError>` 的错误类型）。它独立持有操作、路径和描述。描述供人阅读，跨平台错误合同以稳定分类、操作和适用路径为准。
+`koven.io.IoErrorKind` 公开七个稳定 case：InvalidInput、NotFound、PermissionDenied、InvalidEncoding、LimitExceeded、Interrupted 与 Other。普通 MoveOnly class `IoError(kind: IoErrorKind, operation: String, path: String?, description: String, reason: IoErrorReason)`（v0.109 起五个字段）提供同名公开只读字段与普通构造器，并实现预声明接口 `Display`（`toString()` 返回 `"<operation>: <description>"`，不含原因，可直接作为 `main(): Result<Unit, IoError>` 的错误类型）。它独立持有操作、路径和描述。描述供人阅读，跨平台错误合同以稳定分类、原因、操作和适用路径为准。`koven.io.IoErrorReason`（v0.109）补充分类，不替代分类：Unspecified、NotFound（ENOENT）、NotADirectory（ENOTDIR）、LinkLoop（ELOOP，含循环链接）、NameTooLong（ENAMETOOLONG）、WouldBlock（非阻塞描述符暂时不能读写，EAGAIN／EWOULDBLOCK）与 BadHandle（EBADF：描述符已关闭，或方向不符，如读管道写端）。原因只由宿主失败给出，同一次失败的分类仍按下文各宿主原因表：NotFound 与 NotADirectory 的分类都是 NotFound，其余四个非 Unspecified 原因的分类都是 Other。库自身的检查（含 NUL、负上限、超过 maxBytes、InvalidEncoding、「已存在」等）与表外宿主原因（如 EISDIR、ENOSPC、EIO、EACCES）的原因为 Unspecified。原因对运行期链接目标内部的失败同样成立（例如经指向普通文件的链接再取子路径为 NotADirectory），程序不应按路径名称猜测。原因不公开 errno 数值，也不承诺与 libc 一一对应；后续版本可能增加 case，穷尽 `when` 应保留 else 分支或为新增 case 预留处理。用户构造的 IoError 不受上述约束。
 #### Path.join 词法拼接
 
 `koven.io.Path` 是公开具名单例 object。join 在调用期以 Borrow 读取两项 UTF-8
@@ -458,7 +455,7 @@ String，成功结果是新独立 String，整个操作只处理词法字节。�
 | 文件大小或配额超限（EFBIG、EDQUOT） | LimitExceeded |
 | 目录、设备空间不足、IO 错误及其他失败（如 EISDIR、ENOSPC、EIO） | Other |
 
-EINTR 自动重试，File 不产生 Interrupted。`writeBytes` 和 `writeText` 以 `O_WRONLY | O_CREAT | O_TRUNC` 打开，新文件权限为 0666 并受进程 umask 约束。关闭遵循[便利文件 API 的关闭规则](#标准流与便利文件)。
+各宿主原因表适用处同时按[错误原因](#同步-io-与资源责任)给出 `IoError.reason`：ENOENT 为 NotFound，ENOTDIR 为 NotADirectory，ELOOP、ENAMETOOLONG、EAGAIN／EWOULDBLOCK、EBADF 依次为 LinkLoop、NameTooLong、WouldBlock、BadHandle（后四者分类仍为 Other），其余为 Unspecified。标准输出与标准错误的写入同样给出 WouldBlock、BadHandle；三个标准流的 `info()` 按本表给出原因（宿主 fstat 实际只会遇到 BadHandle 一类，如该流已关闭）。EINTR 自动重试，File 不产生 Interrupted。`writeBytes` 和 `writeText` 以 `O_WRONLY | O_CREAT | O_TRUNC` 打开，新文件权限为 0666 并受进程 umask 约束。关闭遵循[便利文件 API 的关闭规则](#标准流与便利文件)。
 
 #### 定位写与同步
 
@@ -573,6 +570,8 @@ EINTR 自动重试，File 不产生 Interrupted。`writeBytes` 和 `writeText` �
 `read(maxBytes: Int): Result<Array<UByte>?, IoError>` 只在调用期间共享借用读流：maxBytes 为负时返回 InvalidInput、为 0 时返回空数组，均不访问宿主；否则做一次宿主读取（EINTR 重试），把读到的 1 到 maxBytes 个字节原样交付为新数组（含零字节与非法 UTF-8，不做文本转换、不拼装全文），本次没有字节（EOF）时返回 null。少于 maxBytes 的结果（短读）不表示 EOF，对普通文件也可能发生；EOF 之后再读仍询问宿主。读错误按宿主原因表分类，`operation` 为 `"FileSource.read"`，失败后读流仍可读取或关闭。`own close()` 的关闭次数、错误与析构同 `FileSink`，`operation` 为 `"FileSource.close"`；关闭后使用与重复关闭为 L0131，活动借用期间关闭为 L0135。`FileSource` 不能跨线程转移，不提供定位、预读或库缓冲。
 
 `stdin.readBytes(maxBytes)`（v0.107）对继承的标准输入做同样的一次读取：负上限、零上限与 EOF 的处理同 `FileSource.read`，宿主失败按宿主原因表分类（已关闭的标准输入为 Other），错误为 `operation = "stdin.readBytes"`、`path = null`。它与 readLine 都不做库缓冲，按调用顺序混用时各自只消费所返回的字节；终端上 EOF 之后再读仍询问宿主。
+
+`stdin.awaitBytes(maxBytes)`（v0.109）的负上限、零上限、EOF、短读与错误分类同 `stdin.readBytes`，错误的 `operation` 为 `"stdin.awaitBytes"`、`path = null`。区别只在宿主报告暂时无数据（原因 WouldBlock）时：它对继承的标准输入等待可读（宿主 poll，无超时，EINTR 重试），直到有数据、写端全部关闭或出现错误，然后再做一次读取并按其结果返回；等待本身失败按宿主原因表分类。它不改变描述符的阻塞标志（该标志可能与其他进程共享），不预读、不做库缓冲，永久错误（如 BadHandle）照常返回而不等待、不重试，等待期间不占用处理器。阻塞的标准输入上它与 readBytes 行为相同。`stdin.readBytes` 与 readLine 不等待：非阻塞标准输入暂时无数据时返回 Other，原因 WouldBlock。FileSource 由 `File.source` 阻塞打开，本版不提供它的等待读取；awaitBytes 不提供超时或取消。
 
 #### 标准流信息与环境变量
 
@@ -780,8 +779,7 @@ kovenc [--message-format=human|json] test --workspace <project.toml> --member <n
 | `fun <T, E> assertOk(actual: Result<T, E>): Unit` | 为 Err 时调用 `fail("expected Ok")` |
 | `fun <T, E> assertErr(actual: Result<T, E>): Unit` | 为 Ok 时调用 `fail("expected Err")` |
 
-后四个断言只观察可空值是否为 null 或内建 Result 的分支，不抽取、比较或显示载荷。
-断言成功后调用方可继续使用原值。
+后四个断言只观察可空值是否为 null 或内建 Result 的分支，不抽取、比较或显示载荷。断言成功后调用方可继续使用原值。
 
 ### 测试进程与报告
 

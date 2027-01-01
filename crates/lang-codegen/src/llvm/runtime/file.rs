@@ -24,6 +24,9 @@ mod process_info;
 #[cfg(test)]
 mod process_info_tests;
 mod read_line;
+mod ready;
+#[cfg(test)]
+mod ready_tests;
 mod sink;
 mod source;
 mod time;
@@ -38,6 +41,17 @@ const PERMISSION_DENIED: i32 = -2;
 const HOST_LIMIT: i32 = -3;
 const OVER_LIMIT: i32 = -4;
 const OTHER: i32 = -5;
+/// SPEC-1597：Koven 侧对外仍按下列粗分类映射（NotFound／Other），只另补稳定原因。
+/// ENOTDIR：父路径的某一段不是目录；对外分类仍是 NotFound。
+const NOT_DIRECTORY: i32 = -14;
+/// ELOOP：符号链接层数过多（含循环）。
+const LINK_LOOP: i32 = -15;
+/// ENAMETOOLONG：路径或其中一段名称过长。
+const NAME_TOO_LONG: i32 = -16;
+/// EAGAIN／EWOULDBLOCK：非阻塞描述符暂时不能读写。
+pub(in crate::llvm) const WOULD_BLOCK: i32 = -17;
+/// EBADF：句柄本身不可用于该操作（已关闭、或方向不符，如读只写端）。
+const BAD_HANDLE: i32 = -18;
 /// 分配失败；调用点据此 Abort（见 `adapter/instruction/file.rs`）。
 pub(in crate::llvm) const ALLOCATION_FAILED: i32 = -6;
 /// 读取缓冲的初始容量；随后按需倍增，不按上限一次性分配。
@@ -75,6 +89,8 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) read_chunk: FunctionValue<'ctx>,
     pub(in crate::llvm) stream_info: FunctionValue<'ctx>,
     pub(in crate::llvm) stream_is_terminal: FunctionValue<'ctx>,
+    /// SPEC-1597：标准流的可读就绪等待（见 [`ready`]）。
+    pub(in crate::llvm) stream_wait_readable: FunctionValue<'ctx>,
     pub(in crate::llvm) environment_read: FunctionValue<'ctx>,
     /// SPEC-1595：路径与已打开描述符的元数据，以及单级／逐级目录创建（见 [`metadata`]）。
     pub(in crate::llvm) metadata: FunctionValue<'ctx>,
@@ -174,6 +190,7 @@ impl<'ctx> FileRuntime<'ctx> {
             read_chunk: natives.define_read_chunk(llvm)?,
             stream_info: natives.define_stream_info(llvm, stream_is_terminal)?,
             stream_is_terminal,
+            stream_wait_readable: natives.define_stream_wait_readable(llvm)?,
             environment_read: natives.define_environment_read(llvm)?,
             metadata: natives.define_metadata(llvm)?,
             handle_metadata: natives.define_handle_metadata(llvm)?,
@@ -233,6 +250,8 @@ impl<'ctx> Natives<'ctx> {
     }
 
     /// 宿主 errno 到负分类码；未列出的原因（EISDIR、ENOSPC、EIO 等）均为 Other。
+    /// SPEC-1597：ENOTDIR、ELOOP、ENAMETOOLONG、EAGAIN／EWOULDBLOCK、EBADF 各有独立的码，
+    /// Koven 侧据此补充原因，粗分类与 SPEC-0926 的表一致（ENOTDIR 仍是 NotFound，其余仍是 Other）。
     fn classify(
         &self,
         b: &Builder<'ctx>,
@@ -241,11 +260,6 @@ impl<'ctx> Natives<'ctx> {
         let is = |code: i32, name: &str| {
             b.build_int_compare(IntPredicate::EQ, errno, self.constant(code), name)
         };
-        let missing = b.build_or(
-            is(libc::ENOENT, "enoent")?,
-            is(libc::ENOTDIR, "enotdir")?,
-            "missing",
-        )?;
         let denied = b.build_or(
             is(libc::EACCES, "eacces")?,
             is(libc::EPERM, "eperm")?,
@@ -256,26 +270,37 @@ impl<'ctx> Natives<'ctx> {
             is(libc::EDQUOT, "edquot")?,
             "limited",
         )?;
-        let status = b
-            .build_select(
-                limited,
-                self.constant(HOST_LIMIT),
-                self.constant(OTHER),
-                "limit_or_other",
-            )?
-            .into_int_value();
-        let status = b
-            .build_select(
-                denied,
-                self.constant(PERMISSION_DENIED),
-                status,
-                "denied_or_rest",
-            )?
-            .into_int_value();
-        Ok(
-            b.build_select(missing, self.constant(NOT_FOUND), status, "status")?
-                .into_int_value(),
-        )
+        let blocked = b.build_or(
+            is(libc::EAGAIN, "eagain")?,
+            is(libc::EWOULDBLOCK, "ewouldblock")?,
+            "blocked",
+        )?;
+        // 后面的选择覆盖前面的；各条件互斥（EAGAIN 与 EWOULDBLOCK 同值时只算一个）。
+        let cases = [
+            (limited, HOST_LIMIT, "limited_status"),
+            (denied, PERMISSION_DENIED, "denied_status"),
+            (blocked, WOULD_BLOCK, "blocked_status"),
+            (is(libc::EBADF, "ebadf")?, BAD_HANDLE, "bad_handle_status"),
+            (is(libc::ELOOP, "eloop")?, LINK_LOOP, "loop_status"),
+            (
+                is(libc::ENAMETOOLONG, "enametoolong")?,
+                NAME_TOO_LONG,
+                "name_status",
+            ),
+            (
+                is(libc::ENOTDIR, "enotdir")?,
+                NOT_DIRECTORY,
+                "not_directory_status",
+            ),
+            (is(libc::ENOENT, "enoent")?, NOT_FOUND, "status"),
+        ];
+        let mut status = self.constant(OTHER);
+        for (condition, code, name) in cases {
+            status = b
+                .build_select(condition, self.constant(code), status, name)?
+                .into_int_value();
+        }
+        Ok(status)
     }
 
     /// 复制为以 NUL 结尾的路径；Koven 侧已拒绝内嵌 NUL。分配失败时转到 `failed`。

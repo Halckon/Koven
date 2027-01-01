@@ -64,7 +64,7 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "closed") == 0) {
         assert(close(KOVEN_TEST_FD) == 0);
         assert(koven_test_stdout_write(NULL, 0) == 0);
-        assert(koven_test_stdout_write(payload, sizeof(payload)) == 3);
+        assert(koven_test_stdout_write(payload, sizeof(payload)) == 5); /* SPEC-1597：EBADF */
         return 0;
     }
 
@@ -72,7 +72,7 @@ int main(int argc, char **argv) {
         int read_end = full_nonblocking_pipe();
         const int flags = fcntl(KOVEN_TEST_FD, F_GETFL);
         assert((flags & O_NONBLOCK) != 0);
-        assert(koven_test_stdout_write(payload, sizeof(payload)) == 3);
+        assert(koven_test_stdout_write(payload, sizeof(payload)) == 4); /* SPEC-1597：EAGAIN */
         assert(fcntl(KOVEN_TEST_FD, F_GETFL) == flags);
         assert(close(read_end) == 0);
         return 0;

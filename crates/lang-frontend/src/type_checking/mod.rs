@@ -347,6 +347,7 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::Metadata
                     | FileOperation::HandleMetadata
                     | FileOperation::DirectoryCreate
+                    | FileOperation::StreamWaitReadable
                     | FileOperation::ProcessInvocationName
                     | FileOperation::ProcessCurrentDirectory
             )
@@ -449,6 +450,8 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         FileOperation::Metadata,
         FileOperation::HandleMetadata,
         FileOperation::DirectoryCreate,
+        // SPEC-1597：标准流可读就绪等待追加在末尾。
+        FileOperation::StreamWaitReadable,
         // SPEC-1600：进程调用名与当前工作目录原语追加在末尾。
         FileOperation::ProcessInvocationName,
         FileOperation::ProcessCurrentDirectory,

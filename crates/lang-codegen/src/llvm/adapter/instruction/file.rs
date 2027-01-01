@@ -162,6 +162,10 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 files.stream_is_terminal,
                 vec![self.int_value(stream)?.into()],
             ),
+            FileCall::StreamWaitReadable { stream } => (
+                files.stream_wait_readable,
+                vec![self.int_value(stream)?.into()],
+            ),
             FileCall::EnvironmentRead { name: variable } => {
                 let view = self.string_view(EntityId::Loan(variable))?;
                 (
