@@ -242,3 +242,50 @@ fun main(): Unit {
         b"6 -1 19 7 0\n9 17 26\n",
     );
 }
+
+#[test]
+fn hash_set_and_counter_support_int_and_string_keys() {
+    assert_both_native_entries(
+        r#"import koven.collections.HashSet
+import koven.collections.hashSet
+import koven.collections.Counter
+import koven.collections.counter
+fun main(): Unit {
+    var hs: HashSet<Int> = hashSet<Int>()
+    val a1 = hs.add(10)
+    val a2 = hs.add(10)
+    val a3 = hs.add(20)
+    println("${a1} ${a2} ${a3} ${hs.size()} ${hs.contains(10)} ${hs.remove(10)} ${hs.size()}")
+
+    var hss: HashSet<String> = hashSet<String>()
+    val sa1 = hss.add("alpha")
+    val sa2 = hss.add("alpha")
+    println("${sa1} ${sa2} ${hss.contains("alpha")} ${hss.remove("alpha")} ${hss.isEmpty()}")
+
+    var c: Counter<String> = counter<String>()
+    val c1 = c.add("x", 2)
+    val c2 = c.add("x", 3)
+    val c3 = c.add("y", 1)
+    val c4 = c.add("x", -10)
+    println("${c1} ${c2} ${c3} ${c4} ${c.get("x")} ${c.get("y")} ${c.size()} ${c.total()}")
+    val ry = c.remove("y")
+    println("${ry} ${c.size()} ${c.total()} ${c.isEmpty()}")
+}
+"#,
+        b"true false true 2 true true 1\ntrue false true true true\n2 5 1 0 0 1 1 1\n1 0 0 true\n",
+    );
+}
+
+#[test]
+fn int_sparse_table_answers_o1_range_min_queries() {
+    assert_both_native_entries(
+        r#"import koven.collections.intSparseTable
+fun main(): Unit {
+    var vals: MutableList<Int> = mutableListOf(7, 2, 3, 0, 5, 10, 3, 12, 18)
+    val st = intSparseTable(vals)
+    println("${st.size()} ${st.rangeMin(0, 4)} ${st.rangeMin(4, 7)} ${st.rangeMin(7, 9)} ${st.rangeMin(1, 3)} ${st.rangeMin(0, 9)} ${st.rangeMin(5, 5)}")
+}
+"#,
+        b"9 0 3 12 2 0 0\n",
+    );
+}

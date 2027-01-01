@@ -1,13 +1,15 @@
 package koven.collections
 
 // 纯 Koven 通用集合：
-// - 已通用化：Deque<T>、Stack<T>、Queue<T>、RingBuffer<T>、MinHeap<T: Comparable>、MaxHeap<T: Comparable>
+// - 已通用化：Deque<T>、Stack<T>、Queue<T>、RingBuffer<T>、MinHeap<T: Comparable>、MaxHeap<T: Comparable>、
+//   HashSet<T: Hashable>、Counter<T: Hashable>
 // - 天然非泛型：UnionFind（0..n-1 节点编号）、BitSet（Long 位图）
 // - 当前保持具体类型（V1 边界/缺陷登记）：
 //   * IntLruCache：V1 已有 `K: Hashable`，但不蕴含 `Copyable`；`put` 同时存入 Map 与淘汰 List 触发 L0133，
 //     且 `MoveOnly` 的 V 无法由 `get` 拷贝返回拥有值。
 //   * IntSegmentTree：泛型 `SegmentTree<T>` 若在字段中存储 `combine: (T, T) -> T` 会触发 L0145
 //     （ADR-0034/ADR-0054 明确延后字段/容器函数值存储），且无约束 `T` 索引读出触发 L0136。
+//   * IntSparseTable：静态 RMQ 查询需要返回元素值，无 `Copyable` 双上界时 `String` 等 `MoveOnly` 类型触发 L0136。
 //   * IntFenwickTree：需要 `0` / `+` / `-` 算术/群上界，V1 暂无对应约束。
 //   * MinHeap/MaxHeap 暂不提供 `peek(): T?`：因 `String` 为 `MoveOnly`，`this.data[0]` 读出触发 L0136，
 //     需 borrow-return 或 `Copyable` 双上界后补齐。
@@ -665,4 +667,124 @@ fun intSegmentTree(n: Int): IntSegmentTree {
         i = i + 1
     }
     return IntSegmentTree(tree, safeN)
+}
+
+class HashSet<T: Hashable>(var inner: MutableMap<T, Boolean>) {
+    fun size(): Int = this.inner.size
+
+    fun isEmpty(): Boolean = this.inner.size == 0
+
+    fun contains(item: T): Boolean = this.inner.get(item) != null
+
+    inout fun add(own item: T): Boolean {
+        if (this.inner.get(item) != null) {
+            return false
+        }
+        this.inner.put(item, true)
+        return true
+    }
+
+    inout fun remove(item: T): Boolean = this.inner.remove(item) != null
+}
+
+fun <T: Hashable> hashSet(): HashSet<T> = HashSet(mutableMapOf())
+
+class Counter<T: Hashable>(
+    var counts: MutableMap<T, Int>,
+    var totalCount: Int
+) {
+    fun size(): Int = this.counts.size
+
+    fun isEmpty(): Boolean = this.counts.size == 0
+
+    fun total(): Int = this.totalCount
+
+    fun get(item: T): Int = this.counts.get(item) ?: 0
+
+    inout fun add(own item: T, delta: Int): Int {
+        val prev = this.counts.get(item) ?: 0
+        val next = prev + delta
+        if (next <= 0) {
+            val _ = this.counts.remove(item)
+            this.totalCount = this.totalCount - prev
+            return 0
+        }
+        this.counts.put(item, next)
+        this.totalCount = this.totalCount + (next - prev)
+        return next
+    }
+
+    inout fun remove(item: T): Int {
+        val prev = this.counts.remove(item) ?: 0
+        this.totalCount = this.totalCount - prev
+        return prev
+    }
+}
+
+fun <T: Hashable> counter(): Counter<T> = Counter(mutableMapOf(), 0)
+
+class IntSparseTable(
+    var table: MutableList<Int>,
+    var logs: MutableList<Int>,
+    val length: Int
+) {
+    fun size(): Int = this.length
+
+    fun rangeMin(start: Int, endExclusive: Int): Int {
+        val l = if (start < 0) 0 else start
+        val r = if (endExclusive > this.length) this.length else endExclusive
+        if (r <= l) {
+            return 0
+        }
+        val span = r - l
+        val k = this.logs[span]
+        val step = 1 shl k
+        val row = k * this.length
+        val a = this.table[row + l]
+        val b = this.table[row + r - step]
+        return if (a < b) a else b
+    }
+}
+
+fun intSparseTable(values: MutableList<Int>): IntSparseTable {
+    val n = values.size
+    var logs: MutableList<Int> = mutableListOf()
+    logs.add(0)
+    var i = 1
+    while (i <= n) {
+        logs.add(if (i == 1) 0 else logs[i / 2] + 1)
+        i = i + 1
+    }
+    if (n == 0) {
+        return IntSparseTable(mutableListOf(), logs, 0)
+    }
+    val maxLog = logs[n]
+    val levels = maxLog + 1
+    var table: MutableList<Int> = mutableListOf()
+    var j = 0
+    while (j < levels * n) {
+        table.add(0)
+        j = j + 1
+    }
+    i = 0
+    while (i < n) {
+        table[i] = values[i]
+        i = i + 1
+    }
+    var k = 1
+    while (k < levels) {
+        val prevRow = (k - 1) * n
+        val curRow = k * n
+        val half = 1 shl (k - 1)
+        val limit = n - (1 shl k)
+        i = 0
+        while (i <= limit) {
+            val a = table[prevRow + i]
+            val b = table[prevRow + i + half]
+            table[curRow + i] = if (a < b) a else b
+            i = i + 1
+        }
+        k = k + 1
+    }
+    return IntSparseTable(table, logs, n)
 }
