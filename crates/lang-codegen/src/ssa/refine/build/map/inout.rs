@@ -113,12 +113,9 @@ impl Builder<'_, '_> {
             MutateTarget::Inout { loan, field_loans } => {
                 let key = match early_key {
                     Some(key) => key,
-                    None => self.sibling_key_loan(
-                        key_expr,
-                        map_expr,
-                        &field_loans,
-                        &sibling_indices,
-                    )?,
+                    None => {
+                        self.sibling_key_loan(key_expr, map_expr, &field_loans, &sibling_indices)?
+                    }
                 };
                 self.push(ROp::MapRemoveInout { loan, key }, vec![removed], span)?;
                 self.end_query_key_loans(key_loans, span)?;

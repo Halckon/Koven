@@ -912,14 +912,17 @@ fun entry(): Unit {
 fn map_remove_with_sibling_element_field_key_runs_natively() {
     let source = r#"
 class Entry(var key: String, var value: Int)
+value class ValueEntry(val key: String, val value: Int)
 class Cache(
     var nodes: MutableList<Entry>,
+    var entries: MutableList<ValueEntry>,
     var index: MutableMap<String, Int>,
     var tail: Int
 ) {
     inout fun add(own k: String, v: Int): Unit {
         val idx = this.nodes.size
         this.index[k.clone()] = idx
+        this.entries.add(ValueEntry(k.clone(), v))
         this.nodes.add(Entry(k, v))
         this.tail = idx
     }
@@ -927,17 +930,22 @@ class Cache(
         val removed = this.index.remove(this.nodes[this.tail].key)
         return removed ?: -1
     }
+    inout fun evictValueAt(i: Int): Int {
+        val removed = this.index.remove(this.entries[i].key)
+        return removed ?: -1
+    }
 }
 fun entry(): Unit {
-    var cache = Cache(mutableListOf(), mutableMapOf(), -1)
+    var cache = Cache(mutableListOf(), mutableListOf(), mutableMapOf(), -1)
     cache.add("alpha", 10)
     cache.add("beta", 20)
-    val ev = cache.evictTail()
+    val ev1 = cache.evictTail()
+    val ev2 = cache.evictValueAt(0)
     val a = cache.index["alpha"] ?: -1
     val b = cache.index["beta"] ?: -1
-    println("${ev}:${a}:${b}")
+    println("${ev1}:${ev2}:${a}:${b}")
 }
 "#;
     let run = emit_link_and_run("map-remove-sibling-element-field.ko", source, "entry");
-    assert_success(&run, b"1:0:-1\n");
+    assert_success(&run, b"1:0:-1:-1\n");
 }

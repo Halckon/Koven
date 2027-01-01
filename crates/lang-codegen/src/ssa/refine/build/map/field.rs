@@ -152,13 +152,45 @@ impl Builder<'_, '_> {
         for step in path.object.steps {
             if let crate::ssa::refine::element_field_path::ElementFieldStep::Element(element) = step
             {
-                let Some(index) = self.required(element.index().expression())? else {
+                let idx_expr = element.index().expression();
+                let Some(index) = self.required(idx_expr)? else {
                     return Ok(None);
                 };
-                indices.push(index);
+                indices.push(self.snapshot_binding_if_name(idx_expr, index)?);
             }
         }
         Ok(Some(indices))
+    }
+
+    fn shared_member_loan(
+        &mut self,
+        base: Slot,
+        owner: UnitTypeId,
+        field_symbol: UnitSymbolId,
+        field_ty: UnitTypeId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let field = *self
+            .types
+            .field_indices
+            .get(&(owner, field_symbol))
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let op = if self.is_value_class(owner) {
+            ROp::SharedFieldLoan { base, field }
+        } else {
+            ROp::SharedHeapFieldLoan { base, field }
+        };
+        let target = self.ssa_type(field_ty, span)?;
+        let loan = self.value(
+            op,
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target,
+            },
+            span,
+        )?;
+        self.pending_call_loans.push(loan);
+        Ok(loan)
     }
 
     /// 从 `owners`（接收者从根到 Map 逐层取得的独占借用）里最深的公共父对象共享借出键字段。
@@ -189,26 +221,13 @@ impl Builder<'_, '_> {
         let mut loan = owners[shared].loan;
         for projection in &key_fields[shared..] {
             let (_, owner, _) = self.projection_owner(projection.receiver(), span)?;
-            let field = *self
-                .types
-                .field_indices
-                .get(&(owner, projection.field()))
-                .ok_or_else(missing)?;
-            let op = if self.is_value_class(owner) {
-                ROp::SharedFieldLoan { base: loan, field }
-            } else {
-                ROp::SharedHeapFieldLoan { base: loan, field }
-            };
-            let target = self.ssa_type(self.c(projection.ty()), span)?;
-            loan = self.value(
-                op,
-                EntityType::Loan {
-                    kind: LoanKind::Shared,
-                    target,
-                },
+            loan = self.shared_member_loan(
+                loan,
+                owner,
+                projection.field(),
+                self.c(projection.ty()),
                 span,
             )?;
-            self.pending_call_loans.push(loan);
         }
         if let Some(path) = element_field {
             let mut idx_iter = indices.iter().copied();
@@ -241,50 +260,25 @@ impl Builder<'_, '_> {
                         self.pending_call_loans.push(loan);
                     }
                     crate::ssa::refine::element_field_path::ElementFieldStep::Field(projection) => {
-                        let field = *self
-                            .types
-                            .field_indices
-                            .get(&(current_owner, projection.field()))
-                            .ok_or_else(missing)?;
-                        let op = if self.is_value_class(current_owner) {
-                            ROp::SharedFieldLoan { base: loan, field }
-                        } else {
-                            ROp::SharedHeapFieldLoan { base: loan, field }
-                        };
-                        current_owner = self.c(projection.ty());
-                        let target = self.ssa_type(current_owner, span)?;
-                        loan = self.value(
-                            op,
-                            EntityType::Loan {
-                                kind: LoanKind::Shared,
-                                target,
-                            },
+                        let next_owner = self.c(projection.ty());
+                        loan = self.shared_member_loan(
+                            loan,
+                            current_owner,
+                            projection.field(),
+                            next_owner,
                             span,
                         )?;
-                        self.pending_call_loans.push(loan);
+                        current_owner = next_owner;
                     }
                 }
             }
-            let field = *self
-                .types
-                .field_indices
-                .get(&(current_owner, path.leaf.field()))
-                .ok_or_else(missing)?;
-            let op = if self.is_value_class(current_owner) {
-                ROp::SharedFieldLoan { base: loan, field }
-            } else {
-                ROp::SharedHeapFieldLoan { base: loan, field }
-            };
-            let target = self.ssa_type(self.c(path.leaf.ty()), span)?;
-            loan = self.value(
-                op,
-                EntityType::Loan {
-                    kind: LoanKind::Shared,
-                    target,
-                },
+            loan = self.shared_member_loan(
+                loan,
+                current_owner,
+                path.leaf.field(),
+                self.c(path.leaf.ty()),
                 span,
             )?;
-            self.pending_call_loans.push(loan);
         }
         Ok(loan)
     }
