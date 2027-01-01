@@ -466,6 +466,25 @@ impl Checker<'_, '_> {
         let Some(operand_type) = self.expression_type(operand) else {
             return false;
         };
+        if let Some(inner) = self.kind(operand_type).and_then(|kind| match kind {
+            UnitTypeKind::Nullable(inner) => Some(self.c(*inner)),
+            _ => None,
+        }) && (self.enum_type(inner) || self.box_enum_type(inner))
+            && self.type_test_target(type_ref, inner)
+        {
+            let root = self.ungrouped(operand);
+            let known_name = self
+                .inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(root)
+                .is_ok_and(|node| matches!(node.payload(), Expression::Name))
+                && self.reference(root).is_some_and(|symbol| {
+                    self.known.contains(&symbol) && self.symbol_type(symbol) == Some(operand_type)
+                });
+            return known_name || self.enum_operand(operand);
+        }
         (self.enum_type(operand_type) || self.box_enum_type(operand_type))
             && self.type_test_target(type_ref, operand_type)
             && (self

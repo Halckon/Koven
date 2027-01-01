@@ -301,6 +301,19 @@ impl Builder<'_, '_> {
             return Ok(tested);
         }
         let root = self.expression_type(operand)?;
+        if let Some(inner) = self
+            .inputs
+            .typed
+            .types()
+            .get(root)
+            .and_then(|kind| match kind {
+                UnitTypeKind::Nullable(inner) => Some(self.c(*inner)),
+                _ => None,
+            })
+            && self.is_enum(inner)
+        {
+            return self.nullable_type_test_expression(operand, inner, type_ref, negated, span);
+        }
         let mut operands = vec![operand];
         let mut inner = operand;
         while let (Expression::Group { expression }, _) = self.node(inner)? {

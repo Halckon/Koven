@@ -232,4 +232,119 @@ impl Builder<'_, '_> {
             span,
         )
     }
+
+    /// 可空枚举 `e is E.A` / `e !is E.A`：`null` 分支返回 `negated`，非空分支在共享借用视图上测试标签后归还。
+    pub(super) fn nullable_type_test_expression(
+        &mut self,
+        operand: lang_frontend::ast::ExpressionId,
+        inner: lang_frontend::type_checking::UnitTypeId,
+        type_ref: lang_frontend::ast::TypeRefId,
+        negated: bool,
+        span: Span,
+    ) -> Result<super::super::Lowered, LoweringError> {
+        use super::super::Lowered;
+        use crate::ssa::{
+            lowering_support::{LoweringErrorKind, error},
+            model::{EntityType, LoanKind, ScalarConstant},
+            refine::body::ROp,
+        };
+        use lang_frontend::{
+            ownership_checking::UnitDropPoint, parser::Expression, type_checking::BuiltinType,
+        };
+        let mut operands = vec![operand];
+        let mut expr = operand;
+        while let (Expression::Group { expression }, _) = self.node(expr)? {
+            expr = expression;
+            operands.push(expr);
+        }
+        let inner_span = self.span(expr);
+        let mut reborrow = None;
+        let owner = match self.node(expr)?.0 {
+            Expression::This => self.this_value_of(self.expression_type(operand)?, inner_span)?,
+            Expression::Name => {
+                let symbol = self.reference(inner_span)?;
+                if let Some(&loan) = self.borrowed.get(&symbol) {
+                    match self.body.slots.get(loan.0) {
+                        Some(EntityType::Loan {
+                            kind: LoanKind::Exclusive,
+                            target,
+                        }) => {
+                            let target = *target;
+                            let shared = self.value(
+                                ROp::SharedReborrow { source: loan },
+                                EntityType::Loan {
+                                    kind: LoanKind::Shared,
+                                    target,
+                                },
+                                inner_span,
+                            )?;
+                            reborrow = Some(shared);
+                            shared
+                        }
+                        Some(EntityType::Loan {
+                            kind: LoanKind::Shared,
+                            ..
+                        }) => loan,
+                        _ => return Err(error(LoweringErrorKind::InvalidModel, inner_span)),
+                    }
+                } else {
+                    self.name(expr, inner_span)?
+                }
+            }
+            _ => match self.expression_inner(expr)? {
+                Lowered::Value(slot) => slot,
+                Lowered::Diverged => return Ok(Lowered::Diverged),
+                Lowered::Unit => return Err(error(LoweringErrorKind::MissingFact, inner_span)),
+            },
+        };
+        let boolean = self
+            .inputs
+            .typed
+            .types()
+            .builtin(BuiltinType::Boolean)
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
+            .and_then(|ty| self.ssa_type(ty, span))?;
+        let inner_ssa = self.ssa_type(inner, span)?;
+        let when_null = self.body.block();
+        let when_non_null = self.body.block();
+        let join = self.body.block();
+        let result = self.body.slot(EntityType::Value(boolean));
+        let proof = self.body.slot(EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: inner_ssa,
+        });
+        self.body.blocks[when_non_null.0].view = Some(proof);
+        self.terminate(
+            RTerm::NullBranch {
+                owner,
+                when_null,
+                when_non_null,
+            },
+            span,
+        )?;
+        self.block = Some(when_null);
+        let null_val = self.value(
+            ROp::Constant(ScalarConstant::Boolean(negated)),
+            EntityType::Value(boolean),
+            span,
+        )?;
+        self.push(ROp::Alias { source: null_val }, vec![result], span)?;
+        self.goto(join, span)?;
+
+        self.block = Some(when_non_null);
+        let matched = self.type_test(proof, inner, type_ref, negated, span)?;
+        self.push(ROp::BorrowEnd { loan: proof }, Vec::new(), span)?;
+        self.push(ROp::Alias { source: matched }, vec![result], span)?;
+        self.goto(join, span)?;
+
+        self.block = Some(join);
+        if let Some(loan) = reborrow {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
+        for op in operands.into_iter().rev() {
+            self.register_temporary(op, owner)?;
+            self.drops(UnitDropPoint::AfterExpression(self.unit(op)))?;
+        }
+        Ok(Lowered::Value(result))
+    }
 }

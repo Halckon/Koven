@@ -443,3 +443,57 @@ fun main(): Unit {
         b"drop:5\nown:0:-2:5\ndrop:6\nnull:-1:0:-2:6\ndrop:11\ndrop:13\ndrop:12\nsib:0:-2:12\ndrop:21\ndrop:23\ndrop:22\nnsib:-1:0:-2:22\ndrop:41\ndrop:40\nloc:40\n",
     );
 }
+
+#[test]
+fn nullable_enum_is_cond_runs_end_to_end() {
+    let source = r#"
+class Res(val id: Int) {
+    deinit() {
+        println("drop:${this.id}")
+    }
+}
+
+enum class E {
+    A(r: Res),
+    B
+}
+
+enum class C {
+    X(n: Int),
+    Y
+}
+
+fun testBorrow(e: E?): Int = if (e is E.A) { e.r.id } else { -1 }
+
+fun testBorrowNeg(e: E?): Int = if (e !is E.A) { -1 } else { e.r.id }
+
+fun testBorrowVal(e: E?): Boolean = e is E.A
+
+fun testOwn(own e: E?): Int = if (e is E.A) { e.r.id } else { -1 }
+
+fun testInout(inout e: E?): Int = if (e is E.A) { e.r.id } else { -1 }
+
+fun testCopy(c: C?): Int = if (c is C.X) { c.n } else { -1 }
+
+fun testCopyNeg(c: C?): Boolean = c !is C.X
+
+fun main(): Unit {
+    val a: E? = E.A(Res(8))
+    val b: E? = E.B
+    val n: E? = null
+    println("b:${testBorrow(a)}:${testBorrow(b)}:${testBorrow(n)}")
+    println("bn:${testBorrowNeg(a)}:${testBorrowNeg(b)}:${testBorrowNeg(n)}")
+    println("bv:${testBorrowVal(a)}:${testBorrowVal(b)}:${testBorrowVal(n)}")
+    println("o:${testOwn(E.A(Res(10)))}:${testOwn(E.B)}:${testOwn(null)}")
+    var x: E? = E.A(Res(12))
+    var y: E? = null
+    println("io:${testInout(&x)}:${testInout(&y)}")
+    println("c:${testCopy(C.X(7))}:${testCopy(C.Y)}:${testCopy(null)}")
+    println("cn:${testCopyNeg(C.X(7))}:${testCopyNeg(C.Y)}:${testCopyNeg(null)}")
+}
+"#;
+    assert_both_native_entries(
+        source,
+        b"b:8:-1:-1\nbn:8:-1:-1\nbv:true:false:false\ndrop:10\no:10:-1:-1\nio:12:-1\nc:7:-1:-1\ncn:false:true:true\ndrop:12\ndrop:8\n",
+    );
+}
