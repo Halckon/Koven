@@ -290,6 +290,7 @@ impl DropPlanner<'_, '_> {
                 self.defer_resource(expression);
             }
         } else if !self.is_asap_owner(symbol, state)
+            && self.returned_value.is_none()
             && let Some(&depth) = self.loop_boundaries.last()
             && state
                 .values

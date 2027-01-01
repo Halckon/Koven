@@ -949,7 +949,6 @@ class TreeMap<K: Comparable, V>(
         var y = -1
         var x = this.root
         var goLeft = false
-        var found = -1
         while (x != -1) {
             y = x
             if (key < this.keys[x]) {
@@ -959,12 +958,8 @@ class TreeMap<K: Comparable, V>(
                 x = this.right[x]
                 goLeft = false
             } else {
-                found = x
-                break
+                return replace(&this.vals[x], value)
             }
-        }
-        if (found != -1) {
-            return replace(&this.vals[found], value)
         }
         val z = this.keys.size
         this.keys.add(key)
