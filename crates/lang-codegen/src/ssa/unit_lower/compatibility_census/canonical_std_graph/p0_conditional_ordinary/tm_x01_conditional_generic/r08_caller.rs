@@ -91,44 +91,52 @@ fn r08_string_explicit_outside_project() {
 }
 
 #[test]
-#[ignore = "D10 R08 adjacent legal reversed worker: exact known MissingFact boundary, not supported"]
-fn r08_string_reversed_worker_outside_single() {
+#[ignore = "D10 R08 exact reversed worker strict actual ordinary route"]
+fn r08_string_reversed_worker_strict_single() {
     inspect(Case::String, false, false, false, true, Variant::Reversed);
 }
 #[test]
-#[ignore = "D10 R08 adjacent legal reversed worker: exact known MissingFact boundary, not supported"]
-fn r08_string_reversed_worker_outside_project() {
+#[ignore = "D10 R08 exact reversed worker strict actual ordinary route"]
+fn r08_string_reversed_worker_strict_project() {
     inspect(Case::String, false, true, false, true, Variant::Reversed);
 }
 
-/// Exact actual negative boundary (not a successful Compatibility program).
-/// Names/types and ordinary ownership are checked before this observer.
-pub(super) fn assert_reversed_boundary(
-    lowered: Result<(Program, FunctionId), crate::ssa::lowering_support::LoweringError>,
-    routes: &Counts,
-    visited: bool,
-    span: Span,
-    sources: &SourceMap,
+/// The reversed source permutation moves b on the true edge, a on false.
+/// The sealed ordinary cleanup tape remains in reverse *formal* order b,a.
+pub(super) fn assert_reversed_custody(
+    conditional: &lang_frontend::ownership_checking::UnitConditionalOwners,
+    drops: &[lang_frontend::ownership_checking::UnitDropFact],
+    control: UnitExpressionId,
+    [a, b]: [lang_frontend::name_resolution::UnitSymbolId; 2],
 ) {
-    use crate::ssa::lowering_support::LoweringErrorKind;
-    assert!(
-        visited,
-        "actual worker must have reached the route classifier"
-    );
-    let error = match lowered {
-        Err(error) => error,
-        Ok(_) => panic!("newly supported reversed worker requires a distinct delivery review"),
+    use lang_frontend::ownership_checking::{
+        UnitConditionalOwnerState::{Held, Moved},
+        UnitDropPoint,
     };
-    assert_eq!(error.kind, LoweringErrorKind::MissingFact);
-    assert_eq!(error.span, Some(span));
-    assert_eq!(sources.slice(span), Ok("if (flag) b else a"));
-    assert!(
-        routes.is_empty(),
-        "failed Unit has no completed canonical route receipt"
+    assert_ne!(a, b);
+    assert_eq!(a.source_unit(), control.source_unit());
+    assert_eq!(b.source_unit(), control.source_unit());
+    assert_eq!(
+        conditional.edge(UnitConditionalOwnerEdge::Branch { control, branch: 0 }),
+        &[(a, Held), (b, Moved)],
     );
-    println!(
-        "R08 adjacent reversed worker: exact {error:?} at authored control; ordinary names/types/ownership clean, SSA/LLVM/native not executed"
+    assert_eq!(
+        conditional.edge(UnitConditionalOwnerEdge::Branch { control, branch: 1 }),
+        &[(a, Moved), (b, Held)],
     );
+    let point = UnitDropPoint::ControlTransfer(control);
+    let actions = drops
+        .iter()
+        .filter(|drop| drop.point() == point)
+        .collect::<Vec<_>>();
+    let [first, second] = actions.as_slice() else {
+        panic!("exact two ordinary conditional formal retirements")
+    };
+    for (actual, root) in [(*first, b), (*second, a)] {
+        assert_eq!(actual.target(), UnitDropTarget::Named(root));
+        assert!(!actual.is_conditional_temporary());
+        assert!(conditional.drops_at(point, root));
+    }
 }
 
 pub(super) fn assert_caller(
@@ -325,4 +333,39 @@ fn tape(caller: &Function, worker: FunctionId, scope: Span) -> Option<()> {
         }
     }
     Some(())
+}
+
+pub(super) fn caller_root(
+    function: &Function,
+    current: crate::ssa::model::EntityId,
+    expected: crate::ssa::model::EntityId,
+    visiting: &mut BTreeSet<crate::ssa::model::EntityId>,
+) -> bool {
+    use crate::ssa::{
+        borrow_memory_test_support::borrowed_cleanup_carrier::incoming,
+        model::{Definition, EntityId},
+    };
+    if current == expected {
+        return true;
+    }
+    if !visiting.insert(current) {
+        return false;
+    }
+    let result = match function.entity(current).map(|e| e.definition) {
+        Some(Definition::BlockParameter { block, index }) => {
+            let edges = incoming(function, block);
+            !edges.is_empty()
+                && edges.iter().all(|(_, edge)| {
+                    edge.arguments
+                        .get(index)
+                        .is_some_and(|arg| caller_root(function, *arg, expected, visiting))
+                })
+        }
+        Some(Definition::InstructionResult { instruction, .. }) => {
+            matches!(function.instruction(instruction).map(|row| &row.operation), Some(Operation::RootPlaceTake { owner, .. }) if caller_root(function,EntityId::Value(*owner),expected,visiting))
+        }
+        _ => false,
+    };
+    visiting.remove(&current);
+    result
 }
