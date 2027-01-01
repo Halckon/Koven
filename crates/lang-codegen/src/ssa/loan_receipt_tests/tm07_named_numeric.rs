@@ -3,7 +3,8 @@
 //! No new admission or receipt is required by these diagnostic selectors.
 use crate::ssa::{
     model::{
-        EntityId, FunctionId, LoanKind, Operation, Origin, Program, SsaTypeKind, TerminatorKind,
+        EntityId, EntityType, FunctionId, LoanKind, Operation, Origin, Program, SsaTypeKind,
+        TerminatorKind,
     },
     refine::{named_receipt, route_gate_trace},
     unit_lower::{compatibility_census::observe, lower_scalar_unit_with_entry},
@@ -12,9 +13,15 @@ use crate::ssa::{
 };
 use lang_frontend::{
     name_resolution::{SourceUnitInput, SymbolKind},
-    ownership_checking::{OwnershipBindingKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget},
+    ownership_checking::{
+        OwnershipBindingKind, UnitCallArgumentOwnershipKind, UnitDropPoint, UnitDropTarget,
+        UnitLoanTarget,
+    },
     source::{SourceMap, Span},
-    type_checking::{BuiltinType, UnitCallTarget, UnitItemId, standard_environments},
+    type_checking::{
+        BuiltinType, ExpressionCategory, ParameterMode, UnitCallTarget, UnitItemId,
+        standard_environments,
+    },
 };
 
 const BASE: &str = "fun inspect(value: String): Int = if (true) 1 else 0\nfun run(own source: String): Unit { inspect(source) }";
@@ -83,6 +90,14 @@ fn check(long: bool, rooted: bool) {
     };
     assert_eq!(call.return_type(), concrete);
     let call_id = call.expression();
+    assert_eq!(call_id.source_unit(), run.source_unit());
+    let string = raw.types().builtin(BuiltinType::String).unwrap();
+    let [argument] = call.arguments() else {
+        panic!("one actual argument descriptor")
+    };
+    assert_eq!(argument.mode(), ParameterMode::Borrow);
+    assert_eq!(argument.category(), ExpressionCategory::Place);
+    assert_eq!(argument.parameter_type(), string);
     let call_span = file
         .ast()
         .expressions()
@@ -100,6 +115,9 @@ fn check(long: bool, rooted: bool) {
         panic!("one actual owned formal")
     };
     let root = formal.symbol().unwrap();
+    assert_eq!(root.source_unit(), run.source_unit());
+    assert_eq!(formal.ty(), string);
+    assert_eq!(formal.mode(), ParameterMode::Value);
     let product = owned.ownership();
     assert_eq!(
         product.binding_kind(root),
@@ -114,6 +132,18 @@ fn check(long: bool, rooted: bool) {
     );
     assert!(matches!(loan.target(), UnitLoanTarget::Place(p) if p.is_root() && p.root() == root));
     assert_eq!(loan.end_span(), call_span);
+    let [contract] = product
+        .call_argument_contracts_for(call_id)
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one actual ownership argument contract")
+    };
+    assert_eq!(contract.argument(), loan.argument());
+    assert_eq!(contract.category(), ExpressionCategory::Place);
+    assert_eq!(contract.kind(), UnitCallArgumentOwnershipKind::SharedLoan);
+    assert_eq!(contract.parameter_type(), string);
+    assert_eq!(contract.argument_span(), loan.begin_span());
+    assert_eq!(contract.call_span(), call_span);
     assert_eq!(sources.slice(loan.begin_span()), Ok("source"));
     let point = UnitDropPoint::CallReturn(call_id);
     let [end] = product
@@ -126,6 +156,7 @@ fn check(long: bool, rooted: bool) {
     };
     assert_eq!(end.loan(), loan);
     assert_eq!(end.preceding_drops(), 0);
+    assert_eq!(end.preceding_call_loan_ends(), 0);
     let [drop] = product
         .drops()
         .iter()
@@ -237,6 +268,26 @@ fn assert_physical(
     let [EntityId::Value(owner)] = block.parameters.as_slice() else {
         panic!("one owner")
     };
+    let EntityType::Value(string_ty) = caller.entity(EntityId::Value(*owner)).unwrap().ty else {
+        panic!("owned String formal")
+    };
+    assert_eq!(module.type_kind(string_ty), Some(&SsaTypeKind::StringOwner));
+    let [EntityId::Loan(incoming)] = callee
+        .block(callee.entry_block().unwrap())
+        .unwrap()
+        .parameters
+        .as_slice()
+    else {
+        panic!("actual callee incoming Shared String")
+    };
+    let shared_string = EntityType::Loan {
+        kind: LoanKind::Shared,
+        target: string_ty,
+    };
+    assert_eq!(
+        callee.entity(EntityId::Loan(*incoming)).unwrap().ty,
+        shared_string
+    );
     let [root, begin, call, end, drop] = block
         .instructions
         .iter()
@@ -252,6 +303,10 @@ fn assert_physical(
         panic!("one Shared loan")
     };
     assert_eq!(root.operation, Operation::RootPlace { owner: *owner });
+    assert_eq!(
+        caller.entity(EntityId::Loan(*loan)).unwrap().ty,
+        shared_string
+    );
     assert_eq!(
         begin.operation,
         Operation::BorrowBegin {
