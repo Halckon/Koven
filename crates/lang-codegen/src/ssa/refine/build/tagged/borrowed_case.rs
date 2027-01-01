@@ -27,7 +27,24 @@ impl Builder<'_, '_> {
             return Ok((loan, Vec::new()));
         }
         let case = field.case;
-        let (owner, view) = self.borrowed_enum_loan(case.root, case.symbol, span)?;
+        let (owner, mut cleanup) = match self.borrowed_enum_loan(case.root, case.symbol, span) {
+            Ok((owner, view)) => (owner, view.into_iter().collect::<Vec<_>>()),
+            Err(_) => {
+                // `when (e: E?)` 的 `nullable_move_enum_when_subject` 会快照标签并立即结束非空借用视图；
+                // 在 `is E.A -> e.x` 分支内按前端已证明的非空性就地重新判空并取得共享借用。
+                let Some((proof, extra)) =
+                    self.nullable_enum_proof(case.root, case.symbol, span)?
+                else {
+                    return Err(crate::ssa::lowering_support::error(
+                        crate::ssa::lowering_support::LoweringErrorKind::MissingFact,
+                        span,
+                    ));
+                };
+                let mut cleanup = extra;
+                cleanup.push(proof);
+                (proof, cleanup)
+            }
+        };
         let (_, variant, _) = self.variant(case.root, case.case, span)?;
         let condition = self.variant_test(owner, variant, false, span)?;
         let matched = self.body.block();
@@ -44,6 +61,86 @@ impl Builder<'_, '_> {
         self.terminate(RTerm::Abort(RAbort::UnmatchedWhen), span)?;
         self.block = Some(matched);
         let loan = self.select_borrowed_case(case, owner, span)?;
-        Ok((loan, view.into_iter().chain([loan]).collect()))
+        cleanup.push(loan);
+        Ok((loan, cleanup))
+    }
+
+    fn nullable_enum_proof(
+        &mut self,
+        root_ty: lang_frontend::type_checking::UnitTypeId,
+        symbol: lang_frontend::name_resolution::UnitSymbolId,
+        span: Span,
+    ) -> Result<Option<(Slot, Vec<Slot>)>, LoweringError> {
+        use crate::ssa::model::{EntityType, LoanKind};
+        use crate::ssa::refine::body::ROp;
+        use lang_frontend::type_checking::UnitTypeKind;
+        let Some(declared) = self.symbol_type(symbol) else {
+            return Ok(None);
+        };
+        let Some(UnitTypeKind::Nullable(inner)) = self.inputs.typed.types().get(declared) else {
+            return Ok(None);
+        };
+        if self.c(*inner) != root_ty {
+            return Ok(None);
+        }
+        let target = self.ssa_type(declared, span)?;
+        let inner_ssa = self.ssa_type(root_ty, span)?;
+        let mut extra = Vec::new();
+        let owner = if let Some(&loan) = self.borrowed.get(&symbol) {
+            if matches!(
+                self.body.slots.get(loan.0),
+                Some(EntityType::Loan {
+                    kind: LoanKind::Exclusive,
+                    target: actual,
+                }) if *actual == target
+            ) {
+                let shared = self.value(
+                    ROp::SharedReborrow { source: loan },
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target,
+                    },
+                    span,
+                )?;
+                extra.push(shared);
+                shared
+            } else if matches!(
+                self.body.slots.get(loan.0),
+                Some(EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: actual,
+                }) if *actual == target
+            ) {
+                loan
+            } else {
+                return Ok(None);
+            }
+        } else if let Some(&binding) = self.bindings.get(&symbol)
+            && !self.dead.contains(&symbol)
+            && self.body.slots.get(binding.0) == Some(&EntityType::Value(target))
+        {
+            binding
+        } else {
+            return Ok(None);
+        };
+        let proof = self.body.slot(EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: inner_ssa,
+        });
+        let when_null = self.body.block();
+        let when_non_null = self.body.block();
+        self.body.blocks[when_non_null.0].view = Some(proof);
+        self.terminate(
+            RTerm::NullBranch {
+                owner,
+                when_null,
+                when_non_null,
+            },
+            span,
+        )?;
+        self.block = Some(when_null);
+        self.terminate(RTerm::Abort(RAbort::UnmatchedWhen), span)?;
+        self.block = Some(when_non_null);
+        Ok(Some((proof, extra)))
     }
 }

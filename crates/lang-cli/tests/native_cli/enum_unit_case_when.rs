@@ -195,3 +195,66 @@ fun main(): Unit {
         b"drop:7\n0 1 2\ndrop:8\n10 11 12\ndrop:9\n20 21 22\n30 31 32\ndrop:6\n40 41 42\ndrop:5\n",
     );
 }
+
+#[test]
+fn nullable_move_only_enum_when_reads_payload_end_to_end() {
+    let source = r#"
+enum class E {
+    A(n: Int, s: String),
+    B
+}
+
+fun readBorrow(e: E?): Int = when (e) {
+    null -> -1
+    E.B -> 0
+    is E.A -> e.n + e.s.length
+}
+
+fun readOwn(own e: E?): Int = when (e) {
+    null -> -1
+    E.B -> 0
+    is E.A -> e.s.length
+}
+
+fun readInout(inout e: E?): Int = when (e) {
+    null -> -1
+    E.B -> 0
+    is E.A -> e.n + e.s.length
+}
+
+fun matchStr(e: E?): Boolean = when (e) {
+    null -> false
+    E.B -> false
+    is E.A -> e.s == "abc"
+}
+
+fun main(): Unit {
+    val a: E? = E.A(7, "abc")
+    val b: E? = E.B
+    val c: E? = null
+    println("${readBorrow(a)}:${readBorrow(b)}:${readBorrow(c)}")
+    println("${readOwn(E.A(7, "abc"))}:${readOwn(null)}")
+    var x: E? = E.A(7, "abc")
+    var y: E? = null
+    println("${readInout(&x)}:${readInout(&y)}")
+    println("${matchStr(a)}:${matchStr(E.A(7, "xyz"))}:${matchStr(c)}")
+    val localR = when (a) {
+        null -> -1
+        E.B -> 0
+        is E.A -> a.n + a.s.length
+    }
+    println("${localR}")
+    val xs: List<E?> = listOf(E.A(3, "hi"), null, E.B)
+    var sum = 0
+    for (e in xs) {
+        sum += when (e) {
+            null -> -1
+            E.B -> 0
+            is E.A -> e.n + e.s.length
+        }
+    }
+    println("${sum}")
+}
+"#;
+    assert_both_native_entries(source, b"10:0:-1\n3:-1\n10:-1\ntrue:false:false\n10\n4\n");
+}
