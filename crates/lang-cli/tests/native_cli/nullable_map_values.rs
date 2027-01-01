@@ -261,3 +261,150 @@ fun main(): Unit {
         b"visit:0\ntail:0\nvisit:1\nhit:1\nhit:1\ninner-tail:1\ntail:1\nvisit:2\ntail:2\nvisit:3\nhit:3\nhit:3\ninner-tail:3\ntail:3\nsize:4\n",
     );
 }
+
+// Guide 12 promises a flattened nullable result for remove, unlike nullable
+// get/indexing. This bounded ordinary native regression checks the now-proven
+// owned nullable resource path; wider storage and key controls remain separate.
+#[test]
+fn nullable_map_owned_resource_remove_flattened_dual_entry_probe() {
+    use super::{TestDirectory, bounded_iteration_run, run};
+    use std::{ffi::OsStr, fs};
+
+    const SOURCE: &str = r#"
+class Token(val n: Int) {
+    deinit() { println("drop ${this.n}") }
+}
+fun show(own item: Token?): Unit {
+    if (item == null) { println("none") }
+    else { println("value ${item.n}") }
+}
+fun inspect(inout m: MutableMap<Int, Token?>): Unit {
+    val miss: Token? = m.remove(9)
+    show(miss)
+    println("missing ${m.size}")
+
+    val nullSlot: Token? = m.remove(1)
+    show(nullSlot)
+    println("null-slot ${m.size}")
+
+    val found: Token? = m.remove(2)
+    show(found)
+    println("found ${m.size}")
+}
+fun main(): Unit {
+    var m = mutableMapOf<Int, Token?>()
+    m.put(1, null)
+    val item: Token? = Token(7)
+    m.put(2, item)
+    inspect(&m)
+}
+"#;
+    const EXPECTED: &[u8] = b"none\nmissing 2\nnone\nnull-slot 1\nvalue 7\ndrop 7\nfound 0\n";
+
+    let directory = TestDirectory::create();
+    fs::create_dir(directory.join("src")).unwrap();
+    let source = directory.join("src/main.ko");
+    fs::write(&source, SOURCE).unwrap();
+    let manifest = directory.join("project.toml");
+    fs::write(
+        &manifest,
+        r#"schema = "koven.project"
+version = 1
+[project]
+language-version = "1"
+name = "nullable-remove-probe"
+source-roots = ["src"]
+"#,
+    )
+    .unwrap();
+    let entries = ["single", "project"];
+    let checks = [
+        run([OsStr::new("check"), source.as_os_str()]),
+        run([
+            OsStr::new("check"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ]),
+    ];
+    // Observe both entries, even if one fails; never claim lowering when
+    // the corresponding complete frontend check rejected the source.
+    for (label, checked) in entries.iter().zip(&checks) {
+        println!("nullable-remove {label}: check {checked:?}");
+    }
+    let mut failures = Vec::new();
+    for (label, checked) in entries.iter().zip(&checks) {
+        if checked.status.code() != Some(0) {
+            failures.push(format!("{label}: frontend {checked:?}"));
+            continue;
+        }
+        let exe = directory.join(label);
+        let built = if *label == "single" {
+            run([
+                OsStr::new("build"),
+                source.as_os_str(),
+                OsStr::new("-o"),
+                exe.as_os_str(),
+            ])
+        } else {
+            run([
+                OsStr::new("build"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+                OsStr::new("--entry"),
+                OsStr::new("main"),
+                OsStr::new("-o"),
+                exe.as_os_str(),
+            ])
+        };
+        println!("nullable-remove {label}: build {built:?}");
+        if built.status.code() != Some(0) || !built.stdout.is_empty() || !built.stderr.is_empty() {
+            failures.push(format!("{label}: build {built:?}"));
+            continue;
+        }
+        let launched = bounded_iteration_run::run(&exe);
+        println!("nullable-remove {label}: native {launched:?}");
+        if launched.status.code() != Some(0)
+            || launched.stdout != EXPECTED
+            || !launched.stderr.is_empty()
+        {
+            failures.push(format!("{label}: native {launched:?}"));
+        }
+    }
+    // Exactly one deinit of the actual removed Token, after observation,
+    // before the caller's next size read; neither empty case may drop it.
+    assert!(failures.is_empty(), "nullable-remove {failures:#?}");
+}
+
+#[test]
+fn nullable_map_owned_resource_remove_keeps_owned_root_and_residue() {
+    assert_both_native_entries(
+        r#"class Token(val n: Int) { deinit() { println("drop ${this.n}") } }
+fun show(own item: Token?): Unit {
+    if (item == null) { println("none") }
+    else { println("value ${item.n}") }
+}
+fun main(): Unit {
+    var m = mutableMapOf<Int, Token?>()
+    m.put(1, null)
+    val first: Token? = Token(7)
+    m.put(2, first)
+    val residue: Token? = Token(8)
+    m.put(3, residue)
+    val miss: Token? = m.remove(9)
+    show(miss)
+    println("missing ${m.size}")
+    val empty: Token? = m.remove(1)
+    show(empty)
+    println("null-slot ${m.size}")
+    val present: Token? = m.remove(2)
+    show(present)
+    println("found ${m.size}")
+    val again: Token? = m.remove(2)
+    show(again)
+    println("again ${m.size}")
+    println("done")
+}
+"#,
+        b"none\nmissing 3\nnone\nnull-slot 2\nvalue 7\ndrop 7\nfound 1\nnone\nagain 1\ndone\ndrop 8\n",
+    );
+}

@@ -9,7 +9,13 @@ use crate::ssa::{
 };
 use lang_frontend::source::Span;
 
-fn exact_field_body(module: &Module, method: &Function, body: Span) -> Option<()> {
+fn exact_field_body(
+    module: &Module,
+    method: &Function,
+    body: Span,
+    ordinal: usize,
+    field_count: usize,
+) -> Option<()> {
     let [block] = method.blocks.as_slice() else {
         return None;
     };
@@ -34,9 +40,10 @@ fn exact_field_body(module: &Module, method: &Function, body: Span) -> Option<()
     let SsaTypeKind::Aggregate { fields, .. } = module.type_kind(*payload)? else {
         return None;
     };
-    let [field_ty] = fields.as_slice() else {
+    if fields.len() != field_count {
         return None;
-    };
+    }
+    let field_ty = fields.get(ordinal)?;
     if module.type_kind(*field_ty)
         != Some(&SsaTypeKind::Integer {
             bits: 32,
@@ -54,7 +61,7 @@ fn exact_field_body(module: &Module, method: &Function, body: Span) -> Option<()
         || read.operation
             != (Operation::HeapFieldRead {
                 receiver: *receiver,
-                field: 0,
+                field: ordinal,
             })
     {
         return None;
@@ -74,6 +81,16 @@ pub(super) fn assert_exact_member(
     method_at: Span,
     body_at: Span,
 ) -> (String, usize, usize) {
+    assert_exact_member_at(program, method_at, body_at, 0, 1)
+}
+
+fn assert_exact_member_at(
+    program: &mut Program,
+    method_at: Span,
+    body_at: Span,
+    ordinal: usize,
+    field_count: usize,
+) -> (String, usize, usize) {
     let [method] = program
         .modules
         .iter()
@@ -86,10 +103,51 @@ pub(super) fn assert_exact_member(
     let method_id = method.id();
     let module_id = method_id.module();
     let module = program.module(module_id).unwrap();
-    exact_field_body(module, method, body_at)
+    exact_field_body(module, method, body_at, ordinal, field_count)
         .expect("sole actual imported Shared read -> Return, no End or Drop");
     let key = (method.name.clone(), method_at.start(), method_at.end());
     let previous = method.instructions[0].operation.clone();
+    // A wrong same-typed sibling ordinal is valid SSA but not the
+    // original source projection. This mutation matters only with two fields.
+    let Operation::HeapFieldRead { receiver, .. } = &previous else {
+        panic!("actual read");
+    };
+    let EntityType::Loan { target, .. } = method.entity(EntityId::Loan(*receiver)).unwrap().ty
+    else {
+        panic!("actual receiver");
+    };
+    let SsaTypeKind::HeapOwner {
+        payload: Some(payload),
+        ..
+    } = module.type_kind(target).unwrap()
+    else {
+        panic!("actual owner");
+    };
+    let SsaTypeKind::Aggregate { fields, .. } = module.type_kind(*payload).unwrap() else {
+        panic!("actual payload");
+    };
+    if fields.len() == 2 {
+        program.modules[module_id.index()]
+            .function_mut(method_id)
+            .unwrap()
+            .instructions[0]
+            .operation = Operation::HeapFieldRead {
+            receiver: *receiver,
+            field: 1 - ordinal,
+        };
+        verify_program(program).expect("same-typed sibling read remains ordinary-verifier-valid");
+        let physical = program.module(module_id).unwrap();
+        assert!(
+            exact_field_body(
+                physical,
+                physical.function(method_id).unwrap(),
+                body_at,
+                ordinal,
+                field_count,
+            )
+            .is_none()
+        );
+    }
     // A legal SSA function can instead return an Int constant through the same
     // result slot. The independent source/body oracle must reject that mutation.
     program.modules[module_id.index()]
@@ -99,7 +157,16 @@ pub(super) fn assert_exact_member(
         .operation = Operation::Constant(ScalarConstant::Integer(9));
     verify_program(program).expect("constant replacement remains ordinary-verifier-valid");
     let module = program.module(module_id).unwrap();
-    assert!(exact_field_body(module, module.function(method_id).unwrap(), body_at).is_none());
+    assert!(
+        exact_field_body(
+            module,
+            module.function(method_id).unwrap(),
+            body_at,
+            ordinal,
+            field_count,
+        )
+        .is_none()
+    );
     program.modules[module_id.index()]
         .function_mut(method_id)
         .unwrap()
@@ -107,7 +174,14 @@ pub(super) fn assert_exact_member(
         .operation = previous;
     verify_program(program).expect("restore exact actual member");
     let module = program.module(module_id).unwrap();
-    exact_field_body(module, module.function(method_id).unwrap(), body_at).unwrap();
+    exact_field_body(
+        module,
+        module.function(method_id).unwrap(),
+        body_at,
+        ordinal,
+        field_count,
+    )
+    .unwrap();
     key
 }
 
@@ -123,17 +197,70 @@ fn d10_peer_member_keeps_wider_scalar_getter_controls() {
         parser::{Item, NameMarker},
     };
 
-    // These are still ordinary legal scalar getter shapes, but not the exact
-    // one-field, one-member authored contract of the new D10 admission.
+    // The approved finite adjacent shapes and their still wider controls.
     let body = r#"class Peer(val id: Int) { fun number(): Int = this.id }
 fun main(): Unit { val p = Peer(7); val n = p.number(); println("${n}") }
 "#;
-    let wider = [
-        body.replace("val id: Int", "val id: Int, val extra: Int")
-            .replace("Peer(7)", "Peer(7, 8)"),
-        body.replace("= this.id }", "= this.id; fun other(): Int = 0 }"),
+    let two = body
+        .replace("val id: Int", "val id: Int, val extra: Int")
+        .replace("Peer(7)", "Peer(7, 8)");
+    let sibling = body.replace("= this.id }", "= this.id; fun other(): Int = 0 }");
+    let cases = [
+        (body.to_owned(), "this.id", 0, "refine"),
+        (
+            body.replace("class Peer", "public class Peer"),
+            "this.id",
+            0,
+            "refine",
+        ),
+        (
+            body.replace("fun number()", "public fun number()"),
+            "this.id",
+            0,
+            "refine",
+        ),
+        (
+            body.replace("class Peer", "public class Peer")
+                .replace("fun number()", "public fun number()"),
+            "this.id",
+            0,
+            "refine",
+        ),
+        (two.clone(), "this.id", 0, "refine"),
+        (
+            two.replace("this.id", "this.extra"),
+            "this.extra",
+            1,
+            "refine",
+        ),
+        (sibling, "this.id", 0, "refine"),
+        (
+            two.replace("val extra: Int", "var extra: Int"),
+            "this.id",
+            0,
+            "compatibility",
+        ),
+        (
+            two.replace("val extra: Int", "val extra: Int, val third: Int")
+                .replace("Peer(7, 8)", "Peer(7, 8, 9)"),
+            "this.id",
+            0,
+            "compatibility",
+        ),
+        (
+            two.replace("= this.id }", "= this.id; fun other(): Int = 0 }"),
+            "this.id",
+            0,
+            "compatibility",
+        ),
+        (
+            body.replace("= this.id }", "= this.id; fun other(): Int = 1 }"),
+            "this.id",
+            0,
+            "compatibility",
+        ),
     ];
-    for raw in wider {
+    for (raw, projection, ordinal, route) in cases {
         let text = format!("package test\n{raw}");
         for analyze in [UnitSource::analyze_rooted, UnitSource::analyze] {
             let unit = analyze("test/peer-member.ko", &text).expect("legal adjacent source");
@@ -158,7 +285,7 @@ fun main(): Unit { val p = Peer(7); val n = p.number(); println("${n}") }
             };
             let entry = unit.declaration("main", SymbolKind::Function);
             let (lowered, routes) = observe(|| unit.lower_entry(entry));
-            let (program, entry) =
+            let (mut program, entry) =
                 lowered.expect("adjacent source retains legal ordinary lowering");
             verify_program(&program).unwrap();
             render_verified_program_with_entry(&program, entry).unwrap();
@@ -176,11 +303,32 @@ fun main(): Unit { val p = Peer(7); val n = p.number(); println("${n}") }
                 .iter()
                 .filter_map(|(&route, rows)| rows.contains(&key).then_some(route))
                 .collect::<Vec<_>>();
-            assert_eq!(
-                actual,
-                ["compatibility"],
-                "wider ordinary scalar getter remains outside the narrow admission"
-            );
+            assert_eq!(actual, [route], "finite ordinary getter admission: {text}");
+            if route == "refine" {
+                let [body_at] = unit
+                    .parsed()
+                    .ast()
+                    .expressions()
+                    .iter()
+                    .filter_map(|(_, node)| {
+                        (unit.sources().slice(node.span()) == Ok(projection)).then_some(node.span())
+                    })
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("one source-qualified field read");
+                };
+                assert_exact_member_at(
+                    &mut program,
+                    method_at,
+                    body_at,
+                    ordinal,
+                    if text.contains("val extra: Int") {
+                        2
+                    } else {
+                        1
+                    },
+                );
+            }
         }
     }
 }

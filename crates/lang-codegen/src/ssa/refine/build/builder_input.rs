@@ -56,7 +56,7 @@ pub(super) fn build_inner<'a>(
         body: RefinedBody {
             loan_plans: super::super::loan_receipt::Plans::new(inputs)?,
             receiver_plans: super::super::receiver_receipt::Plans::new(inputs)?,
-            named_plans: super::super::named_receipt::Plans::new(inputs)?,
+            named_plans: super::super::named_receipt::Plans::new(inputs, types)?,
             temporary_plans: super::super::temporary_receipt::Plans::new(inputs)?,
             binding_plans: super::super::binding_receipt::Plans::new(inputs)?,
             aux_binding_plans: super::super::aux_binding_receipt::Plans::new(inputs)?,

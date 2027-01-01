@@ -565,6 +565,25 @@ fun main(): Unit {
 }
 
 #[test]
+fn inout_method_propagation_named_singleton_result_on_both_entries() {
+    let fixture = include_str!("propagation_operands.rs")
+        .split_once("fn inout_method_propagation_ends_borrowed_string_args_before_drop() {")
+        .expect("authoritative native source")
+        .1;
+    let raw = fixture
+        .split_once("r#\"")
+        .expect("original source start")
+        .1
+        .split_once("\"#,")
+        .expect("original source end")
+        .0;
+    let source = raw.replacen("show(single(5))", "show(single(x = 5))", 1);
+    assert_ne!(source, raw);
+    assert_both_native_entries(&source,
+        b"hi\ndrop log\nok 6\ndrop log\nneg\none:two\ndrop log\nok 6\ndrop log\nneg\nlbl\ndrop log\nok 6\ndrop log\nbad label\ndrop log\nneg\n");
+}
+
+#[test]
 fn result_and_enum_string_field_interpolation_on_both_entries() {
     assert_both_native_entries(
         r#"

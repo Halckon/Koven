@@ -155,12 +155,43 @@ fn d10_numberof_keeps_wider_getter_controls() {
 fun numberOf(p: Peer): Int = p.number()
 fun main(): Unit { val p = Peer(7); val n = numberOf(p); println("${n}") }
 "#;
-    let wider = [
-        body.replace("val id: Int", "val id: Int, val extra: Int")
-            .replace("Peer(7)", "Peer(7, 8)"),
-        body.replace("= this.id }", "= this.id; fun other(): Int = 0 }"),
+    let two = body
+        .replace("val id: Int", "val id: Int, val extra: Int")
+        .replace("Peer(7)", "Peer(7, 8)");
+    let sibling = body
+        .replace("= this.id }", "= this.id; fun other(): Int = 0 }")
+        .replace(
+            r#"println("${n}") }"#,
+            r#"println("${n}"); val sibling = p.other(); println("${sibling}") }"#,
+        );
+    let cases = [
+        (body.to_owned(), "refine", false),
+        (two.clone(), "refine", false),
+        (two.replace("this.id", "this.extra"), "refine", false),
+        (sibling, "refine", true),
+        (
+            two.replace("val extra: Int", "var extra: Int"),
+            "compatibility",
+            false,
+        ),
+        (
+            two.replace("val extra: Int", "val extra: Int, val third: Int")
+                .replace("Peer(7, 8)", "Peer(7, 8, 9)"),
+            "compatibility",
+            false,
+        ),
+        (
+            two.replace("= this.id }", "= this.id; fun other(): Int = 0 }"),
+            "compatibility",
+            false,
+        ),
+        (
+            body.replace("= this.id }", "= this.id; fun other(): Int = 1 }"),
+            "compatibility",
+            false,
+        ),
     ];
-    for raw in wider {
+    for (raw, route, has_sibling) in cases {
         let text = format!("package test\n{raw}");
         for analyze in [UnitSource::analyze_rooted, UnitSource::analyze] {
             let unit = analyze("test/numberof.ko", &text).expect("legal adjacent source");
@@ -187,7 +218,7 @@ fun main(): Unit { val p = Peer(7); val n = numberOf(p); println("${n}") }
             };
             let entry = unit.declaration("main", SymbolKind::Function);
             let (lowered, routes) = observe(|| unit.lower_entry(entry));
-            let (program, entry) =
+            let (mut program, entry) =
                 lowered.expect("adjacent source retains legal ordinary lowering");
             verify_program(&program).unwrap();
             render_verified_program_with_entry(&program, entry).unwrap();
@@ -205,11 +236,101 @@ fun main(): Unit { val p = Peer(7); val n = numberOf(p); println("${n}") }
                 .iter()
                 .filter_map(|(&route, rows)| rows.contains(&key).then_some(route))
                 .collect::<Vec<_>>();
-            assert_eq!(
-                actual,
-                ["compatibility"],
-                "wider ordinary helper remains outside narrow admission"
-            );
+            assert_eq!(actual, [route], "finite ordinary helper admission: {text}");
+            if route == "refine" {
+                let find_span = |name| {
+                    let [span] = unit
+                        .parsed()
+                        .ast()
+                        .items()
+                        .iter()
+                        .filter_map(|(_, node)| match node.payload() {
+                            Item::Function {
+                                name: NameMarker::Present(at),
+                                ..
+                            } if unit.sources().slice(*at) == Ok(name) => Some(node.span()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()[..]
+                    else {
+                        panic!("one source member {name}")
+                    };
+                    span
+                };
+                let [call_at] = unit
+                    .parsed()
+                    .ast()
+                    .expressions()
+                    .iter()
+                    .filter_map(|(_, node)| {
+                        (unit.sources().slice(node.span()) == Ok("p.number()"))
+                            .then_some(node.span())
+                    })
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("one actual call");
+                };
+                let member_at = find_span("number");
+                assert_exact_helper(&mut program, helper_at, member_at, call_at);
+                if has_sibling {
+                    let sibling_at = find_span("other");
+                    let find = |span| {
+                        let [function] = program
+                            .modules
+                            .iter()
+                            .flat_map(|module| &module.functions)
+                            .filter(|f| f.origin == Origin::Source(span))
+                            .collect::<Vec<_>>()[..]
+                        else {
+                            panic!("one emitted actor");
+                        };
+                        function.id()
+                    };
+                    let helper_id = find(helper_at);
+                    let member = find(member_at);
+                    let sibling = find(sibling_at);
+                    let module_id = helper_id.module();
+                    let module = program.module(module_id).unwrap();
+                    let old = module.function(helper_id).unwrap().instructions[0]
+                        .operation
+                        .clone();
+                    let Operation::DirectCall {
+                        receiver,
+                        arguments,
+                        ..
+                    } = old.clone()
+                    else {
+                        panic!("one call");
+                    };
+                    program.modules[module_id.index()]
+                        .function_mut(helper_id)
+                        .unwrap()
+                        .instructions[0]
+                        .operation = Operation::DirectCall {
+                        callee: sibling,
+                        receiver,
+                        arguments,
+                    };
+                    verify_program(&program)
+                        .expect("same signature sibling call is ordinary-verifier-valid");
+                    let module = program.module(module_id).unwrap();
+                    assert!(
+                        exact_forward(
+                            module,
+                            module.function(helper_id).unwrap(),
+                            module.function(member).unwrap(),
+                            call_at
+                        )
+                        .is_none()
+                    );
+                    program.modules[module_id.index()]
+                        .function_mut(helper_id)
+                        .unwrap()
+                        .instructions[0]
+                        .operation = old;
+                    verify_program(&program).unwrap();
+                }
+            }
         }
     }
 }

@@ -873,7 +873,7 @@ pub(in crate::ssa) mod integer {
                     if results.len() == 2 {
                         results[0] == EntityType::Value(owner_ty)
                             && matches!(results[1], EntityType::Value(res_ty)
-                                if is_removed_value(module, val_ty, res_ty))
+                                if is_removed_value(module, (key_ty, val_ty, res_ty)))
                     } else {
                         false
                     }
@@ -895,7 +895,7 @@ pub(in crate::ssa) mod integer {
                         return false;
                     }
                     matches!(results[0], EntityType::Value(res_ty)
-                        if is_removed_value(module, val_ty, res_ty))
+                        if is_removed_value(module, (key_ty, val_ty, res_ty)))
                 }
                 _ => false,
             }
@@ -903,8 +903,10 @@ pub(in crate::ssa) mod integer {
 
         /// `remove` 交付的 `V?` 布局。内联可空只接受 MoveOnly 载荷与它唯一的 niche 选择：
         /// 移出的值连同存在位整体交给结果，缺值时由存在位或空指针表示。
-        fn is_removed_value(module: &Module, value: SsaTypeId, result: SsaTypeId) -> bool {
-            module.map_result_value(result) == Some(value)
+        fn is_removed_value(module: &Module, types: (SsaTypeId, SsaTypeId, SsaTypeId)) -> bool {
+            let (key, value, result) = types;
+            module.flattened_heap_map_remove_ssa(key, value, result)
+                || module.map_result_value(result) == Some(value)
                 || (module.map_container(value).is_some()
                     && module.nullable_map_inner(result) == Some(value))
                 || (module.type_ownership(value) == Some(Ownership::MoveOnly)

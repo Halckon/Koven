@@ -116,21 +116,25 @@ impl Checker<'_, '_> {
             return None;
         }
         // The ordinary literal-false CFG retains an unreachable structural
-        // true arm. Accept at most two already-certified independent literal
+        // true arm. Accept at most three already-certified independent literal
         // outputs; each owns its own source-qualified call-return drop.
         let Statement::Block { elements: outputs } =
             ast.statements().get(*prefix_body).ok()?.payload()
         else {
             return None;
         };
-        if outputs.len() > 2 {
+        if outputs.len() > 3 {
             return None;
         }
         let prefix_drops = outputs
             .iter()
             .map(|output| self.exact_prefix_literal_output(*output))
             .collect::<Option<Vec<_>>>()?;
-        if matches!(prefix_drops.as_slice(), [first, second] if first == second) {
+        if prefix_drops
+            .iter()
+            .enumerate()
+            .any(|(i, row)| prefix_drops[i + 1..].contains(row))
+        {
             return None;
         }
         let descriptor = plan.descriptor();

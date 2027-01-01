@@ -23,6 +23,7 @@ use lang_frontend::{
     },
 };
 mod paths;
+mod tm_x01_conditional_generic;
 
 const DYNAMIC: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),

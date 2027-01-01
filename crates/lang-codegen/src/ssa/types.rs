@@ -375,6 +375,28 @@ impl Module {
         }
     }
 
+    /// Flattened owned Map.remove returns the same canonical nullable slot,
+    /// not an additional wrapper or an arbitrary same-type result.
+    pub(in crate::ssa) fn flattened_heap_map_remove_ssa(
+        &self,
+        key: SsaTypeId,
+        value: SsaTypeId,
+        result: SsaTypeId,
+    ) -> bool {
+        value == result
+            && matches!(
+                self.type_kind(key),
+                Some(SsaTypeKind::Integer {
+                    bits: 32,
+                    signed: true
+                })
+            )
+            && self.type_ownership(value) == Some(Ownership::MoveOnly)
+            && matches!(self.type_kind(value), Some(SsaTypeKind::NullableHandle { inner })
+                if matches!(self.type_kind(*inner), Some(SsaTypeKind::HeapOwner { boxed: false, .. }))
+                    && self.type_ownership(*inner) == Some(Ownership::MoveOnly))
+    }
+
     fn aggregate_ownership(&self, fields: &[SsaTypeId]) -> Result<Ownership, ModelError> {
         let mut ownership = lang_codegen_kernel::ssa_type_ownership::SsaOwnership::Copyable;
         for field in fields {
