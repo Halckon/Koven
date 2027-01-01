@@ -47,11 +47,13 @@ const ENV_PATH: &str = "koven/system/environment.ko";
 const ENV_TEXT: &str = include_str!("../../lang-std/koven/system/environment.ko");
 const MEMBERS_PATH: &str = "koven/builtin/members.ko";
 const MEMBERS_TEXT: &str = include_str!("../../lang-std/koven/builtin/members.ko");
+const COLLECTIONS_PATH: &str = "koven/collections/collections.ko";
+const COLLECTIONS_TEXT: &str = include_str!("../../lang-std/koven/collections/collections.ko");
 const STANDARD_ROOT: &str = "koven-std";
 
 /// 内嵌文本的常驻标准源码（逻辑路径、文本）；`display` 由 frontend 生成，另按 [`DISPLAY_PATH`]
 /// 判断；仅测试模式追加的断言库另行处理。新增常驻标准源码须同时登记于此，[`available_standard_root`] 与 [`user_source_ids`] 共用。
-const EMBEDDED_STANDARD: [(&str, &str); 18] = [
+const EMBEDDED_STANDARD: [(&str, &str); 19] = [
     (RANGE_PATH, RANGE_TEXT),
     (RESULT_PATH, RESULT_TEXT),
     (TEXT_PATH, TEXT_TEXT),
@@ -70,6 +72,7 @@ const EMBEDDED_STANDARD: [(&str, &str); 18] = [
     (MEMBERS_PATH, MEMBERS_TEXT),
     (BIG_PATH, BIG_TEXT),
     (ENV_PATH, ENV_TEXT),
+    (COLLECTIONS_PATH, COLLECTIONS_TEXT),
 ];
 
 /// 逻辑路径是否属于 `mode` 下会追加的某份标准源码；断言库只在测试模式追加。
@@ -362,6 +365,20 @@ fn append_demanded_standard_sources(
             .authorize_environment_source(sources, env)
             .map_err(UnitBuildError::StandardSource)?;
         descriptors.push(UnitSourceDescriptor::new(&root, ENV_PATH, env));
+    }
+    // 纯 Koven 通用集合试点：只在用户源引用 `koven.collections` 时追加在末尾，不申请任何授权。
+    if demand.package("collections") {
+        let collections = register(
+            sources,
+            descriptors.len(),
+            COLLECTIONS_PATH,
+            COLLECTIONS_TEXT,
+        )?;
+        descriptors.push(UnitSourceDescriptor::new(
+            &root,
+            COLLECTIONS_PATH,
+            collections,
+        ));
     }
     if mode == ProjectMode::Test {
         let assertions = register(sources, descriptors.len(), ASSERT_PATH, ASSERT_TEXT)?;

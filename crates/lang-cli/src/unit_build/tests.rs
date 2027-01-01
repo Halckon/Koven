@@ -161,6 +161,7 @@ fn unit_single_entry_uses_original_user_source_after_standard_sorting() {
                 "koven-std/koven/algorithms/ranges.ko",
                 "koven-std/koven/algorithms/transforms.ko",
                 "koven-std/koven/builtin/members.ko",
+                "koven-std/koven/collections/collections.ko",
                 "koven-std/koven/concurrent/concurrent.ko",
                 "koven-std/koven/core/display.ko",
                 "koven-std/koven/core/pair.ko",
