@@ -342,18 +342,18 @@ fn gds009_receiver_field_element_borrow_observes_frontend_stage() {
     use lang_frontend::type_checking::UnitAggregateProjectionKind;
 
     for (container, category, declaration, actuals, read) in [
-        ("Array", "Int", "", "arrayOf(7, 9)", "q"),
+        ("Array", "Int", "", "arrayOf(7, 9)", "\"${q}\""),
         ("List", "String", "", "listOf(\"first\", \"second\")", "q"),
         (
             "MutableList",
             "Tracked",
             "class Tracked(val id: Int) { deinit() { println(\"drop ${this.id}\") } }\n",
             "mutableListOf(Tracked(7), Tracked(9))",
-            "q.id",
+            "\"${q.id}\"",
         ),
     ] {
         let text = format!(
-            "{declaration}class Holder<T>(val data: {container}<T>) {{\n    fun peek(): borrow T from this = this.data[1]\n}}\nfun run(): Unit {{\n    val h = Holder<{category}>({actuals})\n    block {{ borrow val q = h.peek(); println({read}) }}\n    println(h.data.size)\n}}\n"
+            "{declaration}class Holder<T>(val data: {container}<T>) {{\n    fun peek(): borrow T from this = this.data[1]\n}}\nfun run(): Unit {{\n    val h = Holder<{category}>({actuals})\n    block {{ borrow val q = h.peek(); println({read}) }}\n    println(\"${{h.data.size}}\")\n}}\n"
         );
         let mut sources = SourceMap::new();
         let source = sources.add_source("gds009.ko", &text).unwrap();
