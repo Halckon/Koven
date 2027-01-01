@@ -50,6 +50,7 @@ impl Builder<'_, '_> {
         let control = self.unit(expression);
         let unit = self.is_unit(payload);
         let entry = JoinViews::capture(self);
+        let temporaries = self.temporaries.clone();
         self.enter(present);
         let payload = self.value(ROp::NullableTake { owner, proof }, ty, span)?;
         self.push(ROp::Alias { source: payload }, vec![result], span)?;
@@ -57,6 +58,7 @@ impl Builder<'_, '_> {
         self.goto(join, span)?;
 
         entry.restore(self);
+        self.temporaries = temporaries;
         self.enter(absent);
         let fallback = if unit {
             self.required_unit(right)?

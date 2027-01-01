@@ -160,3 +160,43 @@ fun f(a: Holder, b: Holder): Int = a.opt ?: b.opt ?: -4
         }
     }
 }
+
+#[test]
+fn temporary_container_element_elvis_routes_through_refine_and_drops_on_both_edges() {
+    for source in [
+        r#"
+fun mk(flag: Boolean): List<Int?> {
+    if (flag) { return listOf(10, 42, null) }
+    return listOf(10, null, 30)
+}
+fun fallback(): Int = 99
+fun f(flag: Boolean): Int {
+    val v = mk(flag)[1] ?: fallback()
+    return v
+}
+"#,
+        r#"
+fun mk(flag: Boolean): Array<Int?> {
+    if (flag) { return arrayOf(12, null) }
+    return arrayOf(null, 34)
+}
+fun f(flag: Boolean): Int = mk(flag)[0] ?: 9
+"#,
+        r#"
+fun mk(flag: Boolean): List<Int?> {
+    if (flag) { return listOf(10, 17, null) }
+    return listOf(10, null, 30)
+}
+fun f(flag: Boolean): Int {
+    val v = mk(flag)[1] ?: return -1
+    return v
+}
+"#,
+    ] {
+        let (program, refined) = route(source);
+        assert!(refined, "expected Refine route for:\n{source}");
+        let program = program.expect("temporary container element Elvis lowers to SSA");
+        crate::llvm::render_verified_program(&program)
+            .expect("temporary container element Elvis LLVM verifies");
+    }
+}
