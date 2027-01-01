@@ -64,7 +64,7 @@ P0-04 旧固定回执 `e23-p004-a89d9ed15bb0-prebuilt-20261231-170232`：identit
 
 **历史交付与本地待验快照（2027-01-01 16:43 SGT）**：上述 #1032/#1036 窄实施已分别合入 811f/166add，历史分树实际回执仍独立，非当前主干全量 CI。TM-X03 窄合同已批准，35ea/同树6d4 已本地合流并编译，实际验证未执行；其他三类专项后继 probe 与停点（当前4/20、STOP75、后继15待验）统一见 [专项原簿](type-mode-family-coverage-checklist.md)，不据此新开范围或改写旧失败。
 
-**2027-01-02 05:20 SGT 本地定向更新（非 main CI）**：基于 official `057d5d29`，固定 `e26de885` 的 `e23-next-seven-e26de8-actual-20270102-051556` 严格 X03 两布局实际 Refine/SSA/LLVM，唯一辅助 CallReturn Named(aux) 非条件旧值 Drop 的源、点及实际 End→writeback→old Drop→后续替换一致；`e23-next-seven-e26de8-actual-20270102-051910` 双入口原生逐字节 `kept\nchanged\nkept\n`、exit0、空 stderr，窄合同已本地核销待交付，不扩一般 Inout、嵌套、来源或 ABI。另 Elvis 条件 owner 与 SPEC1387 sibling 的 37fa 实际合法 FE 后 CG 首拒仍待窄合同裁决（见专项）；本批隔离仍失败的 Result-Elvis 与 X04 诊断源码，旧回执保留。交付候选仅移去两项研究诊断并更新账本，未在该新树重跑；生产行为源与 e26 相同。
+**2027-01-02 05:20 SGT 本地定向更新（非 main CI）**：基于 official `057d5d29`，固定 `e26de885` 的 `e23-next-seven-e26de8-actual-20270102-051556` 严格 X03 两布局实际 Refine/SSA/LLVM，唯一辅助 CallReturn Named(aux) 非条件旧值 Drop 的源、点及实际 End→writeback→old Drop→后续替换一致；`e23-next-seven-e26de8-actual-20270102-051910` 双入口原生逐字节 `kept\nchanged\nkept\n`、exit0、空 stderr，窄合同已本地核销待交付，不扩一般 Inout、嵌套、来源或 ABI。另 Elvis 条件 owner 与 SPEC1387 sibling 的 37fa 实际合法 FE 后 CG 首拒仍待窄合同裁决（见专项）；05:20 隔离候选曾移去仍失败的 Result-Elvis 与 X04 诊断源码，旧回执保留。780c/054538 X04 corrected Resource 双布局真实物理 owner/deinit、SSA/LLVM 通过（未运行 native），同回执 X03 五相邻边界 selector 实际全通过，当前交付候选恢复 X04 corrected ignored 诊断，仅隔离 Result-Elvis 并更新账本，未在该最终树重跑；生产行为源与 e26 相同。
 
 #### P1 · 只保留实际剩余或未辨的有限组合，不重做原件
 

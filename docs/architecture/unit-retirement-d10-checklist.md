@@ -48,7 +48,7 @@ R05/R06 后继固定 `fb58fc45` 的 12 布局实际邻控均已定位为 Compati
 
 R09 的五个专用发射完成事件边界与 local nullable 原样 3R/2U → 4R/1U 实际补账见[专项证据 §6](unit-retirement-d10-r07-evidence.md#6-r09--专用发射完成事件边界只读定位尚待实际观察)，不将源级定位当作实际路由。
 
-2027-01-02 T02/T04 五实际普通/负控/两 native selector PASS（37fa/041222），本批只移重复强制壳及原已证 direct Unit 正例改普通，未退役全局 Compatibility。R08 explicit String 同候选双入口 exact，X02 Long、L02 String 和 GDS010 Queue 仍有实际 C（详专项），隔离的 X04/Result-Elvis 失败研究诊断不算交付；隔离后树尚无实际重跑。以上不是新语言演进清单，也不声称当前树仍恰有表中历史 C 数总和；源级断言与真实运行严格分开。任何相邻旧合法 fixture 未实际报告 route，先登记待辨再决定是否消缺；不为凑条目重测既有证据。依赖先后：R05/R06 等已经具体定位的合法路由与 R07/R09 分母完善可并行，R08 由对应 owner 完成；R10–13 生产调用边、R14–15 旧 oracle 接续，最后 R16–17 退役/验收关闭。
+2027-01-02 T02/T04 五实际普通/负控/两 native selector PASS（37fa/041222），本批只移重复强制壳及原已证 direct Unit 正例改普通，未退役全局 Compatibility。R08 explicit String 同候选双入口 exact，X02 Long、L02 String 和 GDS010 Queue 仍有实际 C（详专项），历史隔离候选的 X04/Result-Elvis 失败研究回执保留；当前恢复 780c/054538 实际 Resource 双布局物理/SSA/LLVM 通过的 corrected ignored X04 诊断（未运行 native），String override 仍 C，同回执 X03 五相邻边界实际通过；仅 Result-Elvis 失败研究诊断不在本批；最终候选树尚无实际重跑。以上不是新语言演进清单，也不声称当前树仍恰有表中历史 C 数总和；源级断言与真实运行严格分开。任何相邻旧合法 fixture 未实际报告 route，先登记待辨再决定是否消缺；不为凑条目重测既有证据。依赖先后：R05/R06 等已经具体定位的合法路由与 R07/R09 分母完善可并行，R08 由对应 owner 完成；R10–13 生产调用边、R14–15 旧 oracle 接续，最后 R16–17 退役/验收关闭。
 
 ### R14/R15 · 当前强制旧测试消费者清册（33 直接调用 / 20 文件）
 
