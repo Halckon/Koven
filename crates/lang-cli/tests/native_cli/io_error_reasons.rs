@@ -449,11 +449,7 @@ fn await_bytes_waits_without_spinning_in_both_entries() {
         assert_eq!(next_line(&lines, label), "bytes", "{label}");
         drop(writer);
         assert_eq!(next_line(&lines, label), "eof", "{label}");
-        let pid = child.id() as libc::pid_t;
-        let mut status = 0;
-        // SAFETY: an all-zero rusage is a valid out-parameter for wait4.
-        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
-        assert_eq!(unsafe { libc::wait4(pid, &mut status, 0, &mut usage) }, pid);
+        let (status, usage) = wait_with_usage(child.id() as libc::pid_t, label);
         let mut stderr = String::new();
         std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
         std::mem::forget(child);
@@ -471,6 +467,35 @@ fn await_bytes_waits_without_spinning_in_both_entries() {
         );
     }
 }
+
+/// 以 `WNOHANG` 轮询 `wait4` 收尸并取资源用量，至多等 [`EXIT_TIMEOUT`]；超时即 SIGKILL、收尸并让测试
+/// 失败，异常程序不会挂住 CI。
+fn wait_with_usage(pid: libc::pid_t, label: &str) -> (libc::c_int, libc::rusage) {
+    let deadline = Instant::now() + EXIT_TIMEOUT;
+    let mut status = 0;
+    // SAFETY: an all-zero rusage is a valid out-parameter for wait4.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    loop {
+        // SAFETY: pid is this test's unreaped child; status and usage are valid out-parameters.
+        let reaped = unsafe { libc::wait4(pid, &mut status, libc::WNOHANG, &mut usage) };
+        if reaped == pid {
+            return (status, usage);
+        }
+        assert_eq!(reaped, 0, "{label}: wait4 failed");
+        if Instant::now() >= deadline {
+            // SAFETY: the child is not yet reaped, so pid still names it.
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+                libc::wait4(pid, &mut status, 0, &mut usage);
+            }
+            panic!("{label}: program did not exit within {EXIT_TIMEOUT:?}; killed");
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// 最终收尸的上限；正常程序在写端关闭后立刻退出。
+const EXIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// 永久句柄错误不等待、不空转：标准输入是管道写端时读报 BadHandle；标准输入已关闭时读与 info 都报
 /// BadHandle。
