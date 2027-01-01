@@ -472,13 +472,15 @@ fn inspect(
             crate::llvm::render_verified_program_with_entry(&program, entry)
                 .expect("actual ordinary LLVM");
             println!("actual SSA/LLVM verified; native not run (observation only)");
-            if variant == Variant::ExplicitLedger {
-                explicit_ledger::log_physical(&program, entry, pick_span, main_span, &routes);
+            if explicit {
+                explicit_ledger::assert_physical(
+                    case, &program, entry, pick_span, main_span, &routes,
+                );
             }
             if caller_ledger {
                 r08_caller::log_tape(&program, entry, main_span);
             }
-            if strict_r08 {
+            if strict_r08 && !explicit {
                 let checks = (&routes, explicit);
                 r08_caller::assert_caller(&program, entry, pick_span, main_span, checks);
             }

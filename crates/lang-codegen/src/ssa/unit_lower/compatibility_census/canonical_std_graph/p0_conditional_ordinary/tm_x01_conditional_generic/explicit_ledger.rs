@@ -1,7 +1,10 @@
-//! Observation only: reuse actual original explicit return sources and ordinary
-//! pipeline; do not predict which stages the Refine gate will visit.
+//! Exact explicit-return worker-only migration: real typed source, ordinary
+//! route and independently checked physical per-edge owner identity.
 use super::*;
-use crate::ssa::model::{FunctionId, Origin};
+use crate::ssa::{
+    model::{FunctionId, Origin},
+    unit_lower::compatibility_census::UnitSource,
+};
 use lang_frontend::{
     name_resolution::{CompilationUnitNames, DeclarationId, UnitReferenceTarget},
     ownership_checking::{CompilationUnitOwnership, UnitDropPoint},
@@ -155,9 +158,10 @@ pub(super) fn assert_facts(
     );
 }
 
-/// Log the verified finished actual worker and its caller, never hand-build a
-/// model or equate the observation's success with future Refine support.
-pub(super) fn log_physical(
+/// Worker migration only: the original explicit String caller remains C;
+/// Float caller was already R. Test the actual physical return paths.
+pub(super) fn assert_physical(
+    case: Case,
     program: &Program,
     entry: FunctionId,
     pick: Span,
@@ -186,7 +190,12 @@ pub(super) fn log_physical(
             .into_iter()
             .filter(|route| routes.get(*route).is_some_and(|rows| rows.contains(&key)))
             .collect::<Vec<_>>();
-        assert_eq!(chosen.len(), 1, "actual route for {key:?}: {routes:?}");
+        let expected = if actor.id() == worker.id() || matches!(case, Case::Float) {
+            "refine"
+        } else {
+            "compatibility"
+        };
+        assert_eq!(chosen, [expected], "actual route for {key:?}: {routes:?}");
         println!(
             "R08 explicit actual FID={:?} route={} return_types={:?}",
             actor.id(),
@@ -209,12 +218,206 @@ pub(super) fn log_physical(
             }
         }
     }
+    use crate::ssa::model::{EntityId, EntityType, LoanKind, SsaTypeKind, TerminatorKind};
+    let entry_block = worker.block(worker.entry_block().unwrap()).unwrap();
+    let [flag, a, b] = entry_block.parameters.as_slice() else {
+        panic!("actual three physical entry formals");
+    };
+    assert_ne!(a, b);
+    let ty = |id| worker.entity(id).unwrap().ty;
+    let [result] = worker.return_types.as_slice() else {
+        panic!("one actual typed result");
+    };
+    let kind = if matches!(case, Case::String) {
+        SsaTypeKind::StringOwner
+    } else {
+        SsaTypeKind::Float32
+    };
+    assert_eq!(module.type_kind(*result), Some(&kind));
+    assert_eq!(ty(*a), EntityType::Value(*result));
+    assert_eq!(ty(*b), EntityType::Value(*result));
+    assert!(matches!(a, EntityId::Value(_)) && matches!(b, EntityId::Value(_)));
+    assert!(
+        matches!(ty(*flag), EntityType::Loan { kind: LoanKind::Shared, target } if module.type_kind(target)==Some(&SsaTypeKind::Boolean))
+            || matches!(ty(*flag), EntityType::Value(t) if module.type_kind(t)==Some(&SsaTypeKind::Boolean))
+    );
+    let owner = matches!(case, Case::String);
+    assert!(explicit_paths(worker, owner));
+    // Mutation tests act only on local copies, never on the original product.
+    let mut inverse = worker.clone();
+    let mut choices = 0;
+    for block in &mut inverse.blocks {
+        if let Some(term) = block.terminator.as_mut()
+            && let TerminatorKind::Conditional {
+                when_true,
+                when_false,
+                ..
+            } = &mut term.kind
+        {
+            std::mem::swap(when_true, when_false);
+            choices += 1;
+        }
+    }
+    assert_eq!(choices, 1);
+    assert!(!explicit_paths(&inverse, owner));
+    let EntityId::Value(a) = *a else {
+        unreachable!()
+    };
+    let EntityId::Value(b) = *b else {
+        unreachable!()
+    };
+    let mut wrong = worker.clone();
+    let mut returns = 0;
+    // Force every return to the first same-typed formal; false must reject.
+    for block in &mut wrong.blocks {
+        if let Some(term) = block.terminator.as_mut()
+            && let TerminatorKind::Return { values } = &mut term.kind
+        {
+            assert_eq!(values.len(), 1);
+            values[0] = a;
+            returns += 1;
+        }
+    }
+    assert!(returns >= 1);
+    assert!(!explicit_paths(&wrong, owner));
+    if owner {
+        let mut wrong = worker.clone();
+        let mut drops = 0;
+        for row in &mut wrong.instructions {
+            if let Operation::Drop { owner } = &mut row.operation {
+                *owner = b;
+                drops += 1;
+            }
+        }
+        assert_eq!(
+            drops, 2,
+            "one direct opposite-root Drop on each explicit return"
+        );
+        assert!(!explicit_paths(&wrong, true));
+    }
+}
+
+/// Walk both actual flag paths. Every block parameter is transported from
+/// the authored entry root; Copy/Read never invent a new selected root.
+/// No hidden nullable wrap, local loan, or slot operation is allowed.
+fn explicit_paths(function: &Function, owner: bool) -> bool {
+    use crate::ssa::model::TerminatorKind;
+    if function.instructions.iter().any(|row| {
+        !matches!(
+            row.operation,
+            Operation::Copy { .. } | Operation::Read { .. } | Operation::Drop { .. }
+        ) || (!owner && matches!(row.operation, Operation::Drop { .. }))
+    }) || function
+        .blocks
+        .iter()
+        .filter(|block| {
+            matches!(
+                block.terminator.as_ref().map(|term| &term.kind),
+                Some(TerminatorKind::Conditional { .. })
+            )
+        })
+        .count()
+        != 1
+    {
+        return false;
+    }
+    explicit_path(function, true, owner).is_some()
+        && explicit_path(function, false, owner).is_some()
+}
+
+fn explicit_path(function: &Function, flag_value: bool, owner: bool) -> Option<()> {
+    use crate::ssa::model::{EntityId, PlaceAccess, TerminatorKind};
+    let mut block = function.entry_block()?;
+    let [flag, a, b] = function.block(block)?.parameters.as_slice() else {
+        return None;
+    };
+    let (selected, retired) = if flag_value { (*a, *b) } else { (*b, *a) };
+    let mut roots = BTreeMap::from([(*flag, *flag), (*a, *a), (*b, *b)]);
+    let mut seen = BTreeSet::new();
+    let mut choices = 0;
+    let mut retired_count = 0;
+    loop {
+        if !seen.insert(block) {
+            return None;
+        }
+        let row = function.block(block)?;
+        for id in &row.instructions {
+            let instruction = function.instruction(*id)?;
+            if !matches!(instruction.origin, Origin::Source(span) if inside(function.origin.span(),span))
+            {
+                return None;
+            }
+            let root = match instruction.operation {
+                Operation::Copy { source } => *roots.get(&EntityId::Value(source))?,
+                Operation::Read {
+                    source: PlaceAccess::Loan(loan),
+                } if roots.get(&EntityId::Loan(loan)) == Some(flag) => *flag,
+                Operation::Drop { owner: value }
+                    if owner
+                        && choices == 1
+                        && retired_count == 0
+                        && roots.remove(&EntityId::Value(value)) == Some(retired) =>
+                {
+                    if !instruction.results.is_empty() {
+                        return None;
+                    }
+                    retired_count += 1;
+                    continue;
+                }
+                _ => return None,
+            };
+            if owner && root != *flag {
+                return None;
+            } // no owner copy or borrowed extraction
+            let [result] = instruction.results.as_slice() else {
+                return None;
+            };
+            roots.insert(*result, root);
+        }
+        let edge = match &row.terminator.as_ref()?.kind {
+            TerminatorKind::Conditional {
+                condition,
+                when_true,
+                when_false,
+            } => {
+                if choices != 0 || roots.get(&EntityId::Value(*condition)) != Some(flag) {
+                    return None;
+                }
+                choices += 1;
+                if flag_value { when_true } else { when_false }
+            }
+            TerminatorKind::Branch(edge) => edge,
+            TerminatorKind::Return { values } => {
+                let [value] = values.as_slice() else {
+                    return None;
+                };
+                return (choices == 1
+                    && retired_count == usize::from(owner)
+                    && roots.get(&EntityId::Value(*value)) == Some(&selected))
+                .then_some(());
+            }
+            _ => return None,
+        };
+        let next = function.block(edge.target)?;
+        if next.parameters.len() != edge.arguments.len() {
+            return None;
+        }
+        let transported = edge
+            .arguments
+            .iter()
+            .map(|id| roots.get(id).copied())
+            .collect::<Option<Vec<_>>>()?;
+        for (&param, root) in next.parameters.iter().zip(transported) {
+            roots.insert(param, root);
+        }
+        block = edge.target;
+    }
 }
 
 macro_rules! explicit_ledger {
     ($name:ident, $case:expr, $project:expr) => {
         #[test]
-        #[ignore = "R08 explicit return actual gate/FE/physical observation; not migration"]
+        #[ignore = "R08 exact explicit worker strict ordinary route and per-edge physical return"]
         fn $name() {
             inspect($case, true, $project, false, false, Variant::ExplicitLedger);
         }
@@ -224,3 +427,64 @@ explicit_ledger!(r08_explicit_string_single, Case::String, false);
 explicit_ledger!(r08_explicit_string_project, Case::String, true);
 explicit_ledger!(r08_explicit_float_single, Case::Float, false);
 explicit_ledger!(r08_explicit_float_project, Case::Float, true);
+
+/// Adjacent legal Float programs are not evidence for the exact two-name
+/// explicit-worker family. Require successful ordinary SSA/LLVM and use
+/// completed source-qualified route, not an expected hard-error placeholder.
+#[test]
+#[ignore = "R08 explicit wider neighbors: ordinary route observations, not broad migration"]
+fn r08_explicit_wider_neighbors_stay_compatibility() {
+    let original = source(Case::Float, true);
+    let worker = "if (flag) { return a }; return b";
+    assert_eq!(original.matches(worker).count(), 1);
+    for (label, alternative) in [
+        (
+            "computed condition",
+            "if (flag == true) { return a }; return b",
+        ),
+        (
+            "alias",
+            "if (flag) { val alias = a; return alias }; return b",
+        ),
+        (
+            "extra statement",
+            "println(\"extra\"); if (flag) { return a }; return b",
+        ),
+        ("reversed", "if (flag) { return b }; return a"),
+    ] {
+        let text = format!("package app\n{}", original.replace(worker, alternative));
+        for analyze in [UnitSource::analyze_rooted, UnitSource::analyze] {
+            let unit = analyze("app/main.ko", &text).expect("ordinary adjacent source");
+            unit.assert_frontend_clean();
+            let pick = unit.declaration("pick", SymbolKind::Function);
+            let span = unit.declaration_span(pick);
+            let main = unit.declaration("main", SymbolKind::Function);
+            let ((lowered, routes), visited) =
+                route_gate_trace::observe_partial(&[span, unit.declaration_span(main)], || {
+                    observe(|| unit.lower_entry(main))
+                });
+            let (program, entry) = lowered.unwrap_or_else(|error| {
+                panic!("adjacent {label} must retain ordinary lowering, actual first error={error:?}; routes={routes:?}")
+            });
+            assert!(visited);
+            verify_program(&program).expect("ordinary adjacent SSA");
+            crate::llvm::render_verified_program_with_entry(&program, entry)
+                .expect("ordinary adjacent LLVM");
+            let module = program.module(entry.module()).unwrap();
+            let [function] = module
+                .functions
+                .iter()
+                .filter(|f| f.origin == Origin::Source(span))
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("unique actual adjacent worker {label}");
+            };
+            let key = (function.name.clone(), span.start(), span.end());
+            let completed = routes
+                .iter()
+                .filter_map(|(&route, entries)| entries.contains(&key).then_some(route))
+                .collect::<Vec<_>>();
+            assert_eq!(completed, ["compatibility"], "adjacent {label}: {routes:?}");
+        }
+    }
+}
