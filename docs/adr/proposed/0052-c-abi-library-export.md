@@ -170,8 +170,11 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - 支持 `Unit` 返回、标量直接返回及 POD 结构体返回（组合标量或 POD 结构体返回时在末尾追加 `T *out_val` / `S *out_val` 并对 `out_val == NULL` 执行运行时中止，返回值保持 `int32_t` 状态码）；组合其他返回形态（如 `String`、可空值）时编译期硬拒绝；支持同一函数中多个 `inout String` 以及与标量 `inout` 混用。
    - 入口校验 `argN_len != NULL`、`*argN_len <= argN_cap`、`(argN_ptr != NULL || *argN_len == 0)`、`*argN_len <= MAX_STRING_BYTE_LENGTH` 及初始 UTF-8 合法性；将输入拷贝至入口临时 `StringOwner` 槽位（空串使用 sentinel，无堆分配）调用内部函数。
    - 返回时按参数从左到右顺序回写所有 `*argN_len`；若新长度 `<= argN_cap` 且非空则 `memcpy` 回 `argN_ptr`，不足时置位 `status = 1`；无论是否溢出均 `drop` 临时 `StringOwner` 所有权。
-2. **Linux x86_64 ELF CI 门禁（已新增 workflow）**：
+2. **不透明资源句柄（Opaque Handle，已实现，零前端变更）**：
+   - 仅限显式导出函数涉及的非泛型、非 `Copyable`、非 `boxed` 堆 `class` 类型 `T`（SSA 形态 `HeapOwner { boxed: false }`，`class#d<decl>.u<ty>`）；显式拒绝按值消费句柄参数、`Box<T>` / `Rc<T>`（`boxed: true` 或 `SharedOwner`）、泛型 `class` 及与既有导出符号碰撞的 `Koven_T` / `T_free` 名称。
+   - 头文件发射 `typedef struct Koven_T Koven_T;` 与 `KOVEN_API void T_free(Koven_T *handle);`（`NULL` 安全空操作，调用 `koven.drop.t<idx>` 释放底层堆对象，并同步写入 ELF `--version-script` 与 Mach-O 导出符号表）。
+   - 共享借用参数 `h: T` 映射为 `const Koven_T *argN`（入口非空校验）；独占借用参数 `inout h: T` 映射为 `Koven_T **argN`（入口双重非空校验 `argN != NULL` 与 `*argN != NULL`，通过入口栈槽传入并在返回后回写 `*argN`）；返回拥有所有权的 `T` 映射为 `Koven_T *fn(...)`。
+3. **Linux x86_64 ELF CI 门禁（已新增 workflow）**：
    - 新增 `.github/workflows/c-abi-linux-elf.yml`，在 `ubuntu-26.04` 固定工具链容器中运行 `lang-codegen --lib c_abi`、`lang-cli --tests c_library_` 及 `nm -D --defined-only` 动态符号可见性检查。
-3. **待评审项（尚未实现）**：
-   - **不透明资源句柄（Opaque Handle）**：仅限显式导出的非 `Copyable` 堆类型 `T`，头文件发射 `typedef struct Koven_T Koven_T;`；构造/销毁配对输出 `Koven_T *<type>_new(...)` 与 `void <type>_free(Koven_T *handle)`（`NULL` 安全空操作），跨动态库边界统一走分配器配对的 `free` 符号。
+4. **待评审项（尚未实现）**：
    - **只读回调（`fn` + `user_data`）**：首期仅限同步借用回调（不得在导出函数返回后保留函数指针或 `user_data`），禁止跨越 C 栈帧展开异常；回调签名按 v0.4 标量/POD/只读视图规则映射，附带 `void *user_data`；参数命名复用 `fresh_c_param_name` 避免遮蔽 `typedef`。
