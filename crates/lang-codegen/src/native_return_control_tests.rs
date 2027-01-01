@@ -496,6 +496,29 @@ fun main(): Unit {
 }
 
 #[test]
+fn grouped_call_argument_while_return_prints_same_prefix_twice() {
+    let source = r#"
+fun consume(text: String, flag: Boolean): Unit { println(text); println(text) }
+fun work(outer: Boolean, flag: Boolean): Unit {
+    consume(("outer" + " loan"), if (outer) {
+        while (flag) { return }
+        return
+    } else { true })
+}
+fun main(): Unit {
+    work(true, false)
+    work(true, true)
+    work(false, false)
+    println("done")
+}
+"#;
+    assert_success(
+        &emit_link_and_run("grouped-argument-while-return-twice.ko", source, "main"),
+        b"outer loan\nouter loan\ndone\n",
+    );
+}
+
+#[test]
 fn call_argument_diverging_loop_skips_dispatch_only_on_the_return_edge() {
     let source = r#"
 fun consume(text: String, flag: Boolean): Unit {

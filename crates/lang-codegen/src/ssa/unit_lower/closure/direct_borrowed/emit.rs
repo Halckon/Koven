@@ -307,6 +307,7 @@ impl Body {
             loop_resource: None,
             sources: context.sources,
             parsed,
+            parsed_by_source: None,
             while_scopes,
             source_unit: self.source,
             names: context.names,

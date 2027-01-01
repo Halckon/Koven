@@ -871,6 +871,7 @@ pub(super) fn emit_thunk(
         loop_resource: None,
         sources: context.sources,
         parsed,
+        parsed_by_source: None,
         while_scopes: &context.while_scopes[plan.source_unit.index()],
         source_unit: plan.source_unit,
         names: context.names,

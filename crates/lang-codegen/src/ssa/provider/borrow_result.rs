@@ -63,6 +63,8 @@ pub(in crate::ssa) fn validate_declarations(
     nullable_entry_returns: Option<&nullable_entry_return::Plans>,
     indexed: Option<&lang_frontend::ownership_checking::IndexedBorrowPreparation>,
 ) -> Result<(), LoweringError> {
+    use crate::ssa::borrow_result_support::non_source_inout as x03;
+    let mut x03_origins = None;
     for callable in typed
         .signatures()
         .declarations()
@@ -111,12 +113,20 @@ pub(in crate::ssa) fn validate_declarations(
                     .receiver()
                     .is_some_and(|receiver| receiver.mode() == ParameterMode::Borrow),
             };
+            let has_inout = x03::has_inout(callable);
+            let admitted_x03 = has_inout
+                && x03::declaration(
+                    file,
+                    names.names(),
+                    typed,
+                    x03_origins.get_or_insert_with(|| x03::origin_index(owned)),
+                    callable,
+                )
+                .is_some();
             if !valid_origin
-                || callable
-                    .parameters()
-                    .iter()
-                    .any(|parameter| parameter.mode() == ParameterMode::Inout)
-                || !indexed_entry
+                || (has_inout && !admitted_x03)
+                || !admitted_x03
+                    && !indexed_entry
                     && !checked_indexed
                     && !trusted_receiver_borrow(callable, contract)
                     && !owned.borrow_return_origins().iter().any(|fact| {
