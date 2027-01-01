@@ -154,8 +154,7 @@ impl Checker<'_, '_> {
         }
         self.note_nullable(declared);
         if self.view_or_function(declared) {
-            return !is_discard
-                && self.callable_local(symbol, initializer, kind == VariableKind::Val);
+            return self.callable_local(symbol, initializer, kind == VariableKind::Val);
         }
         self.migrated |= self.class_has_deinit(declared) || self.range_type(declared);
         let take = !is_discard

@@ -81,3 +81,29 @@ fun entry(): Unit { val _ = E.A; val x: E = _; println("ok") }"#,
         });
     }
 }
+
+#[test]
+fn closure_and_callable_ref_underscore_locals_lower_and_verify() {
+    let sources = [
+        r#"fun entry(): Unit { val _ = { -> 1 }; println("ok") }"#,
+        r#"fun entry(): Unit { val _: () -> Int = { -> 1 }; println("ok") }"#,
+        r#"fun entry(): Unit { val _ = { -> 1 }; println("${_()}") }"#,
+        r#"fun entry(): Unit { val a = 1; val _ = { -> a }; println("ok") }"#,
+        r#"fun f(): Int = 9
+fun entry(): Unit { val _ = ::f; println("${_()}") }"#,
+    ]
+    .map(str::to_owned);
+    let outcomes = collect_sources(&sources);
+    assert_eq!(outcomes.len(), sources.len() * 2);
+    for (index, result) in outcomes.into_iter().enumerate() {
+        let program = result
+            .unwrap_or_else(|error| panic!("case={} unit={}: {error}", index / 2, index % 2 == 1));
+        verify_program(&program).unwrap_or_else(|error| {
+            panic!(
+                "case={} unit={} verify: {error:?}",
+                index / 2,
+                index % 2 == 1
+            )
+        });
+    }
+}

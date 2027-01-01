@@ -672,9 +672,6 @@ impl UnitExpressionLowerer<'_> {
             return self.lower_result_binding(fact.binding(), initializer, span);
         }
         let discards_binding = self.sources.slice(name_span).is_ok_and(|name| name == "_");
-        if closure.is_some() && discards_binding {
-            return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-        }
         let previous_context = self.closure_binding_context;
         self.closure_binding_context = closure.is_some();
         let lowered = self.lower(initializer);
