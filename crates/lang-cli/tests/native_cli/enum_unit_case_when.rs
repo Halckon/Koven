@@ -324,3 +324,58 @@ fun main(): Unit {
         b"n:null\nb:null\ndrop:2\na:1\nnone\nb\ndrop:3\ndrop:4\nok\ndrop:10\ndrop:11\nlocal\ndrop:5\nr2:6\ndrop:6\ndrop:1\n",
     );
 }
+
+#[test]
+fn nullable_move_only_enum_when_elvis_payload_runs_end_to_end() {
+    let source = r#"
+class Res(val id: Int) {
+    deinit() {
+        println("drop:${this.id}")
+    }
+}
+
+enum class ES {
+    A(r: Res, s: String?),
+    B
+}
+
+enum class ER {
+    A(r: Res?),
+    B
+}
+
+fun pickStr(own e: ES?): String = when (e) {
+    null -> "none"
+    ES.B -> "b"
+    is ES.A -> e.s ?: "empty"
+}
+
+fun pickRes(own e: ER?): Res = when (e) {
+    null -> Res(0)
+    ER.B -> Res(1)
+    is ER.A -> e.r ?: Res(2)
+}
+
+fun main(): Unit {
+    println(pickStr(ES.A(Res(1), "hi")))
+    println(pickStr(ES.A(Res(2), null)))
+    println(pickStr(ES.B))
+    println(pickStr(null))
+    val localE: ES? = ES.A(Res(3), "ok")
+    println(when (localE) {
+        null -> "none"
+        ES.B -> "b"
+        is ES.A -> localE.s ?: "empty"
+    })
+    val a = pickRes(ER.A(Res(10)))
+    val b = pickRes(ER.A(null))
+    val c = pickRes(ER.B)
+    val d = pickRes(null)
+    println("${a.id}:${b.id}:${c.id}:${d.id}")
+}
+"#;
+    assert_both_native_entries(
+        source,
+        b"drop:1\nhi\ndrop:2\nempty\nb\nnone\ndrop:3\nok\n10:2:1:0\ndrop:0\ndrop:1\ndrop:2\ndrop:10\n",
+    );
+}

@@ -42,7 +42,13 @@ pub(in crate::ssa::refine) fn case_payload_join(
     let projection = inputs.typed.aggregate_projection(at(source))?;
     let payload = inputs.concrete(inputs.typed.expression_type(at(expression))?)?;
     let nullable = inputs.concrete(inputs.typed.expression_type(at(left))?)?;
-    (inputs.owned_case_payload(projection)
+    let owned_case = inputs.owned_case_payload(projection)
+        || (inputs.concrete(projection.ty()).is_some_and(|ty| {
+            inputs.typed.copyability(ty) == lang_frontend::type_checking::Copyability::MoveOnly
+        }) && inputs.borrowed_case_field(at(source)).is_some_and(|field| {
+            inputs.owned_parameter(field.case.symbol) || inputs.holds_owned_local(field.case.symbol)
+        }));
+    (owned_case
         && inputs.typed.types().get(nullable) == Some(&UnitTypeKind::Nullable(payload))
         && inputs.typed.expression_falls_through(at(left)) == Some(true)
         && inputs.typed.expression_falls_through(at(right)) == Some(true)
