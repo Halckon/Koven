@@ -13,6 +13,9 @@ use crate::unit_build::UnitBuildError;
 /// big 源公开的顶层名称；`import koven.math.<其一>` 或 `import koven.math.*` 才追加该源。
 const BIG_NUMBER_NAMES: [&str; 4] = ["BigInt", "BigDecimal", "RoundingMode", "MathError"];
 
+/// environment 源公开的顶层名称（SPEC-1594 getenv、SPEC-1600 调用名与工作目录）。
+const ENVIRONMENT_NAMES: [&str; 3] = ["getenv", "invocationName", "currentDirectory"];
+
 /// 按需追加的标准 package（`koven.` 之后的段）。
 pub(super) const ON_DEMAND_PACKAGES: [&str; 9] = [
     "text",
@@ -59,7 +62,7 @@ impl Demand {
         self.big_numbers
     }
 
-    /// SPEC-1594：是否追加 `koven/system/environment.ko`。
+    /// SPEC-1594／SPEC-1600：是否追加 `koven/system/environment.ko`。
     pub(super) const fn environment(&self) -> bool {
         self.environment
     }
@@ -94,7 +97,7 @@ pub(super) fn demand(sources: &SourceMap, users: &[SourceId]) -> Result<Demand, 
     if demand.big_numbers {
         demand.packages.insert("text");
     }
-    // SPEC-1594：environment 源的 getenv 返回 `koven.io.IoError`。
+    // SPEC-1594／SPEC-1600：environment 源的公开函数返回 `koven.io.IoError`。
     if demand.environment {
         demand.packages.insert("io");
     }
@@ -158,8 +161,8 @@ fn is_big_number_import(tokens: &[(TokenKind, &str)]) -> bool {
     tokens[5].0 == TokenKind::Identifier && BIG_NUMBER_NAMES.contains(&tokens[5].1) && !dot(6)
 }
 
-/// SPEC-1594：`tokens` 从 `koven . system . getenv`（后面不再接 `.`：import 或绝对限定引用）或
-/// `import koven . system . *` 开始时，需要 environment 源。
+/// SPEC-1594／SPEC-1600：`tokens` 从 `koven . system . <environment 名称>`（后面不再接 `.`：import
+/// 或绝对限定引用）或 `import koven . system . *` 开始时，需要 environment 源。
 fn is_environment_reference(tokens: &[(TokenKind, &str)]) -> bool {
     let identifier = |index: usize, text: &str| {
         tokens
@@ -174,7 +177,10 @@ fn is_environment_reference(tokens: &[(TokenKind, &str)]) -> bool {
     let path = |at: usize| {
         identifier(at, "koven") && dot(at + 1) && identifier(at + 2, "system") && dot(at + 3)
     };
-    if path(0) && identifier(4, "getenv") && !dot(5) {
+    let environment_name = tokens.get(4).is_some_and(|token| {
+        token.0 == TokenKind::Identifier && ENVIRONMENT_NAMES.contains(&token.1)
+    });
+    if path(0) && environment_name && !dot(5) {
         return true;
     }
     tokens

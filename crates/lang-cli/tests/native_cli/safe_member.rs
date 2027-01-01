@@ -917,3 +917,26 @@ fun main(): Unit {
         b"",
     );
 }
+
+#[test]
+fn safe_builtin_to_string_borrows_field_and_rc_payload_receivers() {
+    let source = r#"
+class Inner(val s: String?)
+class Outer(val inner: Inner)
+
+fun fromField(b: Inner): String? = b.s?.toString()
+fun fromRc(r: Rc<Inner>): String? = r.value.s?.toString()
+
+fun main(): Unit {
+    val b1 = Inner("hi")
+    val b2 = Inner(null)
+    println("${fromField(b1) ?: "none"} ${fromField(b2) ?: "none"} ${(b1.s)?.toString() ?: "none"}")
+    val r1 = Rc(Inner("rc"))
+    val r2 = Rc(Inner(null))
+    println("${fromRc(r1) ?: "none"} ${fromRc(r2) ?: "none"}")
+    val o = Outer(Inner("ok"))
+    println("${o.inner.s?.toString() ?: "none"}")
+}
+"#;
+    assert_both_native_streams(source, b"hi none hi\nrc none\nok\n", b"");
+}

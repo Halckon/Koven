@@ -20,6 +20,9 @@ mod directory;
 mod metadata;
 mod persistence;
 mod process_exit;
+mod process_info;
+#[cfg(test)]
+mod process_info_tests;
 mod read_line;
 mod sink;
 mod source;
@@ -28,6 +31,7 @@ mod time;
 mod write_tests;
 
 pub(crate) use process_exit::EXIT_MARKER_VARIABLE;
+pub(in crate::llvm) use process_info::{PROCESS_ARGC, PROCESS_ARGV};
 
 const NOT_FOUND: i32 = -1;
 const PERMISSION_DENIED: i32 = -2;
@@ -76,6 +80,9 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) metadata: FunctionValue<'ctx>,
     pub(in crate::llvm) handle_metadata: FunctionValue<'ctx>,
     pub(in crate::llvm) directory_create: FunctionValue<'ctx>,
+    /// SPEC-1600：当前工作目录；调用名只在程序查询它时定义（见 [`process_info`]）。
+    pub(in crate::llvm) current_directory: FunctionValue<'ctx>,
+    invocation_name: Option<FunctionValue<'ctx>>,
 }
 
 /// 构造 helper 时共享的类型与 libc 声明。
@@ -101,6 +108,7 @@ impl<'ctx> FileRuntime<'ctx> {
         llvm: &LlvmModule<'ctx>,
         size: IntType<'ctx>,
         descriptor_write: FunctionValue<'ctx>,
+        process_arguments: bool,
     ) -> Result<Self, LlvmAdapterError> {
         if size.get_bit_width() != 64 {
             return Err(LlvmAdapterError::Unsupported(
@@ -170,7 +178,19 @@ impl<'ctx> FileRuntime<'ctx> {
             metadata: natives.define_metadata(llvm)?,
             handle_metadata: natives.define_handle_metadata(llvm)?,
             directory_create: natives.define_directory_create(llvm)?,
+            current_directory: natives.define_current_directory(llvm)?,
+            invocation_name: process_arguments
+                .then(|| natives.define_invocation_name(llvm))
+                .transpose()?,
         })
+    }
+}
+
+impl<'ctx> FileRuntime<'ctx> {
+    /// SPEC-1600：调用名 helper；缺失表示 requirements 与 SSA 不一致。
+    pub(in crate::llvm) fn invocation_name(&self) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        self.invocation_name
+            .ok_or_else(|| LlvmAdapterError::Build("invocation name helper not defined".into()))
     }
 }
 

@@ -87,26 +87,15 @@ fn assert_rejected(case_name: &str, src: &str, exports: &[&str], expected_reason
 #[test]
 fn v05_inout_string_unsupported_return_shapes_are_rejected() {
     assert_rejected(
-        "inout_str_ret_str",
+        "inout_str_ret_list",
         r#"
-fun bad(inout s: String): String {
+fun bad(inout s: String): List<Int> {
     s = "updated"
-    return "ok"
+    return listOf(1)
 }
 "#,
         &["bad"],
-        "inout String parameters are only supported on Unit-, scalar-, POD-struct-, or opaque-handle-returning functions",
-    );
-
-    assert_rejected(
-        "inout_str_ret_nullable",
-        r#"
-fun bad(inout s: String): Int? {
-    return s.length
-}
-"#,
-        &["bad"],
-        "inout String parameters are only supported on Unit-, scalar-, POD-struct-, or opaque-handle-returning functions",
+        "outside C ABI contract",
     );
 }
 

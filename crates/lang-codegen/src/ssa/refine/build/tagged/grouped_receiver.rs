@@ -24,7 +24,14 @@ impl Builder<'_, '_> {
         let name = *chain
             .last()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        if self.symbol_type(symbol) != Some(root) || self.move_only(root) {
+        let narrowed_copy_enum = self.symbol_type(symbol).is_some_and(|declared| {
+            matches!(
+                self.inputs.typed.types().get(declared),
+                Some(lang_frontend::type_checking::UnitTypeKind::Nullable(inner))
+                    if self.c(*inner) == root
+            )
+        });
+        if (self.symbol_type(symbol) != Some(root) && !narrowed_copy_enum) || self.move_only(root) {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
         let owner = self.narrowed_or_copyable_read(symbol, root, self.span(name))?;

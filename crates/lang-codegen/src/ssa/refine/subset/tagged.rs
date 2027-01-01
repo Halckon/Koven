@@ -621,8 +621,17 @@ impl Checker<'_, '_> {
                             && self.enum_type(root)
                             && self.inputs.grouped_copy_enum_name(projection).is_some_and(
                                 |(chain, symbol)| {
+                                    let narrowed_copy_enum =
+                                        self.symbol_type(symbol).is_some_and(|declared| {
+                                            matches!(
+                                                self.kind(declared),
+                                                Some(UnitTypeKind::Nullable(inner))
+                                                    if self.c(*inner) == root
+                                            )
+                                        });
                                     self.known.contains(&symbol)
-                                        && self.symbol_type(symbol) == Some(root)
+                                        && (self.symbol_type(symbol) == Some(root)
+                                            || narrowed_copy_enum)
                                         && chain
                                             .into_iter()
                                             .all(|expression| self.plain(expression))

@@ -124,6 +124,15 @@ pub(crate) enum FileCall<L, V> {
         path: L,
         all: V,
     },
+    /// SPEC-1600：`processInvocationName(unused)`：原始 argv[0] 到同布局句柄，不存在为 -7（Long）；
+    /// 只有它要求 native 入口记录宿主 argc／argv。
+    InvocationName {
+        unused: V,
+    },
+    /// SPEC-1600：`processCurrentDirectory(unused)`：getcwd 结果到同布局句柄或负分类码（Long）。
+    CurrentDirectory {
+        unused: V,
+    },
 }
 
 impl<L: Copy, V: Copy> FileCall<L, V> {
@@ -222,6 +231,12 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 path: loan(path)?,
                 all: value(all)?,
             },
+            Self::InvocationName { unused } => FileCall::InvocationName {
+                unused: value(unused)?,
+            },
+            Self::CurrentDirectory { unused } => FileCall::CurrentDirectory {
+                unused: value(unused)?,
+            },
         })
     }
 
@@ -289,6 +304,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::SourceRead { limit, .. }
             | Self::StdinReadBytes { limit } => vec![limit],
             Self::StreamInfo { stream } | Self::StreamIsTerminal { stream } => vec![stream],
+            Self::InvocationName { unused } | Self::CurrentDirectory { unused } => vec![unused],
             Self::LoadedSize { handle } | Self::Release { handle } => vec![handle],
             Self::ProcessExit { status } => vec![status],
             Self::TimeMonotonicNanos { unused } | Self::TimeWallNanos { unused } => vec![unused],
@@ -340,6 +356,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::Metadata { .. } => "file.metadata ",
             Self::HandleMetadata { .. } => "file.handle_metadata ",
             Self::DirectoryCreate { .. } => "file.directory_create ",
+            Self::InvocationName { .. } => "system.invocation_name ",
+            Self::CurrentDirectory { .. } => "system.current_directory ",
         }
     }
 
@@ -365,6 +383,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 | Self::EnvironmentRead { .. }
                 | Self::Metadata { .. }
                 | Self::HandleMetadata { .. }
+                | Self::InvocationName { .. }
+                | Self::CurrentDirectory { .. }
         )
     }
 

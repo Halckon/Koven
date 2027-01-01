@@ -95,3 +95,32 @@ fun main(): Unit {
         b"r\nupTo\nfield\nq\nlong\n",
     );
 }
+
+#[test]
+fn map_field_and_inout_mutable_map_when_membership_hit_and_miss() {
+    assert_both_native_entries(
+        r#"
+class H(val other: Map<String, Int>, val m: Map<String, Int>)
+class O(val h: H)
+fun hasIn(h: H, k: String): Int = when (k) { in h.m -> 1; else -> 0 }
+fun hasNotIn(h: H, k: String): Int = when (k) { !in h.m -> 1; else -> 0 }
+fun deepIn(o: O, k: String): Int = when (k) { in o.h.m -> 1; else -> 0 }
+fun inoutStrIn(inout m: MutableMap<String, Int>, k: String): Int = when (k) { in m -> 1; else -> 0 }
+fun inoutStrNotIn(inout m: MutableMap<String, Int>, k: String): Int = when (k) { !in m -> 1; else -> 0 }
+fun inoutIntIn(inout m: MutableMap<Int, String>, k: Int): Int = when (k) { in m -> 1; else -> 0 }
+fun main(): Unit {
+    val h = H(mapOf("only_other" to 1), mapOf("hit" to 2))
+    println("${hasIn(h, "hit")} ${hasIn(h, "only_other")} ${hasNotIn(h, "hit")} ${hasNotIn(h, "only_other")}")
+    val o = O(H(mapOf("only_other" to 1), mapOf("deep" to 3)))
+    println("${deepIn(o, "deep")} ${deepIn(o, "only_other")}")
+    var ms = mutableMapOf<String, Int>()
+    ms.put("a", 10)
+    println("${inoutStrIn(&ms, "a")} ${inoutStrIn(&ms, "b")} ${inoutStrNotIn(&ms, "a")} ${inoutStrNotIn(&ms, "b")}")
+    var mi = mutableMapOf<Int, String>()
+    mi.put(7, "ok")
+    println("${inoutIntIn(&mi, 7)} ${inoutIntIn(&mi, 8)}")
+}
+"#,
+        b"1 0 0 1\n1 0\n1 0 0 1\n1 0\n",
+    );
+}

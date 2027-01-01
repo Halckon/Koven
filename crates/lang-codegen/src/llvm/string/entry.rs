@@ -5,7 +5,9 @@ use inkwell::{
     AddressSpace, IntPredicate,
     context::Context,
     module::Module as LlvmModule,
-    values::{BasicMetadataValueEnum, CallSiteValue, FunctionValue, IntValue, ValueKind},
+    values::{
+        BasicMetadataValueEnum, CallSiteValue, FunctionValue, GlobalValue, IntValue, ValueKind,
+    },
 };
 
 use crate::ssa::model::{
@@ -13,7 +15,12 @@ use crate::ssa::model::{
     SsaTypeKind,
 };
 
-use super::super::{LlvmAdapterError, container, runtime::RuntimeAbi, string, type_map::TypeMap};
+use super::super::{
+    LlvmAdapterError, container,
+    runtime::{self, RuntimeAbi},
+    string,
+    type_map::TypeMap,
+};
 
 use super::process_result::ResultLowering;
 pub(crate) use super::process_result::{ResultEntryPlan, ResultErrorDisplay, ScalarErrorDisplay};
@@ -145,9 +152,14 @@ pub(in crate::llvm) fn define_wrapper<'ctx>(
             "LLVM module already declares native main".to_owned(),
         ));
     }
-    let wrapper_type = match plan.arguments() {
-        None => context.i32_type().fn_type(&[], false),
-        Some(_) => context.i32_type().fn_type(
+    // SPEC-1600：runtime 只在程序查询进程调用名时定义 argc／argv 全局；此时零参数入口也
+    // 接收宿主 argc／argv 以便记录，否则 wrapper 保持原形态。
+    let process_arguments = module
+        .get_global(runtime::PROCESS_ARGC)
+        .zip(module.get_global(runtime::PROCESS_ARGV));
+    let wrapper_type = match (plan.arguments(), process_arguments) {
+        (None, None) => context.i32_type().fn_type(&[], false),
+        _ => context.i32_type().fn_type(
             &[
                 context.i32_type().into(),
                 context.ptr_type(inkwell::AddressSpace::default()).into(),
@@ -162,12 +174,22 @@ pub(in crate::llvm) fn define_wrapper<'ctx>(
         .transpose()?;
     if let Some(BorrowedArguments { arguments, string }) = plan.arguments() {
         define_borrowed_arguments_wrapper(
-            context, module, wrapper, target, arguments, string, result, types, runtime,
+            context,
+            module,
+            wrapper,
+            target,
+            arguments,
+            string,
+            result,
+            types,
+            runtime,
+            process_arguments,
         )?;
     } else {
         let block = context.append_basic_block(wrapper, "entry");
         let builder = context.create_builder();
         builder.position_at_end(block);
+        record_process_arguments(&builder, wrapper, process_arguments)?;
         let value =
             builder.build_call(target, &[], if result.is_some() { "result" } else { "" })?;
         let status = finish(module, &builder, wrapper, types, runtime, result, value)?;
@@ -187,6 +209,7 @@ fn define_borrowed_arguments_wrapper<'ctx>(
     result: Option<ResultLowering<'ctx>>,
     types: &TypeMap<'ctx>,
     runtime: &RuntimeAbi<'ctx>,
+    process_arguments: Option<(GlobalValue<'ctx>, GlobalValue<'ctx>)>,
 ) -> Result<(), LlvmAdapterError> {
     let builder = context.create_builder();
     let entry = context.append_basic_block(wrapper, "entry");
@@ -219,6 +242,7 @@ fn define_borrowed_arguments_wrapper<'ctx>(
     let utf8 = super::super::utf8::define_error_offset(context, module, size)?;
 
     builder.position_at_end(entry);
+    record_process_arguments(&builder, wrapper, process_arguments)?;
     let negative = builder.build_int_compare(IntPredicate::SLT, argc, zero32, "argc.negative")?;
     let has_arguments =
         builder.build_int_compare(IntPredicate::SGT, argc, one32, "argc.has_args")?;
@@ -367,6 +391,27 @@ fn define_borrowed_arguments_wrapper<'ctx>(
 
     builder.position_at_end(failure);
     builder.build_return(Some(&one32))?;
+    Ok(())
+}
+
+/// SPEC-1600：在调用 Koven 入口之前把宿主 argc／argv 原样存入 runtime 全局；不复制、不校验，
+/// argv[0] 的存在性与编码由查询时判定。
+fn record_process_arguments<'ctx>(
+    builder: &inkwell::builder::Builder<'ctx>,
+    wrapper: FunctionValue<'ctx>,
+    process_arguments: Option<(GlobalValue<'ctx>, GlobalValue<'ctx>)>,
+) -> Result<(), LlvmAdapterError> {
+    let Some((argc, argv)) = process_arguments else {
+        return Ok(());
+    };
+    let count = wrapper.get_nth_param(0).ok_or_else(|| {
+        LlvmAdapterError::InvalidEntry("process wrapper is missing argc".to_owned())
+    })?;
+    let vector = wrapper.get_nth_param(1).ok_or_else(|| {
+        LlvmAdapterError::InvalidEntry("process wrapper is missing argv".to_owned())
+    })?;
+    builder.build_store(argc.as_pointer_value(), count)?;
+    builder.build_store(argv.as_pointer_value(), vector)?;
     Ok(())
 }
 

@@ -18,6 +18,12 @@ use super::super::super::LlvmAdapterError;
 use super::super::ModuleLowerer;
 use super::c_scalar_basic_type;
 
+type NullableReturnMeta<'a, 'ctx> = (
+    bool,
+    Option<(&'a [CPodStructDef], usize)>,
+    Option<IntValue<'ctx>>,
+);
+
 impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
     pub(super) fn lower_nullable_scalar_param(
         &self,
@@ -540,6 +546,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         export: &CFnAbiPlan,
         call_site: CallSiteValue<'ctx>,
         (out_ptr, out_cap, out_len): (PointerValue<'ctx>, IntValue<'ctx>, PointerValue<'ctx>),
+        (nullable, inout_status): (bool, Option<IntValue<'ctx>>),
     ) -> Result<(), LlvmAdapterError> {
         let size_type = self.runtime.size_type();
         let ssa_ty = export
@@ -558,6 +565,21 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         let src_bytes = builder
             .build_extract_value(ret_struct, 0, "ret_bytes")?
             .into_pointer_value();
+        if nullable {
+            let is_null = builder.build_is_null(src_bytes, "ret_is_null")?;
+            let null_bb = self.context.append_basic_block(wrapper, "out_null");
+            let present_bb = self.context.append_basic_block(wrapper, "out_present");
+            builder.build_conditional_branch(is_null, null_bb, present_bb)?;
+            builder.position_at_end(null_bb);
+            let null_base = self.context.i32_type().const_int(2, false);
+            let null_code = if let Some(inout_st) = inout_status {
+                builder.build_or(inout_st, null_base, "out_null_status")?
+            } else {
+                null_base
+            };
+            builder.build_return(Some(&null_code))?;
+            builder.position_at_end(present_bb);
+        }
         let ret_len = builder
             .build_extract_value(ret_struct, 1, "ret_len")?
             .into_int_value();
@@ -596,7 +618,12 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             (&small_code, too_small_bb),
         ]);
         self.runtime.emit_drop(builder, ssa_ty, ret_val)?;
-        let status = status_phi.as_basic_value();
+        let base_status = status_phi.as_basic_value().into_int_value();
+        let status = if let Some(inout_st) = inout_status {
+            builder.build_or(base_status, inout_st, "out_merged_status")?
+        } else {
+            base_status
+        };
         builder.build_return(Some(&status))?;
         Ok(())
     }
@@ -607,7 +634,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         wrapper: FunctionValue<'ctx>,
         export: &CFnAbiPlan,
         call_site: CallSiteValue<'ctx>,
-        (bool_scalar_out, pod_bool_out): (bool, Option<(&[CPodStructDef], usize)>),
+        (bool_scalar_out, pod_bool_out, inout_status): NullableReturnMeta<'_, 'ctx>,
         out_val: PointerValue<'ctx>,
     ) -> Result<(), LlvmAdapterError> {
         let ret_val = match call_site.try_as_basic_value() {
@@ -651,7 +678,18 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         builder.build_unconditional_branch(done_bb)?;
 
         builder.position_at_end(done_bb);
-        builder.build_return(Some(&present))?;
+        if let Some(inout_st) = inout_status {
+            let null_bit = builder.build_select(
+                present,
+                self.context.i32_type().const_zero(),
+                self.context.i32_type().const_int(2, false),
+                "out_null_bit",
+            )?;
+            let status = builder.build_or(inout_st, null_bit.into_int_value(), "out_status")?;
+            builder.build_return(Some(&status))?;
+        } else {
+            builder.build_return(Some(&present))?;
+        }
         Ok(())
     }
 

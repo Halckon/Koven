@@ -488,10 +488,10 @@ fn cli_still_rejects_non_scalar_inout_parameters() {
     let dir = TempDir::create("reject-non-scalar");
     let source = dir.path().join("reject_inout.ko");
     let dist = dir.path().join("dist");
-    fs::write(&source, "fun badStr(inout s: String): Unit { s = \"x\" }\n")
+    fs::write(&source, "fun badList(inout xs: List<Int>): Unit {}\n")
         .expect("write reject_inout.ko");
 
-    let spec = "badStr:c_bad_str";
+    let spec = "badList:c_bad_list";
     let out = run_kovenc(&[
         "build",
         source.to_str().unwrap(),
