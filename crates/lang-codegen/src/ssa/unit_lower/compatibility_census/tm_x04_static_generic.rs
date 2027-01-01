@@ -194,9 +194,11 @@ fn inspect(case: Case, rooted: bool) {
         assert_eq!(contract.parameter_index(), 0);
         assert!(unit.ownership().call_argument_completed(argument));
         assert_eq!(unit.ownership().call_may_dispatch(id), Some(true));
-        let span = unit.parsed().ast().expressions().get(id.expression()).unwrap().span();
+        let arena = unit.parsed().ast().expressions();
+        let span = arena.get(id.expression()).unwrap().span();
+        let argument_span = arena.get(argument.expression()).unwrap().span();
         println!("X04 typed actual call={id:?} target={:?} instance={:?} mapping={mapped:?} owner contract={contract:?}", call.target(), call.instance());
-        span
+        (span, argument_span)
     });
     let entry_decl = unit.declaration("entry", SymbolKind::Function);
     let entry_span = unit.declaration_span(entry_decl);
@@ -226,7 +228,7 @@ fn inspect(case: Case, rooted: bool) {
     assert_eq!(caller.origin, Origin::Source(entry_span));
     route(&routes, caller);
     println!("X04 actual caller instructions={:?}", caller.instructions);
-    for (span, (outer, inner)) in spans.into_iter().zip(member_spans) {
+    for ((span, argument_span), (outer, inner)) in spans.into_iter().zip(member_spans) {
         let [worker] = module
             .functions
             .iter()
@@ -258,6 +260,16 @@ fn inspect(case: Case, rooted: bool) {
             panic!("one fresh caller-owned result")
         };
         assert_ne!(input, result);
+        let [formation] = caller
+            .instructions
+            .iter()
+            .filter(|row| row.results.contains(&EntityId::Value(*input)))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("unique actual input formation");
+        };
+        assert_eq!(formation.origin, Origin::Source(argument_span));
+        assert!(formation.id.index() < call.id.index());
         let [target] = worker.return_types.as_slice() else {
             panic!("one concrete result")
         };
@@ -278,9 +290,39 @@ fn inspect(case: Case, rooted: bool) {
         );
         match case {
             Case::String => assert_eq!(module.type_kind(*target), Some(&SsaTypeKind::StringOwner)),
-            Case::Resource => assert!(
-                matches!(module.type_kind(*target), Some(SsaTypeKind::HeapOwner { name, .. }) if name.contains("Fresh"))
-            ),
+            Case::Resource => {
+                assert!(
+                    matches!(module.type_kind(*target), Some(SsaTypeKind::HeapOwner { name, .. }) if name.contains("Fresh"))
+                );
+                let [deinit_span] = unit
+                    .parsed()
+                    .ast()
+                    .items()
+                    .iter()
+                    .filter_map(|(_, node)| {
+                        matches!(node.payload(), Item::Deinit { .. }).then_some(node.span())
+                    })
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("one actual authored Fresh deinit");
+                };
+                let deinit_id = module
+                    .deinit(*target)
+                    .expect("registered concrete Fresh deinit");
+                let destructor = module.function(deinit_id).unwrap();
+                assert_eq!(destructor.origin, Origin::Source(deinit_span));
+                assert_eq!(
+                    destructor.receiver(),
+                    Some(EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: *target
+                    })
+                );
+                assert!(destructor.return_types.is_empty());
+                println!(
+                    "X04 actual registered resource deinit={deinit_id:?} origin={deinit_span:?}"
+                );
+            }
         }
         let [_, EntityId::Value(formal)] = worker
             .block(worker.entry_block().unwrap())
