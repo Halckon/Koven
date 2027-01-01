@@ -3,8 +3,9 @@ package koven.system
 import koven.io.IoError
 import koven.io.IoErrorKind
 
-// SPEC-1594：只读环境变量。只在用户源导入或限定引用 `koven.system.getenv`（或 `koven.system.*`）时
-// 追加，使只用 exitProcess 的程序不加载 koven.io。
+// SPEC-1594：只读环境变量；SPEC-1600：进程调用名与当前工作目录。只在用户源导入或限定引用
+// `koven.system.getenv`／`invocationName`／`currentDirectory`（或 `koven.system.*`）时追加，
+// 使只用 exitProcess 的程序不加载 koven.io。
 
 // 名字为空、含 `=` 或 NUL 时不访问宿主。
 private fun environmentNameIsValid(name: String): Boolean {
@@ -36,4 +37,39 @@ public fun getenv(name: String): Result<String?, IoError> {
         return Err(IoError(IoErrorKind.InvalidEncoding, "getenv", null, "environment variable value is not valid UTF-8"))
     }
     return Ok(textCopyBytes(bytes))
+}
+
+// 宿主句柄按字节复制后释放；值按严格 UTF-8 解码，不替换字节。
+private fun hostText(handle: Long, operation: String): Result<String, IoError> {
+    val bytes = Array<UByte>(fileLoadedSize(handle), { index -> fileLoadedByte(handle, index) })
+    fileRelease(handle)
+    if (textUtf8ErrorOffset(bytes) >= 0) {
+        return Err(IoError(IoErrorKind.InvalidEncoding, operation.clone(), null, "value is not valid UTF-8"))
+    }
+    return Ok(textCopyBytes(bytes))
+}
+
+// 宿主负分类码到 IoError；只有 currentDirectory 会得到 NotFound 与 PermissionDenied。
+private fun hostFailure(code: Long, operation: String): IoError {
+    if (code == -1L) { return IoError(IoErrorKind.NotFound, operation.clone(), null, "current directory not found") }
+    if (code == -2L) { return IoError(IoErrorKind.PermissionDenied, operation.clone(), null, "permission denied") }
+    if (code == -3L) { return IoError(IoErrorKind.LimitExceeded, operation.clone(), null, "value exceeds the String length limit") }
+    return IoError(IoErrorKind.Other, operation.clone(), null, "host query failed")
+}
+
+// 进程启动时收到的原始 argv[0]，不取 basename、不解析路径；不等同于可执行文件路径或工作目录。
+// argc 为 0、argv[0] 为空指针或进程不是由 Koven 入口启动时为 null；main(args) 仍不含它。
+public fun invocationName(): Result<String?, IoError> {
+    val handle = processInfo(0)
+    if (handle == -7L) { return Ok(null) }
+    if (handle < 0L) { return Err(hostFailure(handle, "invocationName")) }
+    val text = hostText(handle, "invocationName")?
+    return Ok(text)
+}
+
+// 宿主 getcwd 报告的当前工作目录绝对路径；不读 PWD 环境变量，不做规范化。Koven 不提供 chdir。
+public fun currentDirectory(): Result<String, IoError> {
+    val handle = processInfo(1)
+    if (handle < 0L) { return Err(hostFailure(handle, "currentDirectory")) }
+    return hostText(handle, "currentDirectory")
 }

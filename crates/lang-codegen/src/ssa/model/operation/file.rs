@@ -124,6 +124,11 @@ pub(crate) enum FileCall<L, V> {
         path: L,
         all: V,
     },
+    /// SPEC-1600：`processInfo(selector)`：进程调用名（0）或当前工作目录（1）到同布局句柄；
+    /// 调用名不存在为 -7，失败返回负分类码（Long）。
+    ProcessInfo {
+        selector: V,
+    },
 }
 
 impl<L: Copy, V: Copy> FileCall<L, V> {
@@ -222,6 +227,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 path: loan(path)?,
                 all: value(all)?,
             },
+            Self::ProcessInfo { selector } => FileCall::ProcessInfo {
+                selector: value(selector)?,
+            },
         })
     }
 
@@ -289,6 +297,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::SourceRead { limit, .. }
             | Self::StdinReadBytes { limit } => vec![limit],
             Self::StreamInfo { stream } | Self::StreamIsTerminal { stream } => vec![stream],
+            Self::ProcessInfo { selector } => vec![selector],
             Self::LoadedSize { handle } | Self::Release { handle } => vec![handle],
             Self::ProcessExit { status } => vec![status],
             Self::TimeMonotonicNanos { unused } | Self::TimeWallNanos { unused } => vec![unused],
@@ -340,6 +349,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::Metadata { .. } => "file.metadata ",
             Self::HandleMetadata { .. } => "file.handle_metadata ",
             Self::DirectoryCreate { .. } => "file.directory_create ",
+            Self::ProcessInfo { .. } => "system.process_info ",
         }
     }
 
@@ -365,6 +375,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 | Self::EnvironmentRead { .. }
                 | Self::Metadata { .. }
                 | Self::HandleMetadata { .. }
+                | Self::ProcessInfo { .. }
         )
     }
 

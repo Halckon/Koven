@@ -462,7 +462,7 @@ fn standard_packages_are_demanded_by_imports_and_qualified_names() {
         SYSTEM_PATH,
         ENV_PATH,
     ];
-    let cases: [(&str, &[&str]); 16] = [
+    let cases: [(&str, &[&str]); 20] = [
         ("fun main(): Unit {}\n", &[]),
         (
             "// koven.net koven.io\nfun main(): Unit { val s = \"koven.text\" }\n",
@@ -521,6 +521,23 @@ fn standard_packages_are_demanded_by_imports_and_qualified_names() {
         ),
         (
             "import koven.system.getenv.sub.*\nfun main(): Unit {}\n",
+            &[SYSTEM_PATH],
+        ),
+        // SPEC-1600：调用名与工作目录同样由 environment 源提供。
+        (
+            "import koven.system.invocationName\nfun main(): Unit {}\n",
+            with_environment,
+        ),
+        (
+            "fun main(): Unit { val d = koven.system.currentDirectory() }\n",
+            with_environment,
+        ),
+        (
+            "import koven.system.currentDirectory as cwd\nfun main(): Unit {}\n",
+            with_environment,
+        ),
+        (
+            "import koven.system.invocationNameX\nfun main(): Unit {}\n",
             &[SYSTEM_PATH],
         ),
     ];

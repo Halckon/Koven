@@ -196,6 +196,10 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     ],
                 )
             }
+            // SPEC-1600：选择子原样交给 helper。
+            FileCall::ProcessInfo { selector } => {
+                (files.process_info, vec![self.int_value(selector)?.into()])
+            }
             FileCall::Adopt { .. } => {
                 return Err(LlvmAdapterError::Build("file.adopt lowered twice".into()));
             }
@@ -219,6 +223,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 | FileCall::Metadata { .. }
                 | FileCall::HandleMetadata { .. }
                 | FileCall::DirectoryCreate { .. }
+                | FileCall::ProcessInfo { .. }
         ) {
             self.abort_on_file_allocation_failure(value, &name)?;
         }

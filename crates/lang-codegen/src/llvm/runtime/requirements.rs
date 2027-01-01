@@ -9,6 +9,8 @@ pub(super) struct RuntimeRequirements {
     pub(super) needs_stderr_write: bool,
     /// SPEC-0926：任一 `koven.io.File` 原语。
     pub(super) needs_file: bool,
+    /// SPEC-1600：`processInfo` 原语；native wrapper 须记录宿主 argc／argv。
+    pub(super) needs_process_arguments: bool,
     /// SPEC-0927：任一 `koven.net` 原语或 `NetHandle` 析构。
     pub(super) needs_net: bool,
     pub(super) needs_free: bool,
@@ -37,6 +39,7 @@ impl RuntimeRequirements {
             needs_stdout_write: false,
             needs_stderr_write: false,
             needs_file: false,
+            needs_process_arguments: false,
             needs_net: false,
             needs_free: false,
             needs_empty_string: false,
@@ -205,9 +208,11 @@ impl RuntimeRequirements {
                         requirements.needs_stderr_write = true;
                     }
                     // 逐字节读取在越界时 Abort。
-                    Operation::File(_) => {
+                    Operation::File(call) => {
                         requirements.needs_file = true;
                         requirements.needs_abort = true;
+                        requirements.needs_process_arguments |=
+                            matches!(call, crate::ssa::model::FileCall::ProcessInfo { .. });
                     }
                     Operation::Net(_) => {
                         requirements.needs_net = true;

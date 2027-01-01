@@ -189,11 +189,14 @@ pub enum FileOperation {
     HandleMetadata,
     /// SPEC-1595：`directoryCreate(path, all)` 单级或逐级创建目录，返回 0 或负分类码。
     DirectoryCreate,
+    /// SPEC-1600：`processInfo(selector)` 读取进程调用名（0）或当前工作目录（1）到与 `Load`
+    /// 相同布局的句柄；调用名不存在返回 -7，失败返回负分类码。只授权给 environment 源。
+    ProcessInfo,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -221,6 +224,7 @@ impl FileOperation {
         Self::Metadata,
         Self::HandleMetadata,
         Self::DirectoryCreate,
+        Self::ProcessInfo,
     ];
 
     /// 宿主原语名；只在授权的对应标准源内可调用。
@@ -253,6 +257,7 @@ impl FileOperation {
             Self::Metadata => "fileMetadata",
             Self::HandleMetadata => "fileHandleMetadata",
             Self::DirectoryCreate => "directoryCreate",
+            Self::ProcessInfo => "processInfo",
         }
     }
 }
@@ -369,9 +374,11 @@ impl StandardPrimitiveKind {
                 (&[B(String)], B(Long))
             }
             Self::File(FileOperation::SourceRead) => (&[FileHandle, B(Int)], B(Long)),
-            Self::File(FileOperation::StdinReadBytes | FileOperation::StreamInfo) => {
-                (&[B(Int)], B(Long))
-            }
+            Self::File(
+                FileOperation::StdinReadBytes
+                | FileOperation::StreamInfo
+                | FileOperation::ProcessInfo,
+            ) => (&[B(Int)], B(Long)),
             Self::File(FileOperation::StreamIsTerminal) => (&[B(Int)], B(Int)),
             Self::File(FileOperation::Metadata) => (&[B(String), B(Int)], B(Long)),
             Self::File(FileOperation::HandleMetadata) => (&[FileHandle], B(Long)),
@@ -472,9 +479,9 @@ impl StandardPrimitiveKind {
                 | FileOperation::TimeWallNanos
                 | FileOperation::TimeSleepNanos,
             ) => environment.primitive_sources.time == Some(source),
-            // SPEC-1594：环境变量只授权给 environment 源；标准流信息还授权给 stdout、stderr 源；
+            // SPEC-1594：环境变量（及 SPEC-1600 进程调用名与工作目录）只授权给 environment 源；标准流信息还授权给 stdout、stderr 源；
             // 已读句柄的只读访问与释放另授权给这三份源，用于解码上述原语交出的句柄。
-            Self::File(FileOperation::EnvironmentRead) => {
+            Self::File(FileOperation::EnvironmentRead | FileOperation::ProcessInfo) => {
                 environment.primitive_sources.environment == Some(source)
             }
             Self::File(FileOperation::StreamInfo | FileOperation::StreamIsTerminal) => {

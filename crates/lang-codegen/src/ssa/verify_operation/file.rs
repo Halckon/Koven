@@ -76,6 +76,8 @@ pub(super) fn file_call_contract(
         FileCall::Metadata { follow, .. } => value_is(follow, false),
         FileCall::DirectoryCreate { all, .. } => value_is(all, false),
         FileCall::HandleMetadata { handle } => shared_handle(handle),
+        // SPEC-1600：选择子为 Koven Int。
+        FileCall::ProcessInfo { selector } => value_is(selector, false),
     };
     let path = call
         .path()

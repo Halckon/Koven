@@ -133,6 +133,8 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
         "fileMetadata",
         "fileHandleMetadata",
         "directoryCreate",
+        // SPEC-1600：进程调用名与当前工作目录原语。
+        "processInfo",
     ]);
     let actual = first_names
         .symbols()
