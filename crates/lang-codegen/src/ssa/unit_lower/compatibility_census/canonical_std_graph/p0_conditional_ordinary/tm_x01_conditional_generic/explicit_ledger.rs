@@ -158,8 +158,8 @@ pub(super) fn assert_facts(
     );
 }
 
-/// Worker migration only: the original explicit String caller remains C;
-/// Float caller was already R. Test the actual physical return paths.
+/// Exact ordinary explicit worker and caller: String now has the same
+/// strictly authenticated two-call custody tape; Float caller was already R.
 pub(super) fn assert_physical(
     case: Case,
     program: &Program,
@@ -190,12 +190,7 @@ pub(super) fn assert_physical(
             .into_iter()
             .filter(|route| routes.get(*route).is_some_and(|rows| rows.contains(&key)))
             .collect::<Vec<_>>();
-        let expected = if actor.id() == worker.id() || matches!(case, Case::Float) {
-            "refine"
-        } else {
-            "compatibility"
-        };
-        assert_eq!(chosen, [expected], "actual route for {key:?}: {routes:?}");
+        assert_eq!(chosen, ["refine"], "actual route for {key:?}: {routes:?}");
         println!(
             "R08 explicit actual FID={:?} route={} return_types={:?}",
             actor.id(),
@@ -281,6 +276,10 @@ pub(super) fn assert_physical(
     assert!(returns >= 1);
     assert!(!explicit_paths(&wrong, owner));
     if owner {
+        // Reuse the original strict caller oracle, including all four
+        // owned temporary operands, real worker FunctionId, two independent
+        // result owners, Shared loan ends and exactly-once retirement.
+        r08_caller::assert_caller(program, entry, pick, main, (routes, false));
         let mut wrong = worker.clone();
         let mut drops = 0;
         for row in &mut wrong.instructions {
@@ -417,9 +416,16 @@ fn explicit_path(function: &Function, flag_value: bool, owner: bool) -> Option<(
 macro_rules! explicit_ledger {
     ($name:ident, $case:expr, $project:expr) => {
         #[test]
-        #[ignore = "R08 exact explicit worker strict ordinary route and per-edge physical return"]
+        #[ignore = "R08 exact explicit worker/caller ordinary route and per-edge physical return"]
         fn $name() {
-            inspect($case, true, $project, false, false, Variant::ExplicitLedger);
+            inspect(
+                $case,
+                true,
+                $project,
+                matches!($case, Case::String),
+                false,
+                Variant::ExplicitLedger,
+            );
         }
     };
 }
@@ -427,6 +433,18 @@ explicit_ledger!(r08_explicit_string_single, Case::String, false);
 explicit_ledger!(r08_explicit_string_project, Case::String, true);
 explicit_ledger!(r08_explicit_float_single, Case::Float, false);
 explicit_ledger!(r08_explicit_float_project, Case::Float, true);
+
+#[test]
+#[ignore = "R08 exact explicit String caller renamed source and ordinary custody"]
+fn r08_explicit_string_caller_renamed_single() {
+    inspect(Case::String, true, false, true, false, Variant::Renamed);
+}
+
+#[test]
+#[ignore = "R08 exact explicit String caller renamed source and ordinary custody"]
+fn r08_explicit_string_caller_renamed_project() {
+    inspect(Case::String, true, true, true, false, Variant::Renamed);
+}
 
 /// Adjacent legal Float programs are not evidence for the exact two-name
 /// explicit-worker family. Require successful ordinary SSA/LLVM and use
@@ -485,6 +503,69 @@ fn r08_explicit_wider_neighbors_stay_compatibility() {
                 .filter_map(|(&route, entries)| entries.contains(&key).then_some(route))
                 .collect::<Vec<_>>();
             assert_eq!(completed, ["compatibility"], "adjacent {label}: {routes:?}");
+        }
+    }
+}
+
+/// The new String caller trigger must not independently admit a caller whose
+/// explicit worker is reversed or has an extra statement. These are legal
+/// neighbors: preserve ordinary completion and both actual C routes.
+#[test]
+#[ignore = "R08 explicit String caller: wider worker boundary actual route controls"]
+fn r08_explicit_string_caller_wider_workers_stay_compatibility() {
+    let original = source(Case::String, true);
+    let worker = "if (flag) { return a }; return b";
+    assert_eq!(original.matches(worker).count(), 1);
+    for (label, alternative) in [
+        (
+            "extra statement",
+            "println(\"extra\"); if (flag) { return a }; return b",
+        ),
+        ("reversed", "if (flag) { return b }; return a"),
+    ] {
+        let text = format!("package app\n{}", original.replace(worker, alternative));
+        for analyze in [UnitSource::analyze_rooted, UnitSource::analyze] {
+            let unit = analyze("app/main.ko", &text).expect("ordinary adjacent String source");
+            unit.assert_frontend_clean();
+            let pick = unit.declaration("pick", SymbolKind::Function);
+            let main = unit.declaration("main", SymbolKind::Function);
+            let spans = [unit.declaration_span(pick), unit.declaration_span(main)];
+            let ((lowered, routes), visited) =
+                route_gate_trace::observe_partial(&spans, || observe(|| unit.lower_entry(main)));
+            let (program, entry) = lowered.unwrap_or_else(|error| {
+                panic!(
+                    "adjacent String {label} must retain ordinary lowering: {error:?}; {routes:?}"
+                )
+            });
+            assert!(visited);
+            verify_program(&program).expect("ordinary adjacent String SSA");
+            crate::llvm::render_verified_program_with_entry(&program, entry)
+                .expect("ordinary adjacent String LLVM");
+            let module = program.module(entry.module()).unwrap();
+            let actors = spans.map(|span| {
+                let [actor] = module
+                    .functions
+                    .iter()
+                    .filter(|f| f.origin == Origin::Source(span))
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("unique actual adjacent actor");
+                };
+                let key = (actor.name.clone(), span.start(), span.end());
+                let completed = routes
+                    .iter()
+                    .filter_map(|(&route, rows)| rows.contains(&key).then_some(route))
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    completed,
+                    ["compatibility"],
+                    "adjacent String {label} actor {key:?}"
+                );
+                actor
+            });
+            assert_eq!(actors[1].id(), entry);
+            assert_ne!(actors[0].id(), entry);
+            assert_eq!(actors[1].instructions.iter().filter(|row| matches!(row.operation, Operation::DirectCall { callee, .. } if callee == actors[0].id())).count(),2);
         }
     }
 }
