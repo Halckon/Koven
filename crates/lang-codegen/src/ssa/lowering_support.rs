@@ -357,6 +357,65 @@ pub(in crate::ssa) fn nullable_heap_owner_payload(
     }
 }
 
+/// Narrow Guide 12 flattened owned remove: only an exact Int-key ordinary
+/// non-generic class nullable. It is not a nullable by-value query contract.
+pub(in crate::ssa) fn flattened_heap_map_remove_source(
+    typed: &CompilationUnitTypes,
+    key: UnitTypeId,
+    value: UnitTypeId,
+    result: UnitTypeId,
+) -> bool {
+    use lang_frontend::type_checking::{BuiltinType, Copyability, NominalKind};
+
+    if value != result || typed.types().get(key) != Some(&UnitTypeKind::Builtin(BuiltinType::Int)) {
+        return false;
+    }
+    let Some(UnitTypeKind::Nullable(inner)) = typed.types().get(value) else {
+        return false;
+    };
+    let Some(UnitTypeKind::Nominal {
+        declaration,
+        arguments,
+    }) = typed.types().get(*inner)
+    else {
+        return false;
+    };
+    arguments.is_empty()
+        && typed.copyability(value) == Copyability::MoveOnly
+        && typed.copyability(*inner) == Copyability::MoveOnly
+        && typed
+            .signatures()
+            .declaration(*declaration)
+            .and_then(|signature| signature.nominal())
+            .is_some_and(|nominal| {
+                nominal.kind() == NominalKind::Class && nominal.type_parameters().is_empty()
+            })
+}
+
+/// The flattened result is the *same* canonical nullable slot, not an
+/// additional wrapper and not an arbitrary same-type result.
+pub(in crate::ssa) fn flattened_heap_map_remove_ssa(
+    module: &crate::ssa::model::Module,
+    key: crate::ssa::model::SsaTypeId,
+    value: crate::ssa::model::SsaTypeId,
+    result: crate::ssa::model::SsaTypeId,
+) -> bool {
+    use crate::ssa::model::{Ownership, SsaTypeKind};
+
+    value == result
+        && matches!(
+            module.type_kind(key),
+            Some(SsaTypeKind::Integer {
+                bits: 32,
+                signed: true
+            })
+        )
+        && module.type_ownership(value) == Some(Ownership::MoveOnly)
+        && matches!(module.type_kind(value), Some(SsaTypeKind::NullableHandle { inner })
+            if matches!(module.type_kind(*inner), Some(SsaTypeKind::HeapOwner { boxed: false, .. }))
+                && module.type_ownership(*inner) == Some(Ownership::MoveOnly))
+}
+
 pub(in crate::ssa) mod string_literal {
     //! 编译器封闭 effect 使用的静态 String literal 解码。
 

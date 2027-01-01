@@ -19,6 +19,7 @@ use lang_frontend::{
 use super::Checker;
 
 mod iteration;
+mod remove;
 
 #[cfg(test)]
 mod field_presence_work;
@@ -561,58 +562,6 @@ impl Checker<'_, '_> {
         self.note_nullable(res_ty);
         let key = descriptor.key().expression();
         let ok = self.map_lookup_key(key, key_ty);
-        self.migrated |= ok;
-        ok
-    }
-
-    fn map_remove(&mut self, expression: ExpressionId) -> bool {
-        let id = self.id(expression);
-        let Some(descriptor) = self.inputs.typed.map_remove(id) else {
-            return false;
-        };
-        let Some(map_ty) = self.expression_type_of(descriptor.receiver()) else {
-            return false;
-        };
-        let Some((key_ty, value_ty)) = self.map_kv(map_ty) else {
-            return false;
-        };
-        let res_ty = self.c(descriptor.result_type());
-        if descriptor.expression() != id
-            || descriptor.receiver().source_unit() != self.inputs.source_unit
-            || descriptor.key().source_unit() != self.inputs.source_unit
-            || self.c(descriptor.key_type()) != key_ty
-            || self.c(descriptor.value_type()) != value_ty
-            || self.expression_type(expression) != Some(res_ty)
-            || matches!(self.kind(value_ty), Some(UnitTypeKind::Nullable(_)))
-            || !(self.scalar(value_ty)
-                || matches!(
-                    self.kind(value_ty),
-                    Some(UnitTypeKind::Builtin(
-                        BuiltinType::Float | BuiltinType::Double
-                    ))
-                )
-                || self.range_type(value_ty)
-                || self.enum_type(value_ty)
-                || self.value_class(value_ty)
-                || self.view_inner(value_ty))
-            || !matches!(
-                self.kind(res_ty),
-                Some(UnitTypeKind::Nullable(inner)) if *inner == value_ty
-            )
-            || !matches!(
-                self.kind(map_ty),
-                Some(UnitTypeKind::Intrinsic {
-                    constructor: IntrinsicTypeConstructor::MutableMap,
-                    ..
-                })
-            )
-            || !self.mutable_container(descriptor.receiver().expression(), map_ty)
-        {
-            return false;
-        }
-        self.note_nullable(res_ty);
-        let key = descriptor.key().expression();
-        let ok = self.map_query_key(key, key_ty);
         self.migrated |= ok;
         ok
     }

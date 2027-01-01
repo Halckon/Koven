@@ -375,3 +375,38 @@ source-roots = ["src"]
     // before the caller's next size read; neither empty case may drop it.
     assert!(failures.is_empty(), "nullable-remove {failures:#?}");
 }
+
+#[test]
+#[ignore = "Guide 12 bounded nullable class remove owned-root mirror; pending actual acceptance"]
+fn nullable_map_owned_resource_remove_keeps_owned_root_and_residue() {
+    assert_both_native_entries(
+        r#"class Token(val n: Int) { deinit() { println("drop ${this.n}") } }
+fun show(own item: Token?): Unit {
+    if (item == null) { println("none") }
+    else { println("value ${item.n}") }
+}
+fun main(): Unit {
+    var m = mutableMapOf<Int, Token?>()
+    m.put(1, null)
+    val first: Token? = Token(7)
+    m.put(2, first)
+    val residue: Token? = Token(8)
+    m.put(3, residue)
+    val miss: Token? = m.remove(9)
+    show(miss)
+    println("missing ${m.size}")
+    val empty: Token? = m.remove(1)
+    show(empty)
+    println("null-slot ${m.size}")
+    val present: Token? = m.remove(2)
+    show(present)
+    println("found ${m.size}")
+    val again: Token? = m.remove(2)
+    show(again)
+    println("again ${m.size}")
+    println("done")
+}
+"#,
+        b"none\nmissing 3\nnone\nnull-slot 2\nvalue 7\ndrop 7\nfound 1\nnone\nagain 1\ndone\ndrop 8\n",
+    );
+}

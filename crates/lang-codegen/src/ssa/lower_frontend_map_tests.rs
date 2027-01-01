@@ -7,7 +7,7 @@ use super::LoweringErrorKind;
 pub(in crate::ssa) mod loop_owner_tests;
 
 #[test]
-fn map_nullable_value_owned_remove_remains_unsupported() {
+fn map_nullable_value_owned_remove_uses_exact_existing_slot() {
     use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
     use lang_frontend::name_resolution::SymbolKind;
 
@@ -18,15 +18,139 @@ fn map_nullable_value_owned_remove_remains_unsupported() {
     .expect("original nullable remove source passes complete Unit frontend admission");
     analysis.assert_frontend_clean();
     let declaration = analysis.declaration("inspect", SymbolKind::Function);
-    let Err(error) = analysis.lower_entry(declaration) else {
-        panic!("nullable owned remove requires a separate Missing contract")
+    let [remove] = analysis.types().map_removes() else {
+        panic!("one actual remove")
     };
-    assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-    assert!(error.span.is_some());
+    assert_eq!(remove.value_type(), remove.result_type());
     assert_eq!(
-        error.span.unwrap().source_id(),
-        analysis.parsed().source_id()
+        analysis.types().expression_type(remove.expression()),
+        Some(remove.result_type())
     );
+    let span = analysis
+        .parsed()
+        .ast()
+        .expressions()
+        .get(remove.expression().expression())
+        .unwrap()
+        .span();
+    let (lowered, routes) =
+        crate::ssa::unit_lower::compatibility_census::observe(|| analysis.lower_entry(declaration));
+    let (program, entry) = lowered.expect("flattened normal remove");
+    assert_flattened_nullable_remove(&program, entry, span);
+    let function = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let origin = function.origin.span();
+    assert!(routes.get("refine").is_some_and(|rows| rows.contains(&(
+        function.name.clone(),
+        origin.start(),
+        origin.end()
+    ))));
+}
+
+pub(in crate::ssa) fn assert_flattened_nullable_remove(
+    program: &crate::ssa::model::Program,
+    entry: crate::ssa::model::FunctionId,
+    span: lang_frontend::source::Span,
+) {
+    use crate::ssa::model::{EntityId, EntityType, LoanKind, Operation, Origin, SsaTypeKind};
+
+    crate::ssa::verify::verify_program(program).unwrap();
+    crate::llvm::render_verified_program(program).unwrap();
+    let module = program.module(entry.module()).unwrap();
+    let function = module.function(entry).unwrap();
+    let [EntityId::Loan(incoming)] = function
+        .block(function.entry_block().unwrap())
+        .unwrap()
+        .parameters
+        .as_slice()
+    else {
+        panic!("one actual incoming map loan");
+    };
+    let EntityType::Loan {
+        kind: LoanKind::Exclusive,
+        target,
+    } = function.entity(EntityId::Loan(*incoming)).unwrap().ty
+    else {
+        panic!("actual exclusive map receiver")
+    };
+    let (_, key, slot) = module.map_container(target).unwrap();
+    let Some(SsaTypeKind::NullableHandle { inner }) = module.type_kind(slot) else {
+        panic!("canonical nullable storage")
+    };
+    assert!(matches!(
+        module.type_kind(*inner),
+        Some(SsaTypeKind::HeapOwner { boxed: false, .. })
+    ));
+    let [row] = function
+        .instructions
+        .iter()
+        .filter(|row| matches!(row.operation, Operation::MapRemoveInout { .. }))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one real remove")
+    };
+    assert_eq!(row.origin, Origin::Source(span));
+    let Operation::MapRemoveInout {
+        loan,
+        key: actual_key,
+    } = row.operation
+    else {
+        unreachable!()
+    };
+    assert_eq!(loan, *incoming);
+    assert_eq!(
+        function.entity(actual_key).unwrap().ty,
+        EntityType::Value(key)
+    );
+    let [value @ EntityId::Value(_)] = row.results.as_slice() else {
+        panic!("one removed owner")
+    };
+    assert_eq!(function.entity(*value).unwrap().ty, EntityType::Value(slot));
+    let EntityId::Value(value) = *value else {
+        unreachable!()
+    };
+    assert_eq!(
+        function
+            .instructions
+            .iter()
+            .filter(|row| row.operation == Operation::Drop { owner: value })
+            .count(),
+        1
+    );
+    assert!(
+        function
+            .instructions
+            .iter()
+            .all(|row| row.operation != Operation::BorrowEnd { loan: *incoming })
+    );
+}
+
+#[test]
+fn nullable_remove_wider_storage_and_key_stay_unsupported() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    use lang_frontend::name_resolution::SymbolKind;
+    for (key, value, argument) in [
+        ("Int", "Int?", "1"),
+        ("Int", "String?", "1"),
+        ("Long", "Token?", "1L"),
+    ] {
+        let text = format!(
+            "class Token(val n: Int)\nfun inspect(inout m: MutableMap<{key}, {value}>): Unit {{ val result = m.remove({argument}) }}"
+        );
+        let analysis = UnitSource::analyze("lowering.ko", &text).expect("legal wider source");
+        analysis.assert_frontend_clean();
+        let error = analysis
+            .lower_entry(analysis.declaration("inspect", SymbolKind::Function))
+            .expect_err("bounded slice only");
+        assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
+        assert_eq!(
+            error.span.unwrap().source_id(),
+            analysis.parsed().source_id()
+        );
+    }
 }
 
 #[test]
