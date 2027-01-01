@@ -195,6 +195,8 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
 1. **`inout String` 组合不透明句柄返回（`Koven_T **out_val`）**：
    - C 侧签名：`int32_t fn(..., uint8_t *argN_ptr, size_t argN_cap, size_t *argN_len, Koven_T **out_val)`（`0=ok`、`1=buffer_too_small`）。
    - 入口校验 `out_val != NULL`；无论返回 `0` 还是 `1`，内部函数返回的拥有所有权句柄均写入 `*out_val` 并交由调用方负责调用 `<T>_free` 释放。
-2. **只读回调参数扩展至 POD 结构体与借用不透明句柄**：
-   - 回调参数模型 `CCallbackParamKind` 扩展支持 `PodStruct(usize)`（映射为 `const S *`）与 `OpaqueHandle(usize)`（映射为 `const Koven_T *`），显式拒绝回调签名中的按值消费句柄参数。
-   - Trampoline 对含 `Boolean` 字段的 POD 结构体自动在入口栈槽完成 `i1 -> i8`（`0/1`）转换后再传递给 C 回调；对借用不透明句柄解引用 loan 槽位后直接透传 `const Koven_T *`。
+2. **只读回调参数扩展至 `String` 视图、POD 结构体与借用不透明句柄**：
+   - 回调参数模型 `CCallbackParamKind` 扩展支持 `StringView`（映射为 `(const uint8_t *, size_t)`，按需包含 `<stddef.h>`）、`PodStruct(usize)`（映射为 `const S *`）与 `OpaqueHandle(usize)`（映射为 `const Koven_T *`），显式拒绝回调签名中的按值消费 `String` / 句柄参数。
+   - Trampoline 对 `StringView` 解包 `{ ptr, len }` 双槽并按物理 C 参数下标绑定 `signext`/`zeroext` 属性；对含 `Boolean` 字段的 POD 结构体自动在入口栈槽完成 `i1 -> i8`（`0/1`）转换后再传递给 C 回调；对借用不透明句柄解引用 loan 槽位后直接透传 `const Koven_T *`。
+3. **v0.6 端到端验证矩阵**：
+   - 覆盖 `c_library_v06_inout_string_handle_cli`、`c_library_v06_callback_pod_handle_cli`、`c_library_v06_callback_string_cli`、`c_library_v06_negative_cli`、`c_library_v06_concurrency_cli`（4 线程 × 500 轮）与 `c_library_v06_combined_cli`（多文件 `[c-library]` + `.pc` + C11/C++17 RAII）。
