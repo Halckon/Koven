@@ -1,12 +1,12 @@
 //! Read-only synchronous borrowed callback classification for C ABI v0.5.
 //!
-//! Maps Koven `CallableView { signature }` (and `FunctionPointer { signature }`)
+//! Maps Koven `CallableView { signature }`
 //! parameters to C `(ret (*argN_fn)(arg_types..., void *user_data), void *argN_data)`.
 //! Callbacks are strictly synchronous loans: the exported function must not retain
 //! the function pointer or `user_data` after returning, and exceptions/unwinds must
 //! not cross the C stack frame.
 
-use crate::ssa::model::{CallableSignature, EntityType, Module, SsaTypeKind};
+use crate::ssa::model::{CallableSignature, EntityType, LoanKind, Module, SsaTypeKind};
 
 use super::CScalarType;
 
@@ -73,7 +73,10 @@ pub(crate) fn classify_callback_signature(
     for param in &signature.parameters {
         let (ty_id, is_loan) = match param {
             EntityType::Value(ty) => (*ty, false),
-            EntityType::Loan { target, .. } => (*target, true),
+            EntityType::Loan { kind: LoanKind::Shared, target } => (*target, true),
+            EntityType::Loan { kind: LoanKind::Exclusive, .. } => {
+                return Err("inout parameters inside read-only callback signatures are excluded from C ABI");
+            }
             EntityType::Place(_) => {
                 return Err("place parameters inside callback signatures are excluded from C ABI");
             }

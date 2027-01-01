@@ -504,3 +504,56 @@ fn classifier_accepts_readonly_callback_and_renders_trampoline_contract() {
         "{header}"
     );
 }
+
+#[test]
+fn exclusive_loan_callback_param_is_rejected() {
+    use crate::ssa::model::CallableSignature;
+    let mut program = Program::default();
+    let module_id = program.add_module("v05_cb_excl");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let cb_ty = module.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![EntityType::Loan {
+                kind: LoanKind::Exclusive,
+                target: i32_ty,
+            }],
+            returns: vec![],
+            never_returns: false,
+        },
+    });
+    let fn_id = module
+        .add_function("bad_cb", vec![], dummy_origin())
+        .expect("bad_cb");
+    {
+        let f = module.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(cb_ty)], dummy_origin())
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+    let err = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::same_name("bad_cb")],
+    )
+    .expect_err("exclusive loan callback parameter must be rejected");
+    assert!(
+        matches!(
+            err,
+            CAbiError::UnsupportedParameter {
+                reason: "inout parameters inside read-only callback signatures are excluded from C ABI",
+                ..
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+}

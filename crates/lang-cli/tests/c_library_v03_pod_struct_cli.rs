@@ -3,7 +3,8 @@
 //! - Maps `p: S` -> `const S *argN`, `inout p: S` -> `S *argN` (with aliasing isolation),
 //!   and return `S` -> `void fn(..., S *out_val)`
 //! - Verifies C11 static/shared and C++17 shared host consumption, `NULL` pointer aborts,
-//!   and compile-time rejection of non-numeric `value class` (`Boolean`) and heap `class`.
+//!   and compile-time rejection of non-numeric `value class` (`String`).
+//!   Note: in C ABI v0.5, non-generic heap `class` types (`HeapBox`) are accepted as opaque resource handles.
 
 use std::{
     fs,
@@ -369,23 +370,48 @@ fn cli_builds_v03_pod_structs_and_enforces_null_and_type_guards() {
 
     let reject_src = dir.path().join("reject.ko");
     fs::write(&reject_src, POD_REJECT_SRC).expect("write reject.ko");
-    for sym in ["badString", "badHeap"] {
-        let out = run_kovenc(&[
-            "build",
-            reject_src.to_str().unwrap(),
-            "--lib-kind",
-            "static",
-            "--lib-name",
-            "bad_pod",
-            "--out-dir",
-            dist_str,
-            "--export",
-            sym,
-        ]);
-        assert_ne!(
-            out.status.code(),
-            Some(0),
-            "expected build rejection for `{sym}`"
-        );
-    }
+    let bad_string_out = run_kovenc(&[
+        "build",
+        reject_src.to_str().unwrap(),
+        "--lib-kind",
+        "static",
+        "--lib-name",
+        "bad_pod",
+        "--out-dir",
+        dist_str,
+        "--export",
+        "badString",
+    ]);
+    assert_ne!(
+        bad_string_out.status.code(),
+        Some(0),
+        "expected build rejection for `badString`"
+    );
+
+    // C ABI v0.5 promotes non-generic heap `class` types to opaque resource handles.
+    let handle_out = run_kovenc(&[
+        "build",
+        reject_src.to_str().unwrap(),
+        "--lib-kind",
+        "static",
+        "--lib-name",
+        "heap_handle",
+        "--out-dir",
+        dist_str,
+        "--export",
+        "badHeap",
+    ]);
+    assert_eq!(
+        handle_out.status.code(),
+        Some(0),
+        "expected v0.5 opaque handle acceptance for `badHeap`:\n{}",
+        String::from_utf8_lossy(&handle_out.stderr)
+    );
+    let handle_header =
+        fs::read_to_string(dist.join("heap_handle.h")).expect("read heap_handle.h");
+    assert!(
+        handle_header.contains("typedef struct Koven_HeapBox Koven_HeapBox;")
+            && handle_header.contains("const Koven_HeapBox *arg0"),
+        "expected opaque handle declaration for HeapBox in header:\n{handle_header}"
+    );
 }

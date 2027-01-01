@@ -212,6 +212,10 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 self.context.void_type().fn_type(&tramp_params, false),
                 self.context.void_type().fn_type(&c_params, false),
             ),
+            Some(CScalarType::Bool) => (
+                self.context.bool_type().fn_type(&tramp_params, false),
+                self.context.i8_type().fn_type(&c_params, false),
+            ),
             Some(ret) => {
                 let rty = c_scalar_basic_type(self.context, ret);
                 (
@@ -267,14 +271,16 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             }
         }
         if let Some(ret) = cb_sig.ret {
-            let ext = CArgExtension::for_scalar(target, ret);
-            if let Some(attr_name) = ext.llvm_attribute_name() {
-                let kind = Attribute::get_named_enum_kind_id(attr_name);
-                if kind != 0 {
-                    call.add_attribute(
-                        AttributeLoc::Return,
-                        self.context.create_enum_attribute(kind, 0),
-                    );
+            if ret != CScalarType::Bool {
+                let ext = CArgExtension::for_scalar(target, ret);
+                if let Some(attr_name) = ext.llvm_attribute_name() {
+                    let kind = Attribute::get_named_enum_kind_id(attr_name);
+                    if kind != 0 {
+                        call.add_attribute(
+                            AttributeLoc::Return,
+                            self.context.create_enum_attribute(kind, 0),
+                        );
+                    }
                 }
             }
             let ret_val = match call.try_as_basic_value() {
@@ -285,15 +291,25 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     ));
                 }
             };
-            if ret == CScalarType::Char {
-                self.emit_char_scalar_check(
-                    &builder,
-                    tramp,
+            if ret == CScalarType::Bool {
+                let norm = builder.build_int_compare(
+                    IntPredicate::NE,
                     ret_val.into_int_value(),
-                    "cb_ret",
+                    self.context.i8_type().const_zero(),
+                    "cb_ret_bool",
                 )?;
+                builder.build_return(Some(&norm))?;
+            } else {
+                if ret == CScalarType::Char {
+                    self.emit_char_scalar_check(
+                        &builder,
+                        tramp,
+                        ret_val.into_int_value(),
+                        "cb_ret",
+                    )?;
+                }
+                builder.build_return(Some(&ret_val))?;
             }
-            builder.build_return(Some(&ret_val))?;
         } else {
             builder.build_return(None)?;
         }

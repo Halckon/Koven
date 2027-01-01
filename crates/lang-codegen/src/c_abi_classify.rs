@@ -675,11 +675,16 @@ pub(crate) fn plan_c_library_exports_by_id_with_meta(
         }
     }
     let opaque_handles = handles.finish();
+    let pod_names: BTreeSet<&str> = pod_structs.iter().map(|p| p.name.as_str()).collect();
     for handle in &opaque_handles {
-        if seen_exports.contains(handle.c_typedef.as_str()) {
+        if seen_exports.contains(handle.c_typedef.as_str())
+            || pod_names.contains(handle.c_typedef.as_str())
+        {
             return Err(CAbiError::DuplicateExportSymbol(handle.c_typedef.clone()));
         }
-        if seen_exports.contains(handle.free_symbol.as_str()) {
+        if seen_exports.contains(handle.free_symbol.as_str())
+            || pod_names.contains(handle.free_symbol.as_str())
+        {
             return Err(CAbiError::DuplicateExportSymbol(handle.free_symbol.clone()));
         }
     }
@@ -738,11 +743,16 @@ pub(crate) fn plan_c_library_exports(
         }
     }
     let opaque_handles = handles.finish();
+    let pod_names: BTreeSet<&str> = pod_structs.iter().map(|p| p.name.as_str()).collect();
     for handle in &opaque_handles {
-        if seen_exports.contains(handle.c_typedef.as_str()) {
+        if seen_exports.contains(handle.c_typedef.as_str())
+            || pod_names.contains(handle.c_typedef.as_str())
+        {
             return Err(CAbiError::DuplicateExportSymbol(handle.c_typedef.clone()));
         }
-        if seen_exports.contains(handle.free_symbol.as_str()) {
+        if seen_exports.contains(handle.free_symbol.as_str())
+            || pod_names.contains(handle.free_symbol.as_str())
+        {
             return Err(CAbiError::DuplicateExportSymbol(handle.free_symbol.clone()));
         }
     }
