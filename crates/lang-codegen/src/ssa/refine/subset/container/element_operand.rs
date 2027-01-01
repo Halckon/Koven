@@ -73,11 +73,17 @@ impl Checker<'_, '_> {
                 });
             self.known.contains(&symbol) && !self.callables.contains(&symbol) && !inline_inout
         });
-        if uses_loans
-            && let Some(ty) = self.expression_type(operand)
-            && let Some(ok) = self.shared_field_operand(binary, operand, |_, field| field == ty)
-        {
-            return ok;
+        if uses_loans && let Some(ty) = self.expression_type(operand) {
+            if let Some((root, payload)) = self.inputs.rc_value_access(operand) {
+                let ok = payload == ty
+                    && self.storage_type(payload)
+                    && self.rc_operation_on_owner(root).is_some();
+                self.migrated |= ok;
+                return ok;
+            }
+            if let Some(ok) = self.shared_field_operand(binary, operand, |_, field| field == ty) {
+                return ok;
+            }
         }
         (uses_loans && named)
             || self.case_refined_operand(root)
