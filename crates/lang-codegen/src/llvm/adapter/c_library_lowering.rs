@@ -810,15 +810,20 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             let out_pod_ptr = if let Some(idx) = out_pod_idx {
                 let ptr = wrapper
                     .get_nth_param(idx)
-                    .expect("wrapper PodStructOut out_val parameter")
+                    .expect("wrapper out_val parameter")
                     .into_pointer_value();
                 let is_null = builder.build_is_null(ptr, "out_val_is_null")?;
+                let msg = if matches!(export.result, CResultPlan::PodStructOut { .. }) {
+                    "null out_val pointer passed to C ABI struct return"
+                } else {
+                    "null out_val pointer passed to C ABI scalar return"
+                };
                 self.runtime.abort_if(
                     &builder,
                     wrapper,
                     is_null,
                     "out_val",
-                    AbortMessage::Text("null out_val pointer passed to C ABI struct return"),
+                    AbortMessage::Text(msg),
                 )?;
                 Some(ptr)
             } else {

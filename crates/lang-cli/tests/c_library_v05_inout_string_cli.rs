@@ -370,7 +370,7 @@ fn cli_builds_v05_inout_string_and_enforces_guards() {
         ),
         (
             "null_out_val",
-            "null out_val pointer passed to C ABI struct return",
+            "null out_val pointer passed to C ABI scalar return",
         ),
     ] {
         let abort_out = Command::new(&c_static_exe)
