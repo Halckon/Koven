@@ -16,7 +16,7 @@
 
 | 条目 | 优先级 | 范围 | 当前证据与剩余工作 |
 | --- | --- | --- | --- |
-| TM-01 | P0 | noncapturing `move () -> T`，直接或一跳 own 形式参数交付 | `PASS(check)` 16/16；Int 4/4 `PASS(build/native)`；Long/String/Resource 12/12 `FAIL(build)`。用户批准窄返回合同；本地后续严格切片已有实际通过（见 CL01），待 #1032 正式交付。 |
+| TM-01 | P0 | noncapturing `move () -> T`，直接或一跳 own 形式参数交付 | `PASS(check)` 16/16；Int 4/4 `PASS(build/native)`；Long/String/Resource 12/12 `FAIL(build)`。用户批准窄返回合同；后继严格切片实际通过（见 CL01），已随 [#1032](https://github.com/Halckon/Koven/pull/1032) 合入 official main `811f490f`，原旧失败保留。 |
 | TM-02 | P1 | 临时拥有 Result 的 Borrow 实参 | `PASS(check/build/native)` 8/8；`STATIC_GATE` 已定位，后续本地 7d5 严格 8/8 实际通过，待 #1032 正式交付；不宣称整个 Result 家族已通过。 |
 | TM-03 | P1 | factory Array 借用元素及退出路径 | `PASS(check/build/native)` 8/8；后续本地 c52 严格 8/8 与邻接2实际通过，待 #1032 正式交付；见 L02。 |
 | TM-03b | P1 | 泛型 nullable / container 同形能力代表 | `BASE` 已有 Int 与资源原生切片，本地有界同形 Long/Float/Resource 18 次严格 R；String 六次严格 R、原生 Array 双入口及纯改名对照已补齐（固定身份见当前增量），待正式交付，不重复运行。 |
@@ -69,13 +69,13 @@
 
 ## 2027-01-01 同类能力统一核销矩阵
 
-本轮静态核对固定候选 `1705813100cbd69306a9cfff88b3dbc4c7782f88`（tree `54304d7e9a11ff3ac8ccd728a09c5f6bd7e7e0d2`），不是 main 验收。历史实际回执保留原身份；本地已通过的切片随 #1032 待正式闭合；本轮不执行构建。下表 **A**=已有固定身份实际回执（明确原始或本地待合批），**S**=已有测试或静态边界，**P**=同合同合法补验，**D**=明确规范限制或独立设计。S/P 不代表失效或通过。TM-03b 已完成的本地有界验收（详见当前增量）不另立任务。三类能力分别记 Copyable（Int、Long、Float；其他实际类型按需补）、MoveOnly 无可观察 deinit（String）、MoveOnly 有可观察 deinit（Resource）；不把类型替换误当语义扩张，也不铺开笛卡尔积。矩阵行是本表既有工作调度细分，不产生新 Spec。
+本轮静态核对固定候选 `1705813100cbd69306a9cfff88b3dbc4c7782f88`（tree `54304d7e9a11ff3ac8ccd728a09c5f6bd7e7e0d2`），不是 main 验收。历史实际回执保留原身份；#1032 已合入 `811f490f`，本轮仅对账实际同项（TM-01 见 CL01，其余新本地成果不是 main 交付）；本轮不执行构建。下表 **A**=已有固定身份实际回执（明确原始或本地待合批），**S**=已有测试或静态边界，**P**=同合同合法补验，**D**=明确规范限制或独立设计。S/P 不代表失效或通过。TM-03b 已完成的本地有界验收（详见当前增量）不另立任务。三类能力分别记 Copyable（Int、Long、Float；其他实际类型按需补）、MoveOnly 无可观察 deinit（String）、MoveOnly 有可观察 deinit（Resource）；不把类型替换误当语义扩张，也不铺开笛卡尔积。矩阵行是本表既有工作调度细分，不产生新 Spec。
 
 ### 闭包及回调：捕获 C 与参数/返回 R 分开
 
 | ID / 优先级 | 合同维度 | 现状、具体锚点与有限剩余 |
 | --- | --- | --- |
-| CL01 / P0 已实施待交付 | 无捕获 owning callback R | A：TM-01 旧失败由本地 7d5 CG、42f CLI 严格回执补齐，Int/Long/Float/String/fresh Resource 的直接及一跳，不扩捕获/存储；复用 [thin_owned_move_callback](../../crates/lang-cli/tests/project_cli/v1_refine_acceptance/thin_owned_move_callback.rs) 的 `thin_owned_callback_return_families_keep_direct_and_one_hop_owned_results`；不再开发。 |
+| CL01 / P0 已合入窄合同 | 无捕获 owning callback R | A：TM-01 旧失败由本地 7d5 CG、42f CLI 严格回执补齐，且该实现及 exact 测试已随 #1032 合入 `811f490f`（前述回执不冒充 main 实跑），Int/Long/Float/String/fresh Resource 的直接及一跳，不扩捕获/存储；复用 [thin_owned_move_callback](../../crates/lang-cli/tests/project_cli/v1_refine_acceptance/thin_owned_move_callback.rs) 的 `thin_owned_callback_return_families_keep_direct_and_one_hop_owned_results`；不再开发。 |
 | CL02 / P0 已实施待交付 | immutable callable field：捕获 C、返回 R、holder 清理独立 | A：RCB08 c52 CG、42f CLI，单一 readonly owned capture，Int/Long/Float、fresh/clone String、fresh Resource；重复调用、每个结果独立，holder deinit 独立。见 [rcb08_direct_field](../../crates/lang-cli/tests/native_cli/rcb08_direct_field.rs)；不等于任意 holder/capture 组合通过。 |
 | CL03 / P1 | local writer / 借用与 mutating 捕获 C | A：e6aa wrapper 狭义 Int writer Unit，单次/两次双入口；S：[mutating_closure_non_scalar](../../crates/lang-cli/tests/native_cli/mutating_closure_non_scalar.rs)、[bound_mutating_closures](../../crates/lang-cli/tests/native_cli/bound_mutating_closures.rs)、[generic_mutating_callback](../../crates/lang-cli/tests/native_cli/generic_mutating_callback.rs) 已有 Double/String/Resource、泛型及 forwarded capture 源测试；先取实际回执。P：只有合法同一 writer shape 缺回执才补 Long/Float、String 替换或 Resource 替换/析构，固定 RootPlace，不假定返回类型也已验证。 |
 | CL04 / P1 | non-last borrowed forward R（TM-06a） | A：RCB07 667e/9ca 仅 Int、固定 List<Int> 后缀与实际 hidden capture；[non_last_borrowed_forward](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/non_last_borrowed_forward.rs)；S：`scoped_borrowed/non_last_forward.rs` 当前窄结果 gate 为 Int/Long/Float，Borrow Int 输入、Int 捕获和 List<Int> 后缀仍固定。A：历史 Long/Float 双布局仅 PlannedThunk，实际 non-last-signature=false；本地 d278 Long/Float 四严格、原 Int、改名及混合类型负控 7/7，原生两类双入口精确通过。固定 List<Int> 后缀、Borrow Int 输入、Int hidden capture、同一数值结果 τ 及实际 worker/hop/thunk，待正式交付；String/Resource 仍需独立合同，不扩大 ABI。 |
