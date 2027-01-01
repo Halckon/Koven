@@ -1,6 +1,6 @@
 //! TM-X01: source-aware observation of the original CLI failures, not a route
 //! change. The ordinary Unit's first lowering error keeps its source span.
-use super::*;
+use super::super::*;
 use crate::ssa::{
     LoweringErrorKind, refine::route_gate_trace, unit_lower::lower_owned_unit_with_entry,
 };
