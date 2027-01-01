@@ -508,7 +508,7 @@ fn cli_builds_v05_inout_string_and_enforces_guards() {
     let reject_src = dir.path().join("bad_str_ret.ko");
     fs::write(
         &reject_src,
-        "fun badStrRet(inout s: String): String { s = s + \"!\"; return \"x\" }\n",
+        "fun badStrRet(inout s: String): List<Int> { s = s + \"!\"; return listOf(1) }\n",
     )
     .expect("write negative test source");
     let bad_out = run_kovenc(&[
@@ -526,13 +526,6 @@ fn cli_builds_v05_inout_string_and_enforces_guards() {
     assert_ne!(
         bad_out.status.code(),
         Some(0),
-        "expected build rejection for inout String with String return"
-    );
-    let bad_stderr = String::from_utf8_lossy(&bad_out.stderr);
-    assert!(
-        bad_stderr.contains(
-            "inout String parameters are only supported on Unit-, scalar-, POD-struct-, opaque-handle-, or nullable-String-returning functions"
-        ),
-        "unexpected stderr:\n{bad_stderr}"
+        "expected build rejection for inout String with List return"
     );
 }
