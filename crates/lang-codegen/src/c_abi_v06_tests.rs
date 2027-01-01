@@ -255,3 +255,102 @@ fn by_value_opaque_handle_inside_callback_is_rejected() {
         "unexpected error: {err:?}"
     );
 }
+
+#[test]
+fn classifier_accepts_string_view_callback_param_and_emits_stddef() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v06_cb_str");
+    let module = program.module_mut(module_id).expect("module");
+    let str_ty = module.add_string_owner_type();
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let cb_ty = module.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: str_ty,
+                },
+                EntityType::Value(i32_ty),
+            ],
+            returns: vec![i32_ty],
+            never_returns: false,
+        },
+    });
+    let fn_id = module
+        .add_function("on_event", vec![i32_ty], dummy_origin())
+        .expect("on_event");
+    {
+        let f = module.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(cb_ty)], dummy_origin())
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::renamed("on_event", "c_on_event")],
+    )
+    .expect("callback with String view should be accepted");
+    assert!(plan.uses_stddef());
+    assert_eq!(
+        plan.callbacks[0].params[0].kind,
+        CCallbackParamKind::StringView
+    );
+    let header = plan.render_c_header("KOVEN_V06_CB_STR_H");
+    assert!(header.contains("#include <stddef.h>"), "{header}");
+    assert!(
+        header.contains(
+            "KOVEN_API int32_t c_on_event(int32_t (*arg0_fn)(const uint8_t *, size_t, int32_t, void *user_data), void *arg0_data);"
+        ),
+        "{header}"
+    );
+
+    let bad_cb_ty = module.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![EntityType::Value(str_ty)],
+            returns: vec![],
+            never_returns: false,
+        },
+    });
+    let bad_fn_id = module
+        .add_function("bad_cb_str_val", vec![], dummy_origin())
+        .expect("bad_cb_str_val");
+    {
+        let f = module.function_mut(bad_fn_id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(bad_cb_ty)], dummy_origin())
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+    let err = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::same_name("bad_cb_str_val")],
+    )
+    .expect_err("by-value String inside callback must be rejected");
+    assert!(
+        matches!(
+            err,
+            CAbiError::UnsupportedParameter {
+                reason: "by-value consuming String parameters inside callback signatures are excluded from C ABI",
+                ..
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+}

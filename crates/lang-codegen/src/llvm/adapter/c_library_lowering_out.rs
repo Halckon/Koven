@@ -220,6 +220,11 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     }
                     c_params.push(ptr_type.into());
                 }
+                crate::c_abi::CCallbackParamKind::StringView => {
+                    tramp_params.push(ptr_type.into());
+                    c_params.push(ptr_type.into());
+                    c_params.push(self.runtime.size_type().into());
+                }
                 crate::c_abi::CCallbackParamKind::OpaqueHandle(_) => {
                     tramp_params.push(ptr_type.into());
                     c_params.push(ptr_type.into());
@@ -292,14 +297,16 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             .into_pointer_value();
 
         let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> =
-            Vec::with_capacity(cb_sig.params.len() + 1);
+            Vec::with_capacity(cb_sig.params.len() + 2);
+        let mut scalar_ext_locs: Vec<(u32, CScalarType)> = Vec::new();
         for (i, p) in cb_sig.params.iter().enumerate() {
             let arg_val = tramp
                 .get_nth_param((i + 1) as u32)
                 .expect("trampoline param");
-            let val: inkwell::values::BasicValueEnum<'ctx> = match p.kind {
+            let c_idx = call_args.len() as u32;
+            match p.kind {
                 crate::c_abi::CCallbackParamKind::Scalar(ty) => {
-                    if p.is_loan {
+                    let val = if p.is_loan {
                         let scalar_ty = c_scalar_basic_type(self.context, ty);
                         builder.build_load(
                             scalar_ty,
@@ -308,11 +315,23 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         )?
                     } else {
                         arg_val
-                    }
+                    };
+                    scalar_ext_locs.push((c_idx, ty));
+                    call_args.push(val.into());
+                }
+                crate::c_abi::CCallbackParamKind::StringView => {
+                    let str_ty = self.type_map.basic_type(p.ssa_type)?;
+                    let owner = builder
+                        .build_load(str_ty, arg_val.into_pointer_value(), &format!("cb_str{i}"))?
+                        .into_struct_value();
+                    let s_ptr = builder.build_extract_value(owner, 0, &format!("cb_str{i}_ptr"))?;
+                    let s_len = builder.build_extract_value(owner, 1, &format!("cb_str{i}_len"))?;
+                    call_args.push(s_ptr.into());
+                    call_args.push(s_len.into());
                 }
                 crate::c_abi::CCallbackParamKind::PodStruct(struct_idx) => {
                     let needs_bool_conv = pod_structs[struct_idx].has_bool_field(pod_structs);
-                    if needs_bool_conv {
+                    let val: inkwell::values::BasicValueEnum<'ctx> = if needs_bool_conv {
                         let agg_ty = self.type_map.basic_type(p.ssa_type)?;
                         let internal_val = if p.is_loan {
                             builder.build_load(
@@ -340,30 +359,31 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         let slot = pod_slots[i].expect("POD by-value slot");
                         builder.build_store(slot, arg_val)?;
                         slot.into()
-                    }
+                    };
+                    call_args.push(val.into());
                 }
-                crate::c_abi::CCallbackParamKind::OpaqueHandle(_) => builder.build_load(
-                    ptr_type,
-                    arg_val.into_pointer_value(),
-                    &format!("cb_handle{i}"),
-                )?,
-            };
-            call_args.push(val.into());
+                crate::c_abi::CCallbackParamKind::OpaqueHandle(_) => {
+                    let val = builder.build_load(
+                        ptr_type,
+                        arg_val.into_pointer_value(),
+                        &format!("cb_handle{i}"),
+                    )?;
+                    call_args.push(val.into());
+                }
+            }
         }
         call_args.push(user_data.into());
 
         let call = builder.build_indirect_call(c_fn_ty, c_fn_ptr, &call_args, "")?;
-        for (i, p) in cb_sig.params.iter().enumerate() {
-            if let crate::c_abi::CCallbackParamKind::Scalar(ty) = p.kind {
-                let ext = CArgExtension::for_scalar(target, ty);
-                if let Some(attr_name) = ext.llvm_attribute_name() {
-                    let kind = Attribute::get_named_enum_kind_id(attr_name);
-                    if kind != 0 {
-                        call.add_attribute(
-                            AttributeLoc::Param(i as u32),
-                            self.context.create_enum_attribute(kind, 0),
-                        );
-                    }
+        for (c_idx, ty) in scalar_ext_locs {
+            let ext = CArgExtension::for_scalar(target, ty);
+            if let Some(attr_name) = ext.llvm_attribute_name() {
+                let kind = Attribute::get_named_enum_kind_id(attr_name);
+                if kind != 0 {
+                    call.add_attribute(
+                        AttributeLoc::Param(c_idx),
+                        self.context.create_enum_attribute(kind, 0),
+                    );
                 }
             }
         }

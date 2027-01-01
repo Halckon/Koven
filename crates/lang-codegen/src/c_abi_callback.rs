@@ -19,6 +19,8 @@ use super::{
 pub enum CCallbackParamKind {
     /// Fixed-width integer, `Boolean`, `Char`, `Float`, or `Double` passed by value.
     Scalar(CScalarType),
+    /// Read-only UTF-8 string view expanded to `(const uint8_t *, size_t)`.
+    StringView,
     /// Read-only POD value class struct passed as `const S *`.
     PodStruct(usize),
     /// Read-only borrowed opaque resource handle passed as `const Koven_T *`.
@@ -32,7 +34,7 @@ pub struct CCallbackParam {
     pub kind: CCallbackParamKind,
     /// True when Koven's internal callable signature expects a loan pointer (`ptr`).
     pub is_loan: bool,
-    /// Underlying SSA type id (used for POD struct trampoline stack-slot lowering).
+    /// Underlying SSA type id (used for POD struct / StringOwner trampoline lowering).
     pub(crate) ssa_type: SsaTypeId,
 }
 
@@ -55,6 +57,13 @@ impl CCallbackSignature {
                 .params
                 .iter()
                 .any(|p| p.kind == CCallbackParamKind::Scalar(CScalarType::Bool))
+    }
+
+    /// Returns true if any callback parameter expands to a `size_t` slot (requiring `<stddef.h>`).
+    pub fn needs_stddef(&self) -> bool {
+        self.params
+            .iter()
+            .any(|p| p.kind == CCallbackParamKind::StringView)
     }
 
     /// Returns true if any callback parameter or return type uses `Char`.
@@ -82,6 +91,7 @@ impl CCallbackSignature {
             .iter()
             .map(|p| match p.kind {
                 CCallbackParamKind::Scalar(ty) => ty.c_type_name().to_owned(),
+                CCallbackParamKind::StringView => "const uint8_t *, size_t".to_owned(),
                 CCallbackParamKind::PodStruct(idx) => {
                     format!("const {} *", pod_structs[idx].name)
                 }
@@ -140,6 +150,13 @@ pub(crate) fn classify_callback_signature(
         };
         let param_kind = if let Some(scalar) = CScalarType::from_ssa_kind(kind) {
             CCallbackParamKind::Scalar(scalar)
+        } else if matches!(kind, SsaTypeKind::StringOwner) {
+            if !is_loan {
+                return Err(Err(
+                    "by-value consuming String parameters inside callback signatures are excluded from C ABI",
+                ));
+            }
+            CCallbackParamKind::StringView
         } else if matches!(kind, SsaTypeKind::Aggregate { .. }) {
             let struct_idx = pods.register(module, ty_id)?;
             CCallbackParamKind::PodStruct(struct_idx)
@@ -153,7 +170,7 @@ pub(crate) fn classify_callback_signature(
             CCallbackParamKind::OpaqueHandle(handle_idx)
         } else {
             return Err(Err(
-                "callback parameters currently support fixed-width integers, Boolean, Char, Float, Double, POD value classes, and borrowed opaque handles",
+                "callback parameters currently support fixed-width integers, Boolean, Char, Float, Double, String views, POD value classes, and borrowed opaque handles",
             ));
         };
         params.push(CCallbackParam {

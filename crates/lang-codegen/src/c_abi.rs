@@ -845,6 +845,7 @@ impl CLibraryExportPlan {
             || self.has_string_buffer_return()
             || self.has_scalar_slice_view()
             || self.has_pod_slice_view()
+            || self.callbacks.iter().any(CCallbackSignature::needs_stddef)
     }
 
     /// Returns true if any exported signature uses `bool` (including `bool` fields in POD structs).
