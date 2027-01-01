@@ -283,7 +283,6 @@ fn check_copyable_loop_source(
 macro_rules! copyable_loop_probe {
     ($test:ident, $long:expr, $bare:expr, $rooted:expr) => {
         #[test]
-        #[ignore = "L01 explicit ordinary scalar-loop carrier route census; no native execution"]
         fn $test() {
             check_copyable_loop($long, $bare, $rooted);
         }
@@ -299,7 +298,6 @@ copyable_loop_probe!(l01_float_bare_memory, false, true, false);
 copyable_loop_probe!(l01_float_bare_rooted, false, true, true);
 
 #[test]
-#[ignore = "L01 same source as native rounding control, actual strict route and physical width"]
 fn l01_float_rounding_controls_both_layouts() {
     let source = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -395,7 +393,6 @@ fn l01_family_trial(source: &str, rooted: bool, expected: bool) {
 }
 
 #[test]
-#[ignore = "L01 actual renamed-symbol narrow family verification"]
 fn l01_float_renamed_symbols_both_layouts() {
     for rooted in [false, true] {
         l01_family_trial(RENAMED_FLOAT_LOOP, rooted, true);
@@ -403,7 +400,6 @@ fn l01_float_renamed_symbols_both_layouts() {
 }
 
 #[test]
-#[ignore = "L01 narrow family exclusions; other existing routes are not forbidden"]
 fn l01_float_adjacency_does_not_open_wider_families() {
     let nonloop = "fun f(bound: Int, choice: Int): Float { return 1.5f }";
     let double = RENAMED_FLOAT_LOOP

@@ -127,7 +127,6 @@ fun f2(b: Boolean): Unit { println("t") }"#,
 
 /// Same ordinary persistent-root writer as the Double capture above, using Float32.
 #[test]
-#[ignore = "CL03 Float32 captured writer, explicit serialized dual-entry acceptance"]
 fn bound_float_writer_updates_its_root_both_entries() {
     both(&[(
         r#"fun main() { var d = 1.5f; val f = { d = d * 2.0f }; f(); f(); println("${d}") }"#,

@@ -26,6 +26,10 @@ use lang_frontend::{
 const BASE: &str = "fun inspect(value: String): Int = if (true) 1 else 0\nfun run(own source: String): Unit { inspect(source) }";
 
 fn check(long: bool, rooted: bool, renamed: bool, observer_off: bool) {
+    check_branch(long, rooted, renamed, observer_off, true);
+}
+
+fn check_branch(long: bool, rooted: bool, renamed: bool, observer_off: bool, take_true: bool) {
     let (signature, builtin, expected) = if long {
         (
             "Long = if (true) 1L else 0L",
@@ -49,6 +53,10 @@ fn check(long: bool, rooted: bool, renamed: bool, observer_off: bool) {
     };
     let mut text = BASE.replace("Int = if (true) 1 else 0", signature);
     assert_ne!(text, BASE);
+    if !take_true {
+        assert_eq!(text.matches("if (true)").count(), 1);
+        text = text.replace("if (true)", "if (false)");
+    }
     if renamed {
         text = text
             .replace("inspect", callee_name)
@@ -299,9 +307,9 @@ fn check(long: bool, rooted: bool, renamed: bool, observer_off: bool) {
         call_span,
         expected,
         if long {
-            ScalarConstant::Integer(1)
+            ScalarConstant::Integer(if take_true { 1 } else { 0 })
         } else {
-            ScalarConstant::Float32(1.0_f32.to_bits())
+            ScalarConstant::Float32((if take_true { 1.0_f32 } else { 0.0_f32 }).to_bits())
         },
     );
     let module = program.module(entry.module()).unwrap();
@@ -472,8 +480,9 @@ fn assert_physical(
 macro_rules! probe {
     ($name:ident, $long:expr, $rooted:expr) => {
         #[test]
-        #[ignore = "TM07-N strict ordinary numeric named receipt and physical route; native separate"]
-        fn $name() { check($long, $rooted, false, false); }
+        fn $name() {
+            check($long, $rooted, false, false);
+        }
     };
 }
 probe!(tm07_named_long_memory, true, false);
@@ -482,7 +491,15 @@ probe!(tm07_named_float_memory, false, false);
 probe!(tm07_named_float_rooted, false, true);
 
 #[test]
-#[ignore = "TM07-N exact alpha-renamed numeric caller and callee in both layouts"]
+fn tm07_named_numeric_false_both_layouts() {
+    for long in [true, false] {
+        for rooted in [false, true] {
+            check_branch(long, rooted, false, false, false);
+        }
+    }
+}
+
+#[test]
 fn tm07_named_numeric_renamed_both_layouts() {
     for long in [true, false] {
         for rooted in [false, true] {
@@ -493,7 +510,6 @@ fn tm07_named_numeric_renamed_both_layouts() {
 
 #[cfg(feature = "loan-observation-test-support")]
 #[test]
-#[ignore = "TM07-N genuine observer-off numeric product; no named receipt"]
 fn tm07_named_numeric_observer_off_both_layouts() {
     for long in [true, false] {
         for rooted in [false, true] {
@@ -576,7 +592,6 @@ fn selected_literal(callee: &crate::ssa::model::Function) -> Option<ScalarConsta
 }
 
 #[test]
-#[ignore = "TM07-N actual neighboring Double/borrowed/duplicate/extra-formal calls do not gain a P3 receipt"]
 fn tm07_named_numeric_adjacent_controls_keep_no_receipt() {
     for (text, label) in [
         (

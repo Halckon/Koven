@@ -289,7 +289,6 @@ fun main(): Unit {
 // TM06a retains the original List<Int> input and exact mutable Int capture;
 // only the Copyable accumulator/callback/worker result changes.
 #[test]
-#[ignore = "TM06a public numeric forward, explicit serialized acceptance"]
 fn tm06a_numeric_callback_results_on_both_native_entries() {
     let raw = r#"fun helper(step: (Int) -> Int, xs: List<Int>): Int { var t = 0; for (x in xs) { t = t + step(x) }; return t }
 fun outer(xs: List<Int>, step: (Int) -> Int): Int = helper(step, xs)

@@ -114,8 +114,8 @@ fun main(): Unit { f(false) }
 }
 
 /// TM05a census only: the documented generic conditional-owner gap is not a
-/// new language contract. Keep each representative independently runnable and
-/// ignored until the corresponding ordinary FE/build/native stages are proven.
+/// new language contract. Each representative independently checks the proven
+/// ordinary FE/build/native stages.
 mod generic_return_census {
     use super::*;
 
@@ -261,11 +261,10 @@ fun main(): Unit {
     macro_rules! census {
         ($name:ident, $call:expr) => {
             #[test]
-            #[ignore = "TM05a census: generic conditional own return is documented deferred; require explicit stage verification"]
             fn $name() {
                 $call;
             }
-        }
+        };
     }
 
     census!(expression_int, scalar(EXPRESSION, "Int", "11", "22"));
@@ -283,7 +282,6 @@ fun main(): Unit {
     census!(explicit_resource, resource(EXPLICIT));
 
     #[test]
-    #[ignore = "TM05a census: generic conditional move negative, not new ordinary admission"]
     fn wrong_reuse_after_join_stays_rejected() {
         let program = r#"fun <T> eat(own value: T): Unit { println("eat") }
 fun <T> pick(flag: Boolean, own a: T, own b: T): T {
