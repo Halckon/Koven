@@ -120,7 +120,10 @@ impl Checker<'_, '_> {
             Some(root) => {
                 self.known.contains(&root) && self.symbol_type(root) == Some(access.box_type)
             }
-            None => matches!(access.owner, BoxValueOwner::Lent) && self.box_owner(&access),
+            None => {
+                matches!(access.owner, BoxValueOwner::Lent | BoxValueOwner::Temporary)
+                    && self.box_owner(&access)
+            }
         };
         let ty = self.c(field.ty());
         if !owner_known

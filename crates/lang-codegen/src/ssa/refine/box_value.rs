@@ -9,8 +9,8 @@ use lang_frontend::{
     parser::Expression,
     type_checking::{
         ExpressionCategory, IntrinsicTypeConstructor, ParameterMode, RcOperationKind,
-        UnitAggregateProjectionKind, UnitCallReceiverOrigin, UnitConstructionTarget,
-        UnitExpressionId, UnitTypeId, UnitTypeKind,
+        UnitAggregateProjectionKind, UnitCallReceiverOrigin, UnitExpressionId, UnitTypeId,
+        UnitTypeKind,
     },
 };
 
@@ -186,13 +186,13 @@ impl RefineInputs<'_> {
                     return None;
                 }
             }
-            _ if self
-                .typed
-                .construction(id(owner_expression))
-                .is_some_and(|descriptor| {
-                    descriptor.target() == UnitConstructionTarget::IntrinsicBox
-                        && self.concrete(descriptor.result_type()) == Some(box_type)
-                }) =>
+            _ if self.typed.expression_category(id(owner_expression))
+                == Some(ExpressionCategory::Temporary)
+                && self
+                    .typed
+                    .expression_type(id(owner_expression))
+                    .and_then(|ty| self.concrete(ty))
+                    == Some(box_type) =>
             {
                 BoxValueOwner::Temporary
             }
