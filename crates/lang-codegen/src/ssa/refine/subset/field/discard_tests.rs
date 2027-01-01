@@ -26,3 +26,31 @@ fun entry(): Unit { val _ = V(9) }"#,
         });
     }
 }
+
+#[test]
+fn move_only_discard_underscore_locals_lower_and_verify() {
+    let sources = [
+        r#"fun entry(): Unit { val _ = "hello" }"#,
+        r#"class G { deinit() { println("d") } }
+fun entry(): Unit { val _ = G() }"#,
+        r#"fun entry(): Unit { val _ = listOf(1, 2, 3) }"#,
+        r#"class H(val x: Int)
+fun entry(): Unit { val h = H(1); val _ = h }"#,
+        r#"fun make(): String = "hi"
+fun entry(): Unit { val _ = make() }"#,
+    ]
+    .map(str::to_owned);
+    let outcomes = collect_sources(&sources);
+    assert_eq!(outcomes.len(), sources.len() * 2);
+    for (index, result) in outcomes.into_iter().enumerate() {
+        let program = result
+            .unwrap_or_else(|error| panic!("case={} unit={}: {error}", index / 2, index % 2 == 1));
+        verify_program(&program).unwrap_or_else(|error| {
+            panic!(
+                "case={} unit={} verify: {error:?}",
+                index / 2,
+                index % 2 == 1
+            )
+        });
+    }
+}

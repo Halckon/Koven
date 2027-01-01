@@ -683,17 +683,17 @@ impl UnitExpressionLowerer<'_> {
         if lowered == LoweredValue::Diverged {
             return Ok(lowered);
         }
-        if discards_binding {
-            if let LoweredValue::Value(value) = lowered {
-                self.transfer_owned_expression(initializer, value, span)?;
-            }
-            return Ok(LoweredValue::Unit);
-        }
         let symbol = self.declaration_symbol(name_span, SymbolKind::Variable)?;
         let declared = self
             .typed
             .symbol_type(symbol)
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
+        if discards_binding && self.typed.copyability(declared) != Copyability::MoveOnly {
+            if let LoweredValue::Value(value) = lowered {
+                self.transfer_owned_expression(initializer, value, span)?;
+            }
+            return Ok(LoweredValue::Unit);
+        }
         let lowered = match lowered {
             LoweredValue::Value(value) => {
                 let (value, transferred) =
@@ -706,7 +706,8 @@ impl UnitExpressionLowerer<'_> {
             LoweredValue::Unit => self.unit_binding_value(initializer, declared, span)?,
             LoweredValue::Diverged => unreachable!("divergence returned above"),
         };
-        if let LoweredValue::Value(value) = lowered
+        if !discards_binding
+            && let LoweredValue::Value(value) = lowered
             && let Ok(local_name) = self.sources.slice(name_span)
         {
             self.function.record_declared_debug_local(
@@ -987,11 +988,10 @@ fn parse_integer_literal(
 }
 
 fn require_value(entity: EntityId, span: Span) -> Result<ValueId, LoweringError> {
-    match entity {
-        EntityId::Value(value) => Ok(value),
-        EntityId::Place(_) | EntityId::Loan(_) => {
-            Err(lowering_error(LoweringErrorKind::InvalidModel, span))
-        }
+    if let EntityId::Value(value) = entity {
+        Ok(value)
+    } else {
+        Err(lowering_error(LoweringErrorKind::InvalidModel, span))
     }
 }
 

@@ -172,7 +172,7 @@ impl Checker<'_, '_> {
                 .is_some_and(|ty| self.nothing(ty)))
             && (take || self.delivered(initializer));
         if is_discard {
-            return supported && self.copyability_of(declared) == Copyability::Copyable;
+            return supported;
         }
         self.migrated |= supported
             && kind == VariableKind::Val
