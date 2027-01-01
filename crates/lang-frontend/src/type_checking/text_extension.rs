@@ -15,6 +15,8 @@ pub(crate) enum TextExtensionKind {
 pub enum BoundTextExtensionKind {
     /// 返回 String 的 UTF-8 字节长度。
     ByteLength,
+    /// 返回指定 UTF-8 字节偏移处的原始字节（零拷贝）。
+    ByteAt,
     /// 复制为独立的字节 Array。
     ToBytes,
     /// 按字节边界切片并返回文本 Result。
@@ -62,12 +64,15 @@ pub(crate) enum TextExtensionReturn {
     CharArray,
     /// SPEC-0886：布尔查询结果，不进入 F6 证明的封闭签名集合。
     Boolean,
+    /// C6-03：单字节零拷贝读取结果，不进入 F6 证明的封闭签名集合。
+    UByte,
 }
 
 impl BoundTextExtensionKind {
     pub(crate) fn from_name(name: &str) -> Option<Self> {
         match name {
             "byteLength" => Some(Self::ByteLength),
+            "byteAt" => Some(Self::ByteAt),
             "toBytes" => Some(Self::ToBytes),
             "sliceBytes" => Some(Self::SliceBytes),
             "checkedPlus" => Some(Self::CheckedPlus),
@@ -92,6 +97,10 @@ impl BoundTextExtensionKind {
     ) -> bool {
         let proved_kind = match self {
             Self::ByteLength => TextExtensionKind::ByteLength,
+            Self::ByteAt => {
+                return parameters == [TextSignatureType::Int]
+                    && result == TextExtensionReturn::UByte;
+            }
             Self::ToBytes => TextExtensionKind::ToBytes,
             Self::SliceBytes => TextExtensionKind::SliceBytes,
             Self::CheckedPlus => TextExtensionKind::CheckedPlus,
@@ -126,7 +135,8 @@ impl BoundTextExtensionKind {
             TextExtensionReturn::StringArray
             | TextExtensionReturn::StringArrayResult
             | TextExtensionReturn::CharArray
-            | TextExtensionReturn::Boolean => TextSignatureType::Other,
+            | TextExtensionReturn::Boolean
+            | TextExtensionReturn::UByte => TextSignatureType::Other,
         };
         super::extension_binding_kernel::text_extension_signature_matches(
             proved_kind,

@@ -53,6 +53,7 @@ impl Checker<'_> {
             {
                 TextExtensionReturn::StringArray
             }
+            Some(TypeKind::Builtin(BuiltinType::UByte)) => TextExtensionReturn::UByte,
             _ => TextExtensionReturn::Standard(self.text_signature_type(ty)),
         }
     }

@@ -17,6 +17,8 @@ enum class TextError : Display {
 
 borrow fun String.byteLength(): Int = textByteLength(this)
 
+borrow fun String.byteAt(index: Int): UByte = textByteAt(this, index)
+
 borrow fun String.toBytes(): Array<UByte> = copyByteArray(this)
 
 // The synchronous generator captures the existing borrowed parameter binding.
