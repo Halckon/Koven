@@ -7,6 +7,7 @@ use lang_frontend::{
     parser::{BinaryOperator, NameMarker},
     type_checking::{UnitAggregateProjectionReceiver, UnitItemId},
 };
+use std::collections::HashMap;
 
 impl Checker<'_, '_> {
     pub(in crate::ssa::refine::subset::container) fn inert_prefix_projection_array(
@@ -116,26 +117,26 @@ impl Checker<'_, '_> {
             return None;
         }
         // The ordinary literal-false CFG retains an unreachable structural
-        // true arm. Accept at most three already-certified independent literal
-        // outputs; each owns its own source-qualified call-return drop.
+        // true arm. Each independent literal output in its finite flat block
+        // must own a distinct source-qualified call-return drop. Index those
+        // actual points once, without an arbitrary output-count limit.
         let Statement::Block { elements: outputs } =
             ast.statements().get(*prefix_body).ok()?.payload()
         else {
             return None;
         };
-        if outputs.len() > 3 {
-            return None;
-        }
-        let prefix_drops = outputs
-            .iter()
-            .map(|output| self.exact_prefix_literal_output(*output))
-            .collect::<Option<Vec<_>>>()?;
-        if prefix_drops
-            .iter()
-            .enumerate()
-            .any(|(i, row)| prefix_drops[i + 1..].contains(row))
-        {
-            return None;
+        let drops = inputs.owned.drops();
+        let mut expected_by_point = HashMap::new();
+        let mut prefix_drops = Vec::with_capacity(outputs.len());
+        for output in outputs {
+            let row = self.exact_prefix_literal_output(*output)?;
+            let point = drops.get(row)?.point();
+            // An immutable row belongs to exactly one execution point. A
+            // repeated ordinal (or a second row at the same point) is invalid.
+            if expected_by_point.insert(point, row).is_some() {
+                return None;
+            }
+            prefix_drops.push(row);
         }
         let descriptor = plan.descriptor();
         let for_id = UnitStatementId::new(inputs.source_unit, statement);
@@ -318,9 +319,9 @@ impl Checker<'_, '_> {
             (UnitDropPoint::LoopExit(for_id), source_id),
         ];
         let index = inputs.drop_index?;
-        let drops = inputs.owned.drops();
         let mut rows = index.candidates(inputs.names, inputs.source_unit, scope.span(), drops)?;
         let mut exact = Vec::new();
+        let mut provider_rows = Vec::with_capacity(expected.len());
         for (point, target) in expected {
             let [row] = index.emission_rows(point, drops) else {
                 return None;
@@ -334,6 +335,7 @@ impl Checker<'_, '_> {
                 return None;
             }
             exact.push(*row);
+            provider_rows.push((point, *row));
         }
         exact.extend(prefix_drops.iter().copied());
         rows.sort_unstable();
@@ -363,12 +365,10 @@ impl Checker<'_, '_> {
         self.inert_expression_points(condition_id.expression(), &mut points);
         self.inert_statement_points(*prefix_body, &mut points)?;
         for point in points {
-            let expected_prefix = prefix_drops
-                .iter()
-                .copied()
-                .filter(|&row| drops[row].point() == point)
-                .collect::<Vec<_>>();
-            if index.emission_rows(point, drops) != expected_prefix.as_slice()
+            let expected_prefix = expected_by_point
+                .get(&point)
+                .map_or(&[][..], std::slice::from_ref);
+            if index.emission_rows(point, drops) != expected_prefix
                 || index
                     .first_conditional_emission(point, inputs.owned.conditional_receiver_drops())
                     .is_some()
@@ -382,9 +382,16 @@ impl Checker<'_, '_> {
                 return None;
             }
         }
-        // The admitted syntax has a bounded tree; inspect execution points
-        // of its actual nodes, not only the origin range. No other ordinary
-        // or conditional cleanup may attach to this driver.
+        // The prefix and provider points cannot share a drop ordinal.
+        // Extend the same index only after checking the complete prefix.
+        for (point, row) in provider_rows {
+            if expected_by_point.insert(point, row).is_some() {
+                return None;
+            }
+        }
+        // Inspect execution points of the finite admitted syntax, not only
+        // the origin range. No other ordinary or conditional cleanup may
+        // attach to this driver.
         let mut all = vec![UnitDropPoint::FunctionEntry(UnitItemId::new(
             inputs.source_unit,
             item,
@@ -392,11 +399,9 @@ impl Checker<'_, '_> {
         self.inert_statement_points(block, &mut all)?;
         for point in all {
             let actual = index.emission_rows(point, drops);
-            let wanted = exact
-                .iter()
-                .copied()
-                .filter(|&row| drops[row].point() == point)
-                .collect::<Vec<_>>();
+            let wanted = expected_by_point
+                .get(&point)
+                .map_or(&[][..], std::slice::from_ref);
             if actual != wanted
                 || index
                     .first_conditional_emission(point, inputs.owned.conditional_receiver_drops())

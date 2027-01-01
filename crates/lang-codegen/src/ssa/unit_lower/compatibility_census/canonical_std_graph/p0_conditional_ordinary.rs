@@ -22,6 +22,7 @@ use lang_frontend::{
         complete_compilation_unit_types, standard_environments,
     },
 };
+mod elvis_conditional_consume;
 mod paths;
 mod tm_x01_conditional_generic;
 
