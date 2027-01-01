@@ -40,12 +40,7 @@ impl Checker<'_, '_> {
                     .is_ok_and(|node| matches!(node.payload(), Expression::Name))
                 && self
                     .named_container_binding(descriptor.receiver().expression(), map_ty)
-                    .is_some_and(|symbol| {
-                        matches!(
-                            self.parameter_mode(symbol),
-                            None | Some(ParameterMode::Inout)
-                        )
-                    })
+                    .is_some_and(|symbol| self.flattened_map_remove_root(symbol))
         } else {
             (self.scalar(value_ty)
                 || matches!(
@@ -77,5 +72,54 @@ impl Checker<'_, '_> {
         let ok = self.map_query_key(key, key_ty);
         self.migrated |= ok;
         ok
+    }
+
+    /// The general parameter_mode also accepts writable captures/persistent
+    /// slots. The narrow nullable-remove contract is for an authored ordinary
+    /// direct Inout formal or the current function's formed owned local only.
+    fn flattened_map_remove_root(
+        &self,
+        symbol: lang_frontend::name_resolution::UnitSymbolId,
+    ) -> bool {
+        use crate::ssa::refine::RefineBody;
+        use lang_frontend::{
+            name_resolution::SymbolKind, ownership_checking::OwnershipBindingKind,
+        };
+
+        let inputs = self.inputs;
+        if symbol.source_unit() != inputs.source_unit
+            || inputs.function_item.is_none()
+            || inputs.function_owner.is_some()
+            || inputs.receiver.is_some()
+            || inputs.direct_capture_worker.is_some()
+            || !inputs.substitutions.is_empty()
+            || inputs.static_self.is_some()
+            || matches!(&inputs.body, RefineBody::Lambda(_))
+            || inputs.callables.values().any(|callable| {
+                callable
+                    .captures
+                    .iter()
+                    .any(|capture| capture.symbol == symbol)
+            })
+            || inputs.lives_in_slot(symbol)
+        {
+            return false;
+        }
+        if let Some(index) = inputs
+            .parameters
+            .iter()
+            .position(|formal| *formal == symbol)
+        {
+            return inputs.modes.get(index) == Some(&ParameterMode::Inout)
+                && inputs.binding_symbol_kind(symbol) == Some(SymbolKind::ValueParameter)
+                && inputs.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Exclusive);
+        }
+        inputs.binding_symbol_kind(symbol) == Some(SymbolKind::Variable)
+            && inputs.owned.binding_kind(symbol).is_none()
+            && inputs
+                .owned
+                .formed_owned_locals()
+                .binary_search(&symbol)
+                .is_ok()
     }
 }

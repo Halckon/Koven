@@ -153,6 +153,45 @@ fn nullable_remove_wider_storage_and_key_stay_unsupported() {
     }
 }
 
+// The broader ordinary Map mutation route already permits field and captured
+// storage. The flattened nullable result must not silently expand to them.
+#[test]
+fn flattened_nullable_remove_rejects_field_and_captured_roots() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    use lang_frontend::name_resolution::SymbolKind;
+
+    for (label, body) in [
+        (
+            "field",
+            "class Holder(var map: MutableMap<Int, Token?>)\nfun inspect(inout h: Holder): Unit { val result = h.map.remove(1) }",
+        ),
+        (
+            "capture",
+            "fun inspect(): Unit { var m = mutableMapOf<Int, Token?>(); val work = { val result = m.remove(1) }; work() }",
+        ),
+        (
+            "persistent-slot",
+            "fun inspect(): Unit { var m = mutableMapOf<Int, Token?>(); val work = { m = mutableMapOf<Int, Token?>() }; work(); val result = m.remove(1) }",
+        ),
+    ] {
+        let text = format!("class Token(val n: Int)\n{body}");
+        let analysis = UnitSource::analyze("lowering.ko", &text).expect("legal adjacent source");
+        analysis.assert_frontend_clean();
+        let error = analysis
+            .lower_entry(analysis.declaration("inspect", SymbolKind::Function))
+            .expect_err("only an ordinary direct formal or formed local may remove");
+        assert_eq!(
+            error.kind,
+            LoweringErrorKind::UnsupportedNode,
+            "{label}: {error:?}"
+        );
+        assert_eq!(
+            error.span.unwrap().source_id(),
+            analysis.parsed().source_id()
+        );
+    }
+}
+
 #[test]
 fn map_operands_follow_argument_control_flow() {
     for operation in [
