@@ -163,7 +163,7 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
 
 ---
 
-## C ABI v0.5 演进（进行中）
+## C ABI v0.5 演进（核心已合入 `main`：PR #1034 / `6a1ad38c7`）
 
 1. **调用方缓冲的 `inout String`（已实现，零前端变更）**：
    - C 侧签名：`int32_t fn(..., uint8_t *argN_ptr, size_t argN_cap, size_t *argN_len)`（`0=ok`、`1=buffer_too_small`）。
@@ -180,3 +180,7 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - 回调参数与返回类型当前覆盖 `Unit`、8 种定宽整数、`Boolean`、`Char`、`Float`、`Double`（含按需包含 `<stdbool.h>` 与契约注释 `non-null synchronous borrowed callback`）。
 4. **Linux x86_64 ELF CI 门禁（已新增 workflow）**：
    - 新增 `.github/workflows/c-abi-linux-elf.yml`，在 `ubuntu-26.04` 固定工具链容器中运行 `lang-codegen --lib c_abi`、`lang-cli --tests c_library_` 及 `nm -D --defined-only` 动态符号可见性检查。
+5. **后续回归矩阵（已补齐）**：
+   - 多文件声明式综合项目 `crates/lang-cli/tests/c_library_v05_combined_cli.rs`：联合验证 mixed POD `value class`、不透明句柄、`inout String` + 句柄借用 + 标量 `out_val`、`List<Double>` 视图 + 只读回调（含非规范 `bool` 返回字节 `2` 规范化），由 C11 静态/动态、C++17 动态、Python `ctypes` 调用并校验动态库导出符号白名单无内部泄漏。
+   - 独立负例矩阵 `crates/lang-cli/tests/c_library_v05_negative_cli.rs`：每项使用独立最小源码并精确断言 C ABI 拒绝原因（`inout String` 非法返回、泛型 `class` 句柄、`Koven_T` typedef 碰撞、回调 `String` 参数/返回值）及前端阶段拒绝（`inout` 回调 `UnsupportedNode`）。
+   - 纯 SSA 层直测 `inout_callback_param_is_rejected_at_ssa_layer`（`crates/lang-codegen/src/c_abi_v05_tests.rs`）：绕过前端直接验证 `EntityType::Loan { kind: LoanKind::Exclusive, target: cb_ty }` 触发 `CAbiError::UnsupportedParameter`。
