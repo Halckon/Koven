@@ -558,3 +558,59 @@ fn exclusive_loan_callback_param_is_rejected() {
         "unexpected error: {err:?}"
     );
 }
+
+#[test]
+fn inout_callback_param_is_rejected_at_ssa_layer() {
+    use crate::ssa::model::CallableSignature;
+    let mut program = Program::default();
+    let module_id = program.add_module("v05_cb_inout_param");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let cb_ty = module.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![EntityType::Value(i32_ty)],
+            returns: vec![i32_ty],
+            never_returns: false,
+        },
+    });
+    let fn_id = module
+        .add_function("bad_inout_cb", vec![], dummy_origin())
+        .expect("bad_inout_cb");
+    {
+        let f = module.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Exclusive,
+                    target: cb_ty,
+                }],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+    let err = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::same_name("bad_inout_cb")],
+    )
+    .expect_err("inout callback parameter must be rejected");
+    assert!(
+        matches!(
+            err,
+            CAbiError::UnsupportedParameter {
+                reason: "inout callback parameters are excluded from C ABI; pass as read-only borrowed callback",
+                ..
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+}
