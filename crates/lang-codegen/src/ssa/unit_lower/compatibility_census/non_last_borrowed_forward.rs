@@ -378,8 +378,38 @@ fn check(raw: &str, expected: BuiltinType, layouts: &[bool]) {
             unit.sources().slice(capture_fact.reference_span()),
             Ok("calls")
         );
-        let ((lowered, routes), generated) =
-            generated_routes::observe(|| observe(|| unit.lower_entry(main)));
+        let outer_calls = unit
+            .types()
+            .calls()
+            .iter()
+            .filter(|call| call.target() == UnitCallTarget::Declaration(outer))
+            .collect::<Vec<_>>();
+        let [outer_call] = outer_calls.as_slice() else {
+            panic!("one actual outer call");
+        };
+        let outer_call = outer_call.expression();
+        assert_eq!(outer_call.source_unit(), source);
+        let outer_span = ast
+            .expressions()
+            .get(outer_call.expression())
+            .unwrap()
+            .span();
+        assert!(outer_span.start() <= lambda_span.start() && lambda_span.end() <= outer_span.end());
+        let forward_span = ast.expressions().get(site.expression()).unwrap().span();
+        assert_eq!(forward_span.source_id(), outer_span.source_id());
+        let (((lowered, routes), generated), visited) =
+            crate::ssa::refine::route_gate_trace::observe_partial(
+                &[unit.declaration_span(main), forward_span, outer_span],
+                || {
+                    let result = generated_routes::observe(|| observe(|| unit.lower_entry(main)));
+                    crate::ssa::refine::route_gate_trace::assert_non_last_planner_sites(&[
+                        (forward_span, site),
+                        (outer_span, outer_call),
+                    ]);
+                    result
+                },
+            );
+        assert!(visited, "actual caller route visited");
         let (mut program, entry) = lowered.expect("actual normal Unit private forwarding");
         crate::ssa::verify::verify_program(&program).expect("ordinary immutable verifier");
         crate::llvm::render_verified_program_with_entry(&program, entry)

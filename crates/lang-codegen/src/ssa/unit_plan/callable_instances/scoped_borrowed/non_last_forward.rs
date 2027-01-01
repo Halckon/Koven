@@ -214,7 +214,7 @@ impl CallablePlanner<'_> {
         }
         let root = xs.symbol()?;
         let int = self.typed.types().builtin(BuiltinType::Int)?;
-        if callback.symbol() != Some(formal)
+        let signature_rejected = callback.symbol() != Some(formal)
             || root == formal
             || root.source_unit() != source
             || self.owned.binding_kind(root) != Some(OwnershipBindingKind::Shared)
@@ -238,8 +238,10 @@ impl CallablePlanner<'_> {
             || outer_sig.receiver().is_some()
             || target_sig.receiver().is_some()
             || !outer_sig.type_parameters().is_empty()
-            || !target_sig.type_parameters().is_empty()
-        {
+            || !target_sig.type_parameters().is_empty();
+        #[cfg(test)]
+        self.observe_non_last_planner(site, "non-last-signature", !signature_rejected);
+        if signature_rejected {
             return None;
         }
         let Item::Function {
