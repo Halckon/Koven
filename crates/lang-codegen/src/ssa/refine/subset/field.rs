@@ -1,5 +1,7 @@
 //! Subset rules for local variables, assignments, field replacement (SPEC-0358), and drop facts.
 mod conditional_drop;
+#[cfg(test)]
+mod discard_tests;
 pub(super) mod inline_reach;
 mod nested_owner;
 mod unused_result;
@@ -111,14 +113,11 @@ impl Checker<'_, '_> {
         if let Some(fact) = fact.cloned() {
             return self.local_borrow_binding(fact, initializer);
         }
-        if self
+        let is_discard = self
             .inputs
             .sources
             .slice(name_span)
-            .is_ok_and(|name| name == "_")
-        {
-            return false;
-        }
+            .is_ok_and(|name| name == "_");
         let symbol = self
             .inputs
             .names
@@ -155,13 +154,15 @@ impl Checker<'_, '_> {
         }
         self.note_nullable(declared);
         if self.view_or_function(declared) {
-            return self.callable_local(symbol, initializer, kind == VariableKind::Val);
+            return !is_discard
+                && self.callable_local(symbol, initializer, kind == VariableKind::Val);
         }
         self.migrated |= self.class_has_deinit(declared) || self.range_type(declared);
-        let take = super::super::nullable_local_take::source(self.inputs, initializer, declared)
-            .is_some_and(|(origin, _)| {
-                self.known.contains(&origin) && self.view_symbols.remove(&origin)
-            });
+        let take = !is_discard
+            && super::super::nullable_local_take::source(self.inputs, initializer, declared)
+                .is_some_and(|(origin, _)| {
+                    self.known.contains(&origin) && self.view_symbols.remove(&origin)
+                });
         self.migrated |= take;
         let supported = (self.unit(declared)
             || self.storage_type(declared)
@@ -170,6 +171,9 @@ impl Checker<'_, '_> {
                 .expression_type(initializer)
                 .is_some_and(|ty| self.nothing(ty)))
             && (take || self.delivered(initializer));
+        if is_discard {
+            return supported && self.copyability_of(declared) == Copyability::Copyable;
+        }
         self.migrated |= supported
             && kind == VariableKind::Val
             && self.unused_owned_result_val(statement, symbol, name_span, initializer_id, declared);
