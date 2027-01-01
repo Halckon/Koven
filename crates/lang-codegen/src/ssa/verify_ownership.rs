@@ -23,6 +23,8 @@ mod loan_rebase;
 pub(in crate::ssa) use loan_rebase::projection_returns;
 mod range;
 mod receiver_field_exchange;
+#[path = "verify_ownership/private_inline_projection.rs"]
+pub(super) mod vpl;
 use range::borrow_result;
 #[cfg(test)]
 mod borrow_return_transport_tests;
@@ -69,6 +71,7 @@ pub(super) fn verify_ownership(
     projected_returns: &BTreeSet<FunctionId>,
     errors: &mut Vec<VerifyError>,
 ) {
+    vpl::verify(function, module, errors);
     provider_lifetime::verify(function, errors);
     super::verify_operation::range_verify_signature(module, function, errors);
     let aliases = AliasRoots::for_verifier(module, function);
@@ -107,6 +110,7 @@ pub(super) fn verify_ownership(
                 &state,
                 errors,
             );
+            vpl::apply(function, instruction, &aliases, &reborrows, &state, errors);
             apply_operation(
                 module,
                 function,

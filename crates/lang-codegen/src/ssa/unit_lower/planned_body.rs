@@ -6,6 +6,10 @@ use lang_frontend::ownership_checking::UnitLoweringFacts;
 mod guarded_route;
 mod non_null_use;
 mod private_factory;
+#[cfg(any(test, feature = "project-route-observation-test-support"))]
+use completion::record_completed_legacy;
+#[cfg(any(test, feature = "project-route-observation-test-support"))]
+mod completion;
 pub(super) use non_null_use::non_null_use_spans;
 pub(super) struct PlannedBodyContext<'a> {
     pub(super) indexed_route:
@@ -281,8 +285,8 @@ impl PlannedBodyContext<'_> {
         }
         let identity_body = self
             .source_plan
-            .requires_identity_refine(plan.instance.source_token());
-        #[cfg(test)]
+            .requires_identity_refine(plan.instance.source_token())
+            || owned.indexed_lexical_borrow(self.typed, item).is_some();
         let identity_body = identity_body
             || source_plan
                 .direct_owned_field_probe()
@@ -363,7 +367,6 @@ impl PlannedBodyContext<'_> {
                 }
             };
             let inputs = crate::ssa::refine::RefineInputs {
-                #[cfg(test)]
                 direct_field_view: callable_abi.direct_field_view(plan.instance.source_token()),
                 indexed_borrow_preparation: indexed.map(|route| route.prepared),
                 direct_capture_worker: None,
@@ -969,18 +972,4 @@ impl PlannedBodyContext<'_> {
         record_completed_legacy(compatibility, lowerer.function);
         Ok(())
     }
-}
-#[cfg(any(test, feature = "project-route-observation-test-support"))]
-fn record_completed_legacy(explicit_compatibility: bool, function: &crate::ssa::model::Function) {
-    #[cfg(feature = "project-route-observation-test-support")]
-    super::generated_source_identity::project::legacy(function, explicit_compatibility);
-    #[cfg(test)]
-    super::compatibility_census::completed(
-        if explicit_compatibility {
-            "compatibility"
-        } else {
-            "legacy-no-refine-entry"
-        },
-        function,
-    );
 }

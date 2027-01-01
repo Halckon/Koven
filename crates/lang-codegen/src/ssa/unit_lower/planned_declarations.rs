@@ -124,7 +124,6 @@ pub(super) fn declare(
         &mut types,
     )?;
 
-    #[cfg(test)]
     if let Some(field) = source_plan.direct_owned_field_probe() {
         // The holder's nominal storage has the constructor origin, not the
         // nested lambda formation or its captured owner.
@@ -369,11 +368,22 @@ pub(super) fn declare(
                 {
                     return Err(refuse());
                 }
+                let result = thin.delivery.result_type();
+                if callable.return_type() != result
+                    || callable.result_source()
+                        != lang_frontend::type_checking::CallableResultSource::Owned
+                    || !matches!(typed.types().get(concrete),
+                        Some(UnitTypeKind::Function { move_only: true, parameters, return_type })
+                            if parameters.is_empty() && *return_type == result)
+                {
+                    return Err(refuse());
+                }
+                let result = types.intern(module, typed, result, parameter.span())?;
                 let physical =
                     callable_abi.token_type(&source_plan, thin.token, parameter.span())?;
                 if !matches!(module.type_kind(physical),
                     Some(crate::ssa::model::SsaTypeKind::FunctionPointer { signature })
-                        if signature.parameters.is_empty() && signature.returns.len() == 1 && !signature.never_returns
+                        if signature.parameters.is_empty() && signature.returns == [result] && !signature.never_returns
                 ) {
                     return Err(refuse());
                 }

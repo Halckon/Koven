@@ -110,6 +110,35 @@ impl Builder<'_, '_> {
         )
     }
 
+    fn begin_result_source_call(
+        &mut self,
+        id: UnitExpressionId,
+        source: BorrowSourceLoan<UnitExpressionId>,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        self.body.forward_plans.source_call(id, source, span)?;
+        self.body.branch_plans.source_call(id, source, span)?;
+        self.body.nested_plans.source_call(id, source, span)?;
+        self.body.bounded_plans.source_call(id, source, span)?;
+        self.body.single_plans.source_call(id, source, span)?;
+        self.body.multi_plans.source_call(id, source, span)?;
+        if source.call() != id {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
+        Ok(())
+    }
+
+    /// The narrow receiver route has already checked and indexed the source descriptor.
+    pub(super) fn lower_map_receiver_operand(
+        &mut self,
+        map: UnitMapRequireValueDescriptor,
+        source: BorrowSourceLoan<UnitExpressionId>,
+        span: Span,
+    ) -> Result<Option<(Slot, Vec<Slot>)>, LoweringError> {
+        self.begin_result_source_call(map.expression(), source, span)?;
+        self.lower_map_require_result_descriptor(map.expression().expression(), map, source, span)
+    }
+
     fn lower_result_call_with_operand(
         &mut self,
         expression: ExpressionId,
@@ -125,15 +154,7 @@ impl Builder<'_, '_> {
         } = evidence;
         let actual = self.ungrouped_expr(expression)?;
         let id = self.unit(actual);
-        self.body.forward_plans.source_call(id, source, span)?;
-        self.body.branch_plans.source_call(id, source, span)?;
-        self.body.nested_plans.source_call(id, source, span)?;
-        self.body.bounded_plans.source_call(id, source, span)?;
-        self.body.single_plans.source_call(id, source, span)?;
-        self.body.multi_plans.source_call(id, source, span)?;
-        if source.call() != id {
-            return Err(error(LoweringErrorKind::MissingFact, span));
-        }
+        self.begin_result_source_call(id, source, span)?;
         if self.inputs.typed.map_require_value(id).is_some() {
             return self.lower_map_require_result(actual, source, span);
         }
@@ -391,7 +412,21 @@ impl Builder<'_, '_> {
             .typed
             .map_require_value(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        if source.call() != id || source.argument() != descriptor.receiver() {
+        self.lower_map_require_result_descriptor(expression, descriptor, source, span)
+    }
+
+    fn lower_map_require_result_descriptor(
+        &mut self,
+        expression: ExpressionId,
+        descriptor: UnitMapRequireValueDescriptor,
+        source: BorrowSourceLoan<UnitExpressionId>,
+        span: Span,
+    ) -> Result<Option<(Slot, Vec<Slot>)>, LoweringError> {
+        let id = self.unit(expression);
+        if descriptor.expression() != id
+            || source.call() != id
+            || source.argument() != descriptor.receiver()
+        {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
         let receiver = descriptor.receiver().expression();

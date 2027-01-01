@@ -1,0 +1,8 @@
+value class Entry(val label: String) { fun emit(row: String): Unit { println(this.label); println(row) } }
+fun visit(inout m: MutableMap<String, Entry>): Boolean {
+    return m.withValue("a", { value -> println(value.label) })
+}
+fun main(): Unit {
+    var m = mutableMapOf("a" to Entry("old"))
+    println("${visit(&m)}")
+}

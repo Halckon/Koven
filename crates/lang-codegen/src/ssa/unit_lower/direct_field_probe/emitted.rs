@@ -7,6 +7,8 @@ use crate::ssa::model::{
 };
 use crate::ssa::verify::{VerifiedProgram, verify_program_for_lowering};
 mod deinit;
+mod ordinary_returns;
+pub(in crate::ssa) use ordinary_returns::{OwnedReturnSource, verify_ordinary_owned_returns};
 
 struct Evidence {
     literal: crate::ssa::model::InstructionId,
@@ -381,6 +383,20 @@ fn replay(
         prefix,
         tail_literal: tail_literal.id,
     })
+}
+
+/// Replay the real ordinary emitted object, not the private request route.
+pub(in crate::ssa) fn verify_ordinary(
+    program: &crate::ssa::model::Program,
+    entry: FunctionId,
+    view: &OwnedCompilationUnitView<'_, '_>,
+    request: Request,
+) {
+    let verified = verify_program_for_lowering(program).expect("ordinary SSA must verify");
+    assert!(
+        replay(&verified, entry, view, request).is_some(),
+        "ordinary source, owner, invocation, return and deinit identity must match"
+    );
 }
 
 pub(in crate::ssa) fn exercise(

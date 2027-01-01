@@ -123,6 +123,7 @@ pub(in crate::ssa::unit_lower) fn lower(
     let mut thunks = vec![(
         thin_id,
         RefineThunk {
+            mbc02_field: None,
             direct_capture_call: None,
             enclosing: None,
             expression: thin,

@@ -205,7 +205,9 @@ pub(in crate::ssa) fn verify(function: &Function, errors: &mut Vec<VerifyError>)
             Some(TerminatorKind::NullableLoanBranch { .. })
         )
     });
+    let private_projection = !function.private_inline_receipts.is_empty();
     if !has_nullable_borrow
+        && !private_projection
         && !function.instructions.iter().any(|instruction| {
             matches!(
                 instruction.operation,
@@ -343,6 +345,19 @@ pub(in crate::ssa) fn verify(function: &Function, errors: &mut Vec<VerifyError>)
                 | Operation::SharedHeapFieldLoan { base: loan, .. }
                 | Operation::SharedHeapPayloadLoan { source: loan }
                 | Operation::ExclusiveHeapFieldLoan { base: loan, .. } => {
+                    let reference = state.loans.get(&loan).cloned();
+                    if reference.as_ref().is_some_and(|reference| !reference.live) {
+                        errors.push(VerifyError {
+                            kind: VerifyErrorKind::LoanInactive { loan },
+                            location: VerifyLocation::Instruction(*id),
+                            origin: Some(instruction.origin.clone()),
+                        });
+                        return;
+                    }
+                    reference
+                }
+                Operation::PrivateExclusiveInlineFieldLoan(projection) => {
+                    let loan = projection.base;
                     let reference = state.loans.get(&loan).cloned();
                     if reference.as_ref().is_some_and(|reference| !reference.live) {
                         errors.push(VerifyError {

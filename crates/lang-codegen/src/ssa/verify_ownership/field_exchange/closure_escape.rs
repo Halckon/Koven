@@ -550,6 +550,10 @@ const REASON: &str = "borrowed closure cannot escape through owned value deliver
 
 pub(in crate::ssa) struct TypeCaptures {
     may_contain: Vec<bool>,
+    narrow_writers: std::collections::BTreeMap<
+        crate::ssa::model::FunctionId,
+        (crate::ssa::model::InstructionId, crate::ssa::model::LoanId),
+    >,
     #[cfg(test)]
     stats: ClassificationStats,
 }
@@ -621,9 +625,28 @@ impl TypeCaptures {
         }
         Self {
             may_contain,
+            narrow_writers: Default::default(),
             #[cfg(test)]
             stats,
         }
+    }
+
+    pub(in crate::ssa) fn with_narrow_writers(
+        mut self,
+        verified: std::collections::BTreeMap<
+            crate::ssa::model::FunctionId,
+            (crate::ssa::model::InstructionId, crate::ssa::model::LoanId),
+        >,
+    ) -> Self {
+        self.narrow_writers = verified;
+        self
+    }
+
+    pub(in crate::ssa) fn narrow_writer(
+        &self,
+        function: crate::ssa::model::FunctionId,
+    ) -> Option<(crate::ssa::model::InstructionId, crate::ssa::model::LoanId)> {
+        self.narrow_writers.get(&function).copied()
     }
 
     pub(in crate::ssa) fn contains(&self, ty: SsaTypeId) -> bool {

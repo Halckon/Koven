@@ -1,6 +1,5 @@
 //! compilation-unit concrete storage type 到 SSA type identity/layout 的映射。
 
-#[cfg(test)]
 mod direct_field;
 mod map;
 mod stored_callable;

@@ -91,6 +91,7 @@ mod temporary_delivery;
 mod tested_field;
 mod thread;
 mod value;
+mod vpl01;
 mod when;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -229,6 +230,7 @@ pub(super) struct Builder<'i, 'a> {
     nested_borrowed_rebind: first_borrowed_rebind::State,
     selected_list: Option<super::OwnedNestedSite>,
     scoped_rhs: Option<(UnitSymbolId, crate::ssa::unit_plan::scoped_owned::Rhs)>,
+    vpl_call: Option<UnitExpressionId>,
 }
 
 pub(super) fn build(

@@ -1,0 +1,8 @@
+fun callOnce(own callback: move () -> Long): Long = callback()
+fun relay(own relayBody: move () -> Long): Long = callOnce(relayBody)
+fun main(): Unit {
+    val value = 20
+    val result = relay(move { 21L })
+    println("${result}")
+    println("${value}")
+}

@@ -1,0 +1,28 @@
+value class Entry(val label: String) {
+    fun emit(row: String, ok: Boolean): Result<Unit, String> {
+        println(this.label)
+        println(row)
+        if (!ok) { return Err("failed") }
+        return Ok(Unit)
+    }
+}
+fun writeRow(inout sinks: MutableMap<String, Entry>, key: String, row: String, ok: Boolean): Result<Unit, String> {
+    if (key !in sinks) { sinks.put(key.clone(), Entry("fresh")) }
+    sinks.requireValue(key).emit(row, ok)?
+    return Ok(Unit)
+}
+fun report(outcome: Result<Unit, String>): Unit {
+    when (outcome) {
+        is Ok -> println("ok")
+        is Err -> println(outcome.error)
+    }
+}
+fun main(): Unit {
+    var sinks = mutableMapOf("a" to Entry("old"))
+    report(writeRow(&sinks, "a", "first", true))
+    report(writeRow(&sinks, "b", "second", true))
+    report(writeRow(&sinks, "a", "third", false))
+    // Mutate again only after the propagated error's loan has ended.
+    sinks.put("c", Entry("after"))
+    report(writeRow(&sinks, "c", "fourth", true))
+}

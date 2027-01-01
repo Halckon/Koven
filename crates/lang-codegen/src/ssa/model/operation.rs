@@ -522,6 +522,7 @@ pub(crate) enum Operation {
         base: LoanId,
         field: usize,
     },
+    PrivateExclusiveInlineFieldLoan(definition::PrivateInlineProjection),
     /// Project a shared heap-owner loan, or the current Inout receiver, to a shared field.
     SharedHeapFieldLoan {
         base: LoanId,
@@ -902,6 +903,7 @@ impl Operation {
             | Self::ExclusiveHeapFieldLoan { base, .. } => {
                 vec![EntityId::Loan(*base)]
             }
+            Self::PrivateExclusiveInlineFieldLoan(projection) => projection.entities(),
             Self::SharedLoanRebase { root, source } => {
                 vec![EntityId::Loan(*root), EntityId::Loan(*source)]
             }
@@ -972,6 +974,10 @@ pub(crate) enum ScalarConstant {
 #[cfg(test)]
 #[path = "operation/map_with_tests.rs"]
 mod map_with_tests;
+
+#[cfg(test)]
+#[path = "operation/map_callback_field_receipt_tests.rs"]
+mod map_callback_field_receipt_tests;
 
 #[path = "operation/file.rs"]
 mod file;

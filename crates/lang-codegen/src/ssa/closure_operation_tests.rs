@@ -4,6 +4,7 @@ use lang_frontend::source::SourceMap;
 mod capture_loan_tests;
 mod escape_tests;
 mod exclusive_capture_tests;
+mod narrow_writer_wrapper;
 mod steady_capture_tests;
 
 use super::{

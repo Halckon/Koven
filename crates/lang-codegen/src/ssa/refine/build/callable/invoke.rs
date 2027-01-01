@@ -69,12 +69,11 @@ impl Builder<'_, '_> {
                 }));
             }
         }
-        #[cfg(test)]
         if let Some((field, view_ty)) = self.inputs.direct_field()
-            && self.unit(expression) == field.source.invoke
+            && let Some(request) = field.invocation(self.unit(expression))
         {
             let (view, loans, reads) =
-                self.lend_direct_owned_field(field.source, view_ty, root, span)?;
+                self.lend_direct_owned_field(request, view_ty, root, span)?;
             self.pending_call_loans.extend(loans.iter().copied());
             return Ok(Some(PreparedCallee::Lent { view, loans, reads }));
         }

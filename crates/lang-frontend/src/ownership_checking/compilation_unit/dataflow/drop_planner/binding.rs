@@ -139,6 +139,12 @@ impl DropPlanner<'_, '_> {
                 declaration: marker_span(name),
                 scope_depth: self.scope_depth,
             });
+            super::receiver_loan_end::vpl01_private::record_local_formation(
+                self,
+                symbol,
+                initializer,
+                state,
+            );
             #[cfg(feature = "loan-observation-test-support")]
             super::row03_private::bound(self, id, initializer, symbol, state);
             #[cfg(any(test, feature = "loan-observation-test-support"))]

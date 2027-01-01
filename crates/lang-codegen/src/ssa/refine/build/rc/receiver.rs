@@ -59,6 +59,33 @@ impl Builder<'_, '_> {
         let Some(receiver) = descriptor.receiver() else {
             return Ok(None);
         };
+        if let Some(proof) = self.inputs.map_receiver_result(call, descriptor) {
+            let Some((operand, mut loans)) = self.lower_map_receiver_operand(
+                proof.map,
+                proof.source,
+                self.span(proof.inner.expression()),
+            )?
+            else {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            };
+            let target = self.ssa_type(self.c(receiver.ty()), span)?;
+            if self.body.slots[operand.0]
+                != (EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                })
+            {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            self.body
+                .receiver_plans
+                .enter(call, Some(&proof.receiver), &self.bindings, span)?;
+            loans.push(operand);
+            return Ok(Some(Receiver::Ready { operand, loans }));
+        }
+        if self.inputs.map_receiver_requires_proof(receiver.origin()) {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
         if let Some(proof) = self
             .inputs
             .receiver_scalar_return(call)

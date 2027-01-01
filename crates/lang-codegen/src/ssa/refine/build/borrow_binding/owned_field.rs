@@ -27,10 +27,14 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Option<(Slot, Vec<Slot>)>, LoweringError> {
         let mut root = self.ungrouped_expr(initializer)?;
+        let owner = self
+            .inputs
+            .indexed_lexical_initializer_owner(self.unit(root));
         #[cfg(all(test, feature = "loan-observation-test-support"))]
-        if let Some(owner) =
+        let owner = owner.or_else(|| {
             crate::ssa::refine::brx04_private::initializer(self.inputs, self.unit(root))
-        {
+        });
+        if let Some(owner) = owner {
             if !self.bindings.contains_key(&owner) || self.borrowed.contains_key(&owner) {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }

@@ -50,6 +50,9 @@ impl Checker<'_> {
                     && let Some(symbol) = self.marker_symbol(*name).copied()
                 {
                     self.formed_owned_locals.push(symbol);
+                    if self.indexed_lexical_index.is_some() {
+                        self.indexed_lexical_formed.insert(symbol);
+                    }
                 }
                 if let Item::Variable { name, .. } = self
                     .parsed

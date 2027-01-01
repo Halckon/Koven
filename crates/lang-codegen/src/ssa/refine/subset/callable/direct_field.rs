@@ -11,12 +11,10 @@ impl Checker<'_, '_> {
         values: &[ExpressionId],
     ) -> Option<bool> {
         let (field, _) = self.inputs.direct_field()?;
-        if id != field.source.invoke {
-            return None;
-        }
-        let request = field.source;
+        let request = field.invocation(id)?;
         let supported = descriptor.target() == UnitCallTarget::FunctionValue
             && descriptor.receiver().is_none()
+            && descriptor.return_type() == field.return_type
             && values.is_empty()
             && self.id(callee) == request.projection
             && self.known.contains(&request.holder)

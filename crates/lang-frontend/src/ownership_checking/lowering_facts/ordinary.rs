@@ -3,10 +3,46 @@ use super::*;
 use crate::name_resolution::UnitSymbolId;
 
 impl UnitLoweringFacts for CompilationUnitOwnership {
+    fn vpl01(
+        &self,
+        typed: &crate::type_checking::CompilationUnitTypes,
+        call: UnitExpressionId,
+    ) -> Option<&UnitVpl01Receipt> {
+        self.matches_raw_types(typed).then_some(())?;
+        if self.has_constant_control_facts()
+            || !self.diagnostics().is_empty()
+            || !self.deferred().is_empty()
+        {
+            return None;
+        }
+        self.vpl01.get(&call)?.as_ref()
+    }
+
+    fn vpl01_in_function(
+        &self,
+        typed: &crate::type_checking::CompilationUnitTypes,
+        function: crate::type_checking::UnitItemId,
+    ) -> Option<&UnitVpl01Receipt> {
+        let call = self.vpl01_by_function.get(&function).copied().flatten()?;
+        self.vpl01(typed, call)
+            .filter(|proof| proof.function() == function)
+    }
+
     fn box_shared_argument(&self, call: UnitExpressionId) -> Option<&UnitBoxSharedArgumentFact> {
         self.published_box_shared_argument(call)
     }
 
+    fn indexed_lexical_borrow(
+        &self,
+        typed: &crate::type_checking::CompilationUnitTypes,
+        item: crate::type_checking::UnitItemId,
+    ) -> Option<&UnitIndexedLexicalBorrow> {
+        self.matches_raw_types(typed).then_some(())?;
+        if !self.diagnostics().is_empty() || !self.deferred().is_empty() {
+            return None;
+        }
+        self.indexed_lexical_borrows.get(&item)
+    }
     fn indexed_copy_field_owner(
         &self,
         member: UnitExpressionId,

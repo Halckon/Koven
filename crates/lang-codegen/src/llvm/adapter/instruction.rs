@@ -36,6 +36,12 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 "scoped packs must immediately feed a direct call",
             ));
         }
+        if matches!(
+            instruction.operation,
+            Operation::PrivateExclusiveInlineFieldLoan(_)
+        ) {
+            return self.lower_instruction_place(instruction, Vec::new());
+        }
         let results = if matches!(
             instruction.operation,
             Operation::SharedTaggedPayloadLoan { .. }
@@ -226,6 +232,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 self.lower_instruction_container(instruction, results)?
             }
             Operation::CaptureSlot(slot) => self.lower_capture_slot(instruction, *slot)?,
+            Operation::PrivateExclusiveInlineFieldLoan(_) => {
+                unreachable!("private inline loan dispatched above")
+            }
             Operation::FieldPlace { .. }
             | Operation::SharedFieldLoan { .. }
             | Operation::SharedHeapFieldLoan { .. }

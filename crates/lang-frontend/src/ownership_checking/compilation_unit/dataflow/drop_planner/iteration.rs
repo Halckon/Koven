@@ -561,6 +561,21 @@ impl DropPlanner<'_, '_> {
                     super::owner_transport::origin_probe::Event::BorrowRegistered(loan.clone()),
                 );
             }
+            super::receiver_loan_end::vpl01_private::record(
+                self,
+                state.lambda,
+                &state.values,
+                &Action::EndCallLoan(loan.clone()),
+                super::receiver_loan_end::vpl01_private::Phase::Begin,
+            );
+            #[cfg(feature = "loan-observation-test-support")]
+            super::receiver_loan_end::mbc02_private::record(
+                self,
+                state.lambda,
+                state.iterations.is_empty(),
+                &Action::EndCallLoan(loan.clone()),
+                true,
+            );
             state.pending_loans.push(super::model::PendingLoan(
                 Action::EndCallLoan(loan.clone()),
                 self.loop_boundaries.len(),
@@ -614,6 +629,13 @@ impl DropPlanner<'_, '_> {
                     super::owner_transport::origin_probe::Event::ReceiverRegistered(fact.clone()),
                 );
             }
+            super::receiver_loan_end::vpl01_private::record(
+                self,
+                state.lambda,
+                &state.values,
+                &Action::EndReceiverLoan(fact.clone()),
+                super::receiver_loan_end::vpl01_private::Phase::Begin,
+            );
             state.pending_loans.push(super::model::PendingLoan(
                 Action::EndReceiverLoan(fact.clone()),
                 self.loop_boundaries.len(),

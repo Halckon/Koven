@@ -16,6 +16,7 @@ pub(in crate::ssa) mod brx04_private;
 pub(in crate::ssa) mod build;
 mod input_proofs;
 mod named_rotation_entry;
+mod narrow_writer_wrapper;
 pub(in crate::ssa) use named_rotation_entry::{
     NamedRotationInputs, NamedRotationThunkRole, emit_named_rotation, emit_named_rotation_thunk,
 };
@@ -29,6 +30,7 @@ mod control_bridge_receipt;
 mod cursor_projection;
 #[cfg(test)]
 pub(in crate::ssa) mod initializer_probe;
+pub(in crate::ssa) mod inline_projection_authority;
 #[cfg(test)]
 pub(in crate::ssa) mod map_replacement_probe;
 #[cfg(test)]
@@ -64,6 +66,8 @@ pub(crate) mod loan_receipt;
 pub(crate) mod loop_receipt;
 mod map_exit;
 mod map_field;
+mod map_receiver_result;
+pub(in crate::ssa) mod mbc02_field;
 #[deny(dead_code)]
 pub(crate) mod multi_receipt;
 #[deny(dead_code)]
@@ -139,6 +143,7 @@ pub(in crate::ssa) struct RefineThunkCapture {
 /// A lambda thunk instance lowered by the refinement layer (ADR-0034 §1).
 #[derive(Clone, Debug)]
 pub(in crate::ssa) struct RefineThunk {
+    pub(in crate::ssa) mbc02_field: Option<Box<mbc02_field::Receipt>>,
     pub(in crate::ssa) enclosing: Option<UnitExpressionId>,
     pub(in crate::ssa) expression: lang_frontend::type_checking::UnitExpressionId,
     pub(in crate::ssa) body: StatementId,
@@ -288,7 +293,6 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     pub(in crate::ssa) function_ids: &'a BTreeMap<UnitFunctionInstanceKey, FunctionId>,
     pub(in crate::ssa) source_plan: &'a UnitCallablePlan,
     pub(in crate::ssa) source_token: SourceToken,
-    #[cfg(test)]
     pub(in crate::ssa) direct_field_view: Option<SsaTypeId>,
     pub(in crate::ssa) direct_capture_worker: Option<DirectCaptureWorker>,
     pub(in crate::ssa) direct_capture_calls:
@@ -367,7 +371,31 @@ struct BorrowedElement {
 }
 
 impl RefineInputs<'_> {
-    #[cfg(test)]
+    fn indexed_lexical(
+        &self,
+    ) -> Option<&lang_frontend::ownership_checking::UnitIndexedLexicalBorrow> {
+        let item =
+            lang_frontend::type_checking::UnitItemId::new(self.source_unit, self.function_item?);
+        let proof = self.owned.indexed_lexical_borrow(self.typed, item)?;
+        self.drop_index?.validate_indexed_lexical(self, proof)?;
+        Some(proof)
+    }
+
+    fn indexed_lexical_index_owner(&self, id: UnitExpressionId) -> Option<UnitSymbolId> {
+        let proof = self.indexed_lexical()?;
+        (proof.address().expression() == id).then_some(proof.owner())
+    }
+
+    fn indexed_lexical_initializer_owner(&self, id: UnitExpressionId) -> Option<UnitSymbolId> {
+        let proof = self.indexed_lexical()?;
+        (proof.initializer() == id).then_some(proof.owner())
+    }
+
+    fn indexed_lexical_field(&self, id: UnitExpressionId) -> bool {
+        self.indexed_lexical()
+            .is_some_and(|proof| proof.fields().iter().any(|row| row.expression() == id))
+    }
+
     fn direct_field(
         &self,
     ) -> Option<(
@@ -559,7 +587,7 @@ pub(in crate::ssa) fn lower_routed(
         ));
     }
     if let Some(thin) = thin_owned_worker {
-        thin_owned::checked_body(inputs, thin, &body)?;
+        thin_owned::checked_body(inputs, thin, &body, types)?;
     }
     #[cfg(test)]
     two_receiver_plan_test_support::record(function.id(), &body);

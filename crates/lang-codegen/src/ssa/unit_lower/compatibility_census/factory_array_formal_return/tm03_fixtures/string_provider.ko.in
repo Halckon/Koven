@@ -1,0 +1,14 @@
+package app
+fun make(): Array<String> {
+    println("make")
+    return arrayOf("skip", "eight", "nine")
+}
+fun f(mode: Int): Int {
+    for (item in make()) {
+        if (item=="skip") { continue }
+        if (mode == 9) { return mode }
+        println("visit")
+        if (mode == 1) { break }
+    }
+    return 0
+}

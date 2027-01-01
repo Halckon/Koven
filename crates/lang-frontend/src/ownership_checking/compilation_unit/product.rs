@@ -209,6 +209,31 @@ impl CompilationUnitOwnership {
         } else {
             Default::default()
         };
+        // The source call table remains the authority. The per-item index is
+        // only a one-formation admission projection; duplicate, incomplete,
+        // or competing candidates permanently poison that authored item.
+        let mut vpl01 = std::collections::BTreeMap::new();
+        let mut vpl01_by_function = std::collections::BTreeMap::new();
+        if successful
+            && raw_complete
+            && dataflow.deferred.is_empty()
+            && dataflow.short_circuits.is_none()
+        {
+            for (function, call, receipt) in dataflow.vpl01 {
+                let candidate = receipt
+                    .as_ref()
+                    .filter(|proof| proof.function() == function && proof.site().call == call)
+                    .map(|_| call);
+                vpl01_by_function
+                    .entry(function)
+                    .and_modify(|row| *row = None)
+                    .or_insert(candidate);
+                vpl01.entry(call).and_modify(|row| *row = None).or_insert(
+                    receipt
+                        .filter(|proof| proof.function() == function && proof.site().call == call),
+                );
+            }
+        }
         Self {
             when_observation,
             nullable_lexical_resource,
@@ -330,6 +355,8 @@ impl CompilationUnitOwnership {
             } else {
                 Default::default()
             },
+            vpl01,
+            vpl01_by_function,
             guarded_capture_layouts: if successful && dataflow.deferred.is_empty() {
                 dataflow
                     .guarded_capture_inputs
@@ -561,6 +588,11 @@ impl CompilationUnitOwnership {
             named_drop_targets: Self::index_named_drop_targets(&dataflow.drops),
             drops: dataflow.drops,
             indexed_copy_reads: dataflow.indexed_copy_reads,
+            indexed_lexical_borrows: if successful && dataflow.deferred.is_empty() {
+                dataflow.indexed_lexical_borrows
+            } else {
+                Default::default()
+            },
             conditional_receiver_drops: dataflow.conditional_receiver_drops,
             conditional_owners: dataflow.conditional_owners,
             captures,

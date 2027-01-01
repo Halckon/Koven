@@ -128,7 +128,6 @@ fn same_offset_cleanup_facts_obey_the_real_scoped_refine_predicate() {
             .intern_source(UnitFunctionInstanceKey::for_entry(function.id()))
             .unwrap();
         let checked = RefineInputs {
-            #[cfg(test)]
             direct_field_view: None,
             direct_capture_calls: None,
             direct_capture_worker: None,

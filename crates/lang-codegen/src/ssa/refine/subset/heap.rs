@@ -41,7 +41,6 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn class_seen(&self, ty: UnitTypeId, active: &mut BTreeSet<UnitTypeId>) -> bool {
-        #[cfg(test)]
         if let Some((field, _)) = self.inputs.direct_field()
             && ty == field.source.holder_type
         {
@@ -301,7 +300,6 @@ impl Checker<'_, '_> {
                     && delivery.evaluation_index() == index
                     && self.adaptable(value.expression(), parameter)
                     && {
-                        #[cfg(test)]
                         if let Some((field, _)) = self.inputs.direct_field()
                             && id == field.source.constructor
                         {

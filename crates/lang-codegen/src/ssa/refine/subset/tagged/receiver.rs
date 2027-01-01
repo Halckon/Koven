@@ -128,12 +128,27 @@ impl Checker<'_, '_> {
     pub(in crate::ssa::refine::subset) fn receiver_call(&mut self, call: ExpressionId) -> bool {
         let id = self.id(call);
         let typed = self.inputs.typed;
-        let Some(receiver) = typed.call(id).and_then(|descriptor| descriptor.receiver()) else {
+        let Some(descriptor) = typed.call(id) else {
+            return false;
+        };
+        let Some(receiver) = descriptor.receiver() else {
             return false;
         };
         let Ok(call_node) = self.inputs.parsed.ast().expressions().get(call) else {
             return false;
         };
+        if let Some(proof) = self.inputs.map_receiver_result(id, descriptor) {
+            let valid = self.map_require_value_descriptor(
+                proof.inner.expression(),
+                proof.source,
+                proof.map,
+            );
+            self.migrated |= valid;
+            return valid;
+        }
+        if self.inputs.map_receiver_requires_proof(receiver.origin()) {
+            return false;
+        }
         let receiver_fact = self.inputs.single_receiver_facts.map_or_else(
             || self.inputs.owned.receiver_fact(id),
             |index| index.receiver(self.inputs.owned, id),

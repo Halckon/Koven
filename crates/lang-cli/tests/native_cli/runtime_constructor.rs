@@ -396,3 +396,23 @@ fn prebound_map_callback_choice_keeps_capture_live_across_a_miss() {
         }
     }
 }
+
+#[test]
+fn mbc02_inline_field_direct_map_callback_runs_both_entries() {
+    for (source, stdout) in [
+        (
+            include_str!("../fixtures/mbc02-shared-value-field.ko.in"),
+            b"old\ntrue\n".as_slice(),
+        ),
+        (
+            include_str!("../fixtures/mbc02-inout-value-field.ko.in"),
+            b"old\ntrue\n".as_slice(),
+        ),
+        (
+            include_str!("../fixtures/mbc02-inout-value-capture-field.ko.in"),
+            b"old\nfixed\ntrue\n".as_slice(),
+        ),
+    ] {
+        assert_both_native_entries(source, stdout);
+    }
+}

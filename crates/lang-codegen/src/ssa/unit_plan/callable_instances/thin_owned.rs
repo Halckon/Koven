@@ -4,7 +4,7 @@ use lang_frontend::{
     ast::ItemId,
     ownership_checking::{UnitDropFact, UnitDropPoint, UnitThinOwnedDelivery},
     parser::{FunctionBody, FunctionForm, NameMarker},
-    type_checking::BuiltinType,
+    type_checking::CallableResultSource,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +91,7 @@ impl CallablePlanner<'_> {
                     .ok_or_else(|| lowering_error(LoweringErrorKind::UnsupportedNode, span))?;
                 let (source_decl, source_formal) = source.delivery.destination();
                 if !matches!(source.exit, ThinOwnedExit::Relay { forward, .. } if forward == receipt)
+                    || receipt.result_type() != source.delivery.result_type()
                     || receipt.relay_source()
                         != Some((
                             source.delivery.call(),
@@ -136,7 +137,8 @@ impl CallablePlanner<'_> {
                 mapping.mode(),
             ) != (0, 0, ParameterMode::Value)
             || call.receiver().is_some()
-            || call.borrow_return().is_some()
+            || call.result_source() != CallableResultSource::Owned
+            || call.return_type() != delivery.result_type()
             || call.aborts()
             || self.owned.call_may_dispatch(site) != Some(true)
             || !self.owned.call_argument_completed(argument)
@@ -250,11 +252,7 @@ impl CallablePlanner<'_> {
         let [formal] = signature.parameters() else {
             return Err(miss());
         };
-        let int = self
-            .typed
-            .types()
-            .builtin(BuiltinType::Int)
-            .ok_or_else(miss)?;
+        let result_type = delivery.result_type();
         if symbol.source_unit() != template.source_unit
             || formal.symbol() != Some(symbol)
             || formal.mode() != ParameterMode::Value
@@ -262,13 +260,14 @@ impl CallablePlanner<'_> {
             || self.typed.expression_type(argument) != Some(formal.ty())
             || !matches!(self.typed.types().get(formal.ty()), Some(UnitTypeKind::Function {
                 move_only: true, parameters, return_type
-            }) if parameters.is_empty() && *return_type == int)
-            || inner.return_type() != int
-            || signature.return_type() != int
-            || call.return_type() != int
+            }) if parameters.is_empty() && *return_type == result_type)
+            || inner.return_type() != result_type
+            || signature.return_type() != result_type
+            || signature.result_source() != CallableResultSource::Owned
+            || call.return_type() != result_type
             || !matches!(name.payload(), Expression::Name)
             || inner.receiver().is_some()
-            || inner.borrow_return().is_some()
+            || inner.result_source() != CallableResultSource::Owned
             || inner.aborts()
             || self.owned.call_may_dispatch(invocation) != Some(true)
         {
@@ -286,7 +285,13 @@ impl CallablePlanner<'_> {
                 .scoped_evidence
                 .unique_named_row(self.owned.drops(), symbol)
                 .ok_or_else(refused)?;
-            if drop.point() != UnitDropPoint::CallReturn(invocation)
+            // An unknown owning function formal is conservatively lexical in
+            // a resource-bearing Unit. This exact expression body evaluates
+            // and delivers its result before the ControlTransfer cleanup;
+            // both points retire the same sole formal before its Return.
+            if !matches!(drop.point(),
+                UnitDropPoint::CallReturn(at) | UnitDropPoint::ControlTransfer(at)
+                    if at == invocation)
                 || drop.value_origin() != marker
                 || drop.is_conditional_temporary()
             {
@@ -305,6 +310,7 @@ impl CallablePlanner<'_> {
                 return Err(refused());
             };
             if from.is_some()
+                || forward.result_type() != result_type
                 || forward.relay_source() != Some((site, argument, declaration, symbol))
                 || inner.target() != UnitCallTarget::Declaration(forward.destination().0)
                 || !matches!(arguments.as_slice(), [operand] if operand.value == forward.argument().expression())

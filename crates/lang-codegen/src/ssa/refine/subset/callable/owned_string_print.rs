@@ -547,17 +547,44 @@ impl Checker<'_, '_> {
         };
         let callee = self.id(*callee);
         let arg = self.id(argument.value);
+        let index = inputs.drop_index?;
+        let string = inputs.typed.types().builtin(BuiltinType::String)?;
+        // Grouping preserves the syntactic place but not the expression ID.
+        // The original argument is still the exact CallReturn loan operand;
+        // only field-projection lookup follows the authenticated group chain.
+        let mut operand_chain = vec![arg];
+        let mut leaf = argument.value;
+        while let Expression::Group { expression: inner } =
+            ast.expressions().get(leaf).ok()?.payload()
+        {
+            let group = self.id(leaf);
+            if index.r06_projection_present(inputs.typed, group) {
+                return None;
+            }
+            leaf = *inner;
+            operand_chain.push(self.id(leaf));
+        }
+        if !operand_chain.iter().all(|&operand| {
+            inputs.typed.expression_type(operand) == Some(string)
+                && inputs.typed.expression_category(operand) == Some(ExpressionCategory::Place)
+                && inputs.typed.expression_falls_through(operand) == Some(true)
+                && index
+                    .fresh_non_null_use(operand, inputs.typed.non_null_uses())
+                    .is_none()
+        }) {
+            return None;
+        }
         let Expression::Member {
             receiver,
             safe: false,
             ..
-        } = ast.expressions().get(argument.value).ok()?.payload()
+        } = ast.expressions().get(leaf).ok()?.payload()
         else {
             return None;
         };
         let receiver = self.id(*receiver);
-        let index = inputs.drop_index?;
-        let projection = *index.r06_projection(inputs.typed, arg)?;
+        let leaf = self.id(leaf);
+        let projection = *index.r06_projection(inputs.typed, leaf)?;
         if !type_arguments.is_empty()
             || argument.named_prefix.is_some()
             || argument.mode_marker.is_some()
@@ -569,7 +596,7 @@ impl Checker<'_, '_> {
                 ast.expressions().get(receiver.expression()).ok()?.payload(),
                 Expression::Name
             )
-            || projection.expression() != arg
+            || projection.expression() != leaf
             || projection.kind() != UnitAggregateProjectionKind::Field
             || projection.receiver()
                 != lang_frontend::type_checking::UnitAggregateProjectionReceiver::Expression(
@@ -600,12 +627,16 @@ impl Checker<'_, '_> {
             UnitDropPoint::FunctionEntry(UnitItemId::new(inputs.source_unit, item)),
             UnitDropPoint::AfterExpression(callee),
             UnitDropPoint::AfterExpression(receiver),
-            UnitDropPoint::AfterExpression(arg),
             UnitDropPoint::AfterExpression(call),
             UnitDropPoint::CallReturn(call),
         ];
         points
             .into_iter()
+            .chain(
+                operand_chain
+                    .into_iter()
+                    .map(UnitDropPoint::AfterExpression),
+            )
             .all(|point| {
                 index.emission_rows(point, drops).is_empty()
                     && index

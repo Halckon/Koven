@@ -161,7 +161,6 @@ fn lower_request(
         #[cfg(test)]
         None,
         Some(request),
-        #[cfg(test)]
         None,
     )?;
     let id = roots.get(&entry).copied().ok_or_else(|| {
@@ -201,7 +200,6 @@ pub(super) fn plan(
         None,
         None,
         Some(request),
-        #[cfg(test)]
         None,
     )
 }
