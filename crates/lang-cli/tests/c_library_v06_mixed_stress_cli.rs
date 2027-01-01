@@ -175,8 +175,32 @@ int main(void) {
         if (c_receipt_total(cur) != 100 + 30 * (i + 1)) return 5;
     }
 
+    // Verify status == 1 (buffer_too_small) still writes required length and owned handle.
+    {
+        uint8_t small[2] = { 'o', 'k' };
+        size_t small_len = 2;
+        Koven_Receipt *short_next = NULL;
+        int32_t st = c_process_batch(
+            small,
+            sizeof(small),
+            &small_len,
+            cur,
+            items,
+            3,
+            format_cb,
+            &state,
+            &short_next
+        );
+        if (st != 1 || small_len != 5 || !short_next) return 7;
+        if (c_receipt_total(short_next) != 100 + 30 * 301 || c_receipt_tag_len(short_next) != 5) {
+            Receipt_free(short_next);
+            return 8;
+        }
+        Receipt_free(short_next);
+    }
+
     Receipt_free(cur);
-    if (state.calls != 300) return 6;
+    if (state.calls != 301) return 6;
 
     printf("v06_mixed_stress ok\n");
     return 0;
