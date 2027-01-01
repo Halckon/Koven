@@ -50,6 +50,7 @@ use scalar_text::control;
 mod channel;
 mod tagged;
 mod thread;
+mod tm_x01_float;
 #[cfg(test)]
 pub(super) mod trim_gate_probe;
 use super::{RefineBody, RefineInputs};
@@ -440,6 +441,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                 || checker.bounded_constructed_generic_borrow().is_some()
                 || checker.linear_scalar_body()
                 || checker.closed_float_scalar_loop()
+                || checker.tm_x01_float_conditional()
                 || checker.literal_or_same_root_string_driver()
                 || checker.tm03b_owned_literal_string_driver()
                 || checker.r05_owner_driver()
