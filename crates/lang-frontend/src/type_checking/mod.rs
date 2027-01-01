@@ -344,6 +344,9 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::StreamInfo
                     | FileOperation::StreamIsTerminal
                     | FileOperation::EnvironmentRead
+                    | FileOperation::Metadata
+                    | FileOperation::HandleMetadata
+                    | FileOperation::DirectoryCreate
             )
         })
         .map(|operation| {
@@ -440,6 +443,10 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         FileOperation::StreamInfo,
         FileOperation::StreamIsTerminal,
         FileOperation::EnvironmentRead,
+        // SPEC-1595：元数据与目录创建原语同样追加在末尾。
+        FileOperation::Metadata,
+        FileOperation::HandleMetadata,
+        FileOperation::DirectoryCreate,
     ] {
         let symbol = names
             .declare_function(operation.primitive_name())

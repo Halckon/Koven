@@ -34,7 +34,7 @@ const BLKSIZE_BITS: u32 = (std::mem::size_of::<libc::blksize_t>() * 8) as u32;
 const INFO_BYTES: u64 = 32;
 
 impl<'ctx> Natives<'ctx> {
-    fn declare_fstat(
+    pub(super) fn declare_fstat(
         &self,
         llvm: &LlvmModule<'ctx>,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
@@ -48,7 +48,7 @@ impl<'ctx> Natives<'ctx> {
 
     /// 把 `data`（`size` 字节）包成 `{ i64 size, ptr data }` 句柄并返回其地址；句柄分配失败时
     /// 释放 `data` 并返回 [`ALLOCATION_FAILED`]。
-    fn return_buffer_handle(
+    pub(super) fn return_buffer_handle(
         &self,
         b: &Builder<'ctx>,
         function: FunctionValue<'ctx>,
@@ -78,7 +78,7 @@ impl<'ctx> Natives<'ctx> {
         Ok(())
     }
 
-    fn return_status(
+    pub(super) fn return_status(
         &self,
         b: &Builder<'ctx>,
         status: IntValue<'ctx>,

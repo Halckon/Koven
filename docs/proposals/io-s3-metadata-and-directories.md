@@ -1,6 +1,6 @@
 # IO-S3 文件元数据与目录创建：接口与宿主映射论证
 
-> **性质**：非规范候选设计 · **状态**：未启用（2026-12-31 随 SPEC-1594 提出；§4 五项已裁定，合同见 [SPEC-1595](../specs/drafts/v0.107/1595-io-s3-file-metadata-and-directories.md)） · **读取时机**：起草 IO-S3 的 Spec 与 Guide 增量时 · **唯一真源**：本页的候选接口、宿主映射与待裁定项；现行语义以 [Guide](../guide/README.md) 为准
+> **性质**：非规范候选设计 · **状态**：接口已按 Guide v0.108 实施；本页论证本身未启用（2026-12-31 随 SPEC-1594 提出；§4 五项已裁定，合同与验收见 [SPEC-1595](../archive/specs/1595-io-s3-file-metadata-and-directories.md)） · **读取时机**：起草 IO-S3 的 Spec 与 Guide 增量时 · **唯一真源**：本页的候选接口、宿主映射与待裁定项；现行语义以 [Guide](../guide/README.md) 为准
 
 本文不修改或启用任何 Guide 规则，不批准 Spec，不授权实现。来源：《Koven V1 独立标准库能力开发交接》§5（IO-S3），
 基线为 SPEC-1594（Guide v0.107）。下文的接口名、字段与错误归类都是候选。

@@ -110,6 +110,20 @@ pub(crate) enum FileCall<L, V> {
     EnvironmentRead {
         name: L,
     },
+    /// SPEC-1595：`fileMetadata(path, follow)`：路径 stat／lstat 到同布局句柄或负分类码（Long）。
+    Metadata {
+        path: L,
+        follow: V,
+    },
+    /// SPEC-1595：`fileHandleMetadata(handle)`：借用凭据 fstat 到同布局句柄或负分类码（Long）。
+    HandleMetadata {
+        handle: L,
+    },
+    /// SPEC-1595：`directoryCreate(path, all)`：单级或逐级 mkdir，返回 0 或负分类码。
+    DirectoryCreate {
+        path: L,
+        all: V,
+    },
 }
 
 impl<L: Copy, V: Copy> FileCall<L, V> {
@@ -197,6 +211,17 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 stream: value(stream)?,
             },
             Self::EnvironmentRead { name } => FileCall::EnvironmentRead { name: loan(name)? },
+            Self::Metadata { path, follow } => FileCall::Metadata {
+                path: loan(path)?,
+                follow: value(follow)?,
+            },
+            Self::HandleMetadata { handle } => FileCall::HandleMetadata {
+                handle: loan(handle)?,
+            },
+            Self::DirectoryCreate { path, all } => FileCall::DirectoryCreate {
+                path: loan(path)?,
+                all: value(all)?,
+            },
         })
     }
 
@@ -211,6 +236,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::DirectoryLoad { path, .. }
             | Self::SinkOpen { path, .. }
             | Self::SourceOpen { path }
+            | Self::Metadata { path, .. }
+            | Self::DirectoryCreate { path, .. }
             | Self::EnvironmentRead { name: path } => Some(path),
             _ => None,
         }
@@ -229,7 +256,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
     /// SPEC-1593：共享借用的 `FileHandle`（若有）。
     pub(crate) const fn handle_loan(self) -> Option<L> {
         match self {
-            Self::SinkWrite { handle, .. } | Self::SourceRead { handle, .. } => Some(handle),
+            Self::SinkWrite { handle, .. }
+            | Self::SourceRead { handle, .. }
+            | Self::HandleMetadata { handle } => Some(handle),
             _ => None,
         }
     }
@@ -267,6 +296,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::LoadedByte { handle, index } => vec![handle, index],
             Self::WriteAt { offset, .. } => vec![offset],
             Self::SinkOpen { append, .. } => vec![append],
+            Self::Metadata { follow, .. } => vec![follow],
+            Self::DirectoryCreate { all, .. } => vec![all],
             Self::Adopt { descriptor } => vec![descriptor],
             Self::Close { handle } => vec![handle],
             Self::Write { .. }
@@ -274,6 +305,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::DirectorySync { .. }
             | Self::SinkWrite { .. }
             | Self::SourceOpen { .. }
+            | Self::HandleMetadata { .. }
             | Self::EnvironmentRead { .. } => Vec::new(),
         }
     }
@@ -305,6 +337,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::StreamInfo { .. } => "file.stream_info ",
             Self::StreamIsTerminal { .. } => "file.stream_is_terminal ",
             Self::EnvironmentRead { .. } => "system.environment_read ",
+            Self::Metadata { .. } => "file.metadata ",
+            Self::HandleMetadata { .. } => "file.handle_metadata ",
+            Self::DirectoryCreate { .. } => "file.directory_create ",
         }
     }
 
@@ -328,6 +363,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 | Self::StdinReadBytes { .. }
                 | Self::StreamInfo { .. }
                 | Self::EnvironmentRead { .. }
+                | Self::Metadata { .. }
+                | Self::HandleMetadata { .. }
         )
     }
 

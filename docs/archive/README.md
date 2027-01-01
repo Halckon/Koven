@@ -93,3 +93,4 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.105 任意精度数值启用账本](migrations/v0.105-enablement.md)
 - [v0.106 文件输出流启用账本](migrations/v0.106-enablement.md)
 - [v0.107 文件读取流与宿主信息启用账本](migrations/v0.107-enablement.md)
+- [v0.108 文件元数据与目录创建启用账本](migrations/v0.108-enablement.md)

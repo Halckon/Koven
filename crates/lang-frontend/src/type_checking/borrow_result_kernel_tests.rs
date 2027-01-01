@@ -107,7 +107,10 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
             | FileOperation::SourceRead
             | FileOperation::StdinReadBytes
             | FileOperation::StreamInfo
-            | FileOperation::EnvironmentRead => BuiltinType::Long,
+            | FileOperation::EnvironmentRead
+            // SPEC-1595：两个元数据原语同样产出打包句柄。
+            | FileOperation::Metadata
+            | FileOperation::HandleMetadata => BuiltinType::Long,
             _ => BuiltinType::Int,
         };
         assert!(matches!(result, B(builtin) if builtin == expected));

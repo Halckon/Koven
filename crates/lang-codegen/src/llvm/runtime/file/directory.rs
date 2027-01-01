@@ -28,7 +28,7 @@ const D_NAME_OFFSET: u64 = std::mem::offset_of!(libc::dirent, d_name) as u64;
 const ST_MODE_OFFSET: u64 = std::mem::offset_of!(libc::stat, st_mode) as u64;
 const ST_SIZE_OFFSET: u64 = std::mem::offset_of!(libc::stat, st_size) as u64;
 pub(super) const STAT_SIZE: usize = std::mem::size_of::<libc::stat>();
-const MODE_BITS: u32 = (std::mem::size_of::<libc::mode_t>() * 8) as u32;
+pub(super) const MODE_BITS: u32 = (std::mem::size_of::<libc::mode_t>() * 8) as u32;
 const _: () = assert!(std::mem::size_of::<libc::off_t>() == 8);
 
 /// `directory.rs` 内部使用的 libc 声明与可增长缓冲类型 `{ ptr data, i64 len, i64 cap }`。

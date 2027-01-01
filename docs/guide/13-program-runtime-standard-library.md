@@ -1,8 +1,8 @@
-# Koven v0.107：程序入口、Runtime 与标准库
+# Koven v0.108：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.107） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.108） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.107 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.108 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -377,19 +377,11 @@ Long 的十进制格式化复用既有 Display 合同，不新增竞争的格式
 
 ### String 长度与可恢复连接
 
-所有 live String 的 UTF-8 字节数不超过 Int.MAX_VALUE（2147483647），保留 target usize 内部布局。
-字面量超限是编译诊断（`L0168`）；argv 超限是在进入 main 前的 operational failure；有显式上限的 IO
-超限返回 LimitExceeded；动态 `+` 超限在发布结果前 Abort。不能仅在 byteLength 处截断或转换。
-`text.checkedPlus(other: String): String?` 以调用期 shared Borrow 各求值一次、保持两输入 owner，
-返回精确拼接的新独立 String owner；仅长度超限返回 null，分配失败仍 Abort，不承诺恢复 OOM。
-成功结果与 `+` 的内容和所有权一致。该表面不增加 Result 连接或 TextError.LengthExceeded。
-插值的拼接与其他无 Result 的动态 String 创建同样遵守上限；可恢复拼接使用 checkedPlus。
-Path.join 若结果长度超限返回分类 LimitExceeded 的 IoError。解码输入 Array 的 size 已受 Int 上限约束；
-不能因内部 target usize 可表示更长数据而发布违反上限的 String。clone 不扩大已有长度。
+所有 live String 的 UTF-8 字节数不超过 Int.MAX_VALUE（2147483647），保留 target usize 内部布局。字面量超限是编译诊断（`L0168`）；argv 超限是在进入 main 前的 operational failure；有显式上限的 IO超限返回 LimitExceeded；动态 `+` 超限在发布结果前 Abort。不能仅在 byteLength 处截断或转换。`text.checkedPlus(other: String): String?` 以调用期 shared Borrow 各求值一次、保持两输入 owner，返回精确拼接的新独立 String owner；仅长度超限返回 null，分配失败仍 Abort，不承诺恢复 OOM。成功结果与 `+` 的内容和所有权一致。该表面不增加 Result 连接或 TextError.LengthExceeded。插值的拼接与其他无 Result 的动态 String 创建同样遵守上限；可恢复拼接使用 checkedPlus。Path.join 若结果长度超限返回分类 LimitExceeded 的 IoError。解码输入 Array 的 size 已受 Int 上限约束；不能因内部 target usize 可表示更长数据而发布违反上限的 String。clone 不扩大已有长度。
 
 ### 同步 IO 与资源责任
 
-便利文件、标准流与[文件输出流](#文件输出流-filesink)同步阻塞，不隐式创建线程。`FileSink`（v0.106）与 [`FileSource`](#文件读取流-filesource-与标准输入原始字节)（v0.107）是显式流 owner，其余流 owner 仍由后继合同定义。路径使用 UTF-8 String，拒绝内嵌 NUL，不展开 `~`、环境变量或通配符。相对路径以进程工作目录解释，不规范化大小写，不承诺沙箱隔离或消除检查与使用之间的竞争。
+便利文件、标准流、[文件输出流](#文件输出流-filesink)、元数据与目录创建同步阻塞，不隐式创建线程。`FileSink`（v0.106）与 [`FileSource`](#文件读取流-filesource-与标准输入原始字节)（v0.107）是显式流 owner，其余流 owner 仍由后继合同定义。路径使用 UTF-8 String，拒绝内嵌 NUL，不展开 `~`、环境变量或通配符。相对路径以进程工作目录解释，不规范化大小写，不承诺沙箱隔离或消除检查与使用之间的竞争。
 
 | 公开接口 | 合同 |
 |---|---|
@@ -410,12 +402,10 @@ Path.join 若结果长度超限返回分类 LimitExceeded 的 IoError。解码�
 | `File.source(path: String): Result<FileSource, IoError>`（v0.107） | 返回前只读打开并拒绝目录；`read` 与 `own close` 见[文件读取流](#文件读取流-filesource-与标准输入原始字节) |
 | `stdin.readBytes(maxBytes: Int): Result<Array<UByte>?, IoError>`（v0.107） | 一次读取原始字节，EOF 为 null，可与 readLine 按调用顺序混用 |
 | `stdin`／`stdout`／`stderr` 的 `info()`、`isTerminal()`（v0.107） | 只读的[标准流信息](#标准流信息与环境变量)，不公开描述符 |
+| `File.metadata(path: String)`／`File.linkMetadata(path: String)`：`Result<FileMetadata, IoError>`（v0.108） | stat／lstat 快照：种类、普通文件大小与修改时间纳秒，见[文件元数据与目录创建](#文件元数据与目录创建) |
+| `Directory.create(path: String)`／`Directory.createAll(path: String)`：`Result<Unit, IoError>`（v0.108） | 单级／逐级创建目录；`File.isSameFile` 与读写流的 `metadata()` 同节 |
 
-`koven.io.IoErrorKind` 公开七个稳定 case：InvalidInput、NotFound、PermissionDenied、
-InvalidEncoding、LimitExceeded、Interrupted 与 Other。普通 MoveOnly class
-`IoError(kind: IoErrorKind, operation: String, path: String?, description: String)`
-提供同名公开只读字段与普通构造器，并实现预声明接口 `Display`（`toString()` 返回 `"<operation>: <description>"`，可直接作为 `main(): Result<Unit, IoError>` 的错误类型）。它独立持有操作、路径和描述。描述供人阅读，跨平台
-错误合同以稳定分类、操作和适用路径为准。
+`koven.io.IoErrorKind` 公开七个稳定 case：InvalidInput、NotFound、PermissionDenied、InvalidEncoding、LimitExceeded、Interrupted 与 Other。普通 MoveOnly class `IoError(kind: IoErrorKind, operation: String, path: String?, description: String)` 提供同名公开只读字段与普通构造器，并实现预声明接口 `Display`（`toString()` 返回 `"<operation>: <description>"`，可直接作为 `main(): Result<Unit, IoError>` 的错误类型）。它独立持有操作、路径和描述。描述供人阅读，跨平台错误合同以稳定分类、操作和适用路径为准。
 #### Path.join 词法拼接
 
 `koven.io.Path` 是公开具名单例 object。join 在调用期以 Borrow 读取两项 UTF-8
@@ -589,6 +579,14 @@ EINTR 自动重试，File 不产生 Interrupted。`writeBytes` 和 `writeText` �
 `stdin`、`stdout`、`stderr` 各提供（v0.107）`info(): Result<StreamInfo, IoError>` 与 `isTerminal(): Boolean`，只读查询继承的描述符，不公开描述符数字，不关闭或改变标准流。`info` 对描述符读取一次元信息，失败（如该流已关闭）返回 Other，`operation` 为 `"stdin.info"`、`"stdout.info"` 或 `"stderr.info"`，`path = null`。`koven.io.StreamKind` 公开 File、Directory、Pipe、Terminal、CharacterDevice、Socket、Other 七个 case，Terminal 是宿主 isatty 认可的字符设备。普通 MoveOnly class `StreamInfo(kind: StreamKind, size: Long?, position: Long?, blockSize: Long?)` 提供同名公开只读字段与普通构造器：`size` 只对 File 为宿主文件大小（总大小，不扣除继承的读取位置），`position` 只对 File 为查询时的当前偏移（宿主拒绝定位时为 null），`blockSize` 为宿主报告的正块大小，没有时为 null，不伪造固定值；其余字段为 null，用户构造的值不受这些约束。字段是查询时的快照。`isTerminal()` 只看宿主 isatty，不读环境变量，任何失败都为 false。
 
 `koven.system.getenv(name: String): Result<String?, IoError>`（v0.107）以 Borrow 读取 name，只读取进程当前环境：变量不存在返回 null，空值返回空 String，值不是严格 UTF-8 时返回 InvalidEncoding，不替换字节；name 为空、含 `=` 或 NUL 时返回 InvalidInput，不访问宿主。错误的 `operation` 为 `"getenv"`，`path = null`。Koven 不提供修改环境的接口。
+
+#### 文件元数据与目录创建
+
+`koven.io.FileMetadata(kind: DirectoryEntryKind, size: Long?, modifiedTimeNanos: Long?)`（v0.108）是普通 MoveOnly class，提供同名公开只读字段与普通构造器，不含权限与所有者，用户构造的值不受下述约束。`File.metadata(path)` 对路径做一次 stat，跟随末段链接（与便利文件读写一致）；`File.linkMetadata(path)` 不跟随末段链接，末段是链接时 kind 为 Symlink。`size` 只对 File 为宿主文件大小，其余种类为 null；`modifiedTimeNanos` 为自 Unix 纪元起的纳秒数，允许负值（1970 年以前），宿主不提供或 `秒 × 10⁹ + 纳秒` 的结果超出 Long 范围时为 null，不回绕；精度由文件系统决定，不承诺单调。路径含 NUL 时返回 InvalidInput 且不访问宿主，空路径交给宿主（NotFound），宿主失败按[宿主原因表](#便利文件读写)分类，EINTR 重试；`operation` 为 `"File.metadata"` 或 `"File.linkMetadata"`，`path` 独立持有原路径。`File.isSameFile(a, b): Result<Boolean, IoError>` 先检查 a、再检查 b 是否含 NUL，然后先 stat a、再 stat b（均跟随链接），比较设备与 inode 而不公开二者；失败返回所涉路径的错误（a 失败时不查询 b），`operation` 为 `"File.isSameFile"`。结果只表示两次查询各自看到的对象，不消除检查与使用之间的竞争。
+
+`FileSource.metadata()` 与 `FileSink.metadata()`（v0.108）对打开时得到的同一描述符做一次 fstat，只在调用期间共享借用接收者，不移动读写位置，不按路径重新查找（打开后路径改名、重建或删除都不影响结果）；大小表示宿主已看到的文件状态，不承诺包含尚未 flush 的缓冲写入。失败按宿主原因表分类，`operation` 为 `"FileSource.metadata"` 或 `"FileSink.metadata"`，`path` 为打开时的原路径，失败后流仍可使用或关闭。
+
+`Directory.create(path)` 与 `Directory.createAll(path)`（v0.108）返回 `Result<Unit, IoError>`，以 Borrow 读取实参；新目录按宿主默认 0777 受 umask 约束，不提供权限或所有者参数。路径含 NUL 时返回 InvalidInput 且不访问宿主；空路径交给宿主（NotFound），逐级创建不因没有任何一级而成功。`create` 只建最后一级，父目录必须存在；已存在的对象（不论类型，含根目录）返回 Other，description 为 `"already exists"`。`createAll` 去掉重复与末尾分隔，只剩分隔的绝对路径视为根目录，从首段起逐级创建：某级已存在时跟随链接复核，是目录（含指向目录的链接）则继续，否则返回 Other，description 为 `"already exists and is not a directory"`；复核失败（对象在两步之间消失）按宿主原因表分类且不重试，其余失败同样按宿主原因表分类。失败时已建成的上级目录保留，不回滚，也不报告建到哪一级；复核不消除路径竞态。「已存在」不新增 IoErrorKind case，description 供人阅读，程序不应匹配它来判断已存在。`operation` 为 `"Directory.create"` 或 `"Directory.createAll"`。
 
 #### 标准流与便利文件
 

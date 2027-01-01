@@ -9,6 +9,7 @@ package koven.io
 // -4 表示条目数超过 maxEntries，-8 负的宿主文件大小，-9 打包结果超过 Int 上限。
 // SPEC-1432：-10 表示定位写越过文件末尾，对外映射到 InvalidInput。
 // SPEC-1594：-7 也表示分块读取遇到 EOF（本次没有字节）；-11 表示读流打开的是目录。
+// SPEC-1595：-12 表示单级创建遇到已存在的对象，-13 表示逐级创建遇到已存在但不是目录的对象。
 
 private fun completeFileOperation(): Unit {}
 
@@ -136,6 +137,42 @@ public object File {
         }
         return Ok(FileSource(fileAdopt(fd), path.clone()))
     }
+
+    // SPEC-1595：stat，跟随末段链接（与便利文件读写一致）。
+    public fun metadata(path: String): Result<FileMetadata, IoError> =
+        pathMetadata(path, 1, "File.metadata")
+
+    // SPEC-1595：lstat，末段是链接时 kind 为 Symlink。
+    public fun linkMetadata(path: String): Result<FileMetadata, IoError> =
+        pathMetadata(path, 0, "File.linkMetadata")
+
+    // SPEC-1595：先查 a 再查 b；任一失败即返回该路径的错误。只比较两次查询各自看到的对象。
+    public fun isSameFile(a: String, b: String): Result<Boolean, IoError> {
+        if (fileHasNul(a)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.isSameFile", a.clone(), "path contains NUL"))
+        }
+        if (fileHasNul(b)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.isSameFile", b.clone(), "path contains NUL"))
+        }
+        val first = fileMetadata(a, 1)
+        if (first < 0L) {
+            return Err(fileStatusError(first.toInt(), "File.isSameFile", a))
+        }
+        val second = fileMetadata(b, 1)
+        if (second < 0L) {
+            fileRelease(first)
+            return Err(fileStatusError(second.toInt(), "File.isSameFile", b))
+        }
+        var same = true
+        var index = 24
+        while (index < 40) {
+            if (fileLoadedByte(first, index) != fileLoadedByte(second, index)) { same = false }
+            index = index + 1
+        }
+        fileRelease(first)
+        fileRelease(second)
+        return Ok(same)
+    }
 }
 
 // SPEC-1594：把分块读取交出的句柄复制为独立数组并释放句柄。
@@ -164,6 +201,10 @@ public value class FileSource(private val handle: FileHandle, private val path: 
         }
         return Ok(loadedChunk(chunk))
     }
+
+    // SPEC-1595：fstat 打开时的同一描述符；只读借用，不移动读取位置，不按路径重新查找。
+    public fun metadata(): Result<FileMetadata, IoError> =
+        handleMetadata(fileHandleMetadata(this.handle), "FileSource.metadata", this.path)
 
     public own fun close(): Result<Unit, IoError> {
         val (handle, path) = this
@@ -197,6 +238,10 @@ public value class FileSink(private val handle: FileHandle, private val path: St
 
     // 没有库缓冲：直接成功，不调用宿主，不承诺持久化。
     public fun flush(): Result<Unit, IoError> = Ok(completeFileOperation())
+
+    // SPEC-1595：fstat 打开时的同一描述符；大小是宿主已看到的状态。
+    public fun metadata(): Result<FileMetadata, IoError> =
+        handleMetadata(fileHandleMetadata(this.handle), "FileSink.metadata", this.path)
 
     public own fun close(): Result<Unit, IoError> {
         val (handle, path) = this
@@ -354,6 +399,68 @@ public class DirectoryEntry(
     public val size: Long?
 )
 
+// SPEC-1595：一次元数据快照。size 只对 File 有值；modifiedTimeNanos 是自 Unix 纪元起的纳秒数（可为负），
+// 宿主不提供或超出 Long 范围时为 null。不含权限与所有者。构造器公开，用户构造的值不受这些约束。
+public class FileMetadata(
+    public val kind: DirectoryEntryKind,
+    public val size: Long?,
+    public val modifiedTimeNanos: Long?
+)
+
+// 句柄布局见 runtime：byte 0 kind，byte 1 flags（bit0 size、bit1 modifiedTimeNanos），8／16 起为 i64 LE，
+// 24..40 是只供 isSameFile 比较的设备与 inode。最高字节按有符号读，负的时间不会溢出。
+private fun metadataLong(handle: Long, at: Int): Long {
+    var value = fileLoadedByte(handle, at + 7).toLong()
+    if (value >= 128L) { value = value - 256L }
+    var offset = 7
+    while (offset > 0) {
+        offset = offset - 1
+        value = value * 256L + fileLoadedByte(handle, at + offset).toLong()
+    }
+    return value
+}
+
+private fun metadataField(handle: Long, flag: Int, at: Int): Long? {
+    if (fileLoadedByte(handle, 1).toInt() / flag % 2 == 0) { return null }
+    return metadataLong(handle, at)
+}
+
+private fun handleMetadata(handle: Long, own operation: String, path: String): Result<FileMetadata, IoError> {
+    if (handle < 0L) {
+        return Err(fileStatusError(handle.toInt(), operation, path))
+    }
+    val metadata = FileMetadata(
+        directoryKind(fileLoadedByte(handle, 0).toInt()),
+        metadataField(handle, 1, 8),
+        metadataField(handle, 2, 16)
+    )
+    fileRelease(handle)
+    return Ok(metadata)
+}
+
+private fun pathMetadata(path: String, follow: Int, own operation: String): Result<FileMetadata, IoError> {
+    if (fileHasNul(path)) {
+        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "path contains NUL"))
+    }
+    return handleMetadata(fileMetadata(path, follow), operation, path)
+}
+
+// SPEC-1595：已存在归 Other，description 写明已存在；description 不是可编程判断的合同。
+private fun directoryCreated(path: String, all: Int, own operation: String): Result<Unit, IoError> {
+    if (fileHasNul(path)) {
+        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "path contains NUL"))
+    }
+    val status = directoryCreate(path, all)
+    if (status == 0) { return Ok(completeFileOperation()) }
+    if (status == -12) {
+        return Err(IoError(IoErrorKind.Other, operation, path.clone(), "already exists"))
+    }
+    if (status == -13) {
+        return Err(IoError(IoErrorKind.Other, operation, path.clone(), "already exists and is not a directory"))
+    }
+    return Err(fileStatusError(status, operation, path))
+}
+
 private fun directoryStatusError(status: Int, path: String): IoError {
     if (status == -1) {
         return IoError(IoErrorKind.NotFound, "Directory.list", path.clone(), "directory or entry not found")
@@ -492,4 +599,12 @@ public object Directory {
     // Guide 13：非递归，排除 . 与 ..，结果无顺序保证；读取元信息不跟随链接。
     public fun list(path: String, maxEntries: Int): Result<Array<DirectoryEntry>, IoError> =
         directoryEntries(path, maxEntries)
+
+    // SPEC-1595：单级，已存在（不论类型）即失败；新目录 0777 受 umask 约束。
+    public fun create(path: String): Result<Unit, IoError> =
+        directoryCreated(path, 0, "Directory.create")
+
+    // SPEC-1595：逐级创建；已存在的对象跟随链接复核为目录才继续，失败不回滚已建成的上级目录。
+    public fun createAll(path: String): Result<Unit, IoError> =
+        directoryCreated(path, 1, "Directory.createAll")
 }

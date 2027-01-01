@@ -17,6 +17,7 @@ use super::stdout_write::{ERRNO_ACCESSOR, declare};
 use super::*;
 
 mod directory;
+mod metadata;
 mod persistence;
 mod process_exit;
 mod read_line;
@@ -71,6 +72,10 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) stream_info: FunctionValue<'ctx>,
     pub(in crate::llvm) stream_is_terminal: FunctionValue<'ctx>,
     pub(in crate::llvm) environment_read: FunctionValue<'ctx>,
+    /// SPEC-1595：路径与已打开描述符的元数据，以及单级／逐级目录创建（见 [`metadata`]）。
+    pub(in crate::llvm) metadata: FunctionValue<'ctx>,
+    pub(in crate::llvm) handle_metadata: FunctionValue<'ctx>,
+    pub(in crate::llvm) directory_create: FunctionValue<'ctx>,
 }
 
 /// 构造 helper 时共享的类型与 libc 声明。
@@ -162,6 +167,9 @@ impl<'ctx> FileRuntime<'ctx> {
             stream_info: natives.define_stream_info(llvm, stream_is_terminal)?,
             stream_is_terminal,
             environment_read: natives.define_environment_read(llvm)?,
+            metadata: natives.define_metadata(llvm)?,
+            handle_metadata: natives.define_handle_metadata(llvm)?,
+            directory_create: natives.define_directory_create(llvm)?,
         })
     }
 }

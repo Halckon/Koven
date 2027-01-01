@@ -129,6 +129,10 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
         "streamInfo",
         "streamIsTerminal",
         "environmentRead",
+        // SPEC-1595：元数据与目录创建的三个原语。
+        "fileMetadata",
+        "fileHandleMetadata",
+        "directoryCreate",
     ]);
     let actual = first_names
         .symbols()
