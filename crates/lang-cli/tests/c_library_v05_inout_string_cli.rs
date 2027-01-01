@@ -71,6 +71,14 @@ fun appendAndNonEmpty(inout s: String, suffix: String): Boolean {
     s = s + suffix
     return s.length > 0
 }
+
+value class AppendStats(val oldLen: Int, val newLen: Int)
+
+fun appendWithStats(inout s: String, suffix: String): AppendStats {
+    val oldLen = s.length
+    s = s + suffix
+    return AppendStats(oldLen, s.length)
+}
 "#;
 
 const C11_INOUT_STRING_HOST: &str = r#"
@@ -212,6 +220,25 @@ int main(int argc, char **argv) {
         return 12;
     }
 
+    // 10. Combined inout String + POD struct return via out_val
+    uint8_t pbuf[16] = "hi";
+    size_t plen = 2;
+    AppendStats stats = { -1, -1 };
+    rc = c_append_with_stats(pbuf, sizeof(pbuf), &plen, (const uint8_t *)" there", 6, &stats);
+    if (rc != 0 || plen != 8 || memcmp(pbuf, "hi there", 8) != 0 || stats.oldLen != 2 || stats.newLen != 8) {
+        fprintf(stderr, "append_with_stats mismatch: rc=%d plen=%zu old=%d new=%d\n", rc, plen, stats.oldLen, stats.newLen);
+        return 13;
+    }
+    uint8_t psmall[4] = "hi";
+    plen = 2;
+    stats.oldLen = -1;
+    stats.newLen = -1;
+    rc = c_append_with_stats(psmall, sizeof(psmall), &plen, (const uint8_t *)" there", 6, &stats);
+    if (rc != 1 || plen != 8 || stats.oldLen != 2 || stats.newLen != 8) {
+        fprintf(stderr, "append_with_stats too_small mismatch: rc=%d plen=%zu old=%d new=%d\n", rc, plen, stats.oldLen, stats.newLen);
+        return 14;
+    }
+
     printf("c11_v05_inout_string ok\n");
     return 0;
 }
@@ -273,6 +300,8 @@ fn cli_builds_v05_inout_string_and_enforces_guards() {
             "tagAndCount:c_tag_and_count",
             "--export",
             "appendAndNonEmpty:c_append_and_non_empty",
+            "--export",
+            "appendWithStats:c_append_with_stats",
         ]);
         assert_eq!(
             out.status.code(),
@@ -485,7 +514,7 @@ fn cli_builds_v05_inout_string_and_enforces_guards() {
     let bad_stderr = String::from_utf8_lossy(&bad_out.stderr);
     assert!(
         bad_stderr.contains(
-            "inout String parameters are only supported on Unit- or scalar-returning functions"
+            "inout String parameters are only supported on Unit-, scalar-, or POD-struct-returning functions"
         ),
         "unexpected stderr:\n{bad_stderr}"
     );

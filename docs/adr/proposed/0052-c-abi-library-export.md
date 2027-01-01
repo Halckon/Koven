@@ -167,7 +167,7 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
 
 1. **调用方缓冲的 `inout String`（已实现，零前端变更）**：
    - C 侧签名：`int32_t fn(..., uint8_t *argN_ptr, size_t argN_cap, size_t *argN_len)`（`0=ok`、`1=buffer_too_small`）。
-   - 支持 `Unit` 返回及标量直接返回（组合标量返回时在末尾追加 `T *out_val` 并对 `out_val == NULL` 执行运行时中止，返回值保持 `int32_t` 状态码）；组合其他返回形态（如 `String`、可空值、POD 结构体）时编译期硬拒绝；支持同一函数中多个 `inout String` 以及与标量 `inout` 混用。
+   - 支持 `Unit` 返回、标量直接返回及 POD 结构体返回（组合标量或 POD 结构体返回时在末尾追加 `T *out_val` / `S *out_val` 并对 `out_val == NULL` 执行运行时中止，返回值保持 `int32_t` 状态码）；组合其他返回形态（如 `String`、可空值）时编译期硬拒绝；支持同一函数中多个 `inout String` 以及与标量 `inout` 混用。
    - 入口校验 `argN_len != NULL`、`*argN_len <= argN_cap`、`(argN_ptr != NULL || *argN_len == 0)`、`*argN_len <= MAX_STRING_BYTE_LENGTH` 及初始 UTF-8 合法性；将输入拷贝至入口临时 `StringOwner` 槽位（空串使用 sentinel，无堆分配）调用内部函数。
    - 返回时按参数从左到右顺序回写所有 `*argN_len`；若新长度 `<= argN_cap` 且非空则 `memcpy` 回 `argN_ptr`，不足时置位 `status = 1`；无论是否溢出均 `drop` 临时 `StringOwner` 所有权。
 2. **Linux x86_64 ELF CI 门禁（已新增 workflow）**：

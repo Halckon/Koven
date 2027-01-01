@@ -979,7 +979,16 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     } else {
                         builder.build_store(out_val, ret_val)?;
                     }
-                    builder.build_return(None)?;
+                    if inout_string_writebacks.is_empty() {
+                        builder.build_return(None)?;
+                    } else {
+                        let status = self.lower_inout_string_writebacks(
+                            &builder,
+                            wrapper,
+                            &inout_string_writebacks,
+                        )?;
+                        builder.build_return(Some(&status))?;
+                    }
                 }
             }
         }

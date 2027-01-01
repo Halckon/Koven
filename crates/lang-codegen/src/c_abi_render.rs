@@ -194,7 +194,10 @@ impl CFnAbiPlan {
             }
         }
         if self.has_inout_string() {
-            if matches!(self.result, CResultPlan::Direct { .. }) {
+            if matches!(
+                self.result,
+                CResultPlan::Direct { .. } | CResultPlan::PodStructOut { .. }
+            ) {
                 notes.push("writes non-null out_val".to_owned());
             }
             notes.push("returns 0=ok/1=buffer_too_small".to_owned());
@@ -206,10 +209,10 @@ impl CFnAbiPlan {
             CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. } => {
                 notes.push("returns true if written to non-null out_val".to_owned());
             }
-            CResultPlan::PodStructOut { .. } => {
+            CResultPlan::PodStructOut { .. } if !self.has_inout_string() => {
                 notes.push("writes non-null out_val".to_owned());
             }
-            CResultPlan::Void | CResultPlan::Direct { .. } => {}
+            CResultPlan::PodStructOut { .. } | CResultPlan::Void | CResultPlan::Direct { .. } => {}
         }
         if notes.is_empty() {
             None

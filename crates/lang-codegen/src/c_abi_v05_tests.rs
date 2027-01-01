@@ -222,10 +222,70 @@ fn classifier_accepts_inout_string_on_unit_functions_and_renders_header() {
         matches!(
             err,
             CAbiError::UnsupportedReturn {
-                reason: "inout String parameters are only supported on Unit- or scalar-returning functions",
+                reason: "inout String parameters are only supported on Unit-, scalar-, or POD-struct-returning functions",
                 ..
             }
         ),
         "unexpected error: {err:?}"
+    );
+}
+
+#[test]
+fn classifier_accepts_inout_string_with_pod_struct_return() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v05_inout_string_pod");
+    let module = program.module_mut(module_id).expect("module");
+    let str_ty = module.add_string_owner_type();
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let stats_ty = module.intern_type(SsaTypeKind::Aggregate {
+        name: "Stats".to_owned(),
+        fields: vec![i32_ty, i32_ty],
+        ownership: crate::ssa::model::Ownership::Copyable,
+    });
+
+    let fn_id = module
+        .add_function("append_stats", vec![stats_ty], dummy_origin())
+        .expect("append_stats");
+    {
+        let f = module.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Exclusive,
+                    target: str_ty,
+                }],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::renamed("append_stats", "c_append_stats")],
+    )
+    .expect("inout String with PodStructOut should be accepted");
+    let export = &plan.exports[0];
+    assert!(export.has_inout_string());
+    assert_eq!(export.c_return_type_name(), "int32_t");
+    let header = plan.render_c_header("KOVEN_V05_INOUT_STR_POD_H");
+    assert!(
+        header.contains(
+            "KOVEN_API int32_t c_append_stats(uint8_t *arg0_ptr, size_t arg0_cap, size_t *arg0_len, Stats *out_val);"
+        ),
+        "{header}"
+    );
+    assert!(
+        header.contains("writes non-null out_val; returns 0=ok/1=buffer_too_small"),
+        "{header}"
     );
 }
