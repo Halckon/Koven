@@ -171,6 +171,7 @@ impl Checker<'_, '_> {
                 .expression_type(initializer)
                 .is_some_and(|ty| self.nothing(ty)))
             && (take || self.delivered(initializer));
+        self.known.insert(symbol);
         if is_discard {
             return supported;
         }

@@ -54,3 +54,30 @@ fun entry(): Unit { val _ = make() }"#,
         });
     }
 }
+
+#[test]
+fn copyable_underscore_locals_can_be_read_after_binding() {
+    let sources = [
+        r#"fun entry(): Unit { val _ = 42; val x = _ + 1; println("${x}") }"#,
+        r#"fun entry(): Unit { val _ = 42; val x = _; println("${x}") }"#,
+        r#"fun entry(): Unit { val _ = true; if (_) { println("t") } }"#,
+        r#"enum class E { A }
+fun entry(): Unit { val _ = E.A; val x: E = _; println("ok") }"#,
+        r#"fun entry(): Unit { val _ = 42; println("${_}") }"#,
+        r#"fun entry(): Unit { var _ = 42; println("${_}") }"#,
+    ]
+    .map(str::to_owned);
+    let outcomes = collect_sources(&sources);
+    assert_eq!(outcomes.len(), sources.len() * 2);
+    for (index, result) in outcomes.into_iter().enumerate() {
+        let program = result
+            .unwrap_or_else(|error| panic!("case={} unit={}: {error}", index / 2, index % 2 == 1));
+        verify_program(&program).unwrap_or_else(|error| {
+            panic!(
+                "case={} unit={} verify: {error:?}",
+                index / 2,
+                index % 2 == 1
+            )
+        });
+    }
+}

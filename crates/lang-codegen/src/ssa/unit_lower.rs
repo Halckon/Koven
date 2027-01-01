@@ -688,12 +688,6 @@ impl UnitExpressionLowerer<'_> {
             .typed
             .symbol_type(symbol)
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        if discards_binding && self.typed.copyability(declared) != Copyability::MoveOnly {
-            if let LoweredValue::Value(value) = lowered {
-                self.transfer_owned_expression(initializer, value, span)?;
-            }
-            return Ok(LoweredValue::Unit);
-        }
         let lowered = match lowered {
             LoweredValue::Value(value) => {
                 let (value, transferred) =
