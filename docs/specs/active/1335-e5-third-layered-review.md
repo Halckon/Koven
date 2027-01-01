@@ -80,7 +80,7 @@
 | G5 | MoveOnly enum 主体来自字段、`inout` 形参、`for` 元素、`Box.value` 或可空值；分支内移走主体；`is` 形式同样失败 | 第 8 轮已修：可空 MoveOnly 枚举 `when` 载荷读取与 `inout` 主体（`29606470c`）、自有可空 MoveOnly 枚举载荷移出（`193fae982`）、Elvis 汇合（`d687ad5eb`）、发散 Elvis（`1dfec360e`）与可空枚举 `is`/`!is` 及 Copyable 窄化（`c37d0943c`）；字段与 `Box.value` 主体仍为前端 L0113 限制 |
 | G6 | value class 可空字段判空后调用方法；判空后的 `List<Int>?` 再 `drop` 传参：报 InvalidModel |
 | G7 | `m[0].l.size` 等元素字段容器使 check 以内部错误退出；归 v1 分支线 SPEC-1380 |
-| G8 | LSP：重载待补期间每次通知重试完整重载；`src` 本身是符号链接时返回真实路径；同名 `private` 接口的 L0093 与 hover 不区分文件 |
+| G8 | LSP：重载待补期间每次通知重试完整重载；`src` 本身是符号链接时返回真实路径；同名 `private` 接口的 L0093 与 hover 不区分文件 | 已修并由 `lang-lsp` `spec1335_` 测试覆盖（25/25 通过，含 `out_of_sync_edits_defer_pending_reload_until_full_replacement`、`unrelated_out_of_sync_fallback_doc_does_not_block_reload`、`symlinked_source_root_keeps_client_spelling`、`same_package_private_interface_l0093_and_hover_distinguish_files`） |
 
 2026-12-25 用户裁定：`println` 一次写出、并发 abort 都要输出（SPEC-1337）；同包不同文件允许同名 `private`、泛型 enum 值形式 case
 可从 `when` 主体取得类型实参（SPEC-1338）；LSP 拒绝重命名入口 `main`（本片 L6）；macOS 可执行文件逐字节可重现暂不承诺。
@@ -105,4 +105,5 @@
 | P1、P2：frontend 40 个定向目标与 lib；lang-lsp 恢复相关；两 crate clippy | 765、1022、23 通过，0 失败，3 忽略；clippy 通过 | 全量由 PR 的 CI 覆盖 |
 | B10 / P3 补丁定向测试（`25d868ddc`、`d00d89001`）：`ownership_containers`、`final_type_admission`、`type_iteration_unit`、`final_admission::message::tests`、`lang-lsp`（`file_private_names`、`missing_names`）、`lang-cli` `check_cli` | 56（合流后 62）、71、14、1、5、20 通过，0 失败 | 全量由 PR 的 CI 覆盖 |
 | 第 8 轮 E5/G5/B11（`8fa054017`–`c37d0943c`）：`generic_enum_case_value`、`elvis_fallback_operands`、`enum_unit_case_when`；`rustfmt --check`；`lang-codegen --lib` clippy `-D warnings` | `enum_unit_case_when` 8 通过，0 失败（含发散 Elvis 与可空枚举 `is`/`!is`）；`rustfmt` 与 `clippy` 通过（0 warnings） | 全量与 Linux 由 PR 的 CI 覆盖 |
+| G8 复核：`cargo test --locked --offline -p lang-lsp -- spec1335_` | 25 通过，0 失败 | 全量与 Linux 由 PR 的 CI 覆盖 |
 | 合流后门禁（`481407956`）：`cargo fmt --all -- --check`、`cargo clippy -p lang-frontend -p lang-codegen -p lang-lsp -p lang-cli --all-targets -- -D warnings`、`cargo test -p lang-frontend --tests`、`python3 scripts/check_docs.py`、`test_check_docs.py` | fmt、四 crate clippy、frontend 全部集成测试、`check_docs.py`（2891 文件）、`test_check_docs.py`（41/41）均通过 | Linux 与全量测试套件由 PR 的 CI 覆盖 |
