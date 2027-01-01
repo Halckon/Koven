@@ -601,12 +601,39 @@ impl Builder<'_, '_> {
         }
 
         let root = self.ungrouped_expr(receiver)?;
-        let borrowed_loan = match self.node(root)? {
-            (Expression::Name, name_span) if self.move_only(receiver_ty) => {
-                let symbol = self.reference(name_span)?;
-                self.borrowed.get(&symbol).copied()
+        let mut receiver_field_loans = Vec::new();
+        let mut receiver_field_reads = Vec::new();
+        let borrowed_loan = if self.move_only(receiver_ty)
+            && let Some((rc_root, _)) = self.inputs.rc_value_access(root)
+        {
+            let (loan, created, reads) = self.rc_payload_loan(rc_root, span)?;
+            self.pending_call_loans.extend(&created);
+            receiver_field_loans = created;
+            receiver_field_reads = reads;
+            Some(loan)
+        } else if self.move_only(receiver_ty)
+            && self
+                .inputs
+                .typed
+                .aggregate_projection(self.unit(root))
+                .is_some_and(|projection| {
+                    projection.kind()
+                        == lang_frontend::type_checking::UnitAggregateProjectionKind::Field
+                })
+        {
+            let (loan, created, reads) = self.field_projection_loan(root, span)?;
+            self.pending_call_loans.extend(&created);
+            receiver_field_loans = created;
+            receiver_field_reads = reads;
+            Some(loan)
+        } else {
+            match self.node(root)? {
+                (Expression::Name, name_span) if self.move_only(receiver_ty) => {
+                    let symbol = self.reference(name_span)?;
+                    self.borrowed.get(&symbol).copied()
+                }
+                _ => None,
             }
-            _ => None,
         };
         let owner = if let Some(loan) = borrowed_loan {
             loan
@@ -688,8 +715,15 @@ impl Builder<'_, '_> {
         self.goto(join, span)?;
 
         self.enter(join);
+        for loan in receiver_field_loans.into_iter().rev() {
+            self.end_short_call_loan(loan, span)?;
+            self.pending_call_loans.retain(|&active| active != loan);
+        }
         self.drops(UnitDropPoint::CallReturn(call))?;
         self.safe_receiver_drops(receiver)?;
+        for read in receiver_field_reads {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
+        }
         Ok(Lowered::Value(result))
     }
 

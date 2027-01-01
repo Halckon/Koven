@@ -140,6 +140,15 @@ impl Builder<'_, '_> {
             self.pending_call_loans.extend(created);
             return Ok(Some(EqualityOperand::borrowed(loan)));
         }
+        if let Some((root, _)) = self.inputs.rc_value_access(expression) {
+            let (loan, created, receivers) = self.rc_payload_loan(root, self.span(expression))?;
+            self.pending_call_loans.extend(created);
+            return Ok(Some(EqualityOperand {
+                loan,
+                temporary: None,
+                receivers,
+            }));
+        }
         if self
             .inputs
             .shared_field_operand_target(binary, expression)

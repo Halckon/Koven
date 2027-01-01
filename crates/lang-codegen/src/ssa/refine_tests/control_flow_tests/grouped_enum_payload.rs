@@ -537,3 +537,27 @@ fn path_value(function: &Function, mut value: EntityId, incoming: &[&Edge]) -> E
         }
     }
 }
+
+#[test]
+fn grouped_nullable_copyable_enum_payload_reads_after_type_test() {
+    let source = r#"
+enum class E { A(b: Int), Empty }
+fun pos(x: E?): Int {
+    if (x is E.A) {
+        return (x).b
+    }
+    return 0
+}
+fun neg(x: E?): Int {
+    if (x !is E.A) { return 0 }
+    return ((x)).b
+}
+fun main() {
+    println("${pos(E.A(11))},${pos(E.Empty)},${pos(null)},${neg(E.A(37))},${neg(null)}")
+}
+"#;
+    assert_eq!(
+        crate::ssa::refine_tests::run(source),
+        ("11,0,0,37,0\n".to_owned(), Some(0))
+    );
+}

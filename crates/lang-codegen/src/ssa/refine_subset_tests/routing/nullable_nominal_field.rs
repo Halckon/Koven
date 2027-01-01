@@ -153,3 +153,61 @@ value class Row(val field: Payload?)
         );
     }
 }
+
+#[test]
+fn nullable_range_fields_in_value_class_route_and_lower() {
+    for source in [
+        r#"
+value class H(val r: IntRange?)
+fun f(h: H): IntRange = h.r ?: (1..3)
+"#,
+        r#"
+value class HL(val r: LongRange?)
+fun f(h: HL): LongRange = h.r ?: (1L..3L)
+"#,
+        r#"
+value class H(val r: IntRange?)
+fun f(h: H): Boolean = h.r == null
+"#,
+    ] {
+        let (program, refined) = route(source);
+        assert!(refined, "expected Refine route for:\n{source}");
+        let program = program.expect("nullable range field lowers to SSA");
+        crate::llvm::render_verified_program(&program).expect("nullable range field LLVM verifies");
+    }
+}
+
+/// SPEC-1214：从枚举载荷或外层值类链式读取值类的可空内联字段（Int?/Double?/IntRange?）。
+#[test]
+fn chained_value_class_projection_reads_inline_nullable_leaf() {
+    for source in [
+        r#"
+value class V(val x: Int?)
+enum class E { A(v: V), B }
+fun f(e: E): Int? = when (e) {
+    is E.A -> e.v.x
+    is E.B -> null
+}
+"#,
+        r#"
+value class V(val x: Int?)
+enum class E { A(v: V), B }
+fun f(e: E): Int = when (e) {
+    is E.A -> e.v.x ?: -1
+    is E.B -> 0
+}
+"#,
+        r#"
+value class V(val x: Double?, val r: IntRange?)
+value class W(val v: V)
+fun f(w: W): Double = w.v.x ?: -1.0
+fun g(w: W): IntRange = w.v.r ?: (1..3)
+"#,
+    ] {
+        let (program, refined) = route(source);
+        assert!(refined, "expected Refine route for:\n{source}");
+        let program = program.expect("chained inline nullable field lowers to SSA");
+        crate::llvm::render_verified_program(&program)
+            .expect("chained inline nullable field LLVM verifies");
+    }
+}
