@@ -188,23 +188,12 @@ impl Checker<'_, '_> {
         let ast = inputs.parsed.ast();
         let function = ast.items().get(item).ok()?;
         let owner_item = ast.items().get(record.root()).ok()?;
-        let Item::Classifier(class) = owner_item.payload() else {
-            return None;
-        };
-        let actual_fields = &class.primary_constructor.as_ref()?.fields;
-        let actual_members = &class.body.as_ref()?.members;
-        let expanded = fields.len() != 1 || members.len() != 1;
-        if actual_fields.len() != fields.len()
-            || (expanded && actual_members.len() != members.len())
-            || !actual_members.contains(&item)
-        {
-            return None;
-        }
-        for (actual, field) in actual_fields.iter().zip(fields) {
+        // Retain the original singleton's source-qualified field check
+        // exactly. Its owner/member may have an Item::Modified wrapper;
+        // only the newly admitted adjacent shapes need raw AST membership.
+        for field in fields {
             let field_symbol = resolution.symbols().get(field.symbol().symbol().index())?;
-            if (expanded && actual.kind != VariableKind::Val)
-                || actual.name != NameMarker::Present(field_symbol.span())
-                || field.ty() != int
+            if field.ty() != int
                 || field.symbol().source_unit() != inputs.source_unit
                 || field_symbol.id() != field.symbol().symbol()
                 || field_symbol.is_synthetic()
@@ -215,63 +204,85 @@ impl Checker<'_, '_> {
                 return None;
             }
         }
-        if members.len() == 2 {
-            let sibling = *actual_members.iter().find(|&&root| root != item)?;
-            let sibling_signature = members
-                .iter()
-                .find(|candidate| candidate.target() != signature.target())?;
-            let sibling_node = ast.items().get(sibling).ok()?;
-            let Item::Function {
-                name: NameMarker::Present(sibling_name),
-                extension_receiver: None,
-                parameters,
-                type_parameters,
-                form:
-                    FunctionForm::Explicit {
-                        body:
-                            FunctionBody::Expression {
-                                expression: sibling_body,
-                                ..
-                            },
-                        result_source: None,
-                        ..
-                    },
-                ..
-            } = sibling_node.payload()
-            else {
+        if fields.len() != 1 || members.len() != 1 {
+            let Item::Classifier(class) = owner_item.payload() else {
                 return None;
             };
-            let UnitCallableTarget::Symbol(sibling_symbol) = sibling_signature.target() else {
-                return None;
-            };
-            let sibling_name_record = resolution.symbols().get(sibling_symbol.symbol().index())?;
-            let sibling_receiver = sibling_signature.receiver()?;
-            let literal = ast.expressions().get(*sibling_body).ok()?;
-            if sibling_symbol.source_unit() != inputs.source_unit
-                || sibling_name_record.id() != sibling_symbol.symbol()
-                || sibling_name_record.is_synthetic()
-                || sibling_name_record.kind() != SymbolKind::Function
-                || sibling_name_record.scope() != symbol.scope()
-                || sibling_name_record.span() != *sibling_name
-                || sibling_signature.name_span() != *sibling_name
-                || sibling_signature.return_type() != int
-                || sibling_signature.result_source() != CallableResultSource::Owned
-                || sibling_signature.extension_receiver_symbol().is_some()
-                || !sibling_signature.has_body()
-                || !sibling_signature.parameters().is_empty()
-                || !sibling_signature.type_parameters().is_empty()
-                || sibling_receiver.mode() != ParameterMode::Borrow
-                || sibling_receiver.ty() != receiver_ty
-                || !parameters.is_empty()
-                || !type_parameters.is_empty()
-                || !matches!(
-                    literal.payload(),
-                    Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
-                )
-                || inputs.sources.slice(literal.span()).ok()? != "0"
-                || inputs.typed.expression_type(self.id(*sibling_body)) != Some(int)
+            let actual_fields = &class.primary_constructor.as_ref()?.fields;
+            let actual_members = &class.body.as_ref()?.members;
+            if actual_fields.len() != fields.len()
+                || actual_members.len() != members.len()
+                || !actual_members.contains(&item)
             {
                 return None;
+            }
+            for (actual, field) in actual_fields.iter().zip(fields) {
+                let field_symbol = resolution.symbols().get(field.symbol().symbol().index())?;
+                if actual.kind != VariableKind::Val
+                    || actual.name != NameMarker::Present(field_symbol.span())
+                {
+                    return None;
+                }
+            }
+            if members.len() == 2 {
+                let sibling = *actual_members.iter().find(|&&root| root != item)?;
+                let sibling_signature = members
+                    .iter()
+                    .find(|candidate| candidate.target() != signature.target())?;
+                let sibling_node = ast.items().get(sibling).ok()?;
+                let Item::Function {
+                    name: NameMarker::Present(sibling_name),
+                    extension_receiver: None,
+                    parameters,
+                    type_parameters,
+                    form:
+                        FunctionForm::Explicit {
+                            body:
+                                FunctionBody::Expression {
+                                    expression: sibling_body,
+                                    ..
+                                },
+                            result_source: None,
+                            ..
+                        },
+                    ..
+                } = sibling_node.payload()
+                else {
+                    return None;
+                };
+                let UnitCallableTarget::Symbol(sibling_symbol) = sibling_signature.target() else {
+                    return None;
+                };
+                let sibling_name_record =
+                    resolution.symbols().get(sibling_symbol.symbol().index())?;
+                let sibling_receiver = sibling_signature.receiver()?;
+                let literal = ast.expressions().get(*sibling_body).ok()?;
+                if sibling_symbol.source_unit() != inputs.source_unit
+                    || sibling_name_record.id() != sibling_symbol.symbol()
+                    || sibling_name_record.is_synthetic()
+                    || sibling_name_record.kind() != SymbolKind::Function
+                    || sibling_name_record.scope() != symbol.scope()
+                    || sibling_name_record.span() != *sibling_name
+                    || sibling_signature.name_span() != *sibling_name
+                    || sibling_signature.return_type() != int
+                    || sibling_signature.result_source() != CallableResultSource::Owned
+                    || sibling_signature.extension_receiver_symbol().is_some()
+                    || !sibling_signature.has_body()
+                    || !sibling_signature.parameters().is_empty()
+                    || !sibling_signature.type_parameters().is_empty()
+                    || sibling_receiver.mode() != ParameterMode::Borrow
+                    || sibling_receiver.ty() != receiver_ty
+                    || !parameters.is_empty()
+                    || !type_parameters.is_empty()
+                    || !matches!(
+                        literal.payload(),
+                        Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+                    )
+                    || inputs.sources.slice(literal.span()).ok()? != "0"
+                    || inputs.typed.expression_type(self.id(*sibling_body)) != Some(int)
+                {
+                    return None;
+                }
             }
         }
         let Item::Function {

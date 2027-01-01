@@ -207,6 +207,25 @@ fun main(): Unit { val p = Peer(7); val n = p.number(); println("${n}") }
     let sibling = body.replace("= this.id }", "= this.id; fun other(): Int = 0 }");
     let cases = [
         (body.to_owned(), "this.id", 0, "refine"),
+        (
+            body.replace("class Peer", "public class Peer"),
+            "this.id",
+            0,
+            "refine",
+        ),
+        (
+            body.replace("fun number()", "public fun number()"),
+            "this.id",
+            0,
+            "refine",
+        ),
+        (
+            body.replace("class Peer", "public class Peer")
+                .replace("fun number()", "public fun number()"),
+            "this.id",
+            0,
+            "refine",
+        ),
         (two.clone(), "this.id", 0, "refine"),
         (
             two.replace("this.id", "this.extra"),
