@@ -190,7 +190,7 @@ fn inout_and_non_root_borrows_remain_atomic_boundaries() {
         let (name_environment, type_environment) = standard_environments();
         let (names, typed, owned) =
             analyze(&sources, &inputs, &name_environment, &type_environment);
-        let result = crate::ssa::with_per_family_lowering(|| {
+        let lower = || {
             lower_scalar_unit_with_entry(
                 &sources,
                 &inputs,
@@ -200,7 +200,14 @@ fn inout_and_non_root_borrows_remain_atomic_boundaries() {
                 &owned,
                 declaration(&names, "test", "entry"),
             )
-        });
+        };
+        // Keep these exact original bytes for the ordinary Unit ABI census.
+        // Only the two historical shared-core refusal controls force its entry.
+        let result = if direct_unit {
+            lower()
+        } else {
+            crate::ssa::with_per_family_lowering(lower)
+        };
         if direct_unit {
             let (program, _) = result.unwrap_or_else(|error| panic!("{path}: {error:?}"));
             super::verify::verify_program(&program).expect("direct Unit SSA verifies");
