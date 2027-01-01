@@ -231,7 +231,11 @@ fn cli_v05_multiple_opaque_handles_and_symbol_whitelist() {
         let mut exported: Vec<String> = stdout
             .lines()
             .filter_map(|line| {
-                let raw = line.split_whitespace().next()?;
+                let mut parts = line.split_whitespace();
+                let raw = parts.next()?;
+                if !cfg!(target_os = "macos") && parts.next() != Some("T") {
+                    return None;
+                }
                 let no_ver = raw.split('@').next().unwrap_or(raw);
                 let normalized = if cfg!(target_os = "macos") {
                     no_ver.strip_prefix('_').unwrap_or(no_ver)
