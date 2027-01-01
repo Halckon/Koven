@@ -950,3 +950,5 @@ mod guarded_cf;
 mod rcb02_lexical_intake;
 
 mod same_round_hosted;
+
+mod p003_hosted;
