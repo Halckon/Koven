@@ -39,21 +39,22 @@ rg 的祖先忽略规则靠 `--host-cwd` 解析绝对路径。现行 Guide 13 �
 | D5 | 进程不是由 Koven native `main` wrapper 启动（例如 C ABI 导出库被宿主程序调用）时返回 `Ok(null)`，不读宿主私有全局（`program_invocation_name`、`__libc_argv`、`_NSGetArgv`）或 `/proc` | 只承诺 Koven 入口亲手收到的 argv；不引入平台私有来源 |
 | D6 | argv[0] 不是严格 UTF-8 时返回 `InvalidEncoding`，不替换字节；长度超过 Int.MAX_VALUE 返回 `LimitExceeded`（现行宿主 ARG_MAX 远小于此，仅为完整定义）；`operation = "invocationName"`、`path = null` | 沿用 getenv 与 argv 的严格 UTF-8 与 String 上限合同 |
 | D7 | 每次调用返回新的独立 String owner；wrapper 只记录宿主 argc／argv 指针，不复制、不修改宿主数组，也不公开它 | 调用间结果相同；Koven 无修改 argv 的接口 |
-| D8 | 只有程序实际调用 `invocationName`（其原语进入 SSA）时 wrapper 才记录 argc／argv；零参数 `main()` 此时也按 `main(int, char**)` 生成 | 不用它的程序生成的 wrapper 与现状逐字节相同 |
+| D8 | 只有程序实际调用 `invocationName`（其原语进入 SSA）时，runtime 才定义 argc／argv 全局与调用名 helper，wrapper 才记录 argc／argv；零参数 `main()` 此时也按 `main(int, char**)` 生成。只调用 `currentDirectory` 的程序入口与全局都不变 | 不用调用名的程序生成的 wrapper 与现状相同（审查 P2：两类查询须在 SSA 中区分） |
 | D9 | `currentDirectory` 调用宿主 `getcwd`，返回宿主报告的绝对路径（通常已解析符号链接），不读 `PWD` 环境变量，不做规范化 | 与 jq realpath、rg `current_dir`（Rust 也走 getcwd）一致；`PWD` 可被调用者随意设置 |
 | D10 | 缓冲从 4096 字节起，ERANGE 时倍增，超过 Int.MAX_VALUE 前返回 `LimitExceeded`；其余失败按宿主原因表分类：工作目录已被删除（ENOENT）为 NotFound，祖先不可读（EACCES）为 PermissionDenied，其余 Other；非严格 UTF-8 为 `InvalidEncoding`；`operation = "currentDirectory"`、`path = null` | 不假设 PATH_MAX；沿用七个 `IoErrorKind` 与分类表，不新增 case |
 | D11 | 不提供 chdir、修改环境、可执行文件路径、pid、用户／主机名等其他进程信息 | 交接明确不加 chdir 与环境修改；其余无真实程序证据 |
 | D12 | `executablePath` 本片只评审不实现（见后续） | jq、rg 均不需要；Linux `/proc/self/exe` 与 macOS `_NSGetExecutablePath` 语义不同，需要单独裁决 |
-| D13 | 宿主原语 `processInfo(selector: Int): Long`（0 调用名，1 工作目录）只授权给 environment 源，结果用既有句柄布局交给 `fileLoadedSize/Byte`、`fileRelease` 解码；不存在返回 -7 | 一个原语覆盖两项只读查询，复用 SPEC-1594 句柄解码，不扩张原语表 |
+| D13 | 两个宿主原语 `processInvocationName(unused: Int): Long` 与 `processCurrentDirectory(unused: Int): Long`，只授权给 environment 源，结果用既有句柄布局交给 `fileLoadedSize/Byte`、`fileRelease` 解码；调用名不存在返回 -7 | SSA 以两种形态区分两类查询，requirements 只按调用名决定是否改 wrapper；复用 SPEC-1594 句柄解码 |
 | D14 | 按需加载：用户源引用 `koven.system.getenv`／`invocationName`／`currentDirectory`（精确导入、别名导入或限定名）或 `import koven.system.*` 时追加 environment 源并带上 `koven.io`；只导入 `exitProcess` 不加载 | 延续 SPEC-1594 D24 |
 
 ## 实现
 
-- **前端**：`FileOperation::ProcessInfo`（`processInfo(Int): Long`）追加在末尾，只授权 environment 源。
-- **SSA**：`FileCall::ProcessInfo { selector }`，verifier 要求 selector 为 Koven Int。
-- **runtime**：`koven.system.process_info`；selector 0 读 wrapper 记录的 `koven.process.argc`／`koven.process.argv`
-  （internal 全局，初值 0／null），selector 1 以增长缓冲调用 `getcwd`。
-- **wrapper**：requirements 发现 `ProcessInfo` 时定义两全局，`main` 以 `(i32, ptr)` 生成并在入口先存 argc／argv。
+- **前端**：`FileOperation::{ProcessInvocationName, ProcessCurrentDirectory}`（各为 `(Int): Long`，Int 为占位实参）追加在末尾，
+  只授权 environment 源。
+- **SSA**：`FileCall::{InvocationName, CurrentDirectory}`，verifier 要求占位实参为 Koven Int。
+- **runtime**：`koven.system.current_directory` 以增长缓冲调用 `getcwd`，随文件 runtime 定义；`koven.system.invocation_name`
+  与 internal 全局 `koven.process.argc`／`koven.process.argv`（初值 0／null）只在 requirements 发现 `InvocationName` 时定义。
+- **wrapper**：同一条件下 `main` 以 `(i32, ptr)` 生成并在入口先存 argc／argv；否则 wrapper 不变。
 - **标准源**：`environment.ko` 新增两个公开函数，共用私有句柄解码。
 - **按需加载**：`demand.rs` 的 environment 判定扩展到三个名字。
 
@@ -69,7 +70,10 @@ rg 的祖先忽略规则靠 `--host-cwd` 解析绝对路径。现行 Guide 13 �
 | 30 级、每级 200 字节、超过 6000 字节的工作目录（Linux） | 完整返回（经 ERANGE 扩容） | `a_current_directory_longer_than_*` |
 | 启动后工作目录被删除（Linux） | NotFound currentDirectory，`path` 为 null | `a_removed_current_directory_*` |
 | 零参数 `Result` 入口；`?` 传出 InvalidEncoding | 查询成功；错误经入口以退出码 1 结束 | `zero_argument_and_result_entries_*` |
-| 用户源调用 `processInfo`；只导入 `exitProcess` 时调用 `invocationName` | L0164；名称不可见 | `process_info_primitive_is_private_*` |
+| 用户源调用 `processInvocationName` 或 `processCurrentDirectory`；只导入 `exitProcess` 时调用 `invocationName` | L0164；名称不可见 | `process_info_primitive_is_private_*` |
+
+LLVM IR（`cargo test -p lang-codegen --lib process_info`，审查 P2 回归）：只调用工作目录查询的零参数入口保持 `define i32 @main()`，模块中没有
+`koven.process.argc`／`argv` 与调用名 helper；只调用调用名查询时入口为 `main(i32, ptr)`，在入口恰有两次存储写入这两个全局。
 
 按需加载：`standard_packages_are_demanded_by_imports_and_qualified_names` 增加 `invocationName` 精确导入、`currentDirectory`
 限定名与别名导入（均追加 environment 源与 `koven.io`）以及不触发的 `invocationNameX`。

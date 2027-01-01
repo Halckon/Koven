@@ -18,6 +18,7 @@ mod file;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(in crate::llvm) use file::ALLOCATION_FAILED as FILE_ALLOCATION_FAILED;
 pub(crate) use file::EXIT_MARKER_VARIABLE;
+pub(in crate::llvm) use file::{PROCESS_ARGC, PROCESS_ARGV};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod net;
 pub(crate) mod string;
@@ -36,9 +37,7 @@ use inkwell::{
     module::{Linkage, Module as LlvmModule},
     targets::TargetData,
     types::IntType,
-    values::{
-        BasicMetadataValueEnum, BasicValueEnum, FunctionValue, GlobalValue, PointerValue, ValueKind,
-    },
+    values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue, PointerValue, ValueKind},
 };
 
 use crate::ssa::model::{
@@ -75,8 +74,6 @@ pub(super) struct RuntimeAbi<'ctx> {
     /// SPEC-0927：`koven.net` 的宿主 socket helper。
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     nets: Option<net::NetRuntime<'ctx>>,
-    /// SPEC-1600：程序查询进程调用名，native wrapper 须记录宿主 argc／argv。
-    captures_process_arguments: bool,
 }
 
 #[derive(Clone, Default)]
@@ -180,7 +177,13 @@ impl<'ctx> RuntimeAbi<'ctx> {
                     write,
                     StandardStream::Descriptor,
                 )?;
-                file::FileRuntime::define(context, llvm, size_type, descriptor_write)
+                file::FileRuntime::define(
+                    context,
+                    llvm,
+                    size_type,
+                    descriptor_write,
+                    requirements.needs_process_arguments,
+                )
             })
             .transpose()?;
         #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -303,7 +306,6 @@ impl<'ctx> RuntimeAbi<'ctx> {
             files,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             nets,
-            captures_process_arguments: requirements.needs_process_arguments,
         };
         Ok(runtime)
     }
@@ -318,28 +320,6 @@ impl<'ctx> RuntimeAbi<'ctx> {
         self.files
             .as_ref()
             .ok_or_else(|| LlvmAdapterError::Build("file helpers not defined".into()))
-    }
-
-    /// SPEC-1600：程序查询进程调用名时，wrapper 须写入的 argc 与 argv 全局；否则为 None，
-    /// wrapper 保持原形态。
-    pub(in crate::llvm) fn process_arguments(
-        &self,
-        llvm: &LlvmModule<'ctx>,
-    ) -> Result<Option<(GlobalValue<'ctx>, GlobalValue<'ctx>)>, LlvmAdapterError> {
-        if !self.captures_process_arguments {
-            return Ok(None);
-        }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if let (Some(argc), Some(argv)) = (
-            llvm.get_global(file::PROCESS_ARGC),
-            llvm.get_global(file::PROCESS_ARGV),
-        ) {
-            return Ok(Some((argc, argv)));
-        }
-        let _ = llvm;
-        Err(LlvmAdapterError::Build(
-            "process argument globals not defined".into(),
-        ))
     }
 
     /// SPEC-0927：已定义的网络 helper；缺失表示 requirements 与 SSA 不一致。

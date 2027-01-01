@@ -112,7 +112,8 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
             | FileOperation::Metadata
             | FileOperation::HandleMetadata
             // SPEC-1600：进程信息同样产出打包句柄。
-            | FileOperation::ProcessInfo => BuiltinType::Long,
+            | FileOperation::ProcessInvocationName
+            | FileOperation::ProcessCurrentDirectory => BuiltinType::Long,
             _ => BuiltinType::Int,
         };
         assert!(matches!(result, B(builtin) if builtin == expected));

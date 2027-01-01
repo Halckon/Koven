@@ -347,7 +347,8 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::Metadata
                     | FileOperation::HandleMetadata
                     | FileOperation::DirectoryCreate
-                    | FileOperation::ProcessInfo
+                    | FileOperation::ProcessInvocationName
+                    | FileOperation::ProcessCurrentDirectory
             )
         })
         .map(|operation| {
@@ -449,7 +450,8 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         FileOperation::HandleMetadata,
         FileOperation::DirectoryCreate,
         // SPEC-1600：进程调用名与当前工作目录原语追加在末尾。
-        FileOperation::ProcessInfo,
+        FileOperation::ProcessInvocationName,
+        FileOperation::ProcessCurrentDirectory,
     ] {
         let symbol = names
             .declare_function(operation.primitive_name())

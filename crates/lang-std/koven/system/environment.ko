@@ -60,7 +60,7 @@ private fun hostFailure(code: Long, operation: String): IoError {
 // 进程启动时收到的原始 argv[0]，不取 basename、不解析路径；不等同于可执行文件路径或工作目录。
 // argc 为 0、argv[0] 为空指针或进程不是由 Koven 入口启动时为 null；main(args) 仍不含它。
 public fun invocationName(): Result<String?, IoError> {
-    val handle = processInfo(0)
+    val handle = processInvocationName(0)
     if (handle == -7L) { return Ok(null) }
     if (handle < 0L) { return Err(hostFailure(handle, "invocationName")) }
     val text = hostText(handle, "invocationName")?
@@ -69,7 +69,7 @@ public fun invocationName(): Result<String?, IoError> {
 
 // 宿主 getcwd 报告的当前工作目录绝对路径；不读 PWD 环境变量，不做规范化。Koven 不提供 chdir。
 public fun currentDirectory(): Result<String, IoError> {
-    val handle = processInfo(1)
+    val handle = processCurrentDirectory(0)
     if (handle < 0L) { return Err(hostFailure(handle, "currentDirectory")) }
     return hostText(handle, "currentDirectory")
 }

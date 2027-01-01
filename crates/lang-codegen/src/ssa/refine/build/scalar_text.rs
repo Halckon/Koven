@@ -710,9 +710,12 @@ impl Builder<'_, '_> {
                 stream: self.text_index_slot(*stream, span)?,
             },
             (FileOperation::EnvironmentRead, [name]) => FileCall::EnvironmentRead { name: *name },
-            // SPEC-1600：选择子读出为值。
-            (FileOperation::ProcessInfo, [selector]) => FileCall::ProcessInfo {
-                selector: self.text_index_slot(*selector, span)?,
+            // SPEC-1600：占位实参读出为值。
+            (FileOperation::ProcessInvocationName, [unused]) => FileCall::InvocationName {
+                unused: self.text_index_slot(*unused, span)?,
+            },
+            (FileOperation::ProcessCurrentDirectory, [unused]) => FileCall::CurrentDirectory {
+                unused: self.text_index_slot(*unused, span)?,
             },
             // SPEC-1595：路径与凭据以 shared loan 借用，follow／all 标志读出为值。
             (FileOperation::Metadata, [path, follow]) => FileCall::Metadata {

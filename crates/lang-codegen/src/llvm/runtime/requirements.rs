@@ -9,7 +9,8 @@ pub(super) struct RuntimeRequirements {
     pub(super) needs_stderr_write: bool,
     /// SPEC-0926：任一 `koven.io.File` 原语。
     pub(super) needs_file: bool,
-    /// SPEC-1600：`processInfo` 原语；native wrapper 须记录宿主 argc／argv。
+    /// SPEC-1600：`processInvocationName` 原语；native wrapper 须记录宿主 argc／argv。
+    /// 只查询工作目录的程序不设此项。
     pub(super) needs_process_arguments: bool,
     /// SPEC-0927：任一 `koven.net` 原语或 `NetHandle` 析构。
     pub(super) needs_net: bool,
@@ -212,7 +213,7 @@ impl RuntimeRequirements {
                         requirements.needs_file = true;
                         requirements.needs_abort = true;
                         requirements.needs_process_arguments |=
-                            matches!(call, crate::ssa::model::FileCall::ProcessInfo { .. });
+                            matches!(call, crate::ssa::model::FileCall::InvocationName { .. });
                     }
                     Operation::Net(_) => {
                         requirements.needs_net = true;

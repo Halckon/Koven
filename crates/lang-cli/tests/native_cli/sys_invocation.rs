@@ -343,13 +343,18 @@ fun main(): Result<Unit, IoError> {
     }
 }
 
-/// 用户源码不能直接调用宿主原语 `processInfo`；只导入 exitProcess 时三个函数不可见。
+/// 用户源码不能直接调用宿主原语 `processInvocationName`、`processCurrentDirectory`；只导入 exitProcess 时
+/// 新函数不可见。
 #[test]
 fn process_info_primitive_is_private_to_the_standard_library() {
     let directory = TestDirectory::create();
     let cases = [
         (
-            "import koven.system.invocationName\nfun main(): Unit { val n = processInfo(0) }\n",
+            "import koven.system.invocationName\nfun main(): Unit { val n = processInvocationName(0) }\n",
+            "error[L0164]",
+        ),
+        (
+            "import koven.system.currentDirectory\nfun main(): Unit { val n = processCurrentDirectory(0) }\n",
             "error[L0164]",
         ),
         (

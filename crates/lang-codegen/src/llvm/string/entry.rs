@@ -15,7 +15,12 @@ use crate::ssa::model::{
     SsaTypeKind,
 };
 
-use super::super::{LlvmAdapterError, container, runtime::RuntimeAbi, string, type_map::TypeMap};
+use super::super::{
+    LlvmAdapterError, container,
+    runtime::{self, RuntimeAbi},
+    string,
+    type_map::TypeMap,
+};
 
 use super::process_result::ResultLowering;
 pub(crate) use super::process_result::{ResultEntryPlan, ResultErrorDisplay, ScalarErrorDisplay};
@@ -147,8 +152,11 @@ pub(in crate::llvm) fn define_wrapper<'ctx>(
             "LLVM module already declares native main".to_owned(),
         ));
     }
-    // SPEC-1600：程序查询进程调用名时，零参数入口也接收宿主 argc／argv 以便记录。
-    let process_arguments = runtime.process_arguments(module)?;
+    // SPEC-1600：runtime 只在程序查询进程调用名时定义 argc／argv 全局；此时零参数入口也
+    // 接收宿主 argc／argv 以便记录，否则 wrapper 保持原形态。
+    let process_arguments = module
+        .get_global(runtime::PROCESS_ARGC)
+        .zip(module.get_global(runtime::PROCESS_ARGV));
     let wrapper_type = match (plan.arguments(), process_arguments) {
         (None, None) => context.i32_type().fn_type(&[], false),
         _ => context.i32_type().fn_type(
