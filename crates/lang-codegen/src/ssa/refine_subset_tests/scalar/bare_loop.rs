@@ -41,3 +41,184 @@ fn ordinary_scalar_bare_loop_routes_without_nullable_anchor() {
     let non_scalar = format!("fun f(limit: Int, text: String): Int {{ {BODY} }}");
     super::unused_shared_block::assert_refine(&non_scalar, "i + 1");
 }
+
+// L01: same ordinary scalar loop contract, with the Int control kept distinct
+// from the carried result. These are diagnostic probes until measured; no
+// route override, synthetic proof or additional production admission.
+fn check_copyable_loop(long: bool, bare: bool, rooted: bool) {
+    use crate::ssa::{
+        model::{EntityId, Operation, Origin, SsaTypeKind, TerminatorKind},
+        refine::observe_routing,
+        unit_lower::lower_scalar_unit_with_entry,
+        unit_lower_test_support::{analyze, parsed},
+        verify::verify_program,
+    };
+    use lang_frontend::{
+        name_resolution::SourceUnitInput, source::SourceMap, type_checking::standard_environments,
+    };
+
+    let (ty, zero, step, early, expected) = if long {
+        (
+            "Long",
+            "0L",
+            "3L",
+            "9L",
+            SsaTypeKind::Integer {
+                bits: 64,
+                signed: true,
+            },
+        )
+    } else {
+        ("Float", "0.0f", "1.5f", "9.0f", SsaTypeKind::Float32)
+    };
+    let (head, tail) = if bare {
+        ("loop", "if (i >= limit) { break }")
+    } else {
+        ("while (i < limit)", "")
+    };
+    // For limit=4: break mode=1 returns step, return mode=2 returns
+    // step+early, otherwise continue skips iteration 2 and returns 3*step.
+    // This is a static strict SSA/LLVM route census, not a native result test.
+    let source = format!(
+        "fun f(limit: Int, mode: Int): {ty} {{\n\
+         var i = 0\n\
+         var total = {zero}\n\
+         {head} {{\n\
+             i = i + 1\n\
+             if (i == 2) {{ continue }}\n\
+             total = total + {step}\n\
+             if (mode == 2) {{ return total + {early} }}\n\
+             if (mode == 1) {{ break }}\n\
+             {tail}\n\
+         }}\n\
+         return total\n\
+         }}\n"
+    );
+    let layout = if rooted { "rooted" } else { "memory" };
+    let mut sources = SourceMap::new();
+    let (sid, file) = parsed(&mut sources, "copyable-loop.ko", &source);
+    assert_eq!(sources.source_text(sid), Ok(source.as_str()));
+    let input = if rooted {
+        SourceUnitInput::new("root", "copyable-loop.ko", sid, &file)
+    } else {
+        SourceUnitInput::memory_document(sid, &file)
+    };
+    let inputs = [input];
+    let (environment, types) = standard_environments();
+    let (names, typed, owned) = analyze(&sources, &inputs, &environment, &types);
+    let [decl] = names
+        .names()
+        .index()
+        .declarations()
+        .iter()
+        .filter(|d| d.name() == "f")
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one source-qualified f")
+    };
+    assert_eq!(decl.name_span().source_id(), sid);
+    let span = file.ast().items().get(decl.root()).unwrap().span();
+    let (lowered, routes) = observe_routing(|| {
+        lower_scalar_unit_with_entry(&sources, &inputs, &names, &types, &typed, &owned, decl.id())
+    });
+    let (program, entry) = lowered
+        .unwrap_or_else(|error| panic!("L01 {ty}/{head}/{layout}: {error:?}; routes={routes:?}"));
+    verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let module = program.module(entry.module()).unwrap();
+    let function = module.function(entry).unwrap();
+    assert_eq!(function.origin, Origin::Source(span));
+    assert!(
+        routes.contains(&function.name),
+        "L01 {ty}/{head}/{layout}: {routes:?}"
+    );
+    let [result] = function.return_types.as_slice() else {
+        panic!("one carried scalar result")
+    };
+    assert_eq!(module.type_kind(*result), Some(&expected));
+    let scalar_kind = |value| {
+        module.type_kind(
+            function
+                .entity(EntityId::Value(value))
+                .unwrap()
+                .ty
+                .semantic_type(),
+        )
+    };
+    let int = SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    };
+    let mut real_control = false;
+    let mut real_carrier = false;
+    for row in &function.instructions {
+        match row.operation {
+            Operation::CheckedArithmetic { left, right, .. } => {
+                if scalar_kind(left) == Some(&int) && scalar_kind(right) == Some(&int) {
+                    real_control = true;
+                }
+                if long
+                    && scalar_kind(left) == Some(&expected)
+                    && scalar_kind(right) == Some(&expected)
+                {
+                    real_carrier = true;
+                }
+            }
+            Operation::FloatArithmetic {
+                left,
+                right: Some(right),
+                ..
+            } if !long => {
+                if scalar_kind(left) == Some(&expected) && scalar_kind(right) == Some(&expected) {
+                    real_carrier = true;
+                }
+            }
+            Operation::Drop { .. } => panic!("Copyable scalar loop must not drop an owner"),
+            _ => {}
+        }
+    }
+    assert!(
+        real_control && real_carrier,
+        "separate actual arithmetic types"
+    );
+    let mut returns = 0;
+    let mut branches = 0;
+    for block in &function.blocks {
+        match &block.terminator.as_ref().unwrap().kind {
+            TerminatorKind::Return { values } => {
+                let [value] = values.as_slice() else {
+                    panic!("one actual scalar return")
+                };
+                assert_eq!(scalar_kind(*value), Some(&expected));
+                returns += 1;
+            }
+            TerminatorKind::Conditional { .. } => branches += 1,
+            _ => {}
+        }
+    }
+    assert!(
+        returns >= 1 && branches >= 3,
+        "actual conditional loop and normal returns"
+    );
+    println!(
+        "L01 {ty}/{head}/{layout}: actual source={span:?}; Refine, SSA/LLVM verified; returns={returns}, conditional={branches}"
+    );
+}
+
+macro_rules! copyable_loop_probe {
+    ($test:ident, $long:expr, $bare:expr, $rooted:expr) => {
+        #[test]
+        #[ignore = "L01 explicit ordinary scalar-loop carrier route census; no native execution"]
+        fn $test() {
+            check_copyable_loop($long, $bare, $rooted);
+        }
+    };
+}
+copyable_loop_probe!(l01_long_while_memory, true, false, false);
+copyable_loop_probe!(l01_long_while_rooted, true, false, true);
+copyable_loop_probe!(l01_long_bare_memory, true, true, false);
+copyable_loop_probe!(l01_long_bare_rooted, true, true, true);
+copyable_loop_probe!(l01_float_while_memory, false, false, false);
+copyable_loop_probe!(l01_float_while_rooted, false, false, true);
+copyable_loop_probe!(l01_float_bare_memory, false, true, false);
+copyable_loop_probe!(l01_float_bare_rooted, false, true, true);
