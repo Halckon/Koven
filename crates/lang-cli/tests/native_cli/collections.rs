@@ -302,3 +302,80 @@ fun main(): Unit {
         b"true true false true true 4 true false true 2 2 0\n",
     );
 }
+
+#[test]
+fn priority_queue_supports_static_cmp_policy_and_move_only_tasks() {
+    assert_both_native_entries(
+        r#"import koven.collections.Cmp
+import koven.collections.priorityQueue
+class Task(val name: String, val pri: Int) {
+    deinit() { println("D${this.name}") }
+}
+object TaskCmp : Cmp<Task> {
+    override borrow fun compare(a: Task, b: Task): Int = a.pri - b.pri
+}
+fun main(): Unit {
+    var pq = priorityQueue<Task, TaskCmp>(TaskCmp)
+    pq.push(Task("low", 30))
+    pq.push(Task("high", 10))
+    pq.push(Task("mid", 20))
+    val t1 = pq.pop()
+    val t2 = pq.pop()
+    val t3 = pq.pop()
+    val empty = pq.pop() == null
+    if (t1 != null && t2 != null && t3 != null) {
+        println("${t1.name}:${t2.name}:${t3.name}:${empty}:${pq.isEmpty()}")
+    }
+}
+"#,
+        b"high:mid:low:true:true\nDlow\nDmid\nDhigh\n",
+    );
+}
+
+#[test]
+fn fenwick_tree_and_segment_tree_support_static_group_and_monoid_policies() {
+    assert_both_native_entries(
+        r#"import koven.collections.Group
+import koven.collections.Monoid
+import koven.collections.fenwickTree
+import koven.collections.segmentTree
+object IntSumGroup : Group<Int> {
+    override borrow fun identity(): Int = 0
+    override borrow fun combine(a: Int, b: Int): Int = a + b
+    override borrow fun invert(a: Int): Int = 0 - a
+}
+object IntSumMonoid : Monoid<Int> {
+    override borrow fun identity(): Int = 0
+    override borrow fun combine(a: Int, b: Int): Int = a + b
+}
+object StringConcatMonoid : Monoid<String> {
+    override borrow fun identity(): String = ""
+    override borrow fun combine(a: String, b: String): String = a + b
+}
+fun main(): Unit {
+    var ft = fenwickTree<Int, IntSumGroup>(5, IntSumGroup)
+    ft.add(0, 1)
+    ft.add(1, 2)
+    ft.add(2, 3)
+    ft.add(3, 4)
+    ft.add(4, 5)
+    println("${ft.size()}:${ft.prefixSum(2)}:${ft.rangeSum(1, 3)}")
+
+    var st = segmentTree<Int, IntSumMonoid>(5, IntSumMonoid)
+    st.set(0, 1)
+    st.set(1, 2)
+    st.set(2, 3)
+    st.set(3, 4)
+    st.set(4, 5)
+    println("${st.size()}:${st.query(1, 3)}")
+
+    var sst = segmentTree<String, StringConcatMonoid>(3, StringConcatMonoid)
+    sst.set(0, "a")
+    sst.set(1, "b")
+    sst.set(2, "c")
+    println(sst.query(0, 2))
+}
+"#,
+        b"5:6:9\n5:9\nabc\n",
+    );
+}

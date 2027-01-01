@@ -4,17 +4,15 @@ import koven.text.toCharArray
 
 // 纯 Koven 通用集合：
 // - 已通用化：Deque<T>、Stack<T>、Queue<T>、RingBuffer<T>、MinHeap<T: Comparable>、MaxHeap<T: Comparable>、
-//   HashSet<T: Hashable>、Counter<T: Hashable>、TreeSet<T: Comparable>（红黑树）、TreeMap<K: Comparable, V>（红黑树）
+//   HashSet<T: Hashable>、Counter<T: Hashable>、TreeSet<T: Comparable>（红黑树）、TreeMap<K: Comparable, V>（红黑树）、
+//   PriorityQueue<T, C: Cmp<T>>、FenwickTree<T, G: Group<T>>、SegmentTree<T, M: Monoid<T>>（静态策略 interface + 具名 object）
 // - 天然非泛型：UnionFind（0..n-1 节点编号）、BitSet（Long 位图）、Trie（Unicode 前缀树）
 // - 暂不实现的具体类型（V1 缺口 / V2 延后登记）：
-//   * LruCache<K, V>：V1 已有 `K: Hashable`，但不蕴含 `Copyable`；`put` 同时存入 Map 与淘汰 List 触发 L0133，
-//     且 `MoveOnly` 的 V 无法由 `get` 拷贝返回拥有值。
-//   * SegmentTree<T>：在字段中存储 `combine: (T, T) -> T` 触发 L0145（ADR-0034/ADR-0054 明确延后字段/容器函数值存储），
-//     且无约束 `T` 索引读出触发 L0136。
-//   * FenwickTree<T>：需要 `0` / `+` / `-` 算术/群上界，V1 暂无对应约束。
+//   * LruCache<K: Hashable, V>：V1 已有 `K: Hashable`，但不蕴含 `Copyable`；缺乏 Map 条目句柄、
+//     公开哈希接口与更广泛类型系统扩展，暂不强行交付或引入公开 KeyCloner 参数，登记为 V2 依赖（G-DS-012）。
 //   * SparseTable<T>：静态 RMQ 查询需要返回元素值，无 `Copyable` 双上界时 `String` 等 `MoveOnly` 类型触发 L0136。
-//   * MinHeap/MaxHeap 暂不提供 `peek(): T?`：因 `String` 为 `MoveOnly`，`this.data[0]` 读出触发 L0136，
-//     需 borrow-return 或 `Copyable` 双上界后补齐。
+//   * MinHeap/MaxHeap/PriorityQueue 暂不提供 `peek(): T?`：因 `String` 为 `MoveOnly`，`this.data[0]` 读出触发 L0136，
+//     需 borrow-return（G-DS-008/G-DS-009）或 `Copyable` 双上界后补齐。
 // 不申请任何 runtime intrinsic 授权，仅在用户源引用 `koven.collections` 时按需加载。
 
 class UnionFind(
@@ -1272,4 +1270,187 @@ fun trie(): Trie {
     var passCount: MutableList<Int> = mutableListOf()
     passCount.add(0)
     return Trie(mutableMapOf(), isEnd, passCount, 0)
+}
+
+interface Cmp<T> {
+    borrow fun compare(a: T, b: T): Int
+}
+
+interface Monoid<T> {
+    borrow fun identity(): T
+    borrow fun combine(a: T, b: T): T
+}
+
+interface Group<T> {
+    borrow fun identity(): T
+    borrow fun combine(a: T, b: T): T
+    borrow fun invert(a: T): T
+}
+
+class PriorityQueue<T, C: Cmp<T>>(
+    var data: MutableList<T>,
+    val cmp: C
+) {
+    fun size(): Int = this.data.size
+
+    fun isEmpty(): Boolean = this.data.size == 0
+
+    inout fun push(own item: T): Unit {
+        this.data.add(item)
+        var i = this.data.size - 1
+        while (i > 0) {
+            val p = (i - 1) / 2
+            if (this.cmp.compare(this.data[i], this.data[p]) < 0) {
+                this.data.swap(i, p)
+                i = p
+            } else {
+                break
+            }
+        }
+    }
+
+    inout fun pop(): T? {
+        val n = this.data.size
+        if (n == 0) {
+            return null
+        }
+        if (n == 1) {
+            return this.data.removeLastOrNull()
+        }
+        this.data.swap(0, n - 1)
+        val out = this.data.removeLastOrNull()
+        val len = this.data.size
+        var i = 0
+        while (true) {
+            val l = i * 2 + 1
+            val r = i * 2 + 2
+            var best = i
+            if (l < len && this.cmp.compare(this.data[l], this.data[best]) < 0) {
+                best = l
+            }
+            if (r < len && this.cmp.compare(this.data[r], this.data[best]) < 0) {
+                best = r
+            }
+            if (best == i) {
+                break
+            }
+            this.data.swap(i, best)
+            i = best
+        }
+        return out
+    }
+}
+
+fun <T, C: Cmp<T>> priorityQueue(own cmp: C): PriorityQueue<T, C> {
+    val data: MutableList<T> = mutableListOf()
+    return PriorityQueue(data, cmp)
+}
+
+class FenwickTree<T, G: Group<T>>(
+    var bit: MutableList<T>,
+    val length: Int,
+    val group: G
+) {
+    fun size(): Int = this.length
+
+    inout fun add(index: Int, delta: T): Unit {
+        if (index < 0 || index >= this.length) {
+            return
+        }
+        var i = index + 1
+        while (i <= this.length) {
+            this.bit[i] = this.group.combine(this.bit[i], delta)
+            i = i + (i and (0 - i))
+        }
+    }
+
+    fun prefixSum(index: Int): T {
+        var res = this.group.identity()
+        if (index < 0) {
+            return res
+        }
+        var i = if (index >= this.length) this.length else index + 1
+        while (i > 0) {
+            res = this.group.combine(res, this.bit[i])
+            i = i - (i and (0 - i))
+        }
+        return res
+    }
+
+    fun rangeSum(l: Int, r: Int): T {
+        if (l > r || r < 0 || l >= this.length) {
+            return this.group.identity()
+        }
+        val right = this.prefixSum(r)
+        if (l <= 0) {
+            return right
+        }
+        return this.group.combine(right, this.group.invert(this.prefixSum(l - 1)))
+    }
+}
+
+fun <T, G: Group<T>> fenwickTree(n: Int, own group: G): FenwickTree<T, G> {
+    val safeN = if (n < 0) 0 else n
+    var bit: MutableList<T> = mutableListOf()
+    var i = 0
+    while (i <= safeN) {
+        bit.add(group.identity())
+        i = i + 1
+    }
+    return FenwickTree(bit, safeN, group)
+}
+
+class SegmentTree<T, M: Monoid<T>>(
+    var tree: MutableList<T>,
+    val length: Int,
+    val monoid: M
+) {
+    fun size(): Int = this.length
+
+    inout fun set(index: Int, own value: T): Unit {
+        if (index < 0 || index >= this.length) {
+            return
+        }
+        var i = index + this.length
+        this.tree[i] = value
+        i = i / 2
+        while (i >= 1) {
+            this.tree[i] = this.monoid.combine(this.tree[i * 2], this.tree[i * 2 + 1])
+            i = i / 2
+        }
+    }
+
+    fun query(l: Int, r: Int): T {
+        if (l > r || r < 0 || l >= this.length) {
+            return this.monoid.identity()
+        }
+        var leftRes = this.monoid.identity()
+        var rightRes = this.monoid.identity()
+        var left = (if (l < 0) 0 else l) + this.length
+        var right = (if (r >= this.length) this.length - 1 else r) + this.length
+        while (left <= right) {
+            if ((left % 2) == 1) {
+                leftRes = this.monoid.combine(leftRes, this.tree[left])
+                left = left + 1
+            }
+            if ((right % 2) == 0) {
+                rightRes = this.monoid.combine(this.tree[right], rightRes)
+                right = right - 1
+            }
+            left = left / 2
+            right = right / 2
+        }
+        return this.monoid.combine(leftRes, rightRes)
+    }
+}
+
+fun <T, M: Monoid<T>> segmentTree(n: Int, own monoid: M): SegmentTree<T, M> {
+    val safeN = if (n < 0) 0 else n
+    var tree: MutableList<T> = mutableListOf()
+    var i = 0
+    while (i < safeN * 2) {
+        tree.add(monoid.identity())
+        i = i + 1
+    }
+    return SegmentTree(tree, safeN, monoid)
 }
