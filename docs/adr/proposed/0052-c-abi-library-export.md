@@ -222,5 +222,9 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
 4. **模块拆分（单文件 `<= 1000` 物理行）**：
    - `crates/lang-codegen/src/c_abi.rs` 拆分出 `c_abi_error.rs`（`CAbiError`）与 `c_abi_plan.rs`（`CLibraryExportPlan`），`c_abi.rs` 收敛至 636 行。
    - `crates/lang-codegen/src/llvm/adapter/c_library_lowering.rs` 拆分出 `c_library_lowering_sig.rs`（导出包装器签名声明），主文件收敛至 782 行。
-5. **v0.7 端到端与 CLI 回归矩阵（22 项）**：
-   - 覆盖头文件保护宏与 `.pc` 路径转义（空格、逗号、`#`、`$`）、shared `-Xlinker -rpath`、CLI 参数与 `=` 形式校验、漏传 `--lib-kind` 与保留符号前置拒绝、嵌套相对 `--out-dir` 创建、目标路径为目录（头文件与库产物）拒绝及已有产物保留、原子覆盖与并发 `flock`、全局 `--message-format=json`、workspace 成员 `[c-library]` 默认值与 CLI 覆盖、`--source-root` 逻辑包路径校验、C++17 关键字与 `<stdint.h>` 宏拒绝、回调 `out_val` 同名 POD 防遮蔽、混合句柄与回调动态库 `nm -gU` 导出白名单、C++17 `inout String` + `std::unique_ptr` RAII 重试、C11 多字节 UTF-8 `String` 回调两阶段重试以及 `c_library_v07_inout_string_contract_and_empty_cli`（空串 `NULL+0` 与 `buffer_too_small` 所有权契约断言）。
+5. **v0.7 端到端与 CLI 回归矩阵（25 项）**：
+   - 覆盖头文件保护宏与 `.pc` 路径转义（空格、逗号、`#`、`$`）、shared `-Xlinker -rpath`、CLI 参数与 `=` 形式校验、漏传 `--lib-kind` 与保留符号前置拒绝、嵌套相对 `--out-dir` 创建、目标路径为目录（头文件与库产物）拒绝及已有产物保留、原子覆盖与并发 `flock`、全局 `--message-format=json`、workspace 成员 `[c-library]` 默认值与 CLI 覆盖、`--source-root` 逻辑包路径校验、C++17 关键字与 `<stdint.h>` 宏拒绝、回调 `out_val` 同名 POD 防遮蔽、混合句柄与回调动态库 `nm -gU` 导出白名单、C++17 `inout String` + `std::unique_ptr` RAII 重试、C11 多字节 UTF-8 `String` 回调两阶段重试、`c_library_v07_inout_string_contract_and_empty_cli`（空串 `NULL+0` 与 `buffer_too_small` 所有权契约断言）、`c_library_v07_callback_nullable_string_ret_cli`、`c_library_v07_callback_nullable_string_cpp17_cli` 与 `c_library_v07_nullable_string_ret_cli`。
+6. **可空字符串 `String?` 跨边界支持（`status=2`）**：
+   - 复用 Koven SSA 既有 `InlineNullable { inner: StringOwner, niche: true }` 数据指针 niche 布局（与 `StringOwner` 同构，零额外字段）。
+   - **导出函数返回 `String?`**（`CResultPlan::NullableStringBuffer`）：C 侧保持 `(uint8_t *out_ptr, size_t out_cap, size_t *out_len)` 并返回 `int32_t`（`0=ok`、`1=buffer_too_small`、`2=null`；返回 `2` 时不修改 `*out_len` 且无需 `drop`）。
+   - **只读回调返回 `String?`**：沿用两阶段 UTF-8 输出缓冲协议（`0=ok`、`1=buffer_too_small`、`2=null`）；stage-1 返回 `2` 时立即返回空指针 niche `null`（跳过长度校验与堆分配），非法状态码（如 `3`）触发运行时中止。
