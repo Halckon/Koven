@@ -163,8 +163,9 @@ fun f(a: Holder, b: Holder): Int = a.opt ?: b.opt ?: -4
 
 #[test]
 fn temporary_container_element_elvis_routes_through_refine_and_drops_on_both_edges() {
-    for source in [
-        r#"
+    for (source, has_fallback_call) in [
+        (
+            r#"
 fun mk(flag: Boolean): List<Int?> {
     if (flag) { return listOf(10, 42, null) }
     return listOf(10, null, 30)
@@ -175,14 +176,20 @@ fun f(flag: Boolean): Int {
     return v
 }
 "#,
-        r#"
+            true,
+        ),
+        (
+            r#"
 fun mk(flag: Boolean): Array<Int?> {
     if (flag) { return arrayOf(12, null) }
     return arrayOf(null, 34)
 }
 fun f(flag: Boolean): Int = mk(flag)[0] ?: 9
 "#,
-        r#"
+            false,
+        ),
+        (
+            r#"
 fun mk(flag: Boolean): List<Int?> {
     if (flag) { return listOf(10, 17, null) }
     return listOf(10, null, 30)
@@ -192,10 +199,142 @@ fun f(flag: Boolean): Int {
     return v
 }
 "#,
+            false,
+        ),
     ] {
         let (program, refined) = route(source);
         assert!(refined, "expected Refine route for:\n{source}");
         let program = program.expect("temporary container element Elvis lowers to SSA");
+        let module = &program.modules[0];
+        let function = module
+            .functions
+            .iter()
+            .find(|function| function.name.starts_with("koven.p.f.d"))
+            .expect("caller f");
+        let mk = module
+            .functions
+            .iter()
+            .find(|function| function.name.starts_with("koven.p.mk.d"))
+            .expect("mk helper");
+        let mk_calls: Vec<_> = function
+            .instructions
+            .iter()
+            .filter(
+                |i| matches!(i.operation, Operation::DirectCall { callee, .. } if callee == mk.id),
+            )
+            .collect();
+        let [mk_call] = mk_calls.as_slice() else {
+            panic!("expected exactly one mk call in:\n{source}");
+        };
+        let [container] = mk_call.results.as_slice() else {
+            panic!("mk returns one container value");
+        };
+        let container_drops: Vec<_> = function
+            .instructions
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i.operation,
+                    Operation::Drop { owner }
+                        if from_same_producer(function, EntityId::Value(owner), *container)
+                )
+            })
+            .collect();
+        assert!(
+            !container_drops.is_empty(),
+            "temporary container must be dropped in:\n{source}"
+        );
+        let element_places: Vec<_> = function
+            .instructions
+            .iter()
+            .filter_map(|i| match i.operation {
+                Operation::ContainerElementPlace { owner, .. } => Some((i, owner)),
+                _ => None,
+            })
+            .collect();
+        let [(_, place_owner)] = element_places.as_slice() else {
+            panic!("expected exactly one ContainerElementPlace in:\n{source}");
+        };
+        assert!(
+            from_same_producer(function, *place_owner, *container),
+            "element place must borrow the temporary container in:\n{source}"
+        );
+        // Every terminating CFG path starting from mk's block must drop the container
+        // exactly once, and every BorrowEnd on a loan derived from the container must
+        // execute before that drop.
+        let mut paths = Vec::new();
+        let mut stack = vec![(mk_call.block, Vec::new(), Vec::new())];
+        while let Some((block, mut drops, mut loan_ends)) = stack.pop() {
+            let block_data = &function.blocks[block.index()];
+            for &inst_id in &block_data.instructions {
+                let inst = &function.instructions[inst_id.index()];
+                match inst.operation {
+                    Operation::Drop { owner }
+                        if from_same_producer(function, EntityId::Value(owner), *container) =>
+                    {
+                        drops.push(inst_id);
+                    }
+                    Operation::BorrowEnd { loan } => {
+                        if let crate::ssa::model::Definition::InstructionResult {
+                            instruction, ..
+                        } = function.entity(EntityId::Loan(loan)).unwrap().definition
+                            && let Operation::BorrowBegin { place, .. } =
+                                function.instructions[instruction.index()].operation
+                            && let crate::ssa::model::Definition::InstructionResult {
+                                instruction: place_inst,
+                                ..
+                            } = function.entity(EntityId::Place(place)).unwrap().definition
+                            && let Operation::ContainerElementPlace { owner, .. } =
+                                function.instructions[place_inst.index()].operation
+                            && from_same_producer(function, owner, *container)
+                        {
+                            loan_ends.push((drops.len(), inst_id));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            match &block_data.terminator.as_ref().unwrap().kind {
+                TerminatorKind::Return { .. } => paths.push((drops, loan_ends)),
+                other => {
+                    for target in other.targets() {
+                        stack.push((target, drops.clone(), loan_ends.clone()));
+                    }
+                }
+            }
+        }
+        assert!(
+            paths.len() >= 2,
+            "expected at least two exit paths (present and absent) in:\n{source}"
+        );
+        for (drops, loan_ends) in paths {
+            assert_eq!(
+                drops.len(),
+                1,
+                "each exit path must drop temporary container exactly once in:\n{source}"
+            );
+            for (drops_before_end, _) in loan_ends {
+                assert_eq!(
+                    drops_before_end, 0,
+                    "container BorrowEnd must precede Drop in:\n{source}"
+                );
+            }
+        }
+        if has_fallback_call {
+            let fallback = module
+                .functions
+                .iter()
+                .find(|function| function.name.starts_with("koven.p.fallback.d"))
+                .expect("fallback helper");
+            let fallback_calls: Vec<_> = function
+                .instructions
+                .iter()
+                .filter(|i| {
+                    matches!(i.operation, Operation::DirectCall { callee, .. } if callee == fallback.id)
+                })
+                .collect();
+            assert_eq!(fallback_calls.len(), 1, "fallback called once on miss edge");
+        }
         crate::llvm::render_verified_program(&program)
             .expect("temporary container element Elvis LLVM verifies");
     }
