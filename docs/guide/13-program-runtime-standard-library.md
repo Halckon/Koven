@@ -459,7 +459,7 @@ String，成功结果是新独立 String，整个操作只处理词法字节。�
 | 文件大小或配额超限（EFBIG、EDQUOT） | LimitExceeded |
 | 目录、设备空间不足、IO 错误及其他失败（如 EISDIR、ENOSPC、EIO） | Other |
 
-各宿主原因表适用处同时按[错误原因](#同步-io-与资源责任)给出 `IoError.reason`：ENOENT 为 NotFound，ENOTDIR 为 NotADirectory，ELOOP、ENAMETOOLONG、EAGAIN／EWOULDBLOCK、EBADF 依次为 LinkLoop、NameTooLong、WouldBlock、BadHandle（后四者分类仍为 Other），其余为 Unspecified。标准输出与标准错误的写入及 `stdin`／`stdout`／`stderr` 的 `info()` 同样给出 WouldBlock、BadHandle。EINTR 自动重试，File 不产生 Interrupted。`writeBytes` 和 `writeText` 以 `O_WRONLY | O_CREAT | O_TRUNC` 打开，新文件权限为 0666 并受进程 umask 约束。关闭遵循[便利文件 API 的关闭规则](#标准流与便利文件)。
+各宿主原因表适用处同时按[错误原因](#同步-io-与资源责任)给出 `IoError.reason`：ENOENT 为 NotFound，ENOTDIR 为 NotADirectory，ELOOP、ENAMETOOLONG、EAGAIN／EWOULDBLOCK、EBADF 依次为 LinkLoop、NameTooLong、WouldBlock、BadHandle（后四者分类仍为 Other），其余为 Unspecified。标准输出与标准错误的写入同样给出 WouldBlock、BadHandle；三个标准流的 `info()` 按本表给出原因（宿主 fstat 实际只会遇到 BadHandle 一类，如该流已关闭）。EINTR 自动重试，File 不产生 Interrupted。`writeBytes` 和 `writeText` 以 `O_WRONLY | O_CREAT | O_TRUNC` 打开，新文件权限为 0666 并受进程 umask 约束。关闭遵循[便利文件 API 的关闭规则](#标准流与便利文件)。
 
 #### 定位写与同步
 

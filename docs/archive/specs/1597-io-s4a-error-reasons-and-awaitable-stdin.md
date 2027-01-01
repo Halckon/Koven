@@ -41,7 +41,7 @@ Rust 报 ENOTDIR 而 Koven 只能给 NotFound（4 例 2 致）；cat／tsort 的
 | D5 | `IoErrorReason` 之后可能增加 case | 默认 | Guide 写明穷尽 `when` 应保留 else 分支；本片不把枚举标成封闭 |
 | D6 | 等待合同是新读操作 `stdin.awaitBytes(maxBytes)` | 默认 | 只在读取报告 WouldBlock 时 poll(POLLIN) 等待（无超时、EINTR 重试）后再读一次；不改描述符阻塞标志，永久错误照常返回；阻塞 stdin 上等同 readBytes。现有 `readBytes`／`readLine` 不等待 |
 | D7 | 首批只覆盖继承 stdin | 默认 | `File.source` 阻塞打开，FileSource 不会遇到 EAGAIN（除非外部改了共享打开描述的标志），不提供等待读；超时、取消、readLine 的等待版本都留作后续 |
-| D8 | 标准输出、标准错误写入与三个标准流的 `info()` 也给出 WouldBlock、BadHandle | 默认 | 标准流写 runtime 另加内部码 4、5；分类仍为 Other |
+| D8 | 标准输出、标准错误写入也给出 WouldBlock、BadHandle；三个标准流的 `info()` 按 §3.3 同一映射给出原因 | 默认；2027-01-01 PR #1045 审查后补全 info 映射 | 标准流写 runtime 另加内部码 4、5；分类仍为 Other。fstat 实际只会遇到 BadHandle 一类，测试覆盖三个流各自关闭时的 BadHandle |
 
 ### 3.2 公开表面
 
@@ -93,11 +93,11 @@ errno 常量取自构建时 `libc`（与既有分类一致），Linux 与 macOS 
 - [x] `native_cli io_error_reasons`（两种入口）：软链指向普通文件再取子路径为 NotFound/NotADirectory（readText、metadata、linkMetadata、source、Directory.list、writeText、create）；真正缺失为 NotFound/NotFound；循环链接与指向 300 字节名称的链接为 Other/LinkLoop、Other/NameTooLong，linkMetadata 对链接本身成功；目录为 Other/Unspecified；`File.sync` 对循环链接为 LinkLoop；`createAll` 遇到非目录仍为 Other/Unspecified（S3 语义不变）。
 - [x] 库检查为 Unspecified（NUL、超过 maxBytes、已存在）；用户五参构造、`toString()` 不含原因。
 - [x] 非阻塞管道五种写入节奏（空等后 EOF、空等后数据、初始部分数据、UTF-8 标量跨写、多次停顿）结果与阻塞管道一致；阻塞管道上 awaitBytes 同 readBytes。
-- [x] 等待 1.5 秒期间子进程 CPU 时间 < 500 ms（不空转）。
-- [x] 非阻塞空管道 readBytes 立即为 Other/WouldBlock；awaitBytes 负上限 InvalidInput、零上限空数组。
+- [x] 父子进程显式同步（逐行读取子进程输出，有界超时）：尚未写入任何字节时 readBytes 为 Other/WouldBlock，awaitBytes 负上限 InvalidInput、零上限空数组；随后子进程停在 awaitBytes，1.5 秒后仍存活且未输出，CPU 时间 < 500 ms（不空转）；写入后输出 bytes，关闭写端后 eof，退出码 0、stderr 为空。两种入口都覆盖，8 个满载进程下复跑通过。
 - [x] stdin 为管道写端：readBytes、awaitBytes 都是 Other/BadHandle 且立即返回；stdin 已关闭：两者与 `stdin.info()` 都是 BadHandle。
 - [x] stdout 写入写满的非阻塞管道为 Other/WouldBlock；stdout 已关闭为 Other/BadHandle。
-- [x] runtime 驱动：fstat 已关闭描述符为 -18；标准输出关闭为 5、写满非阻塞管道为 4。
+- [x] runtime 驱动：fstat 已关闭描述符为 -18；标准输出关闭为 5、写满非阻塞管道为 4；`wait_readable` 以注入的 poll 核对 pollfd 按宿主 `alignof(struct pollfd)` 对齐、字段为 (fd, POLLIN, 0)、EINTR 重试两次、EBADF 为 -18、其余为 -5，生成的 IR 为 `alloca { i32, i16, i16 }, align 4`。
+- [x] stdout、stderr 各自关闭时 `info()` 为 Other/BadHandle（stdin 见上条）。
 - [x] 既有 `io_` 与 `std_errors_display` 回归不退化。
 
 ### 5.2 真实程序（Koven-Benchmarks PR #2 头 `aa8a263`，Linux x86_64）

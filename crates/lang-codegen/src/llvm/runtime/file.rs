@@ -22,6 +22,8 @@ mod persistence;
 mod process_exit;
 mod read_line;
 mod ready;
+#[cfg(test)]
+mod ready_tests;
 mod sink;
 mod source;
 mod time;

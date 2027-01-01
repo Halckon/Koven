@@ -404,7 +404,7 @@ private fun stdinStreamKind(code: Int): StreamKind {
 private fun stdinInfo(): Result<StreamInfo, IoError> {
     val handle = streamInfo(0)
     if (handle < 0L) {
-        return Err(IoError(IoErrorKind.Other, "stdin.info", null, "could not inspect standard input", if (handle == -18L) IoErrorReason.BadHandle else IoErrorReason.Unspecified))
+        return Err(IoError(IoErrorKind.Other, "stdin.info", null, "could not inspect standard input", hostReason(handle.toInt())))
     }
     val info = StreamInfo(
         stdinStreamKind(fileLoadedByte(handle, 0).toInt()),

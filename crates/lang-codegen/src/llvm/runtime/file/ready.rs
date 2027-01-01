@@ -8,10 +8,13 @@
 
 use super::*;
 
-/// `struct pollfd` 的大小与字段偏移（`int fd; short events; short revents;`）。
-const POLLFD_BYTES: u64 = std::mem::size_of::<libc::pollfd>() as u64;
-const EVENTS_OFFSET: u64 = std::mem::offset_of!(libc::pollfd, events) as u64;
-const REVENTS_OFFSET: u64 = std::mem::offset_of!(libc::pollfd, revents) as u64;
+/// `struct pollfd { int fd; short events; short revents; }`：以同形的 LLVM 结构体分配，并显式按宿主
+/// `align_of::<libc::pollfd>()` 对齐；下列断言确认字段偏移与大小和宿主一致。
+const POLLFD_ALIGN: u32 = std::mem::align_of::<libc::pollfd>() as u32;
+const _: () = assert!(std::mem::offset_of!(libc::pollfd, fd) == 0);
+const _: () = assert!(std::mem::offset_of!(libc::pollfd, events) == 4);
+const _: () = assert!(std::mem::offset_of!(libc::pollfd, revents) == 6);
+const _: () = assert!(std::mem::size_of::<libc::pollfd>() == 8);
 const NFDS_BITS: u32 = (std::mem::size_of::<libc::nfds_t>() * 8) as u32;
 
 impl<'ctx> Natives<'ctx> {
@@ -20,7 +23,6 @@ impl<'ctx> Natives<'ctx> {
         llvm: &LlvmModule<'ctx>,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
         let (int, pointer) = (self.int, self.pointer);
-        let i8 = self.context.i8_type();
         let short = self.context.i16_type();
         let nfds = if NFDS_BITS == 64 { self.long } else { int };
         let poll = declare(
@@ -42,19 +44,24 @@ impl<'ctx> Natives<'ctx> {
         let poll_errno = block("poll_errno");
         let failed = block("poll_failed");
         b.position_at_end(entry);
-        let slot = b.build_array_alloca(i8, self.size.const_int(POLLFD_BYTES, false), "pollfd")?;
-        let field = |offset: u64, name: &str| unsafe {
-            b.build_in_bounds_gep(i8, slot, &[self.size.const_int(offset, false)], name)
-        };
-        b.build_store(slot, descriptor)?;
+        let pollfd = self
+            .context
+            .struct_type(&[int.into(), short.into(), short.into()], false);
+        let slot = b.build_alloca(pollfd, "pollfd")?;
+        slot.as_instruction()
+            .expect("alloca is an instruction")
+            .set_alignment(POLLFD_ALIGN)
+            .map_err(|error| LlvmAdapterError::Build(error.to_string()))?;
+        let field = |index: u32, name: &str| b.build_struct_gep(pollfd, slot, index, name);
+        b.build_store(field(0, "fd")?, descriptor)?;
         b.build_store(
-            field(EVENTS_OFFSET, "events")?,
+            field(1, "events")?,
             short.const_int(libc::POLLIN as u64, false),
         )?;
         b.build_unconditional_branch(attempt)?;
 
         b.position_at_end(attempt);
-        b.build_store(field(REVENTS_OFFSET, "revents")?, short.const_zero())?;
+        b.build_store(field(2, "revents")?, short.const_zero())?;
         let count = self
             .call(
                 b,

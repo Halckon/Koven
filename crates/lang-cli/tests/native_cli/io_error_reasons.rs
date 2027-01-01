@@ -26,6 +26,7 @@ import koven.io.IoErrorReason
 import koven.io.stdin
 import koven.io.stdout
 import koven.io.stderr
+import koven.io.StreamInfo
 
 fun kindName(kind: IoErrorKind): String = when (kind) {
     IoErrorKind.InvalidInput -> "InvalidInput"
@@ -283,7 +284,7 @@ fn set_nonblocking(fd: &OwnedFd) {
 
 fn run_with_writer(executable: &Path, steps: &[Step]) -> Output {
     let (read, write) = nonblocking_pipe();
-    let child = Command::new(executable)
+    let mut child = Command::new(executable)
         .stdin(Stdio::from(read))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -298,6 +299,15 @@ fn run_with_writer(executable: &Path, steps: &[Step]) -> Output {
         }
     }
     drop(writer);
+    // 有界等待：输出很短，不会写满管道；超时即杀掉子进程并失败，不会挂住测试。
+    let started = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > Duration::from_secs(20) {
+            child.kill().unwrap();
+            panic!("program did not finish: {:?}", child.wait_with_output());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
     child.wait_with_output().expect("program must finish")
 }
 
@@ -365,58 +375,99 @@ fn await_bytes_waits_on_nonblocking_stdin_in_both_entries() {
     }
 }
 
-/// 等待期间不空转：写端空等两秒，子进程 CPU 时间远小于墙钟时间。
-#[test]
-fn await_bytes_does_not_spin_while_waiting() {
-    let directory = TestDirectory::create();
-    let entries = build_both_entries(&directory, &program(&directory.join("data"), COUNT_BODY));
-    let (_, executable) = &entries[0];
-    let (read, write) = nonblocking_pipe();
-    let started = Instant::now();
-    let child = Command::new(executable)
-        .stdin(Stdio::from(read))
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let pid = child.id() as libc::pid_t;
-    thread::sleep(Duration::from_millis(1500));
-    drop(fs::File::from(write));
-    let mut status = 0;
-    // SAFETY: an all-zero rusage is a valid out-parameter for wait4.
-    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
-    assert_eq!(unsafe { libc::wait4(pid, &mut status, 0, &mut usage) }, pid);
-    std::mem::forget(child);
-    let cpu = Duration::from_secs(usage.ru_utime.tv_sec as u64 + usage.ru_stime.tv_sec as u64)
-        + Duration::from_micros(usage.ru_utime.tv_usec as u64 + usage.ru_stime.tv_usec as u64);
-    assert!(started.elapsed() >= Duration::from_millis(1500));
-    assert!(cpu < Duration::from_millis(500), "busy wait: cpu {cpu:?}");
-}
-
-const STDIN_ERRORS_BODY: &str = r#"
-fun main() {
+const WAIT_BODY: &str = r#"
+fun main(): Result<Unit, IoError> {
     println(chunkText(stdin.readBytes(4)))
     println(chunkText(stdin.awaitBytes(-1)))
     println(chunkText(stdin.awaitBytes(0)))
     println(chunkText(stdin.awaitBytes(4)))
+    println(chunkText(stdin.awaitBytes(4)))
+    return Ok(Unit)
 }
 "#;
 
-/// 非阻塞空管道：readBytes 立即报 Other/WouldBlock（不等待）；awaitBytes 的负、零上限不访问宿主，
-/// 之后等到数据。
+/// 子进程的 stdout 按行送进通道，父进程以有界超时逐行等待，从而与子进程显式同步。
+fn line_reader(stdout: std::process::ChildStdout) -> std::sync::mpsc::Receiver<String> {
+    use std::io::BufRead;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    receiver
+}
+
+fn next_line(lines: &std::sync::mpsc::Receiver<String>, label: &str) -> String {
+    lines
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap_or_else(|error| panic!("{label}: no line from child: {error}"))
+}
+
+/// 非阻塞空管道上：父进程先收到 readBytes 的 Other/WouldBlock（此时尚未写入任何字节，结果确定），
+/// 以及 awaitBytes 负、零上限的结果；之后子进程停在 awaitBytes 等待。父进程确认它 1.5 秒后仍存活、
+/// 且这段时间 CPU 远少于墙钟（不空转），再写入数据并关闭写端，核对其余输出、退出码与 stderr。
 #[test]
-fn read_bytes_reports_would_block_and_await_recovers_in_both_entries() {
+fn await_bytes_waits_without_spinning_in_both_entries() {
     let directory = TestDirectory::create();
-    let entries = build_both_entries(
-        &directory,
-        &program(&directory.join("data"), STDIN_ERRORS_BODY),
-    );
+    let entries = build_both_entries(&directory, &program(&directory.join("data"), WAIT_BODY));
     for (label, executable) in &entries {
-        let output = run_with_writer(executable, &[(300, Some(b"data")), (50, None)]);
-        assert_eq!(output.status.code(), Some(0), "{label}: {output:?}");
+        let (read, write) = nonblocking_pipe();
+        let mut child = Command::new(executable)
+            .stdin(Stdio::from(read))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("program must start");
+        let lines = line_reader(child.stdout.take().unwrap());
         assert_eq!(
-            String::from_utf8_lossy(&output.stdout),
-            "stdin.readBytes Other WouldBlock\nstdin.awaitBytes InvalidInput Unspecified\nbytes\nbytes\n",
+            next_line(&lines, label),
+            "stdin.readBytes Other WouldBlock",
             "{label}"
+        );
+        assert_eq!(
+            next_line(&lines, label),
+            "stdin.awaitBytes InvalidInput Unspecified",
+            "{label}"
+        );
+        assert_eq!(next_line(&lines, label), "bytes", "{label}");
+        let waited = Instant::now();
+        thread::sleep(Duration::from_millis(1500));
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "{label}: exited while waiting"
+        );
+        assert!(
+            lines.try_recv().is_err(),
+            "{label}: returned before any input"
+        );
+        let mut writer = fs::File::from(write);
+        writer.write_all(b"abc").unwrap();
+        assert_eq!(next_line(&lines, label), "bytes", "{label}");
+        drop(writer);
+        assert_eq!(next_line(&lines, label), "eof", "{label}");
+        let pid = child.id() as libc::pid_t;
+        let mut status = 0;
+        // SAFETY: an all-zero rusage is a valid out-parameter for wait4.
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        assert_eq!(unsafe { libc::wait4(pid, &mut status, 0, &mut usage) }, pid);
+        let mut stderr = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+        std::mem::forget(child);
+        assert!(
+            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+            "{label}: {status}"
+        );
+        assert_eq!(stderr, "", "{label}");
+        let cpu = Duration::from_secs((usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) as u64)
+            + Duration::from_micros((usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) as u64);
+        assert!(waited.elapsed() >= Duration::from_millis(1500));
+        assert!(
+            cpu < Duration::from_millis(500),
+            "{label}: busy wait, cpu {cpu:?}"
         );
     }
 }
@@ -511,5 +562,51 @@ fun main() {
             "stdout.write Other BadHandle\n",
             "{label}: closed"
         );
+    }
+}
+
+/// 三个标准流的 info() 在该流已关闭时都报 Other/BadHandle（stdin 已在上一测试覆盖）。
+#[test]
+fn standard_stream_info_reports_bad_handle_when_closed_in_both_entries() {
+    let body = r#"
+fun infoText(result: Result<StreamInfo, IoError>): String = when (result) {
+    is Ok -> "ok"
+    is Err -> describe(result.error)
+}
+
+fun main() {
+    val reported = stderr.write(infoText(stdout.info()) + "\n")
+    val shown = stdout.write(infoText(stderr.info()) + "\n")
+}
+"#;
+    let directory = TestDirectory::create();
+    let entries = build_both_entries(&directory, &program(&directory.join("data"), body));
+    for (label, executable) in &entries {
+        for (closed, expected_out, expected_err) in [
+            (1, "", "stdout.info Other BadHandle\n"),
+            (2, "stderr.info Other BadHandle\n", ""),
+        ] {
+            let mut command = Command::new(executable);
+            command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            // SAFETY: close(2) is async-signal-safe; it only closes one inherited standard stream.
+            unsafe {
+                command.pre_exec(move || {
+                    libc::close(closed);
+                    Ok(())
+                });
+            }
+            let output = command.output().unwrap();
+            assert_eq!(output.status.code(), Some(0), "{label}: {output:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                expected_out,
+                "{label}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                expected_err,
+                "{label}"
+            );
+        }
     }
 }
