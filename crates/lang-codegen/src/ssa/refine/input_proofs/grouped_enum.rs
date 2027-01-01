@@ -80,9 +80,15 @@ impl RefineInputs<'_> {
                 Expression::Name if chain.len() > 1 => {
                     let span = node.span();
                     let symbol = *self.references.get(&(span.start(), span.end()))?;
+                    let narrowed_copy_enum = typed.symbol_type(symbol).is_some_and(|declared| {
+                        matches!(
+                            typed.types().get(declared),
+                            Some(UnitTypeKind::Nullable(inner)) if *inner == *root
+                        )
+                    });
                     return (symbol.source_unit() == self.source_unit
-                        && typed.symbol_type(symbol) == Some(*root))
-                    .then_some((chain, symbol));
+                        && (typed.symbol_type(symbol) == Some(*root) || narrowed_copy_enum))
+                        .then_some((chain, symbol));
                 }
                 _ => return None,
             }
