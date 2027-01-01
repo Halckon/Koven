@@ -136,7 +136,7 @@ loop、temporary、drops 均 true，family=false；boundary 为 subset-and-fallb
 实际 `OwnedNested` 1、`ScopedWorker` 1；ce22 的独立 [SPEC-1109 initializer](../../crates/lang-cli/src/frozen_project_routes/generated_initializer.rs)
 实测 8R，其中 `DirectBorrowedWorker`、`DirectBorrowedInitializer`、`DirectBorrowedThunk` 各 1（日志 SHA-256
 `ed9381a51c473190402458cbb7c328c5b2f53b491933a211c837421cb46b7e16`）。代表角色覆盖不等于所有实际发射调用边或全语言覆盖。
-R09 当前尚待观察的提前返回边界见下节及 [D10 当前清单](unit-retirement-d10-checklist.md)。
+R09 历史提前返回边界及后继实际补账见下节及 [D10 当前清单](unit-retirement-d10-checklist.md)。
 
 ## 6. R09 · 专用发射完成事件边界（只读定位，尚待实际观察）
 
@@ -152,8 +152,10 @@ R09 当前尚待观察的提前返回边界见下节及 [D10 当前清单](unit-
 | 143–151 | `closure::rotating_outer::checked_shared::lower` | selected rotating 的实际完成与入边 |
 | 152–169 | `closure::rotating_outer::checked_shared::direct::lower` | direct shared 的实际完成与入边 |
 
-这是源级观察缺口定位，不证明每个形态已实际落入未知或 Compatibility。最小待观察原件为
+这是历史源级观察缺口定位，不证明每个形态已实际落入未知或 Compatibility。当时最小待观察原件为
 [ordinary owned nullable recurrence](../../crates/lang-codegen/src/ssa/unit_lower/orchestrate/local_nullable_intake.rs) 的 `SOURCE`（原 raw 600B，SHA-256
 `9fc850bbedeca10ed2b0ad6657e9e52e4a5578fa260f5c6cf6c6f543063fc671`；`package app\n` 后 612B，SHA-256 `3fcefc6b654d18aff20910c65ace2688e85e8927f8ebe3150b1478b4252459be`）。
-其既有严格测试验证双 layout 与 SSA/LLVM/物理清理；Mac native hook 的第四行是 hook 自身输出，普通 Project 预期仅前三行 `zero returned\nread-old\ntwo returned\n`（36B，SHA-256 `27bef6d2368e82302a372a846a6bb77dd4b2859cc126913ec3db1b6073668684`），未在公开 Project 实测。
-应先用现有同对象观察桥记录整个已完成发射分母、实际 `run`/reader/entry/thunk 身份及入边；不预填 Refine、不更改生产准入、不重复既有负控或已证八种角色。
+其既有严格测试验证双 layout 与 SSA/LLVM/物理清理；Mac native hook 的第四行是 hook 自身输出，普通 Project 预期仅前三行 `zero returned\nread-old\ntwo returned\n`（36B，SHA-256 `27bef6d2368e82302a372a846a6bb77dd4b2859cc126913ec3db1b6073668684`），当时未在公开 Project 实测。
+当时应先用现有同对象观察桥记录整个已完成发射分母、实际 `run`/reader/entry/thunk 身份及入边；不预填 Refine、不更改生产准入、不重复既有负控或已证八种角色。
+
+2027-01-02 后继实际同对象验收：`6ea5dc20` / `e23-main057d-37fa0dd-resume-20270102-044423` 真实5 emitted，3R/2U；`run` FID(0,1) span80..440、Unit6 item6 token1 Decl75 ordinary，有 main 两实际 DirectCall，缺完成事件；dead seed `move {}` FID(0,3) span140..147 Expr10 PlannedThunk，同 owner、无入边，仍 U。`e26de885` / `e23-next-seven-e26de8-actual-20270102-051556` 仅在 sealed local nullable emit 成功后登记实际完成，不改变生产路由，真实同对象 4R/1U：run 现 R，read/main/live thunk R；dead seed 仍 U、零入边且包含在总数5，保持原分类规则。两次均原有输出36B exact/exit0；后继实际日志 SHA-256 `4c929a8d97228bcf53efed0a1e5fbd52b8f78dfc53346df153d69206f6132bb9`。仅此一 named emitter 观察补齐；其他四边及无入边 emitted 的合法核销方案未完成，不能删分母或全局关闭退役。

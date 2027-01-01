@@ -186,7 +186,7 @@ Inout source、可逃逸结果或新 ABI。普通 caller 两个不同 owned 根�
 返回根检查；新增物理准入仅 Shared String source0 + Exclusive String aux1 与无操作的
 直接 source BorrowReturn，原所有 Borrow/Value ABI 不变。
 
-验收待实际执行：原两个 source 布局严格普通 Refine、SSA/LLVM、真实源/辅助 ID 与
-End/writeback/结果生命周期，双入口原生精确 `kept\nchanged\nkept\n`、exit0、stderr 空；
+验收已在本地固定 `e26de885` 实际执行（未合入）：`e23-next-seven-e26de8-actual-20270102-051556` 原两个 source 布局 strict 普通 Refine、SSA/LLVM、真实源/辅助 ID 与
+End/writeback/旧 auxiliary owner Drop/后续替换及结果生命周期通过；`e23-next-seven-e26de8-actual-20270102-051910` 原样双入口原生精确 `kept\nchanged\nkept\n`、exit0、stderr 空。
 既有非来源辅助实际修改 callee、source Inout、重叠来源、错身份及其他 wider 合同保留边界。
 静态代码不可冒充实际通过或更广泛 Inout 已实现。

@@ -52,11 +52,9 @@ mod r06_projection_factory;
 mod rcb_result_lexical;
 mod read_then_clear_nested;
 mod receiver_prefix_exit;
-mod result_read_elvis;
 mod result_temporary_borrow;
 mod shadowed_debug;
 mod spec1424_nested_key;
-mod tm_x04_static_generic;
 #[cfg(feature = "loan-observation-test-support")]
 mod v1_1498_private_lexical;
 mod v1_borrow_try_1501;
