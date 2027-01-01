@@ -100,13 +100,25 @@ impl Builder<'_, '_> {
         key_ty: UnitTypeId,
     ) -> Result<Option<Slot>, LoweringError> {
         if !self.move_only(key_ty)
-            || !(self.inputs.stable_field_place(key) || self.inputs.is_temporary_field_operand(key))
+            || !(self.inputs.stable_field_place(key)
+                || self.inputs.is_temporary_field_operand(key)
+                || self.inputs.element_field_path(key).is_some())
         {
             return Ok(None);
         }
         let (loan, created, _) = self.field_projection_loan(key, self.span(key))?;
         self.pending_call_loans.extend(created);
         Ok(Some(loan))
+    }
+
+    fn sibling_key_root_expr(&self, key: ExpressionId) -> Option<ExpressionId> {
+        if self.inputs.stable_field_place(key) {
+            Some(key)
+        } else {
+            self.inputs
+                .element_field_path(key)
+                .map(|path| path.object.container)
+        }
     }
 
     /// 键与被改写的 Map 出自同一个所有者：Map 的独占借用会占住整个父对象，键不能再另借一次根。
@@ -117,13 +129,68 @@ impl Builder<'_, '_> {
         receiver: ExpressionId,
     ) -> bool {
         let key_ty = self.c(key_ty);
+        let Some(root_expr) = self.sibling_key_root_expr(key) else {
+            return false;
+        };
         self.move_only(key_ty)
             && self.expression_type(key).is_ok_and(|ty| ty == key_ty)
-            && self.inputs.stable_field_place(key)
             && self
-                .field_path(key)
+                .field_path(root_expr)
                 .zip(self.field_path(receiver))
                 .is_some_and(|(key, receiver)| key.root == receiver.root)
+    }
+
+    /// 兄弟元素字段键（如 `this.nodes[ev].key`）在接收者独占父对象前先求值全部下标。
+    pub(super) fn sibling_key_indices(
+        &mut self,
+        key: ExpressionId,
+    ) -> Result<Option<Vec<Slot>>, LoweringError> {
+        let Some(path) = self.inputs.element_field_path(key) else {
+            return Ok(Some(Vec::new()));
+        };
+        let mut indices = Vec::new();
+        for step in path.object.steps {
+            if let crate::ssa::refine::element_field_path::ElementFieldStep::Element(element) = step
+            {
+                let idx_expr = element.index().expression();
+                let Some(index) = self.required(idx_expr)? else {
+                    return Ok(None);
+                };
+                indices.push(self.snapshot_binding_if_name(idx_expr, index)?);
+            }
+        }
+        Ok(Some(indices))
+    }
+
+    fn shared_member_loan(
+        &mut self,
+        base: Slot,
+        owner: UnitTypeId,
+        field_symbol: UnitSymbolId,
+        field_ty: UnitTypeId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let field = *self
+            .types
+            .field_indices
+            .get(&(owner, field_symbol))
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let op = if self.is_value_class(owner) {
+            ROp::SharedFieldLoan { base, field }
+        } else {
+            ROp::SharedHeapFieldLoan { base, field }
+        };
+        let target = self.ssa_type(field_ty, span)?;
+        let loan = self.value(
+            op,
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target,
+            },
+            span,
+        )?;
+        self.pending_call_loans.push(loan);
+        Ok(loan)
     }
 
     /// 从 `owners`（接收者从根到 Map 逐层取得的独占借用）里最深的公共父对象共享借出键字段。
@@ -133,42 +200,85 @@ impl Builder<'_, '_> {
         key: ExpressionId,
         receiver: ExpressionId,
         owners: &[OwnerLoan],
+        indices: &[Slot],
     ) -> Result<Slot, LoweringError> {
         let span = self.span(key);
         let missing = || error(LoweringErrorKind::MissingFact, span);
-        let key = self.field_path(key).ok_or_else(missing)?.fields;
+        let element_field = self.inputs.element_field_path(key);
+        let field_target = element_field
+            .as_ref()
+            .map_or(key, |path| path.object.container);
+        let key_fields = self.field_path(field_target).ok_or_else(missing)?.fields;
         let receiver = self.field_path(receiver).ok_or_else(missing)?.fields;
-        let shared = key
+        let shared = key_fields
             .iter()
             .zip(&receiver)
             .take_while(|(key, map)| key.field() == map.field())
             .count();
-        if owners.len() != receiver.len() + 1 || shared >= receiver.len().min(key.len()) {
+        if owners.len() != receiver.len() + 1 || shared >= receiver.len().min(key_fields.len()) {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
         let mut loan = owners[shared].loan;
-        for projection in &key[shared..] {
+        for projection in &key_fields[shared..] {
             let (_, owner, _) = self.projection_owner(projection.receiver(), span)?;
-            let field = *self
-                .types
-                .field_indices
-                .get(&(owner, projection.field()))
-                .ok_or_else(missing)?;
-            let op = if self.is_value_class(owner) {
-                ROp::SharedFieldLoan { base: loan, field }
-            } else {
-                ROp::SharedHeapFieldLoan { base: loan, field }
-            };
-            let target = self.ssa_type(self.c(projection.ty()), span)?;
-            loan = self.value(
-                op,
-                EntityType::Loan {
-                    kind: LoanKind::Shared,
-                    target,
-                },
+            loan = self.shared_member_loan(
+                loan,
+                owner,
+                projection.field(),
+                self.c(projection.ty()),
                 span,
             )?;
-            self.pending_call_loans.push(loan);
+        }
+        if let Some(path) = element_field {
+            let mut idx_iter = indices.iter().copied();
+            let mut current_owner = self.expression_type(path.object.container)?;
+            for step in path.object.steps {
+                match step {
+                    crate::ssa::refine::element_field_path::ElementFieldStep::Element(element) => {
+                        let index = idx_iter.next().ok_or_else(missing)?;
+                        let mut reborrow = Vec::new();
+                        loan = self.list_read_owner(loan, &mut reborrow, span)?;
+                        self.pending_call_loans.extend(reborrow);
+                        current_owner = self.c(element.element_type());
+                        let target = self.ssa_type(current_owner, span)?;
+                        let place = self.value(
+                            ROp::ContainerElementPlace { owner: loan, index },
+                            EntityType::Place(target),
+                            span,
+                        )?;
+                        loan = self.value(
+                            ROp::BorrowBegin {
+                                place,
+                                kind: LoanKind::Shared,
+                            },
+                            EntityType::Loan {
+                                kind: LoanKind::Shared,
+                                target,
+                            },
+                            span,
+                        )?;
+                        self.pending_call_loans.push(loan);
+                    }
+                    crate::ssa::refine::element_field_path::ElementFieldStep::Field(projection) => {
+                        let next_owner = self.c(projection.ty());
+                        loan = self.shared_member_loan(
+                            loan,
+                            current_owner,
+                            projection.field(),
+                            next_owner,
+                            span,
+                        )?;
+                        current_owner = next_owner;
+                    }
+                }
+            }
+            loan = self.shared_member_loan(
+                loan,
+                current_owner,
+                path.leaf.field(),
+                self.c(path.leaf.ty()),
+                span,
+            )?;
         }
         Ok(loan)
     }

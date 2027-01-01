@@ -131,7 +131,11 @@ impl Checker<'_, '_> {
                 self.move_value_class(init_ty)
             }
         };
-        if descriptor.statement() != statement_id || !mode_ok || !self.expression(initializer) {
+        let init_ok = match descriptor.mode() {
+            lang_frontend::type_checking::DestructuringMode::Copy => self.expression(initializer),
+            lang_frontend::type_checking::DestructuringMode::Consume => self.delivered(initializer),
+        };
+        if descriptor.statement() != statement_id || !mode_ok || !init_ok {
             return false;
         }
         let ok = descriptor.components().iter().all(|component| {

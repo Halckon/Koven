@@ -414,7 +414,8 @@ impl Checker<'_, '_> {
             && self
                 .temporary_field_operand(key, key_ty)
                 .unwrap_or_else(|| {
-                    self.inputs.stable_field_place(key)
+                    (self.inputs.stable_field_place(key)
+                        || self.inputs.element_field_path(key).is_some())
                         && self.shared_field_read_type(key, None) == Some(key_ty)
                 })
     }

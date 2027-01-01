@@ -218,6 +218,18 @@ impl Checker<'_, '_> {
         if !kind_ok {
             return false;
         }
+        if receiver.mode() == ParameterMode::Borrow
+            && let UnitCallReceiverOrigin::Expression(operand) = receiver.origin()
+            && operand.source_unit() == self.inputs.source_unit
+            && let Some(access) = self.inputs.box_value_access(operand.expression())
+            && access.payload == receiver_ty
+        {
+            let ok = fact.kind() == UnitReceiverOwnershipKind::SharedLoan
+                && self.box_payload(access.box_type) == Some(access.payload)
+                && self.box_owner(&access);
+            self.migrated |= ok;
+            return ok;
+        }
         // SPEC-1574：`ps[1].rs[0].show()` 沿元素之内的路径借用内层元素。
         if receiver.mode() == ParameterMode::Borrow
             && self.copyability_of(receiver_ty) == Copyability::MoveOnly

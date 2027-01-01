@@ -798,3 +798,154 @@ fn box_unbox_moves_recursive_enum_children_out_of_the_outer_box() {
     let run = run_counted_allocations_in_order(&llvm, &[2, 1, 0]);
     assert_success(&run, b"inline-tree\n");
 }
+
+#[test]
+fn narrowed_nullable_value_class_destructuring_runs_natively_with_exact_drops() {
+    let source = r#"
+class Guard(val id: Int) { deinit() { println("drop:${this.id}") } }
+value class PairEntry(val key: String, val guard: Guard)
+fun makeEntry(flag: Boolean): PairEntry? {
+    if (flag) { return PairEntry("k1", Guard(10)) }
+    return null
+}
+fun entry(): Unit {
+    val maybe = makeEntry(true)
+    if (maybe != null) {
+        val (key, guard) = maybe
+        println("got:${key}:${guard.id}")
+    }
+    println("after")
+}
+"#;
+    let run = emit_link_and_run("narrowed-value-destructure.ko", source, "entry");
+    assert_success(&run, b"got:k1:10\ndrop:10\nafter\n");
+}
+
+#[test]
+fn narrowed_nullable_box_unbox_and_generic_recursive_box_node_run_natively() {
+    let source = r#"
+class Guard(val id: Int) { deinit() { println("drop:${this.id}") } }
+value class BoxNode<T>(val value: T, val next: Box<BoxNode<T>>?)
+class BoxStack<T>(var head: Box<BoxNode<T>>?) {
+    inout fun push(own item: T): Unit {
+        val oldHead = replace(&this.head, null)
+        this.head = Box(BoxNode(item, oldHead))
+    }
+    inout fun pop(): T? {
+        val oldHead = replace(&this.head, null)
+        if (oldHead == null) return null
+        val (value, next) = oldHead.unbox()
+        this.head = next
+        return value
+    }
+}
+fun entry(): Unit {
+    var stack: BoxStack<Guard> = BoxStack(null)
+    stack.push(Guard(1))
+    stack.push(Guard(2))
+    val top = stack.pop()
+    if (top != null) { println("top:${top.id}") }
+    println("done")
+}
+"#;
+    let run = emit_link_and_run("narrowed-box-unbox-generic.ko", source, "entry");
+    assert_success(&run, b"top:2\ndone\ndrop:2\ndrop:1\n");
+}
+
+#[test]
+fn box_value_borrow_method_receiver_works_for_param_and_recursive_enum_when() {
+    let source = r#"
+enum class Expr {
+    Num(v: Int),
+    Add(left: Box<Expr>, right: Box<Expr>);
+    borrow fun eval(): Int = when (this) {
+        is Num -> v
+        is Add -> left.value.eval() + right.value.eval()
+    }
+}
+fun evalBox(b: Box<Expr>): Int = b.value.eval()
+fun entry(): Unit {
+    val tree = Box(Expr.Add(Box(Expr.Num(13)), Box(Expr.Num(29))))
+    println("${evalBox(tree)}:${tree.value.eval()}")
+}
+"#;
+    let run = emit_link_and_run("box-value-method-receiver.ko", source, "entry");
+    assert_success(&run, b"42:42\n");
+}
+
+#[test]
+fn generic_class_nullable_element_mutable_list_field_runs_natively_with_exact_drops() {
+    let source = r#"
+class Guard(val id: Int) { deinit() { println("drop:${this.id}") } }
+class SlotBox<T>(var slots: MutableList<T?>) {
+    inout fun initSlots(n: Int): Unit {
+        var i = 0
+        while (i < n) {
+            this.slots.add(null)
+            i = i + 1
+        }
+    }
+    inout fun put(idx: Int, own item: T): T? = replace(&this.slots[idx], item)
+    inout fun take(idx: Int): T? = replace(&this.slots[idx], null)
+}
+fun entry(): Unit {
+    var ints: SlotBox<Int> = SlotBox(mutableListOf())
+    ints.initSlots(2)
+    ints.put(0, 42)
+    val gotInt = ints.take(0)
+    if (gotInt != null) { println("int:${gotInt}") }
+
+    var guards: SlotBox<Guard> = SlotBox(mutableListOf())
+    guards.initSlots(2)
+    guards.put(0, Guard(1))
+    guards.put(1, Guard(2))
+    val old0 = guards.put(0, Guard(3))
+    if (old0 != null) { println("old:${old0.id}") }
+    println("done")
+}
+"#;
+    let run = emit_link_and_run("generic-nullable-list-field.ko", source, "entry");
+    assert_success(&run, b"int:42\nold:1\ndone\ndrop:1\ndrop:2\ndrop:3\n");
+}
+
+#[test]
+fn map_remove_with_sibling_element_field_key_runs_natively() {
+    let source = r#"
+class Entry(var key: String, var value: Int)
+value class ValueEntry(val key: String, val value: Int)
+class Cache(
+    var nodes: MutableList<Entry>,
+    var entries: MutableList<ValueEntry>,
+    var index: MutableMap<String, Int>,
+    var tail: Int
+) {
+    inout fun add(own k: String, v: Int): Unit {
+        val idx = this.nodes.size
+        this.index[k.clone()] = idx
+        this.entries.add(ValueEntry(k.clone(), v))
+        this.nodes.add(Entry(k, v))
+        this.tail = idx
+    }
+    inout fun evictTail(): Int {
+        val removed = this.index.remove(this.nodes[this.tail].key)
+        return removed ?: -1
+    }
+    inout fun evictValueAt(i: Int): Int {
+        val removed = this.index.remove(this.entries[i].key)
+        return removed ?: -1
+    }
+}
+fun entry(): Unit {
+    var cache = Cache(mutableListOf(), mutableListOf(), mutableMapOf(), -1)
+    cache.add("alpha", 10)
+    cache.add("beta", 20)
+    val ev1 = cache.evictTail()
+    val ev2 = cache.evictValueAt(0)
+    val a = cache.index["alpha"] ?: -1
+    val b = cache.index["beta"] ?: -1
+    println("${ev1}:${ev2}:${a}:${b}")
+}
+"#;
+    let run = emit_link_and_run("map-remove-sibling-element-field.ko", source, "entry");
+    assert_success(&run, b"1:0:-1:-1\n");
+}
