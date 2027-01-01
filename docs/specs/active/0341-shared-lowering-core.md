@@ -22565,7 +22565,11 @@ receipt；ordinary observer-off 或缺失 receipt 仍按原事实构建，不伪
 结果必须与冻结 type table 一致（Long i64、Float f32），并由独立 verifier 复验调用签名。
 不引入新 SSA/LLVM 指令或 ABI，不改变传统 producer。
 
-实际验收待执行：原 Long/Float 两布局、改名形态必须取得真实 R/R、SSA/LLVM、完整
-Begin/Call/End/Drop、真实 P3 receipt 及具体数值返回；observer-off 必须无新增 receipt 并保持
-同实际产物；保留原 Int/Unit/Boolean、多参数、重复/live、Borrow root、class、其他数值等
-相邻边界。未执行实际选择器前不得核销此迁移，不把本片等同全局 Compatibility 退役。
+实际验收（本地待交付）：`7b3f9768c597916efcf18709792c856ffd3118a3`，tree
+`85521b8e75849f4d762822428f2d5edfdbe054b6`，11/11 selector（default9/9、feature2/2）。
+原 Long/Float 两布局四例及改名四内部例实际 R/R、SSA/LLVM、完整 Begin/Call/End/Drop、真实
+Complete3 P3 receipt 各1及具体数值返回；八相邻内部例无 Complete3/新增 receipt 且普通 SSA/LLVM
+合法，三个既有门控 selector 通过。feature observer-off 原四形态仍真实 R/R、无发出 receipt、同实际
+产物；旧 Int/Unit 对照另1 selector 通过。见[专项固定回执](../../../conformance/ownership-contracts/type-mode-family-coverage-checklist.md#2027-01-01-当前串行验收增量仅实际切片)。
+丢弃数值结果的本片未执行 native；保留原 Int/Unit/Boolean、多参数、重复/live、Borrow root、class、
+其他数值等相邻边界。仅窄合同本地实际核销、不扩大语义、不代表 main 或全局 Compatibility 退役。

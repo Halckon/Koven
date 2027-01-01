@@ -24,7 +24,7 @@
 | TM-05 | P1 | 条件清理与真实析构 | `BASE` SPEC-1576；P0-03/P0-04 的来源、退出及清理证明独立，补验与当前线衔接，不重复实施。 |
 | TM-06a | P1 | 非尾部 borrowed callback 转发、结果能力 | `BASE` RCB07 Int 有界场景；历史 Long/Float 四次缺凭据；本地 d278 严格七个 CG selector、Long/Float 双入口原生已实际通过，见 CL04；待正式交付，RCB08 独立。 |
 | TM-06b | P2 | retained Map choice 的固定键值及 Unit 返回 | `NARROW` 已批准的固定合同，对账而非 generic callback 扩展。 |
-| TM-07 | P1 | 具名、消费者和接收者借用凭据 | A：eb684 固定具名 lender 的 Long/Float 两布局四次普通 SSA/LLVM 通过，caller/callee 均 C，真实 FE 结束/清理但 protocol3=Unsupported、named receipt 0；待窄凭据与 Refine，其他 consumer/receiver 仍先补验。 |
+| TM-07 | P1 | 具名、消费者和接收者借用凭据 | A：eb684 固定具名 lender 的 Long/Float 两布局四次普通 SSA/LLVM 通过，caller/callee 均 C，真实 FE 结束/清理但 protocol3=Unsupported、named receipt 0；后继 7b3f 同原样窄具名 Long/Float 两布局严格 R/R、Complete3 receipt1、SSA/LLVM 实际通过，待交付；其他 consumer/receiver 仍先补验。 |
 | TM-08 | P2 | Copy-snapshot relay、具体 owning identity 等有意限定合同 | `NARROW` 仅既定合同；不列为该专项确认缺陷、不自动扩展。 |
 
 ## 固定实际回执
@@ -63,7 +63,7 @@
 - **TM-05**：[SPEC-1576](../../docs/archive/specs/1576-v1-conditional-owner-drop.md) 为通用条件 owner 析构的既有基础；P0-03/P0-04 仍按各自实际 route 与物理清理验收，不把仅 compile 或观察回执当 native/SSA 完整通过。保留 P0-03 精确当轮 source 与退出借用释放、P0-04 区分可观察 deinit 邻接负例。避免重复 V1 线生产实现。
 - **TM-06a**：复用 [非尾部 callback 普查](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/non_last_borrowed_forward.rs) 的 RCB07 Int 基础，在相同实际 incoming suffix、hidden capture、交付目标及退出合同下做返回能力代表补验。RCB08 要求具体 owning closure 的 typed return 已独立跟进；两者都不属于扩大捕获、输入、逃逸或 ABI。
 - **TM-06b**：[SPEC-1448](../../docs/specs/active/1448-cb-retained-map-choice.md) / [SPEC-1492](../../docs/specs/active/1492-cb-retained-map-refine.md) 的固定 Map choice 属既定窄键值及 Unit callback return，不能把该 Unit 返回当 generic 回调结果缺陷；复用 Map 借用既有回归，不自动扩展。
-- **TM-07**：`drop_planner/loan_named_region.rs`、`loan_consumer_region.rs`、`loan_receiver_region.rs` 和 `call_loan_end.rs` 及 CG `refine/subset/imported_receiver_route/int_return.rs` 中的特定类型门作为静态候选。eb684 已实际定位具名 lender 的 Long/Float 同形四观察，真实 Shared loan→CallReturn End→Named Drop 完整，protocol3 Unsupported、named receipt 0，合法普通 C。后继仅此已证缺口优先；其余先用单一能力替换、固定实际 lender/callee/caller 及 spans，证明同一 typed/loan 身份、结束/清理顺序与普通路由；保留错误来源和活借用负控。不得仅凭 receipt-only 结果声称默认入口支持，不打开本属非法的逃逸/返回来源。
+- **TM-07**：`drop_planner/loan_named_region.rs`、`loan_consumer_region.rs`、`loan_receiver_region.rs` 和 `call_loan_end.rs` 及 CG `refine/subset/imported_receiver_route/int_return.rs` 中的特定类型门作为静态候选。eb684 已实际定位具名 lender 的 Long/Float 同形四观察，真实 Shared loan→CallReturn End→Named Drop 完整，protocol3 Unsupported、named receipt 0，合法普通 C。后继 7b3f 已补同源具名 lender 的 Long/Float 窄合同并取得实际严格及 observer-off 证据，详见本表回执，不再重复开发；其余先用单一能力替换、固定实际 lender/callee/caller 及 spans，证明同一 typed/loan 身份、结束/清理顺序与普通路由；保留错误来源和活借用负控。不得仅凭 receipt-only 结果声称默认入口支持，不打开本属非法的逃逸/返回来源。
 - **TM-08**：[ADR-0049](../../docs/adr/accepted/0049-scoped-owned-int-snapshot-relay.md) / [SPEC-1043](../../docs/specs/active/1043-scoped-owned-int-snapshot-relay.md) 的 Int Copy snapshot 一跳交付及 [RCB05 具体身份](../../docs/proposals/rcb05-concrete-owned-identity.md) 是有意限定的合同；与 TM-06b 一样，仅做有限覆盖对账。更宽 ABI 或类型变体需要独立合同，不是本专项自动缺口。
 
 
@@ -117,7 +117,7 @@
 | TM-X08 / P2 | generic nominal own deinit | D：[generic_resource_class](../../crates/lang-cli/tests/native_cli/generic_resource_class.rs)::`generic_class_with_own_deinit_stays_rejected` 明确当前边界；generic holder 含资源字段不等于 generic own deinit。独立 instance 析构设计，不自动开放。 |
 | TM-X09 / P2 | inout source borrowed result | D：Guide10 允许 shared reborrow，但当前普通生产实现延迟；[mixed_borrow_boundary_tests](../../crates/lang-codegen/src/ssa/mixed_borrow_boundary_tests.rs)、[exclusive_auxiliary](../../crates/lang-frontend/tests/unit_direct_call_loan_ends/exclusive_auxiliary.rs) 有明确 deferred 边界；不是语言永久禁令。先设计 parent suspension、result/child End 后 resume，不允许 exclusive result，不能由 X03 自动放开。 |
 
-**有限收尾顺序**：P0 X01 String 窄 worker/caller 与实际原生验收已完成，explicit C 与反向 worker MissingFact 的真实缺口仍需 D10 核查；C05 当前 Resource? 窄正向及修正负控均已通过。P1 CL04、L01 bounded（含 Float32 rounding）已实际通过，待正式交付；其余 P1 先消化已有证据，先处理 TM-07 已定位具名 Long/Float 凭据缺口（consumer/receiver lender、String/Resource fresh caller owner 仍独立同合同补验，见上节静态锚点）和上述具体余项按来源相同的小组推进。闭包所有权、循环、容器各自的非法负控与 P2 设计边界不得改作正例。仅真实首拒或合法已证缺项才拆开发任务；不得将已成功普通 lowering 的严格路由失败报为原生编译器错误。
+**有限收尾顺序**：P0 X01 String 窄 worker/caller 与实际原生验收已完成，explicit C 与反向 worker MissingFact 的真实缺口仍需 D10 核查；C05 当前 Resource? 窄正向及修正负控均已通过。P1 CL04、L01 bounded（含 Float32 rounding）已实际通过，待正式交付；其余 P1 先消化已有证据，同源具名 TM-07 Long/Float 窄凭据已完成本地严格验收（consumer/receiver lender、String/Resource fresh caller owner 仍独立同合同补验，见上节静态锚点）和上述具体余项按来源相同的小组推进。闭包所有权、循环、容器各自的非法负控与 P2 设计边界不得改作正例。仅真实首拒或合法已证缺项才拆开发任务；不得将已成功普通 lowering 的严格路由失败报为原生编译器错误。
 
 ## 2027-01-01 当前串行验收增量（仅实际切片）
 
@@ -141,6 +141,8 @@
 - **后继 R08 分树实测**：精确 `27846e3bef092511f21a14a865eebb83cd6b9b40` / tree `6d9b0e6bbf073392e206c4a89aeeedb64e7290cb` 的 12 selector，10/12 PASS；原样及改名 String expression 双布局四 CG，pick/main 均 Refine、真实 caller physical tape、显式 String 双 C 对照、Float 三控制、String expression native 双入口通过。失败的两个反向 worker 控制未到达 SSA。后继 `abf9c33dd10a9ff7d4858b530837a5ecb58421ca` / tree `16a09234b888e76ba6aa1de13837b6db544dec8e` 的两个独立 selector 分别实际 PASS：验证同一合法反向 worker 在 ordinary lowering 首次 MissingFact、SSA/LLVM/native 未到达，不代表其已支持，也不改原 278 的历史失败分母。
 - **eb684 5-selector 定向实际结果（2027-01-01 12:46 SGT）**：固定 `eb684b20a7ac0d34cd820c2d0734ccb615913084` / tree `3b0bbfed8394156fee6018342b28a07644dd52ad`，基于 official `89e1a41450f4b8f1930df0631617004b4b1e56ea`；5/5 harness PASS（CG4/4、native1/1），非 main CI，也不等于 5 个严格 Refine 正例。TM07 `tm07_named_numeric` 的 Long/Float × memory/rooted：真实 FE 无诊断，Shared 根 `SymbolId(3)`、实际 Direct CallReturn End 后同一 Named Drop；caller/callee 均 Compatibility、protocol3=[Unsupported]、实际 named receipts=0，SSA/LLVM 校验通过；没有 native、Refine 或 Complete3 证据，确认窄具名凭据和路由缺口而非普通编译失败。CL03 `bound_float_writer_updates_its_root_both_entries` 原 Double 同形，Float32 双入口真实输出 `6.0\n`、exit0/stderr 空，无严格路由观测；两批次分别待交付，不推定其他闭包或借用组合。
 
+- **7b3f TM07-N 窄实现定向实际结果（2027-01-01 13:41 SGT）**：固定 `7b3f9768c597916efcf18709792c856ffd3118a3` / tree `85521b8e75849f4d762822428f2d5edfdbe054b6`，基于 official `89e1a41450f4b8f1930df0631617004b4b1e56ea`，11/11 selector PASS（default9/9、feature2/2）。[SPEC-0341 TM07-N](../../docs/specs/active/0341-shared-lowering-core.md#tm07-nprotocol-3-具名-borrow-string-的数值返回窄补齐2027-01-01) 的精确同源普通非泛型 caller/唯一具名 owning String 根与直调用 Shared callee、丢弃 Copyable Long/Float 返回：四原始 memory/rooted 和四改名内部用例实际 caller/callee R/R、Complete3 及生产 named receipt 各1、真实同根 Shared Begin/CallReturn End→Named Drop、数值结果类型、SSA/LLVM；八相邻内部控制无 Complete3/新 named receipt，普通合法 SSA/LLVM；三个旧门控 selector 通过。feature observer-off 实际原四形态 R/R、无发出 receipt、同实际产物，旧 Int/Unit 对照另1 selector 通过。不把 observer-off 无 receipt 当作 Complete3 伪证；结果被丢弃，未运行 native，无原生成功声称。eb684 原 C/C/Unsupported/0 历史分母保留；仅窄具名合同已本地核销待交付，其他 lender/MoveOnly 返回/反向 R08/全局 D10 仍独立。
+
 固定实际回执（identity.json / results.json SHA-256；回执目录标识用于复查，不是测试或生产输入）：
 
 - `e23-next4-main506cf-1705813-actual-20270101-083608`：`9e30f690d7b0a3c34d608eab474af5467ee72c3bf4e63d5136ae6d658fdf381d` / `d2fd44cd486066102c01ea4a3561c0a34f2779924532d80f38f8d633d42c0078`。
@@ -157,5 +159,7 @@
 - `e23-d10-r08-27846e3-actual-20270101-105908`：identity `c72be3cc433276ef430d29563db768d35277687ad31524cd0e33eb00cf97a425` / results `48090d62d9513d4d29c2a0bda9f389042be49c779f20bef0c76396f9578c821a`。
 - `e23-d10-r08-abf9c33-recovered-actual-20270101-111429`：identity `a50e240c1c7ce30b5d8bb79966d9dc63389661283da0c35fd918dd598ec38240` / results `227cb157dc894bce44584686dcd3dfa304e18c7c2eaf4360b99eb799b0ef2cd0`；`e23-d10-r08-abf9c33-project-resume-actual-20270101-121322`：identity `7ab54510e05b552d08a9d9b2b5e7a1337a16a166859d3340e2211f44cd80884f` / results `a181a3095677b1be6b022da8da95f162971d4f5dda950ea94a1f3054ce8651d9`。
 - `e23-next-probes-eb684b2-actual-20270101-124635`：identity `d96ab4fa2945a36064083c36bf16e1e09e0ad20d36fd05d6d33db18358ae66f9` / results `e7875c0d6d05d215a041b4b67b2b096e6dbd40960eaca75de63633732438f661`；CG artifact `9a3ac5e09d0a69a94fb3ae261df5ab2d38809a1cc109c240756126c64d74adf0`，native-test artifact `b0431a97b9d44a312afc6532d995d9b731fb3d2b7df66b79bb1a38781499f760`。
+
+- `e23-tm07-7b3f976-actual-20270101-134138`：identity `7f4cddf64760fa65875d1de528161742cf83fdc0cc1fb32889b939560ad66ee9` / results `11db0709a94743d84a4a3a8e1fd19daae647be4155d5be1329c0e643e3472d71`。
 
 核销不得依赖一个具体类型名就宣告整个能力族通过。只有标明固定版本、实际双入口、严格 SSA/LLVM 与普通 route/必要物理清理证据的合法切片才能升级对应状态；D10 全局退役还须继续使用真实消费者清册。不因本表 native 回执归整或固定语料通过而提前删除 Compatibility。
