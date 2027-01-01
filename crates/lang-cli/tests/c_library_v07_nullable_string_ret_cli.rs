@@ -134,7 +134,8 @@ fn cli_v07_exported_nullable_string_return_c11() {
 
     let header = fs::read_to_string(dist.join("v07_optstr_ret.h")).expect("read header");
     assert!(
-        header.contains("returns 0=ok/1=buffer_too_small/2=null (out_len non-null)"),
+        header
+            .contains("returns 0=ok/1=buffer_too_small/2=null (out_len non-null; untouched on 2)"),
         "missing NullableStringBuffer contract comment:\n{header}"
     );
     assert!(

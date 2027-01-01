@@ -62,7 +62,9 @@ fn classifier_accepts_nullable_string_buffer_return_on_both_targets() {
         let header = plan.render_c_header("KOVEN_V07_OPT_STR_RET_H");
         assert!(header.contains("#include <stddef.h>"), "{header}");
         assert!(
-            header.contains("returns 0=ok/1=buffer_too_small/2=null (out_len non-null)"),
+            header.contains(
+                "returns 0=ok/1=buffer_too_small/2=null (out_len non-null; untouched on 2)"
+            ),
             "{header}"
         );
         assert!(

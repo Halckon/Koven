@@ -46,16 +46,16 @@ impl Drop for TempDir {
 #[test]
 fn cli_v07_concurrent_builds_into_same_out_dir_stay_consistent() {
     let dir = TempDir::create("same-out");
-    let ko = dir.path().join("par.ko");
-    fs::write(&ko, "fun square(x: Int): Int { return x * x }\n").expect("write source");
     let dist = dir.path().join("dist");
-    let ko_str = ko.to_str().unwrap().to_owned();
     let dist_str = dist.to_str().unwrap().to_owned();
 
-    let handles: Vec<_> = (0..4)
-        .map(|_| {
-            let ko_arg = ko_str.clone();
+    let handles: Vec<_> = (1..=4)
+        .map(|ver| {
+            let ko = dir.path().join(format!("par_v{ver}.ko"));
+            fs::write(&ko, format!("fun ver(): Int {{ return {ver} }}\n")).expect("write source");
+            let ko_arg = ko.to_str().unwrap().to_owned();
             let dist_arg = dist_str.clone();
+            let export = format!("ver:c_ver_{ver}");
             thread::spawn(move || {
                 Command::new(env!("CARGO_BIN_EXE_kovenc"))
                     .args([
@@ -69,7 +69,7 @@ fn cli_v07_concurrent_builds_into_same_out_dir_stay_consistent() {
                         "--out-dir",
                         &dist_arg,
                         "--export",
-                        "square:c_square",
+                        &export,
                     ])
                     .output()
                     .expect("spawn kovenc")
@@ -88,9 +88,21 @@ fn cli_v07_concurrent_builds_into_same_out_dir_stay_consistent() {
     }
 
     let hdr = fs::read_to_string(dist.join("concur_demo.h")).expect("read header");
-    assert!(hdr.contains("KOVEN_API int32_t c_square(int32_t arg0);"));
-    assert!(dist.join("libconcur_demo.a").exists());
-    assert!(dist.join("concur_demo.pc").exists());
+    let archive = dist.join("libconcur_demo.a");
+    let pc = fs::read_to_string(dist.join("concur_demo.pc")).expect("read pc");
+    assert!(archive.exists());
+    assert!(pc.contains("Libs: ${libdir}/libconcur_demo.a"), "{pc}");
+
+    // Header must declare exactly one completed transaction's export symbol.
+    let matched: Vec<i32> = (1..=4)
+        .filter(|ver| hdr.contains(&format!("KOVEN_API int32_t c_ver_{ver}(void);")))
+        .collect();
+    assert_eq!(
+        matched.len(),
+        1,
+        "header must match exactly one transaction version, got {matched:?}:\n{hdr}"
+    );
+    let winning_ver = matched[0];
 
     // No leftover `.koven-stage-*` directories after all commits complete.
     for entry in fs::read_dir(&dist).expect("read dist dir") {
@@ -102,18 +114,21 @@ fn cli_v07_concurrent_builds_into_same_out_dir_stay_consistent() {
         );
     }
 
+    // Archive must come from the exact same winning transaction as the header.
     let host_c = dir.path().join("host.c");
     fs::write(
         &host_c,
-        r#"
+        format!(
+            r#"
 #include "concur_demo.h"
 #include <stdio.h>
-int main(void) {
-    if (c_square(7) != 49) return 1;
+int main(void) {{
+    if (c_ver_{winning_ver}() != {winning_ver}) return 1;
     printf("v07_concurrent_pack ok\n");
     return 0;
-}
-"#,
+}}
+"#
+        ),
     )
     .expect("write host.c");
 
@@ -122,14 +137,14 @@ int main(void) {
         .args(["-std=c11", "-O0", "-Wall", "-Wextra", "-Werror", "-I"])
         .arg(&dist)
         .arg(&host_c)
-        .arg(dist.join("libconcur_demo.a"))
+        .arg(&archive)
         .arg("-o")
         .arg(&exe)
         .output()
         .expect("compile host");
     assert!(
         cc.status.success(),
-        "C11 link failed:\n{}",
+        "C11 link failed (header/archive version mismatch?):\n{}",
         String::from_utf8_lossy(&cc.stderr)
     );
     let run = Command::new(&exe).output().expect("run host");

@@ -293,7 +293,10 @@ impl CFnAbiPlan {
             }
             CResultPlan::StringBuffer => {}
             CResultPlan::NullableStringBuffer if !self.has_inout_string() => {
-                notes.push("returns 0=ok/1=buffer_too_small/2=null (out_len non-null)".to_owned());
+                notes.push(
+                    "returns 0=ok/1=buffer_too_small/2=null (out_len non-null; untouched on 2)"
+                        .to_owned(),
+                );
             }
             CResultPlan::NullableStringBuffer => {}
             CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. }
