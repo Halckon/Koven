@@ -376,6 +376,9 @@ pub enum CResultPlan {
     /// Caller-supplied fixed-buffer output (`uint8_t *out_ptr, size_t out_cap, size_t *out_len`)
     /// returning `int32_t` status (`0` = ok, `1` = buffer too small).
     StringBuffer,
+    /// Nullable caller-supplied fixed-buffer output (`uint8_t *out_ptr, size_t out_cap, size_t *out_len`)
+    /// returning `int32_t` status (`0` = ok, `1` = buffer too small, `2` = null).
+    NullableStringBuffer,
     /// Nullable scalar return via out-pointer (`T *out_val`) returning `bool` (`true` = present).
     NullableScalarOut {
         /// Inner scalar type written to `*out_val` when present.
@@ -405,7 +408,7 @@ impl CResultPlan {
         match self {
             Self::Void | Self::PodStructOut { .. } => "void",
             Self::Direct { ty, .. } => ty.c_type_name(),
-            Self::StringBuffer => "int32_t",
+            Self::StringBuffer | Self::NullableStringBuffer => "int32_t",
             Self::NullableScalarOut { .. } | Self::NullablePodStructOut { .. } => "bool",
             Self::OpaqueHandleOut { .. } => "void *",
         }
@@ -468,7 +471,7 @@ impl CFnAbiPlan {
             .flat_map(|param| param.physical_slots.iter().copied())
             .collect();
         match self.result {
-            CResultPlan::StringBuffer => {
+            CResultPlan::StringBuffer | CResultPlan::NullableStringBuffer => {
                 let logical_index = self.parameters.len();
                 let base = physical_arguments.len();
                 for (offset, kind) in [

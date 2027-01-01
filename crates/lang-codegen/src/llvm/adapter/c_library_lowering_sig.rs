@@ -96,7 +96,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         }
 
         match export.result {
-            CResultPlan::StringBuffer => {
+            CResultPlan::StringBuffer | CResultPlan::NullableStringBuffer => {
                 param_types.push(ptr_type.into());
                 param_types.push(size_type.into());
                 param_types.push(ptr_type.into());
@@ -126,7 +126,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 CResultPlan::Direct { ty, .. } => {
                     c_scalar_basic_type(self.context, ty).fn_type(&param_types, false)
                 }
-                CResultPlan::StringBuffer => self.context.i32_type().fn_type(&param_types, false),
+                CResultPlan::StringBuffer | CResultPlan::NullableStringBuffer => {
+                    self.context.i32_type().fn_type(&param_types, false)
+                }
                 CResultPlan::NullableScalarOut { .. }
                 | CResultPlan::NullablePodStructOut { .. } => {
                     self.context.bool_type().fn_type(&param_types, false)
@@ -193,7 +195,10 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 }
             }
         }
-        let out_buf_base = if export.result == CResultPlan::StringBuffer {
+        let out_buf_base = if matches!(
+            export.result,
+            CResultPlan::StringBuffer | CResultPlan::NullableStringBuffer
+        ) {
             let base = phys_idx;
             if let Some(p) = wrapper.get_nth_param(base) {
                 p.set_name("out_ptr");
@@ -249,6 +254,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             }
             CResultPlan::Void
             | CResultPlan::StringBuffer
+            | CResultPlan::NullableStringBuffer
             | CResultPlan::PodStructOut { .. }
             | CResultPlan::OpaqueHandleOut { .. } => {}
         }

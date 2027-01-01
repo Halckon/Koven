@@ -535,6 +535,11 @@ fn classify_c_fn_abi_with_registries(
             match kind {
                 SsaTypeKind::Unit => (CResultPlan::Void, Some(*ty_id)),
                 SsaTypeKind::StringOwner => (CResultPlan::StringBuffer, Some(*ty_id)),
+                SsaTypeKind::InlineNullable { inner, niche: true }
+                    if matches!(module.type_kind(*inner), Some(SsaTypeKind::StringOwner)) =>
+                {
+                    (CResultPlan::NullableStringBuffer, Some(*ty_id))
+                }
                 SsaTypeKind::HeapOwner { boxed: false, .. } => {
                     let handle_index = match handles.register(module, *ty_id) {
                         Ok(idx) => idx,

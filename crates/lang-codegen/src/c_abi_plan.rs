@@ -117,12 +117,15 @@ impl CLibraryExportPlan {
         self.exports.iter().any(CFnAbiPlan::has_inout_string)
     }
 
-    /// Returns true if any exported signature returns a `String` via fixed-buffer output.
+    /// Returns true if any exported signature returns a `String` or `String?` via fixed-buffer output.
     #[must_use]
     pub fn has_string_buffer_return(&self) -> bool {
-        self.exports
-            .iter()
-            .any(|export| export.result == CResultPlan::StringBuffer)
+        self.exports.iter().any(|export| {
+            matches!(
+                export.result,
+                CResultPlan::StringBuffer | CResultPlan::NullableStringBuffer
+            )
+        })
     }
 
     /// Returns SSA `StringOwner` type ids that C export wrappers must drop after copying.
@@ -130,7 +133,12 @@ impl CLibraryExportPlan {
         let mut types: BTreeSet<SsaTypeId> = self
             .exports
             .iter()
-            .filter(|export| export.result == CResultPlan::StringBuffer)
+            .filter(|export| {
+                matches!(
+                    export.result,
+                    CResultPlan::StringBuffer | CResultPlan::NullableStringBuffer
+                )
+            })
             .filter_map(|export| export.result_ssa_type)
             .collect();
         for export in &self.exports {

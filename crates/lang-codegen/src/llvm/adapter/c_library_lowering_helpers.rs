@@ -540,6 +540,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         export: &CFnAbiPlan,
         call_site: CallSiteValue<'ctx>,
         (out_ptr, out_cap, out_len): (PointerValue<'ctx>, IntValue<'ctx>, PointerValue<'ctx>),
+        nullable: bool,
     ) -> Result<(), LlvmAdapterError> {
         let size_type = self.runtime.size_type();
         let ssa_ty = export
@@ -558,6 +559,16 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         let src_bytes = builder
             .build_extract_value(ret_struct, 0, "ret_bytes")?
             .into_pointer_value();
+        if nullable {
+            let is_null = builder.build_is_null(src_bytes, "ret_is_null")?;
+            let null_bb = self.context.append_basic_block(wrapper, "out_null");
+            let present_bb = self.context.append_basic_block(wrapper, "out_present");
+            builder.build_conditional_branch(is_null, null_bb, present_bb)?;
+            builder.position_at_end(null_bb);
+            let null_code = self.context.i32_type().const_int(2, false);
+            builder.build_return(Some(&null_code))?;
+            builder.position_at_end(present_bb);
+        }
         let ret_len = builder
             .build_extract_value(ret_struct, 1, "ret_len")?
             .into_int_value();

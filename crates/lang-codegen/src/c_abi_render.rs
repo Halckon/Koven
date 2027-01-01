@@ -266,6 +266,9 @@ impl CFnAbiPlan {
             CResultPlan::StringBuffer => {
                 notes.push("returns 0=ok/1=buffer_too_small (out_len non-null)".to_owned());
             }
+            CResultPlan::NullableStringBuffer => {
+                notes.push("returns 0=ok/1=buffer_too_small/2=null (out_len non-null)".to_owned());
+            }
             CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. } => {
                 notes.push("returns true if written to non-null out_val".to_owned());
             }
@@ -386,7 +389,7 @@ impl CFnAbiPlan {
             })
             .collect();
         match self.result {
-            CResultPlan::StringBuffer => {
+            CResultPlan::StringBuffer | CResultPlan::NullableStringBuffer => {
                 let out_ptr = fresh_c_param_name("out_ptr", &typedef_names, &mut used_names);
                 let out_cap = fresh_c_param_name("out_cap", &typedef_names, &mut used_names);
                 let out_len = fresh_c_param_name("out_len", &typedef_names, &mut used_names);
