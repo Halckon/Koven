@@ -3,6 +3,7 @@
 
 use crate::test_support::diagnostics::{assert_diagnostic, diagnostic};
 pub(in crate::ssa) mod facts;
+mod l03_float_value;
 mod fixture {
     //! 普通源码、真实 AST 和阶段错误；不制造或改写 frontend facts。
     use lang_frontend::{

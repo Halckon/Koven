@@ -1,5 +1,5 @@
 //! R14: the original grouped-prefix consumer prints its first incoming
-//! Shared String exactly once; the second incoming Borrow Boolean is unused.
+//! Shared String once or twice; the second incoming Borrow Boolean is unused.
 //! The ordinary builder retains both incoming loans without locally ending
 //! or retiring either. This is a family trigger, not a new lifetime rule.
 use super::*;
@@ -8,6 +8,7 @@ use lang_frontend::{
     parser::{NameMarker, ParameterModeMarker},
     type_checking::{Copyability, UnitItemId},
 };
+use std::collections::BTreeSet;
 
 impl Checker<'_, '_> {
     pub(super) fn r14_shared_string_bool_output(&self) -> Option<()> {
@@ -61,6 +62,7 @@ impl Checker<'_, '_> {
             || source.source_unit() != inputs.source_unit
             || indexed.id() != inputs.source_unit
             || indexed.source_id() != inputs.parsed.source_id()
+            || !inputs.function_ids.contains_key(key)
             || source_function_item(
                 inputs.parsed,
                 record.root(),
@@ -98,7 +100,10 @@ impl Checker<'_, '_> {
         let [first_checked, second_checked] = signature.parameters() else {
             return None;
         };
-        if signature.receiver().is_some()
+        if signature.target() != UnitCallableTarget::Declaration(decl)
+            || signature.name_span() != record.name_span()
+            || !signature.has_body()
+            || signature.receiver().is_some()
             || signature.return_type() != inputs.return_type
             || signature.result_source() != CallableResultSource::Owned
         {
@@ -125,6 +130,7 @@ impl Checker<'_, '_> {
                 || self.symbol_type(*formal) != Some(ty)
                 || inputs.owned.binding_kind(*formal) != Some(OwnershipBindingKind::Shared)
                 || checked.symbol() != Some(*formal)
+                || checked.span() != parameter.span
                 || checked.mode() != ParameterMode::Borrow
                 || checked.ty() != ty
             {
@@ -141,120 +147,150 @@ impl Checker<'_, '_> {
         let Statement::Block { elements } = block.payload() else {
             return None;
         };
-        let [statement] = elements.as_slice() else {
-            return None;
-        };
-        let leaf = ast.statements().get(*statement).ok()?;
-        let Statement::Expression { expression } = leaf.payload() else {
-            return None;
-        };
-        let call_node = ast.expressions().get(*expression).ok()?;
-        let Expression::Call {
-            callee,
-            arguments,
-            type_arguments,
-            type_arguments_span: None,
-        } = call_node.payload()
-        else {
-            return None;
-        };
-        let [actual] = arguments.as_slice() else {
-            return None;
-        };
-        let arg_node = ast.expressions().get(actual.value).ok()?;
-        let callee_node = ast.expressions().get(*callee).ok()?;
-        if ![
-            block.span(),
-            leaf.span(),
-            call_node.span(),
-            arg_node.span(),
-            callee_node.span(),
-        ]
-        .into_iter()
-        .all(within)
-            || !matches!(callee_node.payload(), Expression::Name)
-            || !matches!(arg_node.payload(), Expression::Name)
-            || actual.mode_marker.is_some()
-            || actual.named_prefix.is_some()
-            || !type_arguments.is_empty()
-            || self.reference(actual.value) != Some(*text)
-        {
-            return None;
-        }
-        let call = self.id(*expression);
-        let argument = self.id(actual.value);
-        let descriptor = inputs.typed.call(call)?;
-        let [mapping] = descriptor.arguments() else {
-            return None;
-        };
-        if descriptor.expression() != call
-            || !matches!(descriptor.target(), UnitCallTarget::External(_))
-            || !descriptor.prints_line()
-            || descriptor.aborts()
-            || descriptor.receiver().is_some()
-            || descriptor.result_source() != CallableResultSource::Owned
-            || descriptor.return_type() != inputs.return_type
-            || mapping.argument_index() != 0
-            || mapping.parameter_index() != 0
-            || mapping.mode() != ParameterMode::Borrow
-            || mapping.category() != ExpressionCategory::Place
-            || mapping.parameter_type() != string
-            || mapping.crosses_thread()
-            || inputs.typed.expression_type(argument) != Some(string)
-            || inputs.typed.expression_category(argument) != Some(ExpressionCategory::Place)
-            || inputs.typed.expression_type(call) != Some(inputs.return_type)
-            || inputs.typed.expression_falls_through(argument) != Some(true)
-            || inputs.typed.expression_falls_through(call) != Some(true)
-            || inputs.statement_falls_through(*statement) != Some(true)
-            || !inputs.owned.call_site_was_entered(call)
-            || inputs.owned.call_may_dispatch(call) != Some(true)
-            || !inputs.owned.call_argument_completed(argument)
-        {
+        // Preserve the original singleton and admit only one adjacent direct
+        // output of the same incoming Shared root, never a wider sequence.
+        if !matches!(elements.as_slice(), [_] | [_, _]) {
             return None;
         }
         let index = inputs.drop_index?;
         let contracts = inputs.owned.call_argument_contracts();
-        let [row] = index.argument_contract_rows(call, contracts) else {
-            return None;
-        };
-        let contract = contracts.get(*row)?;
         let loans = inputs.owned.loans();
-        let loan = index.exact_call_loan(call, argument, loans)?;
         let ends = inputs.owned.direct_call_loan_ends();
-        if contract.call() != call
-            || contract.argument() != argument
-            || contract.parameter_index() != 0
-            || contract.parameter_type() != string
-            || contract.category() != ExpressionCategory::Place
-            || contract.kind() != UnitCallArgumentOwnershipKind::SharedLoan
-            || contract.crosses_thread()
-            || contract.argument_span() != arg_node.span()
-            || contract.loan_begin_span() != arg_node.span()
-            || contract.call_span() != call_node.span()
-            || !index.value_delivery_rows(call, inputs.owned.value_deliveries()).is_empty()
-            || index.call_loan_count(call, loans) != 1
-            || loan.call() != call
-            || loan.argument() != argument
-            || loan.kind() != LoanKind::Shared
-            || loan.begin_span() != arg_node.span()
-            || loan.end_span() != call_node.span()
-            || !matches!(loan.target(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == *text)
-            // Incoming Shared custody is owned by the caller. This actual
-            // print consumes no local loan end or owner retirement row.
-            || index.direct_call_end_count(call, ends) != 0
-        {
-            return None;
-        }
-        for id in [call, argument, self.id(*callee)] {
-            if index.r05_typed_effect_present(inputs.typed, id)
-                || index.r06_projection_present(inputs.typed, id)
-                || inputs.typed.result_propagation(id).is_some()
-                || (id != call
-                    && (inputs.typed.call(id).is_some()
-                        || index.call_loan_count(id, loans) != 0
-                        || index.direct_call_end_count(id, ends) != 0))
+        let mut seen = BTreeSet::new();
+        let mut previous_end = None;
+        let mut external_target = None;
+        for statement in elements {
+            let leaf = ast.statements().get(*statement).ok()?;
+            let Statement::Expression { expression } = leaf.payload() else {
+                return None;
+            };
+            let call_node = ast.expressions().get(*expression).ok()?;
+            let Expression::Call {
+                callee,
+                arguments,
+                type_arguments,
+                type_arguments_span: None,
+            } = call_node.payload()
+            else {
+                return None;
+            };
+            let [actual] = arguments.as_slice() else {
+                return None;
+            };
+            let arg_node = ast.expressions().get(actual.value).ok()?;
+            let callee_node = ast.expressions().get(*callee).ok()?;
+            if ![
+                block.span(),
+                leaf.span(),
+                call_node.span(),
+                arg_node.span(),
+                callee_node.span(),
+            ]
+            .into_iter()
+            .all(within)
+                || !matches!(callee_node.payload(), Expression::Name)
+                || !matches!(arg_node.payload(), Expression::Name)
+                || actual.mode_marker.is_some()
+                || actual.named_prefix.is_some()
+                || !type_arguments.is_empty()
+                || self.reference(actual.value) != Some(*text)
             {
                 return None;
+            }
+            let call = self.id(*expression);
+            let argument = self.id(actual.value);
+            let descriptor = inputs.typed.call(call)?;
+            let UnitCallTarget::External(target) = descriptor.target() else {
+                return None;
+            };
+            let [reference] = self.references_at(callee_node.span()) else {
+                return None;
+            };
+            let exact_target = match reference.target() {
+                UnitReferenceTarget::External(actual) => *actual == target,
+                UnitReferenceTarget::ExternalOverloadSet(actual) => {
+                    actual.iter().filter(|&&id| id == target).count() == 1
+                }
+                _ => false,
+            };
+            let [mapping] = descriptor.arguments() else {
+                return None;
+            };
+            if !exact_target
+                || reference.source_unit() != inputs.source_unit
+                || ![call, argument, self.id(*callee)]
+                    .into_iter()
+                    .all(|id| seen.insert(id))
+                || previous_end
+                    .replace(leaf.span().end())
+                    .is_some_and(|end| end > leaf.span().start())
+                || external_target
+                    .replace(target)
+                    .is_some_and(|old| old != target)
+                || descriptor.expression() != call
+                || !descriptor.prints_line()
+                || descriptor.aborts()
+                || descriptor.receiver().is_some()
+                || descriptor.result_source() != CallableResultSource::Owned
+                || descriptor.return_type() != inputs.return_type
+                || mapping.argument_index() != 0
+                || mapping.parameter_index() != 0
+                || mapping.mode() != ParameterMode::Borrow
+                || mapping.category() != ExpressionCategory::Place
+                || mapping.parameter_type() != string
+                || mapping.crosses_thread()
+                || inputs.typed.expression_type(argument) != Some(string)
+                || inputs.typed.expression_category(argument) != Some(ExpressionCategory::Place)
+                || inputs.typed.expression_type(call) != Some(inputs.return_type)
+                || inputs.typed.expression_falls_through(argument) != Some(true)
+                || inputs.typed.expression_falls_through(call) != Some(true)
+                || inputs.statement_falls_through(*statement) != Some(true)
+                || !inputs.owned.call_site_was_entered(call)
+                || inputs.owned.call_may_dispatch(call) != Some(true)
+                || !inputs.owned.call_argument_completed(argument)
+            {
+                return None;
+            }
+            let [row] = index.argument_contract_rows(call, contracts) else {
+                return None;
+            };
+            let contract = contracts.get(*row)?;
+            let loan = index.exact_call_loan(call, argument, loans)?;
+            if contract.call() != call
+                || contract.argument() != argument
+                || contract.parameter_index() != 0
+                || contract.parameter_type() != string
+                || contract.category() != ExpressionCategory::Place
+                || contract.kind() != UnitCallArgumentOwnershipKind::SharedLoan
+                || contract.crosses_thread()
+                || contract.argument_span() != arg_node.span()
+                || contract.loan_begin_span() != arg_node.span()
+                || contract.call_span() != call_node.span()
+                || !index.value_delivery_rows(call, inputs.owned.value_deliveries()).is_empty()
+                || index.call_loan_count(call, loans) != 1
+                || loan.call() != call
+                || loan.argument() != argument
+                || loan.kind() != LoanKind::Shared
+                || loan.begin_span() != arg_node.span()
+                || loan.end_span() != call_node.span()
+                || !matches!(loan.target(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == *text)
+                // Incoming Shared custody is owned by the caller. This actual
+                // print consumes no local loan end or owner retirement row.
+                || index.direct_call_end_count(call, ends) != 0
+            {
+                return None;
+            }
+            for id in [call, argument, self.id(*callee)] {
+                if index.r05_typed_effect_present(inputs.typed, id)
+                    || index.r06_projection_present(inputs.typed, id)
+                    || inputs.typed.result_propagation(id).is_some()
+                    || (id != call
+                        && (inputs.typed.call(id).is_some()
+                            || index.call_loan_count(id, loans) != 0
+                            || index.direct_call_end_count(id, ends) != 0))
+                {
+                    return None;
+                }
             }
         }
         let drops = inputs.owned.drops();

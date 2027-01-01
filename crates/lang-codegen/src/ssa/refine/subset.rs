@@ -942,7 +942,10 @@ impl Checker<'_, '_> {
                 }
                 let mut iter = elements.into_iter();
                 while let Some(element) = iter.next() {
-                    if !self.statement(element) {
+                    let admitted = self.statement(element);
+                    #[cfg(test)]
+                    admission_observation::x03_statement(self, element, admitted);
+                    if !admitted {
                         return false;
                     }
                     if !self.statement_may_continue(element) {

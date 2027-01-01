@@ -53,13 +53,80 @@ fn original_grouped_prefix_while_return_observes_same_object_native() {
         sha(expected),
         "e1dc8929ae843adce41090368259c283cfd0ce65382d089a87d05efdf2a4553a"
     );
+    observe_grouped_prefix(
+        raw,
+        expected,
+        "d10-r14-grouped-prefix-while-return",
+        "d10-r14-grouped-prefix",
+    );
+}
+
+#[test]
+#[ignore = "D10-R14 exact double-output grouped-prefix-while source through actual default Project"]
+fn double_output_grouped_prefix_while_return_observes_same_object_native() {
+    const TWICE: &str = concat!(
+        "#[test]\n",
+        "fn grouped_call_argument_while_return_prints_same_prefix_twice() {"
+    );
+    let raw_source = |selector: &str| {
+        assert_eq!(ORIGINAL.matches(selector).count(), 1);
+        let body = ORIGINAL.split_once(selector).unwrap().1;
+        let fixture = body.split_once("let source = r#\"").unwrap().1;
+        fixture.split_once("\"#;").unwrap()
+    };
+    let (original, _) = raw_source(SELECTOR);
+    let (raw, test_tail) = raw_source(TWICE);
+    assert_eq!(original.matches("println(text)").count(), 1);
+    assert_eq!(
+        raw,
+        original.replace("println(text)", "println(text); println(text)")
+    );
+    let test_tail = test_tail.split_once("#[test]").unwrap().0;
+    assert_eq!(
+        test_tail.trim(),
+        r#"assert_success(
+        &emit_link_and_run("grouped-argument-while-return-twice.ko", source, "main"),
+        b"outer loan\nouter loan\ndone\n",
+    );
+}"#
+    );
+    let expected = b"outer loan\nouter loan\ndone\n";
+    assert_eq!(raw.len(), 352);
+    assert_eq!(expected.len(), 27);
+    let sha = |bytes: &[u8]| -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    assert_eq!(
+        sha(raw.as_bytes()),
+        "b78ee87c877094ab57ce8a4935a683a588be23fb233906085a5b775e09b9a316"
+    );
+    assert_eq!(
+        sha(&[HEADER, raw.as_bytes()].concat()),
+        "5123ec57ed9bd7573607d2e223eb899c22ad3a705e4c3e576e346b367b114a40"
+    );
+    assert_eq!(
+        sha(expected),
+        "f37efd5f4647161a9b980b642d6da6387294ae7f3f97054630f8747ac407c0a3"
+    );
+    observe_grouped_prefix(
+        raw,
+        expected,
+        "d10-r14-grouped-prefix-while-return-twice",
+        "d10-r14-grouped-prefix-twice",
+    );
+}
+
+fn observe_grouped_prefix(raw: &str, expected: &[u8], name: &'static str, prefix: &str) {
     let (receipt, actual) = observe_actual_case(
         Case {
-            name: "d10-r14-grouped-prefix-while-return",
+            name,
             original: raw.as_bytes(),
             expected,
         },
-        "d10-r14-grouped-prefix",
+        prefix,
     );
     let text = &receipt.entry_source_text;
     assert_eq!(text.as_bytes(), [HEADER, raw.as_bytes()].concat());
@@ -184,7 +251,7 @@ fn original_grouped_prefix_while_return_observes_same_object_native() {
         return
     } else { true })"#
     );
-    // Exact original Project now requires all three real emitted procedures
+    // Each exact Project requires all three real emitted procedures
     // on Refine, in addition to its original same-object stdout/entry checks.
     println!(
         "D10-R14 grouped actual source routes consume={:?} work={:?} main={:?}; inventory={:?}",

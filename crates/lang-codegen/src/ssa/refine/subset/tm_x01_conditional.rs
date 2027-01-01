@@ -1,6 +1,7 @@
 //! Exact generic conditional owned return for the bounded Float and String
 //! specializations. The ordinary builder and ADR-0053 retirement rules are unchanged.
 use super::{Checker, RefineBody, source_function_identity::source_function_item};
+mod explicit_worker;
 use lang_frontend::{
     name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},
     ownership_checking::{
@@ -34,9 +35,12 @@ impl Checker<'_, '_> {
             return None;
         }
         let boolean = typed.types().builtin(BuiltinType::Boolean)?;
-        let RefineBody::Expression(control) = inputs.body else {
+        if !matches!(
+            inputs.body,
+            RefineBody::Expression(_) | RefineBody::Block(_)
+        ) {
             return None;
-        };
+        }
         let [flag, left, right] = inputs.parameters.as_slice() else {
             return None;
         };
@@ -129,7 +133,7 @@ impl Checker<'_, '_> {
             form:
                 FunctionForm::Explicit {
                     result_source: None,
-                    body: FunctionBody::Expression { expression, .. },
+                    body: source_body,
                     ..
                 },
             ..
@@ -137,8 +141,14 @@ impl Checker<'_, '_> {
         else {
             return None;
         };
-        if *expression != control || !matches!(type_parameters.as_slice(), [p] if p.bound.is_none())
-        {
+        let same_body = match (source_body, &inputs.body) {
+            (FunctionBody::Expression { expression, .. }, RefineBody::Expression(control)) => {
+                expression == control
+            }
+            (FunctionBody::Block(actual), RefineBody::Block(body)) => actual == body,
+            _ => false,
+        };
+        if !same_body || !matches!(type_parameters.as_slice(), [p] if p.bound.is_none()) {
             return None;
         }
         let [sf, sa, sb] = parameters.as_slice() else {
@@ -197,6 +207,13 @@ impl Checker<'_, '_> {
                 return None;
             }
         }
+        let control = match inputs.body {
+            RefineBody::Expression(control) => control,
+            RefineBody::Block(body) => {
+                return self.tm_x01_explicit_worker(body, [*flag, *left, *right], boolean, generic);
+            }
+            _ => return None,
+        };
         let node = ast.expressions().get(control).ok()?;
         let Expression::If {
             condition,
@@ -224,53 +241,15 @@ impl Checker<'_, '_> {
         {
             return None;
         }
-        for (expr, actual, template) in [
-            (*condition, *flag, boolean),
-            (*yes, *left, generic),
-            (*no, *right, generic),
-        ] {
-            let name = ast.expressions().get(expr).ok()?;
-            let [reference] = self.references_at(name.span()) else {
-                return None;
-            };
-            if !matches!(name.payload(), Expression::Name)
-                || name.span().source_id() != unit.source_id()
-                || reference.source_unit() != inputs.source_unit
-                || reference.target() != &UnitReferenceTarget::Symbol(actual)
-                || typed.expression_type(self.id(expr)) != Some(template)
-                || typed.expression_category(self.id(expr)) != Some(ExpressionCategory::Place)
-            {
-                return None;
-            }
-        }
+        self.tm_x01_source_permutation(
+            control,
+            [*condition, *yes, *no],
+            [*flag, *left, *right],
+            boolean,
+            generic,
+        )?;
         let conditional = inputs.owned.conditional_owners()?;
         let control_id = self.id(control);
-        let first = conditional.edge(UnitConditionalOwnerEdge::Branch {
-            control: control_id,
-            branch: 0,
-        });
-        let second = conditional.edge(UnitConditionalOwnerEdge::Branch {
-            control: control_id,
-            branch: 1,
-        });
-        if !custody_matches(*left, *right, first, second) {
-            return None;
-        }
-        #[cfg(test)]
-        {
-            assert!(!custody_matches(*left, *right, second, first));
-            assert!(!custody_matches(*left, *left, first, second));
-            assert!(!custody_matches(*left, *flag, first, second));
-            if let Some(other) = names
-                .index()
-                .source_units()
-                .iter()
-                .find(|u| u.id() != inputs.source_unit)
-            {
-                let foreign = UnitSymbolId::new(other.id(), right.symbol());
-                assert!(!custody_matches(*left, foreign, first, second));
-            }
-        }
         let drops = inputs.owned.drops();
         let point = UnitDropPoint::ControlTransfer(control_id);
         let rows = index.candidates(inputs.names, inputs.source_unit, scope, drops)?;
@@ -319,6 +298,89 @@ impl Checker<'_, '_> {
         )
     }
 
+    /// The two authored conditional arms must select a permutation of the
+    /// original two owned formals. Source polarity determines each edge's
+    /// custody; declaration order still determines retirement order.
+    pub(in crate::ssa::refine::subset) fn tm_x01_source_permutation(
+        &self,
+        control: lang_frontend::ast::ExpressionId,
+        expressions: [lang_frontend::ast::ExpressionId; 3],
+        roots: [UnitSymbolId; 3],
+        boolean: lang_frontend::type_checking::UnitTypeId,
+        generic: lang_frontend::type_checking::UnitTypeId,
+    ) -> Option<()> {
+        let inputs = self.inputs;
+        let typed = inputs.typed;
+        let ast = inputs.parsed.ast();
+        let [condition, yes, no] = expressions;
+        let [flag, left, right] = roots;
+        if left == right
+            || flag == left
+            || flag == right
+            || roots
+                .iter()
+                .any(|root| root.source_unit() != inputs.source_unit)
+        {
+            return None;
+        }
+        let read_root = |expr, template| {
+            let node = ast.expressions().get(expr).ok()?;
+            let [reference] = self.references_at(node.span()) else {
+                return None;
+            };
+            let UnitReferenceTarget::Symbol(actual) = reference.target() else {
+                return None;
+            };
+            (matches!(node.payload(), Expression::Name)
+                && node.span().source_id() == inputs.parsed.source_id()
+                && reference.source_unit() == inputs.source_unit
+                && actual.source_unit() == inputs.source_unit
+                && typed.expression_type(self.id(expr)) == Some(template)
+                && typed.expression_category(self.id(expr)) == Some(ExpressionCategory::Place))
+            .then_some(*actual)
+        };
+        let selected = [read_root(yes, generic)?, read_root(no, generic)?];
+        if read_root(condition, boolean)? != flag
+            || (selected != [left, right] && selected != [right, left])
+        {
+            return None;
+        }
+        let conditional = inputs.owned.conditional_owners()?;
+        let control_id = self.id(control);
+        let first = conditional.edge(UnitConditionalOwnerEdge::Branch {
+            control: control_id,
+            branch: 0,
+        });
+        let second = conditional.edge(UnitConditionalOwnerEdge::Branch {
+            control: control_id,
+            branch: 1,
+        });
+        if !custody_matches(left, right, selected[0], first, second) {
+            return None;
+        }
+        #[cfg(test)]
+        {
+            // Even for a reversed source, swapping the actual edges alone
+            // cannot satisfy the source-qualified selection proof.
+            assert!(!custody_matches(left, right, selected[0], second, first));
+            assert!(!custody_matches(left, right, selected[1], first, second));
+            assert!(!custody_matches(left, left, selected[0], first, second));
+            assert!(!custody_matches(left, flag, selected[0], first, second));
+            if let Some(other) = inputs
+                .names
+                .names()
+                .index()
+                .source_units()
+                .iter()
+                .find(|u| u.id() != inputs.source_unit)
+            {
+                let foreign = UnitSymbolId::new(other.id(), right.symbol());
+                assert!(!custody_matches(left, foreign, selected[0], first, second));
+            }
+        }
+        Some(())
+    }
+
     /// Shared source-qualified worker guard, also required by the R08 caller.
     /// Only the independently authenticated expression worker is eligible.
     pub(in crate::ssa::refine::subset) fn tm_x01_closed_worker_points(
@@ -328,11 +390,29 @@ impl Checker<'_, '_> {
         branches: [lang_frontend::ast::StatementId; 2],
         expressions: [lang_frontend::ast::ExpressionId; 4],
     ) -> Option<()> {
+        self.tm_x01_closed_points(
+            scope,
+            item,
+            &branches,
+            &expressions.map(|expr| (expr, true)),
+            &[UnitDropPoint::ControlTransfer(self.id(expressions[0]))],
+        )
+    }
+
+    /// Prove the closed set of authored statement/expression cleanup points.
+    /// Expression selection has one transfer; explicit returns have two.
+    fn tm_x01_closed_points(
+        &self,
+        scope: lang_frontend::source::Span,
+        item: lang_frontend::ast::ItemId,
+        statements: &[lang_frontend::ast::StatementId],
+        expressions: &[(lang_frontend::ast::ExpressionId, bool)],
+        allowed: &[UnitDropPoint],
+    ) -> Option<()> {
         let inputs = self.inputs;
         let typed = inputs.typed;
         let index = inputs.drop_index?;
         let drops = inputs.owned.drops();
-        let point = UnitDropPoint::ControlTransfer(self.id(expressions[0]));
         let receiver_drops = inputs.owned.conditional_receiver_drops();
         if !index
             .conditional_candidates(inputs.names, inputs.source_unit, scope, receiver_drops)?
@@ -344,16 +424,16 @@ impl Checker<'_, '_> {
             inputs.source_unit,
             item,
         ))];
-        for stmt in branches {
+        for &stmt in statements {
             let id = UnitStatementId::new(inputs.source_unit, stmt);
             points.extend([
                 UnitDropPoint::AfterStatement(id),
                 UnitDropPoint::LoopExit(id),
             ]);
         }
-        for expr in expressions {
+        for &(expr, falls_through) in expressions {
             let id = self.id(expr);
-            if typed.expression_falls_through(id) != Some(true)
+            if typed.expression_falls_through(id) != Some(falls_through)
                 || typed.call(id).is_some()
                 || typed.result_propagation(id).is_some()
                 || index.r05_typed_effect_present(typed, id)
@@ -386,7 +466,7 @@ impl Checker<'_, '_> {
         points
             .into_iter()
             .all(|p| {
-                (p == point || index.emission_rows(p, drops).is_empty())
+                (allowed.contains(&p) || index.emission_rows(p, drops).is_empty())
                     && index
                         .first_conditional_emission(p, receiver_drops)
                         .is_none()
@@ -404,12 +484,17 @@ impl Checker<'_, '_> {
 fn custody_matches(
     left: UnitSymbolId,
     right: UnitSymbolId,
+    selected_true: UnitSymbolId,
     first: &[(UnitSymbolId, UnitConditionalOwnerState)],
     second: &[(UnitSymbolId, UnitConditionalOwnerState)],
 ) -> bool {
     use UnitConditionalOwnerState::{Held, Moved};
     left != right
         && left.source_unit() == right.source_unit()
-        && first == [(left, Moved), (right, Held)]
-        && second == [(left, Held), (right, Moved)]
+        && (selected_true == left || selected_true == right)
+        && if selected_true == left {
+            first == [(left, Moved), (right, Held)] && second == [(left, Held), (right, Moved)]
+        } else {
+            first == [(left, Held), (right, Moved)] && second == [(left, Moved), (right, Held)]
+        }
 }

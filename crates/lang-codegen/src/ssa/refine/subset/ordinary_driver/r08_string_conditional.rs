@@ -5,10 +5,7 @@ use super::*;
 use crate::ssa::model::FunctionId;
 use lang_frontend::{
     name_resolution::UnitSymbolId,
-    ownership_checking::{
-        OwnershipBindingKind, UnitConditionalOwnerEdge, UnitConditionalOwnerState,
-        UnitValueDeliveryKind, UnitValueDeliverySource,
-    },
+    ownership_checking::{OwnershipBindingKind, UnitValueDeliveryKind, UnitValueDeliverySource},
     parser::{NameMarker, ParameterModeMarker, VariableKind},
     type_checking::{
         Copyability, UnitExpressionId, UnitItemId, UnitTypeId, UnitTypeKind,
@@ -381,8 +378,9 @@ impl Checker<'_, '_> {
         })
     }
 
-    // Only the already supported expression-bodied generic worker; an explicit
-    // block return or different same-signature declaration cannot qualify.
+    // The two supported generic worker bodies require their independent exact
+    // source and ownership proofs; a different same-signature declaration alone
+    // cannot qualify.
     fn r08_worker(
         &self,
         target: DeclarationId,
@@ -446,11 +444,7 @@ impl Checker<'_, '_> {
             form:
                 FunctionForm::Explicit {
                     result_source: None,
-                    body:
-                        FunctionBody::Expression {
-                            expression: control,
-                            ..
-                        },
+                    body: source_body,
                     ..
                 },
             ..
@@ -458,13 +452,13 @@ impl Checker<'_, '_> {
         else {
             return None;
         };
-        if source_function_item(
-            inputs.parsed,
-            decl.root(),
-            decl.name_span(),
-            item,
-            &RefineBody::Expression(control),
-        )? || !matches!(type_parameters.as_slice(), [p] if p.bound.is_none())
+        let body = match source_body {
+            FunctionBody::Expression { expression, .. } => RefineBody::Expression(expression),
+            FunctionBody::Block(block) => RefineBody::Block(block),
+            _ => return None,
+        };
+        if source_function_item(inputs.parsed, decl.root(), decl.name_span(), item, &body)?
+            || !matches!(type_parameters.as_slice(), [p] if p.bound.is_none())
         {
             return None;
         }
@@ -523,6 +517,22 @@ impl Checker<'_, '_> {
                 return None;
             }
         }
+        let control = match body {
+            RefineBody::Expression(control) => control,
+            RefineBody::Block(block) => {
+                // Use precisely the source proof of the already admitted
+                // explicit worker; caller's own dispatch/instance and concrete
+                // delivery proof still follow in r08_pair.
+                for (root, template) in roots.into_iter().zip([boolean, generic, generic]) {
+                    if inputs.typed.symbol_type(root) != Some(template) {
+                        return None;
+                    }
+                }
+                self.tm_x01_explicit_worker_source((item, scope), block, roots, boolean, generic)?;
+                return Some([f.span(), a.span(), b.span()]);
+            }
+            _ => return None,
+        };
         let ast = inputs.parsed.ast();
         let Expression::If {
             condition,
@@ -542,25 +552,6 @@ impl Checker<'_, '_> {
         else {
             return None;
         };
-        for (expr, root, ty) in [
-            (*condition, roots[0], boolean),
-            (*yes, roots[1], generic),
-            (*no, roots[2], generic),
-        ] {
-            let node = ast.expressions().get(expr).ok()?;
-            let [reference] = self.references_at(node.span()) else {
-                return None;
-            };
-            if !matches!(node.payload(), Expression::Name)
-                || reference.source_unit() != inputs.source_unit
-                || reference.target() != &UnitReferenceTarget::Symbol(root)
-                || inputs.typed.expression_type(self.id(expr)) != Some(ty)
-                || inputs.typed.expression_category(self.id(expr))
-                    != Some(ExpressionCategory::Place)
-            {
-                return None;
-            }
-        }
         let id = self.id(control);
         if inputs.typed.expression_type(id) != Some(generic)
             || inputs.typed.expression_category(id) != Some(ExpressionCategory::Temporary)
@@ -569,19 +560,8 @@ impl Checker<'_, '_> {
         {
             return None;
         }
+        self.tm_x01_source_permutation(control, [*condition, *yes, *no], roots, boolean, generic)?;
         let conditional = inputs.owned.conditional_owners()?;
-        use UnitConditionalOwnerState::{Held, Moved};
-        if conditional.edge(UnitConditionalOwnerEdge::Branch {
-            control: id,
-            branch: 0,
-        }) != [(roots[1], Moved), (roots[2], Held)]
-            || conditional.edge(UnitConditionalOwnerEdge::Branch {
-                control: id,
-                branch: 1,
-            }) != [(roots[1], Held), (roots[2], Moved)]
-        {
-            return None;
-        }
         // Reuse the same actual complementary retirement evidence consumed by
         // the worker's existing TM-X01 proof. Never admit merely by signature.
         let index = inputs.drop_index?;
