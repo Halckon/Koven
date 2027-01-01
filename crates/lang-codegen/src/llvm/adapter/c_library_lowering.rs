@@ -150,10 +150,13 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     }
                     CParamPassing::StringView
                     | CParamPassing::ScalarSliceView
-                    | CParamPassing::PodStructSliceView(_)
-                    | CParamPassing::CallbackFn(_) => {
+                    | CParamPassing::PodStructSliceView(_) => {
                         param_types.push(ptr_type.into());
                         param_types.push(size_type.into());
+                    }
+                    CParamPassing::CallbackFn(_) => {
+                        param_types.push(ptr_type.into());
+                        param_types.push(ptr_type.into());
                     }
                     CParamPassing::InOutStringBuffer => {
                         param_types.push(ptr_type.into());
@@ -233,13 +236,21 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     }
                     CParamPassing::StringView
                     | CParamPassing::ScalarSliceView
-                    | CParamPassing::PodStructSliceView(_)
-                    | CParamPassing::CallbackFn(_) => {
+                    | CParamPassing::PodStructSliceView(_) => {
                         if let Some(ptr_param) = wrapper.get_nth_param(phys_idx) {
                             ptr_param.set_name(&format!("{}_ptr", param.name));
                         }
                         if let Some(len_param) = wrapper.get_nth_param(phys_idx + 1) {
                             len_param.set_name(&format!("{}_len", param.name));
+                        }
+                        phys_idx += 2;
+                    }
+                    CParamPassing::CallbackFn(_) => {
+                        if let Some(fn_param) = wrapper.get_nth_param(phys_idx) {
+                            fn_param.set_name(&format!("{}_fn", param.name));
+                        }
+                        if let Some(data_param) = wrapper.get_nth_param(phys_idx + 1) {
+                            data_param.set_name(&format!("{}_data", param.name));
                         }
                         phys_idx += 2;
                     }
