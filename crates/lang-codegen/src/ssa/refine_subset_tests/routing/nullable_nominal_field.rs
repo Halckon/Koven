@@ -153,3 +153,26 @@ value class Row(val field: Payload?)
         );
     }
 }
+
+#[test]
+fn nullable_range_fields_in_value_class_route_and_lower() {
+    for source in [
+        r#"
+value class H(val r: IntRange?)
+fun f(h: H): IntRange = h.r ?: (1..3)
+"#,
+        r#"
+value class HL(val r: LongRange?)
+fun f(h: HL): LongRange = h.r ?: (1L..3L)
+"#,
+        r#"
+value class H(val r: IntRange?)
+fun f(h: H): Boolean = h.r == null
+"#,
+    ] {
+        let (program, refined) = route(source);
+        assert!(refined, "expected Refine route for:\n{source}");
+        let program = program.expect("nullable range field lowers to SSA");
+        crate::llvm::render_verified_program(&program).expect("nullable range field LLVM verifies");
+    }
+}
