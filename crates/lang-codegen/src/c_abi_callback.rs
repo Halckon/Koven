@@ -69,9 +69,12 @@ pub struct CCallbackSignature {
     pub(crate) ret_pod_struct: Option<(usize, SsaTypeId)>,
     /// When `Some((kind, ssa_type))`, the callback returns `bool` and writes its value to `out_val`.
     pub(crate) ret_nullable: Option<(CCallbackNullableRet, SsaTypeId)>,
-    /// When `Some(ssa_type)`, the callback returns a UTF-8 `String` via the 2-stage caller buffer
-    /// protocol `int32_t (*cb)(..., uint8_t *out_ptr, size_t out_cap, size_t *out_len, void *user_data)`.
+    /// When `Some(ssa_type)`, the callback returns a UTF-8 `String` (or `String?` when
+    /// `ret_string_nullable` is true) via the 2-stage caller buffer protocol
+    /// `int32_t (*cb)(..., uint8_t *out_ptr, size_t out_cap, size_t *out_len, void *user_data)`.
     pub(crate) ret_string: Option<SsaTypeId>,
+    /// True when `ret_string` represents `String?` (`0=ok`, `1=buffer_too_small`, `2=null`).
+    pub(crate) ret_string_nullable: bool,
     /// True for `SsaTypeKind::CallableView` (`{ code, env }`), false for `FunctionPointer`.
     pub is_callable_view: bool,
 }
@@ -324,18 +327,26 @@ pub(crate) fn classify_callback_signature(
             ssa_type: ty_id,
         });
     }
-    let (ret, ret_pod_struct, ret_nullable, ret_string) = match signature.returns.as_slice() {
-        [] => (None, None, None, None),
+    let (ret, ret_pod_struct, ret_nullable, ret_string, ret_string_nullable) = match signature
+        .returns
+        .as_slice()
+    {
+        [] => (None, None, None, None, false),
         [ty_id] => {
             let Some(kind) = module.type_kind(*ty_id) else {
                 return Err(Err("unknown SSA return type inside callback signature"));
             };
             match kind {
-                SsaTypeKind::Unit => (None, None, None, None),
-                SsaTypeKind::StringOwner => (None, None, None, Some(*ty_id)),
+                SsaTypeKind::Unit => (None, None, None, None, false),
+                SsaTypeKind::StringOwner => (None, None, None, Some(*ty_id), false),
+                SsaTypeKind::InlineNullable { inner, niche: true }
+                    if matches!(module.type_kind(*inner), Some(SsaTypeKind::StringOwner)) =>
+                {
+                    (None, None, None, Some(*ty_id), true)
+                }
                 SsaTypeKind::Aggregate { .. } => {
                     let struct_idx = pods.register(module, *ty_id)?;
-                    (None, Some((struct_idx, *ty_id)), None, None)
+                    (None, Some((struct_idx, *ty_id)), None, None, false)
                 }
                 SsaTypeKind::InlineNullable {
                     inner,
@@ -348,6 +359,7 @@ pub(crate) fn classify_callback_signature(
                             None,
                             Some((CCallbackNullableRet::Scalar(scalar), *ty_id)),
                             None,
+                            false,
                         )
                     }
                     Some(SsaTypeKind::Aggregate { .. }) => {
@@ -357,21 +369,22 @@ pub(crate) fn classify_callback_signature(
                             None,
                             Some((CCallbackNullableRet::PodStruct(struct_idx), *ty_id)),
                             None,
+                            false,
                         )
                     }
                     _ => {
                         return Err(Err(
-                            "nullable callback return types currently support scalar types and POD value classes",
+                            "nullable callback return types currently support scalar types, String, and POD value classes",
                         ));
                     }
                 },
                 _ => {
                     let Some(scalar) = CScalarType::from_ssa_kind(kind) else {
                         return Err(Err(
-                            "callback return type currently supports Unit, fixed-width integers, Boolean, Char, Float, Double, String, POD value classes, and nullable scalars/POD value classes",
+                            "callback return type currently supports Unit, fixed-width integers, Boolean, Char, Float, Double, String, String?, POD value classes, and nullable scalars/POD value classes",
                         ));
                     };
-                    (Some(scalar), None, None, None)
+                    (Some(scalar), None, None, None, false)
                 }
             }
         }
@@ -387,6 +400,7 @@ pub(crate) fn classify_callback_signature(
         ret_pod_struct,
         ret_nullable,
         ret_string,
+        ret_string_nullable,
         is_callable_view,
     })
 }
@@ -435,6 +449,7 @@ mod tests {
             ret_pod_struct: Some((0, ty(0))),
             ret_nullable: None,
             ret_string: None,
+            ret_string_nullable: false,
             is_callable_view: true,
         };
         assert_eq!(
@@ -448,6 +463,7 @@ mod tests {
             ret_pod_struct: None,
             ret_nullable: None,
             ret_string: Some(ty(4)),
+            ret_string_nullable: false,
             is_callable_view: true,
         };
         assert_eq!(
@@ -461,6 +477,7 @@ mod tests {
             ret_pod_struct: None,
             ret_nullable: Some((CCallbackNullableRet::Scalar(CScalarType::Char), ty(5))),
             ret_string: None,
+            ret_string_nullable: false,
             is_callable_view: true,
         };
         assert_eq!(

@@ -216,7 +216,13 @@ impl CFnAbiPlan {
                         _ => None,
                     });
                     if cb.ret_string.is_some() {
-                        flags.push("2-stage UTF-8 out buffer, 0=ok/1=buffer_too_small");
+                        if cb.ret_string_nullable {
+                            flags.push(
+                                "2-stage nullable UTF-8 out buffer, 0=ok/1=buffer_too_small/2=null",
+                            );
+                        } else {
+                            flags.push("2-stage UTF-8 out buffer, 0=ok/1=buffer_too_small");
+                        }
                     } else if cb.ret_pod_struct.is_some() || cb.ret_nullable.is_some() {
                         flags.push("writes non-null out_val");
                     }
