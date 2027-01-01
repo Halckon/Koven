@@ -33,6 +33,7 @@ fn l03_string_key_float_value_own_map_both_layouts() {
     // Retain ownership, key bytes/order, provider, zero/nonzero driver and call sites.
     for (old, new, count) in [
         ("value: String", "value: Float", 1),
+        ("println(value)", "println(\"${value}\")", 1),
         ("<String, String>", "<String, Float>", 4),
         ("\"first\".clone()", "1.25f", 1),
         ("\"second\".clone()", "-0.5f", 1),
