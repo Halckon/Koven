@@ -1,6 +1,7 @@
 package koven.collections
 
-// 纯 Koven 通用集合试点：UnionFind、Deque<T> 与 IntMinHeap。
+// 纯 Koven 通用集合试点：UnionFind、Deque<T>、IntMinHeap、IntMaxHeap、
+// BitSet、IntRingBuffer、Stack<T>、Queue<T> 与 IntFenwickTree。
 // 不申请任何 runtime intrinsic 授权，仅在用户源引用 `koven.collections` 时按需加载。
 
 class UnionFind(
@@ -191,3 +192,324 @@ class IntMinHeap(var data: MutableList<Int>) {
 }
 
 fun intMinHeap(): IntMinHeap = IntMinHeap(mutableListOf())
+
+class IntMaxHeap(var data: MutableList<Int>) {
+    fun size(): Int = this.data.size
+
+    fun isEmpty(): Boolean = this.data.size == 0
+
+    fun peek(): Int? {
+        if (this.data.size == 0) {
+            return null
+        }
+        return this.data[0]
+    }
+
+    inout fun push(value: Int): Unit {
+        this.data.add(value)
+        var i = this.data.size - 1
+        while (i > 0) {
+            val p = (i - 1) / 2
+            if (this.data[i] > this.data[p]) {
+                this.data.swap(i, p)
+                i = p
+            } else {
+                break
+            }
+        }
+    }
+
+    inout fun pop(): Int? {
+        val n = this.data.size
+        if (n == 0) {
+            return null
+        }
+        if (n == 1) {
+            return this.data.removeLast()
+        }
+        this.data.swap(0, n - 1)
+        val top = this.data.removeLast()
+        val m = this.data.size
+        var i = 0
+        while (true) {
+            val l = i * 2 + 1
+            val r = l + 1
+            var largest = i
+            if (l < m && this.data[l] > this.data[largest]) {
+                largest = l
+            }
+            if (r < m && this.data[r] > this.data[largest]) {
+                largest = r
+            }
+            if (largest == i) {
+                break
+            }
+            this.data.swap(i, largest)
+            i = largest
+        }
+        return top
+    }
+}
+
+fun intMaxHeap(): IntMaxHeap = IntMaxHeap(mutableListOf())
+
+class BitSet(
+    var words: MutableList<Long>,
+    val length: Int
+) {
+    fun bitCount(): Int = this.length
+
+    fun test(index: Int): Boolean {
+        if (index < 0 || index >= this.length) {
+            return false
+        }
+        val wordIdx = index / 64
+        val bitIdx = (index % 64).toLong()
+        val mask = 1L shl bitIdx
+        return (this.words[wordIdx] and mask) != 0L
+    }
+
+    inout fun set(index: Int): Unit {
+        if (index < 0 || index >= this.length) {
+            return
+        }
+        val wordIdx = index / 64
+        val bitIdx = (index % 64).toLong()
+        val mask = 1L shl bitIdx
+        this.words[wordIdx] = this.words[wordIdx] or mask
+    }
+
+    inout fun clear(index: Int): Unit {
+        if (index < 0 || index >= this.length) {
+            return
+        }
+        val wordIdx = index / 64
+        val bitIdx = (index % 64).toLong()
+        val mask = 1L shl bitIdx
+        val w = this.words[wordIdx]
+        if ((w and mask) != 0L) {
+            this.words[wordIdx] = w xor mask
+        }
+    }
+
+    inout fun flip(index: Int): Unit {
+        if (index < 0 || index >= this.length) {
+            return
+        }
+        val wordIdx = index / 64
+        val bitIdx = (index % 64).toLong()
+        val mask = 1L shl bitIdx
+        this.words[wordIdx] = this.words[wordIdx] xor mask
+    }
+
+    fun popCount(): Int {
+        val signBit = 1L shl 63L
+        var total = 0
+        var i = 0
+        while (i < this.words.size) {
+            var w = this.words[i]
+            if (w < 0L) {
+                total = total + 1
+                w = w xor signBit
+            }
+            while (w != 0L) {
+                w = w and (w - 1L)
+                total = total + 1
+            }
+            i = i + 1
+        }
+        return total
+    }
+
+    inout fun clearAll(): Unit {
+        var i = 0
+        while (i < this.words.size) {
+            this.words[i] = 0L
+            i = i + 1
+        }
+    }
+}
+
+fun bitSet(numBits: Int): BitSet {
+    val safeBits = if (numBits < 0) 0 else numBits
+    val numWords = if (safeBits == 0) 0 else (safeBits + 63) / 64
+    var words: MutableList<Long> = mutableListOf()
+    var i = 0
+    while (i < numWords) {
+        words.add(0L)
+        i = i + 1
+    }
+    return BitSet(words, safeBits)
+}
+
+class IntRingBuffer(
+    var buf: MutableList<Int>,
+    var head: Int,
+    var len: Int
+) {
+    fun capacity(): Int = this.buf.size
+
+    fun size(): Int = this.len
+
+    fun isEmpty(): Boolean = this.len == 0
+
+    fun isFull(): Boolean = this.len == this.buf.size
+
+    fun peek(): Int? {
+        if (this.len == 0) {
+            return null
+        }
+        return this.buf[this.head]
+    }
+
+    inout fun push(value: Int): Boolean {
+        val cap = this.buf.size
+        if (this.len == cap) {
+            return false
+        }
+        val idx = (this.head + this.len) % cap
+        this.buf[idx] = value
+        this.len = this.len + 1
+        return true
+    }
+
+    inout fun pop(): Int? {
+        if (this.len == 0) {
+            return null
+        }
+        val v = this.buf[this.head]
+        this.head = (this.head + 1) % this.buf.size
+        this.len = this.len - 1
+        return v
+    }
+
+    inout fun clear(): Unit {
+        this.head = 0
+        this.len = 0
+    }
+}
+
+fun intRingBuffer(capacity: Int): IntRingBuffer {
+    val safeCap = if (capacity < 0) 0 else capacity
+    var buf: MutableList<Int> = mutableListOf()
+    var i = 0
+    while (i < safeCap) {
+        buf.add(0)
+        i = i + 1
+    }
+    return IntRingBuffer(buf, 0, 0)
+}
+
+class Stack<T>(var data: MutableList<T>) {
+    fun size(): Int = this.data.size
+
+    fun isEmpty(): Boolean = this.data.size == 0
+
+    inout fun push(own value: T): Unit {
+        this.data.add(value)
+    }
+
+    inout fun pop(): T? = this.data.removeLastOrNull()
+}
+
+fun <T> stack(): Stack<T> = Stack(mutableListOf())
+
+class Queue<T>(
+    var buf: MutableList<T?>,
+    var head: Int,
+    var len: Int
+) {
+    fun size(): Int = this.len
+
+    fun isEmpty(): Boolean = this.len == 0
+
+    private inout fun grow(): Unit {
+        val oldCap = this.buf.size
+        val newCap = if (oldCap == 0) 8 else oldCap * 2
+        var next: MutableList<T?> = mutableListOf()
+        var i = 0
+        while (i < this.len) {
+            val idx = (this.head + i) % oldCap
+            val v = replace(&this.buf[idx], null)
+            next.add(v)
+            i = i + 1
+        }
+        while (next.size < newCap) {
+            next.add(null)
+        }
+        this.buf = next
+        this.head = 0
+    }
+
+    inout fun enqueue(own value: T): Unit {
+        if (this.len == this.buf.size) {
+            this.grow()
+        }
+        val cap = this.buf.size
+        val idx = (this.head + this.len) % cap
+        val _ = replace(&this.buf[idx], value)
+        this.len = this.len + 1
+    }
+
+    inout fun dequeue(): T? {
+        if (this.len == 0) {
+            return null
+        }
+        val v = replace(&this.buf[this.head], null)
+        val cap = this.buf.size
+        this.head = (this.head + 1) % cap
+        this.len = this.len - 1
+        return v
+    }
+}
+
+fun <T> queue(): Queue<T> = Queue(mutableListOf(), 0, 0)
+
+class IntFenwickTree(
+    var tree: MutableList<Int>,
+    val length: Int
+) {
+    fun size(): Int = this.length
+
+    inout fun add(index: Int, delta: Int): Unit {
+        if (index < 0 || index >= this.length) {
+            return
+        }
+        var i = index + 1
+        while (i <= this.length) {
+            this.tree[i] = this.tree[i] + delta
+            i = i + (i and (0 - i))
+        }
+    }
+
+    fun prefixSum(endExclusive: Int): Int {
+        var i = if (endExclusive > this.length) this.length else endExclusive
+        if (i <= 0) {
+            return 0
+        }
+        var sum = 0
+        while (i > 0) {
+            sum = sum + this.tree[i]
+            i = i - (i and (0 - i))
+        }
+        return sum
+    }
+
+    fun rangeSum(start: Int, endExclusive: Int): Int {
+        if (endExclusive <= start) {
+            return 0
+        }
+        return this.prefixSum(endExclusive) - this.prefixSum(start)
+    }
+}
+
+fun intFenwickTree(n: Int): IntFenwickTree {
+    val safeN = if (n < 0) 0 else n
+    var tree: MutableList<Int> = mutableListOf()
+    var i = 0
+    while (i <= safeN) {
+        tree.add(0)
+        i = i + 1
+    }
+    return IntFenwickTree(tree, safeN)
+}

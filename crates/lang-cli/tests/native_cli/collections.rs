@@ -1,4 +1,4 @@
-//! `koven.collections` 纯 Koven 试点集合的端到端原生 CLI 回归测试。
+//! `koven.collections` 纯 Koven 集合的端到端原生 CLI 回归测试。
 use super::assert_both_native_entries;
 
 #[test]
@@ -51,30 +51,132 @@ fun main(): Unit {
 }
 
 #[test]
-fn int_min_heap_pops_in_ascending_order_and_handles_empty() {
+fn int_min_and_max_heaps_pop_in_order_and_handle_empty() {
     assert_both_native_entries(
         r#"import koven.collections.intMinHeap
+import koven.collections.intMaxHeap
 fun main(): Unit {
-    var h = intMinHeap()
-    val emptyPeek = h.peek() ?: -1
-    val emptyPop = h.pop() ?: -1
-    h.push(5)
-    h.push(2)
-    h.push(8)
-    h.push(1)
-    h.push(2)
-    h.push(3)
-    val top = h.peek() ?: -1
-    val p0 = h.pop() ?: -1
-    val p1 = h.pop() ?: -1
-    val p2 = h.pop() ?: -1
-    val p3 = h.pop() ?: -1
-    val p4 = h.pop() ?: -1
-    val p5 = h.pop() ?: -1
-    val p6 = h.pop() ?: -1
-    println("${emptyPeek} ${emptyPop} ${top} ${p0} ${p1} ${p2} ${p3} ${p4} ${p5} ${p6} ${h.isEmpty()}")
+    var minH = intMinHeap()
+    val emptyPeek = minH.peek() ?: -1
+    val emptyPop = minH.pop() ?: -1
+    minH.push(5)
+    minH.push(2)
+    minH.push(8)
+    minH.push(1)
+    minH.push(2)
+    minH.push(3)
+    val minTop = minH.peek() ?: -1
+    println("${emptyPeek} ${emptyPop} ${minTop} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.isEmpty()}")
+
+    var maxH = intMaxHeap()
+    maxH.push(5)
+    maxH.push(2)
+    maxH.push(8)
+    maxH.push(1)
+    maxH.push(8)
+    maxH.push(3)
+    val maxTop = maxH.peek() ?: -1
+    println("${maxTop} ${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.isEmpty()}")
 }
 "#,
-        b"-1 -1 1 1 2 2 3 5 8 -1 true\n",
+        b"-1 -1 1 1 2 2 3 5 8 -1 true\n8 8 8 5 3 2 1 -1 true\n",
+    );
+}
+
+#[test]
+fn bit_set_handles_multi_word_set_clear_flip_and_pop_count() {
+    assert_both_native_entries(
+        r#"import koven.collections.bitSet
+fun main(): Unit {
+    var bs = bitSet(130)
+    bs.set(0)
+    bs.set(63)
+    bs.set(64)
+    bs.set(129)
+    bs.set(130)
+    val c1 = bs.popCount()
+    bs.clear(63)
+    bs.clear(63)
+    bs.flip(64)
+    bs.flip(10)
+    val c2 = bs.popCount()
+    println("${bs.bitCount()} ${c1} ${c2} ${bs.test(0)} ${bs.test(10)} ${bs.test(63)} ${bs.test(64)} ${bs.test(129)} ${bs.test(130)}")
+    bs.clearAll()
+    println("${bs.popCount()} ${bs.test(0)}")
+}
+"#,
+        b"130 4 3 true true false false true false\n0 false\n",
+    );
+}
+
+#[test]
+fn int_ring_buffer_wraps_rejects_full_and_clears() {
+    assert_both_native_entries(
+        r#"import koven.collections.intRingBuffer
+fun main(): Unit {
+    var rb = intRingBuffer(3)
+    val p1 = rb.push(10)
+    val p2 = rb.push(20)
+    val p3 = rb.push(30)
+    val p4 = rb.push(40)
+    val a = rb.pop() ?: -1
+    val p5 = rb.push(50)
+    println("${p1} ${p2} ${p3} ${p4} ${p5} ${a} ${rb.isFull()} ${rb.peek() ?: -1} ${rb.pop() ?: -1} ${rb.pop() ?: -1} ${rb.pop() ?: -1} ${rb.pop() ?: -1} ${rb.isEmpty()}")
+    val _ = rb.push(99)
+    rb.clear()
+    println("${rb.size()} ${rb.isEmpty()} ${rb.capacity()}")
+}
+"#,
+        b"true true true false true 10 true 20 20 30 50 -1 true\n0 true 3\n",
+    );
+}
+
+#[test]
+fn stack_and_queue_preserve_order_and_move_only_deinit() {
+    assert_both_native_entries(
+        r#"import koven.collections.Stack
+import koven.collections.stack
+import koven.collections.Queue
+import koven.collections.queue
+class Token(val id: Int) {
+    deinit() { println("D${this.id}") }
+}
+fun main(): Unit {
+    var st: Stack<Token> = stack<Token>()
+    st.push(Token(1))
+    st.push(Token(2))
+    val s1 = st.pop()
+    val s1Id = if (s1 != null) s1.id else -1
+
+    var q: Queue<Token> = queue<Token>()
+    q.enqueue(Token(10))
+    q.enqueue(Token(20))
+    val q1 = q.dequeue()
+    val q1Id = if (q1 != null) q1.id else -1
+    println("${s1Id} ${st.size()} ${q1Id} ${q.size()}")
+}
+"#,
+        b"2 1 10 1\nD10\nD20\nD2\nD1\n",
+    );
+}
+
+#[test]
+fn int_fenwick_tree_computes_prefix_and_range_sums() {
+    assert_both_native_entries(
+        r#"import koven.collections.intFenwickTree
+fun main(): Unit {
+    var ft = intFenwickTree(6)
+    ft.add(0, 3)
+    ft.add(1, 2)
+    ft.add(2, -1)
+    ft.add(3, 6)
+    ft.add(4, 5)
+    ft.add(5, 4)
+    println("${ft.size()} ${ft.prefixSum(0)} ${ft.prefixSum(3)} ${ft.prefixSum(6)} ${ft.rangeSum(1, 4)} ${ft.rangeSum(4, 2)}")
+    ft.add(2, 10)
+    println("${ft.rangeSum(1, 4)} ${ft.prefixSum(100)}")
+}
+"#,
+        b"6 0 4 19 7 0\n17 29\n",
     );
 }
