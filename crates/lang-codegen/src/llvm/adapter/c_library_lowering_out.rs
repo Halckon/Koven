@@ -212,7 +212,16 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     }
                     c_params.push(scalar_ty.into());
                 }
-                crate::c_abi::CCallbackParamKind::PodStruct(_) => {
+                crate::c_abi::CCallbackParamKind::NullableScalar(_) => {
+                    if p.is_loan {
+                        tramp_params.push(ptr_type.into());
+                    } else {
+                        tramp_params.push(self.type_map.basic_type(p.ssa_type)?.into());
+                    }
+                    c_params.push(ptr_type.into());
+                }
+                crate::c_abi::CCallbackParamKind::PodStruct(_)
+                | crate::c_abi::CCallbackParamKind::NullablePodStruct(_) => {
                     if p.is_loan {
                         tramp_params.push(ptr_type.into());
                     } else {
@@ -231,23 +240,34 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 }
             }
         }
+        if cb_sig.ret_pod_struct.is_some() {
+            c_params.push(ptr_type.into()); // S *out_val
+        }
         c_params.push(ptr_type.into()); // void *user_data
 
-        let (tramp_fn_ty, c_fn_ty) = match cb_sig.ret {
-            None => (
-                self.context.void_type().fn_type(&tramp_params, false),
+        let (tramp_fn_ty, c_fn_ty) = if let Some((_, ret_ssa_ty)) = cb_sig.ret_pod_struct {
+            let ret_basic_ty = self.type_map.basic_type(ret_ssa_ty)?;
+            (
+                ret_basic_ty.fn_type(&tramp_params, false),
                 self.context.void_type().fn_type(&c_params, false),
-            ),
-            Some(CScalarType::Bool) => (
-                self.context.bool_type().fn_type(&tramp_params, false),
-                self.context.i8_type().fn_type(&c_params, false),
-            ),
-            Some(ret) => {
-                let rty = c_scalar_basic_type(self.context, ret);
-                (
-                    rty.fn_type(&tramp_params, false),
-                    rty.fn_type(&c_params, false),
-                )
+            )
+        } else {
+            match cb_sig.ret {
+                None => (
+                    self.context.void_type().fn_type(&tramp_params, false),
+                    self.context.void_type().fn_type(&c_params, false),
+                ),
+                Some(CScalarType::Bool) => (
+                    self.context.bool_type().fn_type(&tramp_params, false),
+                    self.context.i8_type().fn_type(&c_params, false),
+                ),
+                Some(ret) => {
+                    let rty = c_scalar_basic_type(self.context, ret);
+                    (
+                        rty.fn_type(&tramp_params, false),
+                        rty.fn_type(&c_params, false),
+                    )
+                }
             }
         };
 
@@ -258,11 +278,32 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         let entry_bb = self.context.append_basic_block(tramp, "entry");
         builder.position_at_end(entry_bb);
 
-        // Allocate any POD stack slots at the very start of entry block.
+        // Allocate any POD/nullable stack slots at the very start of entry block.
         let mut pod_slots: Vec<Option<PointerValue<'ctx>>> =
             Vec::with_capacity(cb_sig.params.len());
         for (i, p) in cb_sig.params.iter().enumerate() {
             match p.kind {
+                crate::c_abi::CCallbackParamKind::NullableScalar(ty) => {
+                    let slot_ty = if ty == CScalarType::Bool {
+                        self.context.i8_type().into()
+                    } else {
+                        c_scalar_basic_type(self.context, ty)
+                    };
+                    pod_slots.push(Some(
+                        builder.build_alloca(slot_ty, &format!("cb_null_scalar_slot{i}"))?,
+                    ));
+                }
+                crate::c_abi::CCallbackParamKind::NullablePodStruct(struct_idx) => {
+                    let slot_ty: BasicTypeEnum<'ctx> =
+                        if pod_structs[struct_idx].has_bool_field(pod_structs) {
+                            self.pod_struct_c_llvm_type(pod_structs, struct_idx).into()
+                        } else {
+                            self.pod_struct_llvm_type(pod_structs, struct_idx).into()
+                        };
+                    pod_slots.push(Some(
+                        builder.build_alloca(slot_ty, &format!("cb_null_pod_slot{i}"))?,
+                    ));
+                }
                 crate::c_abi::CCallbackParamKind::PodStruct(struct_idx) => {
                     let needs_bool_conv = pod_structs[struct_idx].has_bool_field(pod_structs);
                     if needs_bool_conv {
@@ -282,6 +323,17 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 _ => pod_slots.push(None),
             }
         }
+        let ret_pod_slot = if let Some((struct_idx, ret_ssa_ty)) = cb_sig.ret_pod_struct {
+            let slot_ty: BasicTypeEnum<'ctx> =
+                if pod_structs[struct_idx].has_bool_field(pod_structs) {
+                    self.pod_struct_c_llvm_type(pod_structs, struct_idx).into()
+                } else {
+                    self.type_map.basic_type(ret_ssa_ty)?
+                };
+            Some(builder.build_alloca(slot_ty, "cb_ret_pod_slot")?)
+        } else {
+            None
+        };
 
         let ctx_ty = self
             .context
@@ -318,6 +370,117 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     };
                     scalar_ext_locs.push((c_idx, ty));
                     call_args.push(val.into());
+                }
+                crate::c_abi::CCallbackParamKind::NullableScalar(ty) => {
+                    let nullable_ty = self.type_map.basic_type(p.ssa_type)?;
+                    let nullable_val = if p.is_loan {
+                        builder
+                            .build_load(
+                                nullable_ty,
+                                arg_val.into_pointer_value(),
+                                &format!("cb_null_in{i}"),
+                            )?
+                            .into_struct_value()
+                    } else {
+                        arg_val.into_struct_value()
+                    };
+                    let present = builder
+                        .build_extract_value(nullable_val, 0, &format!("cb_null{i}_present"))?
+                        .into_int_value();
+                    let slot = pod_slots[i].expect("nullable scalar slot");
+                    let some_bb = self
+                        .context
+                        .append_basic_block(tramp, &format!("cb_null{i}_some"));
+                    let cont_bb = self
+                        .context
+                        .append_basic_block(tramp, &format!("cb_null{i}_cont"));
+                    builder.build_conditional_branch(present, some_bb, cont_bb)?;
+
+                    builder.position_at_end(some_bb);
+                    let payload = builder.build_extract_value(
+                        nullable_val,
+                        1,
+                        &format!("cb_null{i}_payload"),
+                    )?;
+                    if ty == CScalarType::Bool {
+                        let byte = builder.build_int_z_extend(
+                            payload.into_int_value(),
+                            self.context.i8_type(),
+                            &format!("cb_null{i}_byte"),
+                        )?;
+                        builder.build_store(slot, byte)?;
+                    } else {
+                        builder.build_store(slot, payload)?;
+                    }
+                    builder.build_unconditional_branch(cont_bb)?;
+
+                    builder.position_at_end(cont_bb);
+                    let out_ptr = builder
+                        .build_select(
+                            present,
+                            slot,
+                            ptr_type.const_null(),
+                            &format!("cb_null{i}_ptr"),
+                        )?
+                        .into_pointer_value();
+                    call_args.push(out_ptr.into());
+                }
+                crate::c_abi::CCallbackParamKind::NullablePodStruct(struct_idx) => {
+                    let nullable_ty = self.type_map.basic_type(p.ssa_type)?;
+                    let nullable_val = if p.is_loan {
+                        builder
+                            .build_load(
+                                nullable_ty,
+                                arg_val.into_pointer_value(),
+                                &format!("cb_npod_in{i}"),
+                            )?
+                            .into_struct_value()
+                    } else {
+                        arg_val.into_struct_value()
+                    };
+                    let present = builder
+                        .build_extract_value(nullable_val, 0, &format!("cb_npod{i}_present"))?
+                        .into_int_value();
+                    let slot = pod_slots[i].expect("nullable POD slot");
+                    let some_bb = self
+                        .context
+                        .append_basic_block(tramp, &format!("cb_npod{i}_some"));
+                    let cont_bb = self
+                        .context
+                        .append_basic_block(tramp, &format!("cb_npod{i}_cont"));
+                    builder.build_conditional_branch(present, some_bb, cont_bb)?;
+
+                    builder.position_at_end(some_bb);
+                    let payload = builder.build_extract_value(
+                        nullable_val,
+                        1,
+                        &format!("cb_npod{i}_payload"),
+                    )?;
+                    if pod_structs[struct_idx].has_bool_field(pod_structs) {
+                        let c_ty = self.pod_struct_c_llvm_type(pod_structs, struct_idx);
+                        let c_val = self.pod_struct_to_c_value(
+                            &builder,
+                            (pod_structs, struct_idx),
+                            c_ty,
+                            payload,
+                            &format!("cb_npod{i}"),
+                        )?;
+                        builder.build_store(slot, c_val)?;
+                    } else {
+                        builder.build_store(slot, payload)?;
+                    }
+                    builder.build_unconditional_branch(cont_bb)?;
+
+                    builder.position_at_end(cont_bb);
+                    let out_ptr = builder
+                        .build_select(
+                            present,
+                            slot,
+                            ptr_type.const_null(),
+                            &format!("cb_npod{i}_ptr"),
+                        )?
+                        .into_pointer_value();
+                    call_args.push(out_ptr.into());
                 }
                 crate::c_abi::CCallbackParamKind::StringView => {
                     let str_ty = self.type_map.basic_type(p.ssa_type)?;
@@ -372,6 +535,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 }
             }
         }
+        if let Some(slot) = ret_pod_slot {
+            call_args.push(slot.into());
+        }
         call_args.push(user_data.into());
 
         let call = builder.build_indirect_call(c_fn_ty, c_fn_ptr, &call_args, "")?;
@@ -387,7 +553,36 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 }
             }
         }
-        if let Some(ret) = cb_sig.ret {
+        if let Some((struct_idx, ret_ssa_ty)) = cb_sig.ret_pod_struct {
+            let slot = ret_pod_slot.expect("ret_pod_slot");
+            let internal_ty = self.type_map.basic_type(ret_ssa_ty)?.into_struct_type();
+            let ret_val = if pod_structs[struct_idx].has_bool_field(pod_structs) {
+                let c_ty = self.pod_struct_c_llvm_type(pod_structs, struct_idx);
+                let raw = builder.build_load(c_ty, slot, "cb_ret_pod_raw")?;
+                self.pod_struct_from_c_value(
+                    &builder,
+                    tramp,
+                    (pod_structs, struct_idx),
+                    internal_ty,
+                    raw,
+                    "cb_ret_pod",
+                )?
+            } else {
+                let val = builder.build_load(internal_ty, slot, "cb_ret_pod")?;
+                if pod_structs[struct_idx].has_char_field(pod_structs) {
+                    self.emit_pod_char_checks(
+                        &builder,
+                        tramp,
+                        pod_structs,
+                        struct_idx,
+                        val,
+                        "cb_ret_pod",
+                    )?;
+                }
+                val
+            };
+            builder.build_return(Some(&ret_val))?;
+        } else if let Some(ret) = cb_sig.ret {
             if ret != CScalarType::Bool {
                 let ext = CArgExtension::for_scalar(target, ret);
                 if let Some(attr_name) = ext.llvm_attribute_name() {

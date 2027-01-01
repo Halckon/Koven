@@ -354,3 +354,146 @@ fn classifier_accepts_string_view_callback_param_and_emits_stddef() {
         "unexpected error: {err:?}"
     );
 }
+
+#[test]
+fn classifier_accepts_nullable_scalar_and_pod_callback_params() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v06_cb_nullable");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+    let opt_i32 = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: i32_ty,
+        niche: false,
+    });
+    let opt_bool = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: bool_ty,
+        niche: false,
+    });
+    let pt_ty = module.intern_type(SsaTypeKind::Aggregate {
+        name: "Pt".to_owned(),
+        fields: vec![i32_ty, bool_ty],
+        ownership: Ownership::Copyable,
+    });
+    let opt_pt = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: pt_ty,
+        niche: false,
+    });
+
+    let cb_ty = module.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![
+                EntityType::Value(opt_i32),
+                EntityType::Value(opt_bool),
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: opt_pt,
+                },
+            ],
+            returns: vec![i32_ty],
+            never_returns: false,
+        },
+    });
+    let fn_id = module
+        .add_function("with_opt_cb", vec![i32_ty], dummy_origin())
+        .expect("with_opt_cb");
+    {
+        let f = module.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(cb_ty)], dummy_origin())
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[CExportSpec::renamed("with_opt_cb", "c_with_opt_cb")],
+    )
+    .expect("nullable scalar & POD callback params should be accepted");
+    assert!(plan.uses_bool());
+    assert_eq!(
+        plan.callbacks[0].params[0].kind,
+        CCallbackParamKind::NullableScalar(CScalarType::Int32)
+    );
+    assert_eq!(
+        plan.callbacks[0].params[1].kind,
+        CCallbackParamKind::NullableScalar(CScalarType::Bool)
+    );
+    assert_eq!(
+        plan.callbacks[0].params[2].kind,
+        CCallbackParamKind::NullablePodStruct(0)
+    );
+    let header = plan.render_c_header("KOVEN_V06_CB_NULLABLE_H");
+    assert!(
+        header.contains(
+            "KOVEN_API int32_t c_with_opt_cb(int32_t (*arg0_fn)(const int32_t *, const bool *, const Pt *, void *user_data), void *arg0_data);"
+        ),
+        "{header}"
+    );
+}
+
+#[test]
+fn classifier_accepts_pod_struct_callback_return() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v06_cb_pod_ret");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+    let pt_ty = module.intern_type(SsaTypeKind::Aggregate {
+        name: "Vec2".to_owned(),
+        fields: vec![i32_ty, bool_ty],
+        ownership: Ownership::Copyable,
+    });
+    let cb_ty = module.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![EntityType::Value(i32_ty)],
+            returns: vec![pt_ty],
+            never_returns: false,
+        },
+    });
+    let fn_id = module
+        .add_function("make_vec", vec![i32_ty], dummy_origin())
+        .expect("make_vec");
+    {
+        let f = module.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(cb_ty)], dummy_origin())
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::renamed("make_vec", "c_make_vec")],
+    )
+    .expect("POD struct callback return should be accepted");
+    assert!(plan.has_pod_struct());
+    assert!(plan.uses_bool());
+    assert_eq!(plan.callbacks[0].ret, None);
+    assert_eq!(plan.callbacks[0].ret_pod_struct, Some((0, pt_ty)));
+    let header = plan.render_c_header("KOVEN_V06_CB_POD_RET_H");
+    assert!(
+        header.contains(
+            "KOVEN_API int32_t c_make_vec(void (*arg0_fn)(int32_t, Vec2 *out_val, void *user_data), void *arg0_data);"
+        ),
+        "{header}"
+    );
+}

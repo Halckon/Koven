@@ -195,8 +195,11 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
 1. **`inout String` 组合不透明句柄返回（`Koven_T **out_val`）**：
    - C 侧签名：`int32_t fn(..., uint8_t *argN_ptr, size_t argN_cap, size_t *argN_len, Koven_T **out_val)`（`0=ok`、`1=buffer_too_small`）。
    - 入口校验 `out_val != NULL`；无论返回 `0` 还是 `1`，内部函数返回的拥有所有权句柄均写入 `*out_val` 并交由调用方负责调用 `<T>_free` 释放。
-2. **只读回调参数扩展至 `String` 视图、POD 结构体与借用不透明句柄**：
-   - 回调参数模型 `CCallbackParamKind` 扩展支持 `StringView`（映射为 `(const uint8_t *, size_t)`，按需包含 `<stddef.h>`）、`PodStruct(usize)`（映射为 `const S *`）与 `OpaqueHandle(usize)`（映射为 `const Koven_T *`），显式拒绝回调签名中的按值消费 `String` / 句柄参数。
-   - Trampoline 对 `StringView` 解包 `{ ptr, len }` 双槽并按物理 C 参数下标绑定 `signext`/`zeroext` 属性；对含 `Boolean` 字段的 POD 结构体自动在入口栈槽完成 `i1 -> i8`（`0/1`）转换后再传递给 C 回调；对借用不透明句柄解引用 loan 槽位后直接透传 `const Koven_T *`。
-3. **v0.6 端到端验证矩阵**：
-   - 覆盖 `c_library_v06_inout_string_handle_cli`、`c_library_v06_callback_pod_handle_cli`、`c_library_v06_callback_string_cli`、`c_library_v06_negative_cli`、`c_library_v06_concurrency_cli`（4 线程 × 500 轮）与 `c_library_v06_combined_cli`（多文件 `[c-library]` + `.pc` + C11/C++17 RAII）。
+2. **只读回调参数扩展至 `String` 视图、可空标量、POD 结构体、可空 POD 结构体与借用不透明句柄**：
+   - 回调参数模型 `CCallbackParamKind` 扩展支持 `StringView`（映射为 `(const uint8_t *, size_t)`，按需包含 `<stddef.h>`）、`NullableScalar(CScalarType)`（映射为 `const T *`，`NULL` 表示 `null`，`Boolean` 按 `0/1` 规范化）、`PodStruct(usize)`（映射为 `const S *`）、`NullablePodStruct(usize)`（映射为 `const S *`，`NULL` 表示 `null`）与 `OpaqueHandle(usize)`（映射为 `const Koven_T *`），显式拒绝回调签名中的按值消费 `String` / 句柄参数。
+   - Trampoline 对 `StringView` 解包 `{ ptr, len }` 双槽并按物理 C 参数下标绑定 `signext`/`zeroext` 属性；对可空标量 / 可空 POD 在 `present == true` 分支写入栈槽并执行 `Boolean` `i1 -> i8` 转换，否则传 `NULL`；对含 `Boolean` 字段的 POD 结构体自动在入口栈槽完成 `i1 -> i8`（`0/1`）转换后再传递给 C 回调；对借用不透明句柄解引用 loan 槽位后直接透传 `const Koven_T *`。
+3. **只读回调支持返回 POD 值类结构体（`S *out_val`）**：
+   - C 侧签名：`void (*argN_fn)(..., S *out_val, void *user_data)`（避免 SysV AMD64 / AAPCS64 按值返回结构体 ABI 差异）。
+   - Trampoline 在入口块预分配栈槽并在 `void *user_data` 前传入 `out_val`，回调返回后按 `pod_struct_from_c_value` 规范化 `Boolean`（`i8 != 0 -> i1`）并校验 `Char` Unicode 标量值。
+4. **v0.6 端到端验证矩阵**：
+   - 覆盖 `c_library_v06_inout_string_handle_cli`、`c_library_v06_callback_pod_handle_cli`、`c_library_v06_callback_string_cli`、`c_library_v06_callback_nullable_cli`、`c_library_v06_callback_pod_ret_cli`、`c_library_v06_negative_cli`、`c_library_v06_concurrency_cli`（4 线程 × 500 轮）与 `c_library_v06_combined_cli`（多文件 `[c-library]` + `.pc` + C11/C++17 RAII）。
