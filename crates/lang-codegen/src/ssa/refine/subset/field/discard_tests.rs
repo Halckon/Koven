@@ -107,3 +107,54 @@ fun entry(): Unit { val _ = ::f; println("${_()}") }"#,
         });
     }
 }
+
+#[test]
+fn underscore_matches_ordinary_name_for_nullable_and_elvis_and_deinit() {
+    let pairs = [
+        (
+            r#"class Holder(val value: Int)
+fun entry(): Unit { val x: Holder? = Holder(42); if (x == null) { println("null") } else { println("ok") } }"#,
+            r#"class Holder(val value: Int)
+fun entry(): Unit { val _: Holder? = Holder(42); if (_ == null) { println("null") } else { println("ok") } }"#,
+        ),
+        (
+            r#"fun entry(): Unit { val x: Int? = 41; val y = x ?: 2; println("${y}") }"#,
+            r#"fun entry(): Unit { val _: Int? = 41; val y = _ ?: 2; println("${y}") }"#,
+        ),
+        (
+            r#"class Guard { deinit() { println("d") } }
+fun entry(): Unit { val g = Guard(); println("after") }"#,
+            r#"class Guard { deinit() { println("d") } }
+fun entry(): Unit { val _ = Guard(); println("after") }"#,
+        ),
+    ];
+    for (case_index, (ordinary, underscore)) in pairs.into_iter().enumerate() {
+        let outcomes = collect_sources(&[ordinary.to_owned(), underscore.to_owned()]);
+        assert_eq!(outcomes.len(), 4);
+        for (unit, (ord_res, und_res)) in [
+            (false, (&outcomes[0], &outcomes[2])),
+            (true, (&outcomes[1], &outcomes[3])),
+        ] {
+            let ord = ord_res
+                .as_ref()
+                .unwrap_or_else(|e| panic!("case={case_index} unit={unit} ordinary: {e}"));
+            let und = und_res
+                .as_ref()
+                .unwrap_or_else(|e| panic!("case={case_index} unit={unit} underscore: {e}"));
+            verify_program(ord).unwrap();
+            verify_program(und).unwrap();
+            let ord_llvm = crate::llvm::render_verified_program(ord).unwrap();
+            let und_llvm = crate::llvm::render_verified_program(und).unwrap();
+            assert_eq!(
+                ord_llvm.matches("@koven.").count(),
+                und_llvm.matches("@koven.").count(),
+                "case={case_index} unit={unit}: koven function/call count mismatch"
+            );
+            assert_eq!(
+                ord_llvm.matches("call ").count(),
+                und_llvm.matches("call ").count(),
+                "case={case_index} unit={unit}: call instruction count mismatch"
+            );
+        }
+    }
+}

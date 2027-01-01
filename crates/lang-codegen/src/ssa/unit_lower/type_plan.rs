@@ -403,9 +403,6 @@ pub(in crate::ssa) fn intern_formed_nullable_local_types(
         {
             return Err(lowering_error(LoweringErrorKind::MissingFact, span));
         }
-        if symbol.name() == "_" {
-            continue;
-        }
         if !formed_in_function(resolution, symbol.scope(), function_span)? {
             continue;
         }
@@ -491,9 +488,6 @@ pub(in crate::ssa) fn intern_lambda_formed_nullable_map_types(
             || span.source_id() != parsed.source_id()
         {
             return Err(lowering_error(LoweringErrorKind::MissingFact, span));
-        }
-        if symbol.name() == "_" {
-            continue;
         }
         if !formed_in_lambda(resolution, symbol.scope(), plan.span)? {
             continue;

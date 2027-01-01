@@ -113,11 +113,6 @@ impl Checker<'_, '_> {
         if let Some(fact) = fact.cloned() {
             return self.local_borrow_binding(fact, initializer);
         }
-        let is_discard = self
-            .inputs
-            .sources
-            .slice(name_span)
-            .is_ok_and(|name| name == "_");
         let symbol = self
             .inputs
             .names
@@ -157,11 +152,10 @@ impl Checker<'_, '_> {
             return self.callable_local(symbol, initializer, kind == VariableKind::Val);
         }
         self.migrated |= self.class_has_deinit(declared) || self.range_type(declared);
-        let take = !is_discard
-            && super::super::nullable_local_take::source(self.inputs, initializer, declared)
-                .is_some_and(|(origin, _)| {
-                    self.known.contains(&origin) && self.view_symbols.remove(&origin)
-                });
+        let take = super::super::nullable_local_take::source(self.inputs, initializer, declared)
+            .is_some_and(|(origin, _)| {
+                self.known.contains(&origin) && self.view_symbols.remove(&origin)
+            });
         self.migrated |= take;
         let supported = (self.unit(declared)
             || self.storage_type(declared)
@@ -170,10 +164,6 @@ impl Checker<'_, '_> {
                 .expression_type(initializer)
                 .is_some_and(|ty| self.nothing(ty)))
             && (take || self.delivered(initializer));
-        self.known.insert(symbol);
-        if is_discard {
-            return supported;
-        }
         self.migrated |= supported
             && kind == VariableKind::Val
             && self.unused_owned_result_val(statement, symbol, name_span, initializer_id, declared);
