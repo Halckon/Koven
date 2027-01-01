@@ -41,7 +41,6 @@ use std::{
     cell::{OnceCell, RefCell},
     collections::{BTreeMap, HashMap, HashSet},
 };
-
 type UnwindKey = (UnitExpressionId, UnitExpressionId, UnitExpressionId);
 type UnwindIndex = BTreeMap<UnwindKey, Vec<(usize, usize)>>;
 type TemporaryUnwindIndex = BTreeMap<(UnitExpressionId, UnitExpressionId), Vec<Span>>;
@@ -82,6 +81,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     temporary_unwinds: OnceCell<TemporaryUnwindIndex>,
     fresh_non_null_uses: OnceCell<HashMap<UnitExpressionId, usize>>,
     exact_call_loans: OnceCell<exact_call_loans::Rows>,
+    non_source_inout: exact_call_loans::NonSourceInoutRows,
     map_direct_keys: RefCell<HashMap<(SourceUnitId, SourceId), map_direct_key::SourceRows>>,
     argument_contracts: OnceCell<argument_contracts::Rows>,
     value_deliveries: OnceCell<argument_contracts::Rows>,

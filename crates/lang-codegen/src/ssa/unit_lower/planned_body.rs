@@ -527,6 +527,7 @@ impl PlannedBodyContext<'_> {
                 }).transpose()?,
                 sources,
                 parsed,
+                parsed_by_source: Some(parsed_by_source),
                 while_scopes: &while_scopes[plan.instance.source_unit().index()],
                 source_unit: plan.instance.source_unit(),
                 names,

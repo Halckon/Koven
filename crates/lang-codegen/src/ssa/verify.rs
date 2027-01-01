@@ -719,7 +719,8 @@ pub(in crate::ssa) fn verify_cfg_types(
                 );
             }
             TerminatorKind::BorrowReturn { loan } => {
-                super::verify_borrow_result::return_contract(
+                super::verify_borrow_result::return_contract_in_module(
+                    module,
                     function,
                     *loan,
                     block.id,

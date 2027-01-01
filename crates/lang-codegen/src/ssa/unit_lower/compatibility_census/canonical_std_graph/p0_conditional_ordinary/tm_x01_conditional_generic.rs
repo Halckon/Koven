@@ -1,6 +1,7 @@
 //! TM-X01: source-aware original CLI probes for actual ordinary Float and String
 //! specialization. First lowering errors retain their original source span.
 use super::super::*;
+mod explicit_ledger;
 mod r08_caller;
 use crate::ssa::{refine::route_gate_trace, unit_lower::lower_owned_unit_with_entry};
 use lang_frontend::{
@@ -11,7 +12,7 @@ use lang_frontend::{
     parser::Expression,
     type_checking::{BuiltinType, ParameterMode, UnitCallTarget, UnitExpressionId},
 };
-use r08_caller::Variant;
+use r08_caller::{Variant, caller_root};
 
 const CLI: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -232,6 +233,7 @@ fn inspect(
         ordinary.deferred()
     );
     assert!(ordinary.diagnostics().is_empty());
+    assert!(!explicit || ordinary.deferred().is_empty());
     let owned = if ordinary.deferred().is_empty() {
         ordinary.validate().expect("ordinary ownership product")
     } else {
@@ -251,7 +253,21 @@ fn inspect(
     };
     let product = owned.ownership();
     assert!(product.diagnostics().is_empty() && product.deferred().is_empty());
+    if explicit {
+        explicit_ledger::assert_facts(
+            input.parsed(),
+            names.names(),
+            typed.types(),
+            product,
+            pick_span,
+            control,
+            pick.id(),
+        );
+    }
     let conditional = product.conditional_owners();
+    if variant == Variant::Reversed {
+        r08_caller::assert_reversed_custody(conditional, product.drops(), control, roots);
+    }
     for root in roots {
         assert_eq!(
             product.binding_kind(root),
@@ -420,11 +436,7 @@ fn inspect(
         .expect("actual sealed ordinary Unit");
     let lower = || {
         route_gate_trace::observe_partial(&[pick_span, main_span], || {
-            let result = observe(|| lower_owned_unit_with_entry(&view, main.id()));
-            if variant == Variant::Reversed {
-                route_gate_trace::assert_r08_reversed_worker_rejected(pick_span, main_span);
-            }
-            result
+            observe(|| lower_owned_unit_with_entry(&view, main.id()))
         })
     };
     #[cfg(feature = "loan-observation-test-support")]
@@ -436,14 +448,13 @@ fn inspect(
     #[cfg(feature = "loan-observation-test-support")]
     {
         println!("actual final verifier count={}", verifier.len());
-        assert!(verifier.len() <= usize::from(variant != Variant::Reversed));
+        assert!(verifier.len() <= 1);
+        if variant == Variant::Reversed {
+            assert_eq!(verifier.len(), 1);
+        }
         for row in &verifier {
             println!("{row}");
         }
-    }
-    if variant == Variant::Reversed {
-        let span = ast.expressions().get(control.expression()).unwrap().span();
-        return r08_caller::assert_reversed_boundary(lowered, &routes, visited, span, sources);
     }
     match lowered {
         Err(error) => {
@@ -460,19 +471,35 @@ fn inspect(
             crate::llvm::render_verified_program_with_entry(&program, entry)
                 .expect("actual ordinary LLVM");
             println!("actual SSA/LLVM verified; native not run (observation only)");
+            if explicit {
+                explicit_ledger::assert_physical(
+                    case, &program, entry, pick_span, main_span, &routes,
+                );
+            }
             if caller_ledger {
                 r08_caller::log_tape(&program, entry, main_span);
             }
-            if strict_r08 {
+            if strict_r08 && !explicit {
                 let checks = (&routes, explicit);
                 r08_caller::assert_caller(&program, entry, pick_span, main_span, checks);
             }
             if !explicit {
                 match case {
-                    Case::Float => assert_float_selection(&program, entry, pick_span, &routes),
-                    Case::String => {
-                        assert_string_selection(&program, entry, pick_span, main_span, &routes)
-                    }
+                    Case::Float => assert_float_selection(
+                        &program,
+                        entry,
+                        pick_span,
+                        &routes,
+                        variant == Variant::Reversed,
+                    ),
+                    Case::String => assert_string_selection(
+                        &program,
+                        entry,
+                        pick_span,
+                        main_span,
+                        &routes,
+                        variant == Variant::Reversed,
+                    ),
                 }
             }
         }
@@ -512,6 +539,7 @@ fn assert_float_selection(
     entry: crate::ssa::model::FunctionId,
     source: lang_frontend::source::Span,
     routes: &Counts,
+    reversed: bool,
 ) {
     use crate::ssa::model::{EntityId, EntityType, LoanKind, Origin, SsaTypeKind};
     let module = program.module(entry.module()).unwrap();
@@ -558,8 +586,9 @@ fn assert_float_selection(
         row.operation,
         Operation::Drop { .. } | Operation::NullableWrap { .. } | Operation::NullableNull { .. }
     )));
-    assert_eq!(selected_source(worker, true), Some(*a));
-    assert_eq!(selected_source(worker, false), Some(*b));
+    let (yes, no) = if reversed { (*b, *a) } else { (*a, *b) };
+    assert_eq!(selected_source(worker, true), Some(yes));
+    assert_eq!(selected_source(worker, false), Some(no));
     // Reject branch inversion even when both sources have the same type.
     let mut swapped = worker.clone();
     let mut count = 0;
@@ -576,8 +605,8 @@ fn assert_float_selection(
         }
     }
     assert_eq!(count, 1);
-    assert_ne!(selected_source(&swapped, true), Some(*a));
-    assert_ne!(selected_source(&swapped, false), Some(*b));
+    assert_eq!(selected_source(&swapped, true), Some(no));
+    assert_eq!(selected_source(&swapped, false), Some(yes));
 }
 
 fn selected_source(function: &Function, flag_value: bool) -> Option<crate::ssa::model::EntityId> {
@@ -662,6 +691,7 @@ fn string_path(
     module: &crate::ssa::model::Module,
     worker: &Function,
     flag_value: bool,
+    reversed: bool,
 ) -> Option<()> {
     use crate::ssa::model::{EntityId, EntityType, PlaceAccess, SsaTypeKind, TerminatorKind};
     use StringOrigin::{Flag, Owner, Slot};
@@ -669,7 +699,8 @@ fn string_path(
     let [flag, a, b] = worker.block(block)?.parameters.as_slice() else {
         return None;
     };
-    let (selected, retired) = if flag_value { (*a, *b) } else { (*b, *a) };
+    let select_a = flag_value != reversed;
+    let (selected, retired) = if select_a { (*a, *b) } else { (*b, *a) };
     let [string] = worker.return_types.as_slice() else {
         return None;
     };
@@ -724,11 +755,11 @@ fn string_path(
                     }
                     match origins.remove(&EntityId::Value(owner))? {
                         Slot(Some(root))
-                            if root == retired && (drop_empty == usize::from(!flag_value)) =>
+                            if root == retired && (drop_empty == usize::from(!select_a)) =>
                         {
                             drop_occupied += 1
                         }
-                        Slot(None) if drop_occupied == usize::from(flag_value) => drop_empty += 1,
+                        Slot(None) if drop_occupied == usize::from(select_a) => drop_empty += 1,
                         _ => return None,
                     }
                     continue;
@@ -794,6 +825,7 @@ fn assert_string_selection(
     source: lang_frontend::source::Span,
     caller_source: lang_frontend::source::Span,
     routes: &Counts,
+    reversed: bool,
 ) {
     use crate::ssa::model::{EntityId, EntityType, LoanKind, Origin, SsaTypeKind};
     let module = program.module(entry.module()).unwrap();
@@ -836,7 +868,7 @@ fn assert_string_selection(
     assert_eq!(ty(*b), EntityType::Value(*string));
     for flag_value in [true, false] {
         assert_eq!(
-            string_path(module, worker, flag_value),
+            string_path(module, worker, flag_value, reversed),
             Some(()),
             "one occupied opposite-root slot, one empty selected-root slot, and actual selected return"
         );
@@ -860,8 +892,8 @@ fn assert_string_selection(
     }
     assert_eq!(branches, 1);
     assert!(
-        string_path(module, &inverse, true).is_none()
-            && string_path(module, &inverse, false).is_none()
+        string_path(module, &inverse, true, reversed).is_none()
+            && string_path(module, &inverse, false, reversed).is_none()
     );
     let mut wrong = worker.clone();
     let mut wraps = wrong
@@ -889,7 +921,8 @@ fn assert_string_selection(
     *first_owner = *a_value;
     *second_owner = *a_value;
     assert!(
-        string_path(module, &wrong, true).is_none() || string_path(module, &wrong, false).is_none()
+        string_path(module, &wrong, true, reversed).is_none()
+            || string_path(module, &wrong, false, reversed).is_none()
     );
     // Both caller-owned operands are actual distinct ValueIds, and each call
     // result (not either consumed input) is independently retired after use.
@@ -958,41 +991,7 @@ fn assert_string_selection(
     };
     *second_owner = first_owner;
     assert!(
-        string_path(module, &alias, true).is_none() || string_path(module, &alias, false).is_none()
+        string_path(module, &alias, true, reversed).is_none()
+            || string_path(module, &alias, false, reversed).is_none()
     );
-}
-
-fn caller_root(
-    function: &Function,
-    current: crate::ssa::model::EntityId,
-    expected: crate::ssa::model::EntityId,
-    visiting: &mut BTreeSet<crate::ssa::model::EntityId>,
-) -> bool {
-    use crate::ssa::{
-        borrow_memory_test_support::borrowed_cleanup_carrier::incoming,
-        model::{Definition, EntityId},
-    };
-    if current == expected {
-        return true;
-    }
-    if !visiting.insert(current) {
-        return false;
-    }
-    let result = match function.entity(current).map(|e| e.definition) {
-        Some(Definition::BlockParameter { block, index }) => {
-            let edges = incoming(function, block);
-            !edges.is_empty()
-                && edges.iter().all(|(_, edge)| {
-                    edge.arguments
-                        .get(index)
-                        .is_some_and(|arg| caller_root(function, *arg, expected, visiting))
-                })
-        }
-        Some(Definition::InstructionResult { instruction, .. }) => {
-            matches!(function.instruction(instruction).map(|row| &row.operation), Some(Operation::RootPlaceTake { owner, .. }) if caller_root(function,EntityId::Value(*owner),expected,visiting))
-        }
-        _ => false,
-    };
-    visiting.remove(&current);
-    result
 }

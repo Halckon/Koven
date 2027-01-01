@@ -279,6 +279,8 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     pub(in crate::ssa) partial_resource: Option<PartialResourceInput<'a>>,
     pub(in crate::ssa) loop_resource: Option<build::partial_resource::LoopResourceInput>,
     pub(in crate::ssa) parsed: &'a ParsedFile,
+    /// Validated ordinary Unit source order for the bounded cross-source X03 proof.
+    pub(in crate::ssa) parsed_by_source: Option<&'a [&'a ParsedFile]>,
     pub(in crate::ssa) while_scopes: &'a WhileScopes,
     pub(in crate::ssa) source_unit: SourceUnitId,
     pub(in crate::ssa) names: &'a ValidatedCompilationUnitNames,

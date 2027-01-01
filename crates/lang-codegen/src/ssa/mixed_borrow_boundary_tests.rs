@@ -3,6 +3,8 @@ use super::{
     LoweringErrorKind, borrow_memory_test_support::single as memory_unit,
     borrow_storage_contract_tests::unit,
 };
+#[path = "mixed_borrow_boundary_tests/tm_x03_auxiliary.rs"]
+mod tm_x03_auxiliary;
 use lang_frontend::{
     name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
     ownership_checking::check_compilation_unit_ownership,
@@ -100,17 +102,13 @@ fn mixed_value_borrow_inout_source_remains_frontend_deferred() {
 }
 
 #[test]
-fn mixed_value_borrow_non_source_inout_remains_lowering_unsupported() {
-    for source in [
-        include_str!("../../tests/fixtures/mixed_borrow/non_source_inout.ko"),
-        include_str!("../../tests/fixtures/mixed_borrow/non_source_inout_writeback.ko"),
-    ] {
-        for lowered in [memory_unit(source), unit(source)] {
-            assert_eq!(
-                lowered.err().unwrap().kind,
-                LoweringErrorKind::UnsupportedNode
-            );
-        }
+fn mixed_value_borrow_non_source_inout_writeback_remains_lowering_unsupported() {
+    let source = include_str!("../../tests/fixtures/mixed_borrow/non_source_inout_writeback.ko");
+    for lowered in [memory_unit(source), unit(source)] {
+        assert_eq!(
+            lowered.err().unwrap().kind,
+            LoweringErrorKind::UnsupportedNode
+        );
     }
 }
 
