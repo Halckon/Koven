@@ -1,5 +1,6 @@
 //! Narrowed owned Result class payloads use the same checked loan chain as class fields.
 use super::*;
+mod active_resource;
 use crate::ssa::model::{EntityId, LoanKind, PlaceAccess};
 
 #[test]
