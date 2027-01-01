@@ -993,3 +993,6 @@ mod v1_join_terminal_regression;
 
 #[path = "native_cli/replace_sibling_element.rs"]
 mod replace_sibling_element;
+
+#[path = "native_cli/collections.rs"]
+mod collections;

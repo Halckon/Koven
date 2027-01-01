@@ -1,0 +1,193 @@
+package koven.collections
+
+// 纯 Koven 通用集合试点：UnionFind、Deque<T> 与 IntMinHeap。
+// 不申请任何 runtime intrinsic 授权，仅在用户源引用 `koven.collections` 时按需加载。
+
+class UnionFind(
+    var parent: MutableList<Int>,
+    var rank: MutableList<Int>,
+    var components: Int
+) {
+    fun size(): Int = this.parent.size
+
+    fun componentCount(): Int = this.components
+
+    inout fun find(x: Int): Int {
+        var root = x
+        while (this.parent[root] != root) {
+            root = this.parent[root]
+        }
+        var cur = x
+        while (this.parent[cur] != root) {
+            val next = this.parent[cur]
+            this.parent[cur] = root
+            cur = next
+        }
+        return root
+    }
+
+    inout fun union(a: Int, b: Int): Boolean {
+        val ra = this.find(a)
+        val rb = this.find(b)
+        if (ra == rb) {
+            return false
+        }
+        if (this.rank[ra] < this.rank[rb]) {
+            this.parent[ra] = rb
+        } else if (this.rank[ra] > this.rank[rb]) {
+            this.parent[rb] = ra
+        } else {
+            this.parent[rb] = ra
+            this.rank[ra] = this.rank[ra] + 1
+        }
+        this.components = this.components - 1
+        return true
+    }
+
+    inout fun connected(a: Int, b: Int): Boolean = this.find(a) == this.find(b)
+}
+
+fun unionFind(n: Int): UnionFind {
+    var parent: MutableList<Int> = mutableListOf()
+    var rank: MutableList<Int> = mutableListOf()
+    var i = 0
+    while (i < n) {
+        parent.add(i)
+        rank.add(0)
+        i = i + 1
+    }
+    return UnionFind(parent, rank, n)
+}
+
+class Deque<T>(
+    var buf: MutableList<T?>,
+    var head: Int,
+    var len: Int
+) {
+    fun size(): Int = this.len
+
+    fun isEmpty(): Boolean = this.len == 0
+
+    private inout fun grow(): Unit {
+        val oldCap = this.buf.size
+        val newCap = if (oldCap == 0) 8 else oldCap * 2
+        var next: MutableList<T?> = mutableListOf()
+        var i = 0
+        while (i < this.len) {
+            val idx = (this.head + i) % oldCap
+            val v = replace(&this.buf[idx], null)
+            next.add(v)
+            i = i + 1
+        }
+        while (next.size < newCap) {
+            next.add(null)
+        }
+        this.buf = next
+        this.head = 0
+    }
+
+    inout fun pushBack(own value: T): Unit {
+        if (this.len == this.buf.size) {
+            this.grow()
+        }
+        val cap = this.buf.size
+        val idx = (this.head + this.len) % cap
+        val _ = replace(&this.buf[idx], value)
+        this.len = this.len + 1
+    }
+
+    inout fun pushFront(own value: T): Unit {
+        if (this.len == this.buf.size) {
+            this.grow()
+        }
+        val cap = this.buf.size
+        val newHead = if (this.head == 0) cap - 1 else this.head - 1
+        val _ = replace(&this.buf[newHead], value)
+        this.head = newHead
+        this.len = this.len + 1
+    }
+
+    inout fun popFront(): T? {
+        if (this.len == 0) {
+            return null
+        }
+        val v = replace(&this.buf[this.head], null)
+        val cap = this.buf.size
+        this.head = (this.head + 1) % cap
+        this.len = this.len - 1
+        return v
+    }
+
+    inout fun popBack(): T? {
+        if (this.len == 0) {
+            return null
+        }
+        val cap = this.buf.size
+        val idx = (this.head + this.len - 1) % cap
+        val v = replace(&this.buf[idx], null)
+        this.len = this.len - 1
+        return v
+    }
+}
+
+fun <T> deque(): Deque<T> = Deque(mutableListOf(), 0, 0)
+
+class IntMinHeap(var data: MutableList<Int>) {
+    fun size(): Int = this.data.size
+
+    fun isEmpty(): Boolean = this.data.size == 0
+
+    fun peek(): Int? {
+        if (this.data.size == 0) {
+            return null
+        }
+        return this.data[0]
+    }
+
+    inout fun push(value: Int): Unit {
+        this.data.add(value)
+        var i = this.data.size - 1
+        while (i > 0) {
+            val p = (i - 1) / 2
+            if (this.data[i] < this.data[p]) {
+                this.data.swap(i, p)
+                i = p
+            } else {
+                break
+            }
+        }
+    }
+
+    inout fun pop(): Int? {
+        val n = this.data.size
+        if (n == 0) {
+            return null
+        }
+        if (n == 1) {
+            return this.data.removeLast()
+        }
+        this.data.swap(0, n - 1)
+        val top = this.data.removeLast()
+        val m = this.data.size
+        var i = 0
+        while (true) {
+            val l = i * 2 + 1
+            val r = l + 1
+            var smallest = i
+            if (l < m && this.data[l] < this.data[smallest]) {
+                smallest = l
+            }
+            if (r < m && this.data[r] < this.data[smallest]) {
+                smallest = r
+            }
+            if (smallest == i) {
+                break
+            }
+            this.data.swap(i, smallest)
+            i = smallest
+        }
+        return top
+    }
+}
+
+fun intMinHeap(): IntMinHeap = IntMinHeap(mutableListOf())

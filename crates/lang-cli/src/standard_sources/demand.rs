@@ -14,7 +14,7 @@ use crate::unit_build::UnitBuildError;
 const BIG_NUMBER_NAMES: [&str; 4] = ["BigInt", "BigDecimal", "RoundingMode", "MathError"];
 
 /// 按需追加的标准 package（`koven.` 之后的段）。
-pub(super) const ON_DEMAND_PACKAGES: [&str; 8] = [
+pub(super) const ON_DEMAND_PACKAGES: [&str; 9] = [
     "text",
     "io",
     "math",
@@ -23,6 +23,7 @@ pub(super) const ON_DEMAND_PACKAGES: [&str; 8] = [
     "system",
     "algorithms",
     "time",
+    "collections",
 ];
 
 /// 标准源自身对其他按需 package 的引用（big 另计）；`standard_dependencies_match_sources` 核对它与源码一致。

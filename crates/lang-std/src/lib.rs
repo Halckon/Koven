@@ -68,5 +68,11 @@ mod tests {
             result.is_file(),
             "内建环境 Result 必须由标准库 Koven 源码声明"
         );
+        let collections =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/collections/collections.ko");
+        assert!(
+            collections.is_file(),
+            "koven.collections 必须由标准库 Koven 源码实现"
+        );
     }
 }
