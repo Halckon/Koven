@@ -34,6 +34,7 @@ mod mixed_linear;
 mod n08_inout_propagation;
 mod n09_scalar_condition;
 mod named_output_middle;
+mod narrowed_sibling_1387;
 mod nested_borrowed_depth;
 mod nested_while_break;
 mod non_last_borrowed_forward;
