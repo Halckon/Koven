@@ -1,5 +1,5 @@
-//! Float specialization of an exact generic conditional owned return. The
-//! ordinary checker, builder and concrete Copyable retirement rules are unchanged.
+//! Exact generic conditional owned return for the bounded Float and String
+//! specializations. The ordinary builder and ADR-0053 retirement rules are unchanged.
 use super::{Checker, RefineBody, source_function_identity::source_function_item};
 use lang_frontend::{
     name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},
@@ -17,15 +17,22 @@ use lang_frontend::{
 };
 
 impl Checker<'_, '_> {
-    pub(super) fn tm_x01_float_conditional(&self) -> bool {
-        self.tm_x01_float_proof().is_some()
+    pub(super) fn tm_x01_conditional(&self) -> bool {
+        self.tm_x01_proof().is_some()
     }
 
-    fn tm_x01_float_proof(&self) -> Option<()> {
+    fn tm_x01_proof(&self) -> Option<()> {
         let inputs = self.inputs;
         let typed = inputs.typed;
         let names = inputs.names.names();
         let float = typed.types().builtin(BuiltinType::Float)?;
+        let string = typed.types().builtin(BuiltinType::String)?;
+        let concrete = inputs.return_type;
+        if !((concrete == float && typed.copyability(concrete) == Copyability::Copyable)
+            || (concrete == string && typed.copyability(concrete) == Copyability::MoveOnly))
+        {
+            return None;
+        }
         let boolean = typed.types().builtin(BuiltinType::Boolean)?;
         let RefineBody::Expression(control) = inputs.body else {
             return None;
@@ -35,14 +42,12 @@ impl Checker<'_, '_> {
         };
         let item = inputs.function_item?;
         let index = inputs.drop_index?;
-        if inputs.return_type != float
-            || typed.copyability(float) != Copyability::Copyable
-            || inputs.modes.as_slice()
-                != [
-                    ParameterMode::Borrow,
-                    ParameterMode::Value,
-                    ParameterMode::Value,
-                ]
+        if inputs.modes.as_slice()
+            != [
+                ParameterMode::Borrow,
+                ParameterMode::Value,
+                ParameterMode::Value,
+            ]
             || inputs.receiver.is_some()
             || inputs.function_owner.is_some()
             || inputs.static_self.is_some()
@@ -83,7 +88,7 @@ impl Checker<'_, '_> {
                 item,
                 &inputs.body,
             )?
-            || key.type_arguments() != [float]
+            || key.type_arguments() != [concrete]
             || key.static_self().is_some()
             || key.deinit_owner().is_some()
             || !key.callable_arguments().is_empty()
@@ -108,7 +113,7 @@ impl Checker<'_, '_> {
             || signature.return_type() != generic
             || typed.types().get(generic) != Some(&UnitTypeKind::TypeParameter(*parameter))
             || parameter.source_unit() != inputs.source_unit
-            || inputs.substitutions.get(parameter) != Some(&float)
+            || inputs.substitutions.get(parameter) != Some(&concrete)
             || typed.signatures().type_parameter(*parameter)?.bound() != UnitTypeParameterBound::Any
             || f.ty() != boolean
             || a.ty() != generic
@@ -154,7 +159,7 @@ impl Checker<'_, '_> {
                 sa,
                 ParameterMode::Value,
                 OwnershipBindingKind::Owned,
-                float,
+                concrete,
             ),
             (
                 *right,
@@ -162,7 +167,7 @@ impl Checker<'_, '_> {
                 sb,
                 ParameterMode::Value,
                 OwnershipBindingKind::Owned,
-                float,
+                concrete,
             ),
         ] {
             let NameMarker::Present(marker) = syntax.name else {
@@ -212,7 +217,7 @@ impl Checker<'_, '_> {
             return None;
         };
         if inputs.typed.expression_type(self.id(control)) != Some(generic)
-            || self.expression_type(control) != Some(float)
+            || self.expression_type(control) != Some(concrete)
             || typed.expression_category(self.id(control)) != Some(ExpressionCategory::Temporary)
             || typed.ordinary_boolean_outcomes(self.id(*condition)) != (true, true)
             || typed.syntactic_if_outcomes(self.id(control)) != (true, true)

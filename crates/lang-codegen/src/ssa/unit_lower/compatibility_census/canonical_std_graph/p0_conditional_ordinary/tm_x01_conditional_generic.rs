@@ -1,9 +1,7 @@
-//! TM-X01: source-aware observation of the original CLI failures, not a route
-//! change. The ordinary Unit's first lowering error keeps its source span.
+//! TM-X01: source-aware original CLI probes for actual ordinary Float and String
+//! specialization. First lowering errors retain their original source span.
 use super::super::*;
-use crate::ssa::{
-    LoweringErrorKind, refine::route_gate_trace, unit_lower::lower_owned_unit_with_entry,
-};
+use crate::ssa::{refine::route_gate_trace, unit_lower::lower_owned_unit_with_entry};
 use lang_frontend::{
     ownership_checking::{
         OwnershipBindingKind, OwnershipDeferredReason, UnitConditionalOwnerEdge, UnitDropTarget,
@@ -312,21 +310,7 @@ fn inspect(case: Case, explicit: bool, project: bool) {
                 error.span.map(|span| sources.slice(span))
             );
             println!("actual SSA/LLVM/native not run: lowering failed");
-            assert!(
-                !explicit && matches!(case, Case::String),
-                "Float and explicit-return controls must lower"
-            );
-            assert_eq!(
-                error.kind,
-                LoweringErrorKind::MissingFact,
-                "first actual error must match CLI category"
-            );
-            let span = error.span.expect("actual first source-qualified error");
-            assert!(
-                inside(pick_span, span) || inside(main_span, span),
-                "first rejection must belong to an actual user actor"
-            );
-            assert!(visited, "actual route entry observed");
+            panic!("Float/String and explicit-return controls must lower: {error:?}");
         }
         Ok((program, entry)) => {
             assert!(visited);
@@ -334,13 +318,13 @@ fn inspect(case: Case, explicit: bool, project: bool) {
             crate::llvm::render_verified_program_with_entry(&program, entry)
                 .expect("actual ordinary LLVM");
             println!("actual SSA/LLVM verified; native not run (observation only)");
-            if !explicit && matches!(case, Case::Float) {
-                assert_float_selection(&program, entry, pick_span, &routes);
-            } else {
-                assert!(
-                    explicit,
-                    "String failure did not reproduce in this canonical source graph"
-                );
+            if !explicit {
+                match case {
+                    Case::Float => assert_float_selection(&program, entry, pick_span, &routes),
+                    Case::String => {
+                        assert_string_selection(&program, entry, pick_span, main_span, &routes)
+                    }
+                }
             }
         }
     }
@@ -349,7 +333,7 @@ fn inspect(case: Case, explicit: bool, project: bool) {
 macro_rules! observation {
     ($name:ident, $case:expr, $explicit:expr, $project:expr) => {
         #[test]
-        #[ignore = "TM-X01 original ordinary lowering diagnostic; not a capability acceptance"]
+        #[ignore = "TM-X01 original ordinary strict route and physical cleanup; native acceptance separate"]
         fn $name() {
             inspect($case, $explicit, $project);
         }
@@ -504,4 +488,352 @@ fn selected_source(function: &Function, flag_value: bool) -> Option<crate::ssa::
         }
         block = edge.target;
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StringOrigin {
+    Flag,
+    Owner(crate::ssa::model::EntityId),
+    Slot(Option<crate::ssa::model::EntityId>),
+}
+
+/// Actual per-path owner identity, including the two complementary hidden
+/// nullable slots; an occupied slot consumes exactly the unselected formal.
+fn string_path(
+    module: &crate::ssa::model::Module,
+    worker: &Function,
+    flag_value: bool,
+) -> Option<()> {
+    use crate::ssa::model::{EntityId, EntityType, PlaceAccess, SsaTypeKind, TerminatorKind};
+    use StringOrigin::{Flag, Owner, Slot};
+    let mut block = worker.entry_block()?;
+    let [flag, a, b] = worker.block(block)?.parameters.as_slice() else {
+        return None;
+    };
+    let (selected, retired) = if flag_value { (*a, *b) } else { (*b, *a) };
+    let [string] = worker.return_types.as_slice() else {
+        return None;
+    };
+    if module.type_kind(*string) != Some(&SsaTypeKind::StringOwner) {
+        return None;
+    }
+    let mut origins = BTreeMap::from([(*flag, Flag), (*a, Owner(*a)), (*b, Owner(*b))]);
+    let mut seen = BTreeSet::new();
+    let (mut choices, mut wrapped, mut nulls, mut drop_occupied, mut drop_empty) = (0, 0, 0, 0, 0);
+    let nullable_kind = SsaTypeKind::InlineNullable {
+        inner: *string,
+        niche: true,
+    };
+    loop {
+        if !seen.insert(block) {
+            return None;
+        }
+        let row = worker.block(block)?;
+        for id in &row.instructions {
+            let instruction = worker.instruction(*id)?;
+            let origin = match instruction.operation {
+                Operation::Copy { source }
+                    if origins.get(&EntityId::Value(source)) == Some(&Flag) =>
+                {
+                    Flag
+                }
+                Operation::Read {
+                    source: PlaceAccess::Loan(loan),
+                } if origins.get(&EntityId::Loan(loan)) == Some(&Flag) => Flag,
+                Operation::NullableWrap { nullable, owner } => {
+                    if choices != 1
+                        || module.type_kind(nullable) != Some(&nullable_kind)
+                        || origins.get(&EntityId::Value(owner)) != Some(&Owner(retired))
+                    {
+                        return None;
+                    }
+                    wrapped += 1;
+                    Slot(Some(retired))
+                }
+                Operation::NullableNull { nullable } => {
+                    if choices != 1 || module.type_kind(nullable) != Some(&nullable_kind) {
+                        return None;
+                    }
+                    nulls += 1;
+                    Slot(None)
+                }
+                Operation::Drop { owner } => {
+                    if !instruction.results.is_empty()
+                        || worker.entity(EntityId::Value(owner))?.ty.semantic_type() == *string
+                    {
+                        return None;
+                    }
+                    match origins.remove(&EntityId::Value(owner))? {
+                        Slot(Some(root))
+                            if root == retired && (drop_empty == usize::from(!flag_value)) =>
+                        {
+                            drop_occupied += 1
+                        }
+                        Slot(None) if drop_occupied == usize::from(flag_value) => drop_empty += 1,
+                        _ => return None,
+                    }
+                    continue;
+                }
+                _ => return None,
+            };
+            let [result] = instruction.results.as_slice() else {
+                return None;
+            };
+            if matches!(origin, Slot(_))
+                && !matches!(worker.entity(*result)?.ty, EntityType::Value(t) if module.type_kind(t)==Some(&nullable_kind))
+            {
+                return None;
+            }
+            origins.insert(*result, origin);
+        }
+        let edge = match &row.terminator.as_ref()?.kind {
+            TerminatorKind::Conditional {
+                condition,
+                when_true,
+                when_false,
+            } => {
+                if origins.get(&EntityId::Value(*condition)) != Some(&Flag) || choices != 0 {
+                    return None;
+                }
+                choices += 1;
+                if flag_value { when_true } else { when_false }
+            }
+            TerminatorKind::Branch(edge) => edge,
+            TerminatorKind::Return { values } => {
+                let [value] = values.as_slice() else {
+                    return None;
+                };
+                return (choices == 1
+                    && wrapped == 1
+                    && nulls == 1
+                    && drop_occupied == 1
+                    && drop_empty == 1
+                    && origins.get(&EntityId::Value(*value)) == Some(&Owner(selected)))
+                .then_some(());
+            }
+            _ => return None,
+        };
+        let next = worker.block(edge.target)?;
+        if next.parameters.len() != edge.arguments.len() {
+            return None;
+        }
+        let transported = edge
+            .arguments
+            .iter()
+            .map(|id| origins.get(id).copied())
+            .collect::<Option<Vec<_>>>()?;
+        for (&parameter, origin) in next.parameters.iter().zip(transported) {
+            origins.insert(parameter, origin);
+        }
+        block = edge.target;
+    }
+}
+
+fn assert_string_selection(
+    program: &Program,
+    entry: crate::ssa::model::FunctionId,
+    source: lang_frontend::source::Span,
+    caller_source: lang_frontend::source::Span,
+    routes: &Counts,
+) {
+    use crate::ssa::model::{EntityId, EntityType, LoanKind, Origin, SsaTypeKind};
+    let module = program.module(entry.module()).unwrap();
+    let [worker] = module
+        .functions
+        .iter()
+        .filter(|f| f.origin == Origin::Source(source))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one actual String specialization")
+    };
+    let caller = module.function(entry).unwrap();
+    assert_eq!(caller.origin, Origin::Source(caller_source));
+    let key = (worker.name.clone(), source.start(), source.end());
+    assert!(routes.get("refine").is_some_and(|r| r.contains(&key)));
+    assert!(
+        !routes
+            .get("compatibility")
+            .is_some_and(|r| r.contains(&key))
+    );
+    let [flag, a @ EntityId::Value(a_value), b @ EntityId::Value(_)] = worker
+        .block(worker.entry_block().unwrap())
+        .unwrap()
+        .parameters
+        .as_slice()
+    else {
+        panic!("actual flag and disjoint owned formals")
+    };
+    assert_ne!(a, b);
+    let ty = |e| worker.entity(e).unwrap().ty;
+    assert!(
+        matches!(ty(*flag), EntityType::Loan { kind: LoanKind::Shared, target } if module.type_kind(target)==Some(&SsaTypeKind::Boolean))
+            || matches!(ty(*flag), EntityType::Value(t) if module.type_kind(t)==Some(&SsaTypeKind::Boolean))
+    );
+    let [string] = worker.return_types.as_slice() else {
+        panic!("one actual String return")
+    };
+    assert_eq!(module.type_kind(*string), Some(&SsaTypeKind::StringOwner));
+    assert_eq!(ty(*a), EntityType::Value(*string));
+    assert_eq!(ty(*b), EntityType::Value(*string));
+    for flag_value in [true, false] {
+        assert_eq!(
+            string_path(module, worker, flag_value),
+            Some(()),
+            "one occupied opposite-root slot, one empty selected-root slot, and actual selected return"
+        );
+    }
+    // Independent mutations of the actual physical plan: invert the flag
+    // edges, substitute the selected root in the opposite slot, and alias
+    // the second drop to the first. The genuine verifier remains untouched.
+    let mut inverse = worker.clone();
+    let mut branches = 0;
+    for block in &mut inverse.blocks {
+        if let Some(term) = block.terminator.as_mut()
+            && let crate::ssa::model::TerminatorKind::Conditional {
+                when_true,
+                when_false,
+                ..
+            } = &mut term.kind
+        {
+            std::mem::swap(when_true, when_false);
+            branches += 1;
+        }
+    }
+    assert_eq!(branches, 1);
+    assert!(
+        string_path(module, &inverse, true).is_none()
+            && string_path(module, &inverse, false).is_none()
+    );
+    let mut wrong = worker.clone();
+    let mut wraps = wrong
+        .instructions
+        .iter_mut()
+        .filter(|row| matches!(row.operation, Operation::NullableWrap { .. }))
+        .collect::<Vec<_>>();
+    let [first, second] = wraps.as_mut_slice() else {
+        panic!("two actual retained owner formations")
+    };
+    let Operation::NullableWrap {
+        owner: first_owner, ..
+    } = &mut first.operation
+    else {
+        unreachable!()
+    };
+    let Operation::NullableWrap {
+        owner: second_owner,
+        ..
+    } = &mut second.operation
+    else {
+        unreachable!()
+    };
+    // A root from the other arm, independent of the emitted operand identity.
+    *first_owner = *a_value;
+    *second_owner = *a_value;
+    assert!(
+        string_path(module, &wrong, true).is_none() || string_path(module, &wrong, false).is_none()
+    );
+    // Both caller-owned operands are actual distinct ValueIds, and each call
+    // result (not either consumed input) is independently retired after use.
+    let calls = caller.instructions.iter().filter(|row| matches!(row.operation, Operation::DirectCall { callee,.. } if callee==worker.id())).collect::<Vec<_>>();
+    let [first_call, second_call] = calls.as_slice() else {
+        panic!("two actual call demands")
+    };
+    let mut delivered = BTreeSet::new();
+    let mut returned = BTreeSet::new();
+    for call in [*first_call, *second_call] {
+        let Operation::DirectCall {
+            receiver: None,
+            arguments,
+            ..
+        } = &call.operation
+        else {
+            panic!("ordinary nonreceiver call")
+        };
+        let [_, left @ EntityId::Value(_), right @ EntityId::Value(_)] = arguments.as_slice()
+        else {
+            panic!("actual caller flag and two owners")
+        };
+        assert_ne!(left, right);
+        assert!(delivered.insert(*left) && delivered.insert(*right));
+        assert_eq!(caller.entity(*left).unwrap().ty, EntityType::Value(*string));
+        assert_eq!(
+            caller.entity(*right).unwrap().ty,
+            EntityType::Value(*string)
+        );
+        let [result @ EntityId::Value(_)] = call.results.as_slice() else {
+            panic!("actual owned returned String")
+        };
+        assert_eq!(
+            caller.entity(*result).unwrap().ty,
+            EntityType::Value(*string)
+        );
+        assert!(!delivered.contains(result) && returned.insert(*result));
+        let retirements = caller.instructions.iter().filter(|row| matches!(row.operation, Operation::Drop { owner } if caller_root(caller,EntityId::Value(owner),*result,&mut BTreeSet::new()))).count();
+        assert_eq!(retirements, 1, "selected caller result must retire once");
+        for root in [*left, *right] {
+            assert!(caller.instructions.iter().all(|row| !matches!(row.operation, Operation::Drop{owner} if caller_root(caller,EntityId::Value(owner),root,&mut BTreeSet::new()))));
+        }
+    }
+    // Mutating both exact slot drops to the same owner must lose a retirement
+    // on at least one path; a same-type alias cannot satisfy the path proof.
+    let mut alias = worker.clone();
+    let mut drops = alias
+        .instructions
+        .iter_mut()
+        .filter(|row| matches!(row.operation, Operation::Drop { .. }));
+    let Operation::Drop { owner: first_owner } = drops
+        .next()
+        .expect("first conditional obligation")
+        .operation
+    else {
+        unreachable!()
+    };
+    let Operation::Drop {
+        owner: second_owner,
+    } = &mut drops
+        .next()
+        .expect("second conditional obligation")
+        .operation
+    else {
+        unreachable!()
+    };
+    *second_owner = first_owner;
+    assert!(
+        string_path(module, &alias, true).is_none() || string_path(module, &alias, false).is_none()
+    );
+}
+
+fn caller_root(
+    function: &Function,
+    current: crate::ssa::model::EntityId,
+    expected: crate::ssa::model::EntityId,
+    visiting: &mut BTreeSet<crate::ssa::model::EntityId>,
+) -> bool {
+    use crate::ssa::{
+        borrow_memory_test_support::borrowed_cleanup_carrier::incoming,
+        model::{Definition, EntityId},
+    };
+    if current == expected {
+        return true;
+    }
+    if !visiting.insert(current) {
+        return false;
+    }
+    let result = match function.entity(current).map(|e| e.definition) {
+        Some(Definition::BlockParameter { block, index }) => {
+            let edges = incoming(function, block);
+            !edges.is_empty()
+                && edges.iter().all(|(_, edge)| {
+                    edge.arguments
+                        .get(index)
+                        .is_some_and(|arg| caller_root(function, *arg, expected, visiting))
+                })
+        }
+        Some(Definition::InstructionResult { instruction, .. }) => {
+            matches!(function.instruction(instruction).map(|row| &row.operation), Some(Operation::RootPlaceTake { owner, .. }) if caller_root(function,EntityId::Value(*owner),expected,visiting))
+        }
+        _ => false,
+    };
+    visiting.remove(&current);
+    result
 }
