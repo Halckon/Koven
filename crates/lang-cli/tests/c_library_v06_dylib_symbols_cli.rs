@@ -79,15 +79,22 @@ fn exported_symbols(lib_path: &Path) -> BTreeSet<String> {
     );
     let mut syms = BTreeSet::new();
     for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let Some(raw) = line.split_whitespace().next() else {
+        let mut parts = line.split_whitespace();
+        let Some(raw) = parts.next() else {
             continue;
         };
+        if !cfg!(target_os = "macos") && parts.next() != Some("T") {
+            continue;
+        }
+        let no_ver = raw.split('@').next().unwrap_or(raw);
         let normalized = if cfg!(target_os = "macos") {
-            raw.strip_prefix('_').unwrap_or(raw)
+            no_ver.strip_prefix('_').unwrap_or(no_ver)
         } else {
-            raw
+            no_ver
         };
-        syms.insert(normalized.to_owned());
+        if !normalized.is_empty() {
+            syms.insert(normalized.to_owned());
+        }
     }
     syms
 }

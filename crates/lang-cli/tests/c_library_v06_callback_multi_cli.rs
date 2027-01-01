@@ -111,7 +111,11 @@ int main(void) {
     int32_t map_cfg[2] = { 3, 5 }; // 3*4 + 5 = 17
     int32_t thresh_hit = 10;
     int32_t thresh_miss = 20;
-    bool (*pred_fn)(int32_t, void *) = (bool (*)(int32_t, void *))(void *)non_zero_bool_pred_raw;
+    union {
+        uint8_t (*raw)(int32_t, void *);
+        bool (*typed)(int32_t, void *);
+    } pred_cast = { .raw = non_zero_bool_pred_raw };
+    bool (*pred_fn)(int32_t, void *) = pred_cast.typed;
 
     int32_t r1 = c_combine_callbacks(4, mul_and_add, map_cfg, pred_fn, &thresh_hit);
     if (r1 != 117) {
