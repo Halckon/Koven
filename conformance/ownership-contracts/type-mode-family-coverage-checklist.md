@@ -1,6 +1,6 @@
 # E2/E3 类型能力族专项覆盖核销清单
 
-> **性质**：非规范回归与待核销索引 · **状态**：in-progress · **读取时机**：类型能力族覆盖对账、E2/E3 分派及 D10 路由复核 · **唯一真源**：本页 TM-01–TM-08 专项条目的证据和核销状态
+> **性质**：非规范回归与待核销索引 · **状态**：in-progress · **读取时机**：类型能力族覆盖对账、E2/E3 分派及 D10 路由复核 · **唯一真源**：本页类型能力族专项及下方有限矩阵的证据和核销状态
 
 2026-12-31 专项审查：区别 `Int` 等 Copyable、`String` 等非可观察析构 MoveOnly，以及带可观察 deinit 的 MoveOnly 资源三类能力；`Long`、`Float` 是 Copyable 的代表性补验，而非新增语言类型。以 [Guide 10](../../docs/guide/10-ownership-borrowing-drop.md) 为语义依据。本表与 [所有权回归索引](coverage-checklist.md)、[残余组合核销](residual-composition-checklist.md)、[E3 路由账本](../refine-extended/coverage-checklist.md)、[D10 退役登记](../../docs/architecture/unit-retirement-blockers.md) 交叉引用，不重计原有分母、不启用任何 Spec/Guide、不扩大 ABI。
 
@@ -16,10 +16,10 @@
 
 | 条目 | 优先级 | 范围 | 当前证据与剩余工作 |
 | --- | --- | --- | --- |
-| TM-01 | P0 | noncapturing `move () -> T`，直接或一跳 own 形式参数交付 | `PASS(check)` 16/16；Int 4/4 `PASS(build/native)`；Long/String/Resource 12/12 `FAIL(build)`。用户已批准窄返回合同，实施、严格双入口与负控仍待最终验收。 |
-| TM-02 | P1 | 临时拥有 Result 的 Borrow 实参 | `PASS(check/build/native)` 8/8；`STATIC_GATE` 已定位，`PROBE` 普通 Refine 路由与物理清理，不宣称生产缺口或 Compatibility。 |
-| TM-03 | P1 | factory Array 借用元素及退出路径 | `PASS(check/build/native)` 8/8；`BASE` Int 的严格 route/cleanup；`PROBE` 其余三类能力在实际普通入口的退出身份。 |
-| TM-03b | P1 | 泛型 nullable / container 同形能力代表 | `BASE` 已有 Int 与资源原生切片，`PROBE` 同形三类能力的严格路由。 |
+| TM-01 | P0 | noncapturing `move () -> T`，直接或一跳 own 形式参数交付 | `PASS(check)` 16/16；Int 4/4 `PASS(build/native)`；Long/String/Resource 12/12 `FAIL(build)`。用户批准窄返回合同；本地后续严格切片已有实际通过（见 CL01），待 #1032 正式交付。 |
+| TM-02 | P1 | 临时拥有 Result 的 Borrow 实参 | `PASS(check/build/native)` 8/8；`STATIC_GATE` 已定位，后续本地 7d5 严格 8/8 实际通过，待 #1032 正式交付；不宣称整个 Result 家族已通过。 |
+| TM-03 | P1 | factory Array 借用元素及退出路径 | `PASS(check/build/native)` 8/8；后续本地 c52 严格 8/8 与邻接2实际通过，待 #1032 正式交付；见 L02。 |
+| TM-03b | P1 | 泛型 nullable / container 同形能力代表 | `BASE` 已有 Int 与资源原生切片，同形 Long/Float/String/Resource 八个严格测试已进入当前串行队列，实际结果待回执，不重复运行。 |
 | TM-04 | P1 | 深层借用投影与 Map 字段读取 | `BASE` String 路径；`STATIC_GATE` Map 键、值的特定类型谓词；只核对同形替换，BR-X04 独立工作复用。 |
 | TM-05 | P1 | 条件清理与真实析构 | `BASE` SPEC-1576；P0-03/P0-04 的来源、退出及清理证明独立，补验与当前线衔接，不重复实施。 |
 | TM-06a | P1 | 非尾部 borrowed callback 转发、结果能力 | `BASE` RCB07 Int 有界场景；`PROBE` 同一已准入转发证明的返回能力代表；RCB08 独立。 |
@@ -29,7 +29,7 @@
 
 ## 固定实际回执
 
-### TM-01：实际构建缺口
+### TM-01：历史实际构建缺口
 
 回执标识 `e23-p0-d10-focused-78b3e4d13e7a-actual-20261231-142835`：
 
@@ -41,7 +41,9 @@
 
 用户 14:30 批准仅上述直接和一跳、不捕获、零参数、一个 own callable 形参的窄返回合同。已有 [CLI 回归](../../crates/lang-cli/tests/project_cli/v1_refine_acceptance/thin_owned_move_callback.rs) 复用。实际源码边界是 FE `drop_planner/pending_call/thin_owned_delivery.rs` 的类型谓词及 CG `unit_plan/callable_instances/thin_owned.rs`、`refine/thin_owned.rs` 的物理形参与体认证。以实际同一 T、真实 Invoke / DirectCall、同一返回 ValueId 及实际调用方 owner 为依据。终点一次 callable 清理且返回同一结果；转发无提前析构、准确绑定目标；返回资源在调用方恰好一次 deinit。负控包括同型值替换、错误目标、缺失/重复清理、错误 ABI 类型、捕获/非调用/多跳/逃逸。只在既定物理表示及凭据下扩展 Copyable、String 或 fresh Resource，不打开未知泛型、Unit/Nothing、存储、捕获、容器或通用 ABI。此与已有 scoped-owning ABI 不是同一项。
 
-### TM-02 / TM-03：原生通过，严格普通路径待补
+### TM-02 / TM-03：历史原生回执（后续严格路径见上表）
+
+下述原回执及当时拟定的严格核验条件作为历史记录保留；已补齐的严格切片见优先级表，不能据此再派重复工作。
 
 联合回执 `e23-p0-d10-focused-78b3e4d13e7a-actual-20261231-142954`：
 
@@ -54,7 +56,7 @@
 - **TM-02**：result-long、result-float 的输出 `ok\nerr\n`；result-string 输出 `ok text\nerr text\n`；result-resource 输出 `ok A\ndrop 7\nerror A\nok B\nerr B\ndrop 8\n`，覆盖 Ok 和 Err 资源载荷及两 tag。资源例打印分支字面量，不等于借用其资源字段。FE `drop_planner/call_loan_end.rs::observes_owned_result_argument_return` 和 `cleanup_receipts.rs::collect_direct_call_ends` 及 CG `refine/subset/result_temporary_borrow.rs::completed_result_temporary_borrow` 是局部静态边界。复用 [N08 普查](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/n08_main_temporary.rs) 的普通最终入口及真实单文件、分文件来源；逐例断言 producer 的实际调用结果、RootPlace、Shared BorrowBegin、consumer 实际调用、CallReturn BorrowEnd、同一 owner 唯一 Drop，按实际载荷区分 SharedTaggedPayloadLoan / carrier 的清理。保持已有具名、计算及有副作用 producer 边界。已有 prepared 专项测试不等于本四例通过普通入口。
 - **TM-03**：array-long、array-float、array-string 均验证 `make\nvalue\nmake\nvisit\nbreak\nmake\nvisit\nvisit\nexhausted\n`；array-resource 在各真实出口还有可观察析构。复用 [factory Array 普查](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/factory_array_formal_return.rs) 的已证 Int 严格路径、provider 身份及实际退出点，保持 authored return/break/continue/exhaust。Continue 仅结束本轮活跃元素借用，保留 provider/source；其他出口若有活跃元素借用先 EndElement、再 FinishProvider、EndSource、唯一 Drop 同一 owner。自然耗尽的 false 条件来源及 CFG 单独断言，不伪造元素析构顺序或移动出 Borrow。先做四原例的真实双 layout 路由核验，不新写一套生产 lowering。
 
-## P1 剩余覆盖与 P2 有意边界
+## P1 既有覆盖边界与 P2 有意限制
 
 - **TM-03b**：复用 [泛型 nullable 普查](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/generic_nullable_container.rs) 的 Int strict baseline 以及 `native/unit_generic_container_tests.rs::unit_generic_body_native_nullable_resource_and_empty_container` 的资源原生基础。只对同一合法 nullable、body/container 形态补 Copyable/MoveOnly/资源对照，不扩展全部泛型或 nullable 准入。
 - **TM-04**：已有深层 String leaf 物理证明；`refine/subset/range_borrow/this_map_binding.rs::prove_current_receiver_map_binding` 是 Map<String,String> 的局部门。复核同形类型替换、同一 root、活借用、实际投影结果类型；残余清单 BR-X04 已独立批准对应固定形态，直接复用、不重复开发，不打开计算索引、突变、逃逸与任意投影。
@@ -63,5 +65,58 @@
 - **TM-06b**：[SPEC-1448](../../docs/specs/active/1448-cb-retained-map-choice.md) / [SPEC-1492](../../docs/specs/active/1492-cb-retained-map-refine.md) 的固定 Map choice 属既定窄键值及 Unit callback return，不能把该 Unit 返回当 generic 回调结果缺陷；复用 Map 借用既有回归，不自动扩展。
 - **TM-07**：`drop_planner/loan_named_region.rs`、`loan_consumer_region.rs`、`loan_receiver_region.rs` 和 `call_loan_end.rs` 及 CG `refine/subset/imported_receiver_route/int_return.rs` 中的特定类型门作为静态候选。先用单一能力替换、固定实际 lender/callee/caller 及 spans，证明同一 typed/loan 身份、结束/清理顺序与普通路由；保留错误来源和活借用负控。不得仅凭 receipt-only 结果声称默认入口支持，不打开本属非法的逃逸/返回来源。
 - **TM-08**：[ADR-0049](../../docs/adr/accepted/0049-scoped-owned-int-snapshot-relay.md) / [SPEC-1043](../../docs/specs/active/1043-scoped-owned-int-snapshot-relay.md) 的 Int Copy snapshot 一跳交付及 [RCB05 具体身份](../../docs/proposals/rcb05-concrete-owned-identity.md) 是有意限定的合同；与 TM-06b 一样，仅做有限覆盖对账。更宽 ABI 或类型变体需要独立合同，不是本专项自动缺口。
+
+
+## 2027-01-01 同类能力统一核销矩阵
+
+本轮静态核对固定候选 `1705813100cbd69306a9cfff88b3dbc4c7782f88`（tree `54304d7e9a11ff3ac8ccd728a09c5f6bd7e7e0d2`），不是 main 验收。历史实际回执保留原身份；本地已通过的切片随 #1032 待正式闭合；本轮不执行构建。下表 **A**=已有固定身份实际回执（明确原始或本地待合批），**S**=已有测试或静态边界，**P**=同合同合法补验，**D**=明确规范限制或独立设计。S/P 不代表失效或通过。现有 TM-03b 串行验收队列不另立任务。三类能力分别记 Copyable（Int、Long、Float；其他实际类型按需补）、MoveOnly 无可观察 deinit（String）、MoveOnly 有可观察 deinit（Resource）；不把类型替换误当语义扩张，也不铺开笛卡尔积。矩阵行是本表既有工作调度细分，不产生新 Spec。
+
+### 闭包及回调：捕获 C 与参数/返回 R 分开
+
+| ID / 优先级 | 合同维度 | 现状、具体锚点与有限剩余 |
+| --- | --- | --- |
+| CL01 / P0 已实施待交付 | 无捕获 owning callback R | A：TM-01 旧失败由本地 7d5 CG、42f CLI 严格回执补齐，Int/Long/Float/String/fresh Resource 的直接及一跳，不扩捕获/存储；复用 [thin_owned_move_callback](../../crates/lang-cli/tests/project_cli/v1_refine_acceptance/thin_owned_move_callback.rs) 的 `thin_owned_callback_return_families_keep_direct_and_one_hop_owned_results`；不再开发。 |
+| CL02 / P0 已实施待交付 | immutable callable field：捕获 C、返回 R、holder 清理独立 | A：RCB08 c52 CG、42f CLI，单一 readonly owned capture，Int/Long/Float、fresh/clone String、fresh Resource；重复调用、每个结果独立，holder deinit 独立。见 [rcb08_direct_field](../../crates/lang-cli/tests/native_cli/rcb08_direct_field.rs)；不等于任意 holder/capture 组合通过。 |
+| CL03 / P1 | local writer / 借用与 mutating 捕获 C | A：e6aa wrapper 狭义 Int writer Unit，单次/两次双入口；S：[mutating_closure_non_scalar](../../crates/lang-cli/tests/native_cli/mutating_closure_non_scalar.rs)、[bound_mutating_closures](../../crates/lang-cli/tests/native_cli/bound_mutating_closures.rs)、[generic_mutating_callback](../../crates/lang-cli/tests/native_cli/generic_mutating_callback.rs) 已有 Double/String/Resource、泛型及 forwarded capture 源测试；先取实际回执。P：只有合法同一 writer shape 缺回执才补 Long/Float、String 替换或 Resource 替换/析构，固定 RootPlace，不假定返回类型也已验证。 |
+| CL04 / P1 | non-last borrowed forward R（TM-06a） | A：RCB07 667e/9ca 仅 Int、固定 List<Int> 后缀与实际 hidden capture；[non_last_borrowed_forward](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/non_last_borrowed_forward.rs)；S：`scoped_borrowed/non_last_forward.rs` 固定 Int worker。P：保留输入/后缀/捕获，先做 Long/Float 累加返回；String/Resource 不能机械替换加法，另确认单个同步 fresh-result 合同才补，不扩大 ABI。 |
+| CL05 / P1 | 参数、返回及存储/逃逸形态 | A：既有 RCB02/03/04/06/14 的有界词法捕获、同步重借用、returned/stored callback；复用 [D10 R07 回执](../../docs/architecture/unit-retirement-d10-r07-evidence.md)。S：[closure_delivery](../../crates/lang-cli/tests/native_cli/closure_delivery.rs) 的局部尾部 move、nullable 参数、method closure、直接调用返回闭包；[returned_closure_drop](../../crates/lang-cli/tests/native_cli/returned_closure_drop.rs) 的资源活至 scope/drop。P：仅具体闭包交付形态已准入但缺同一参数或结果类别证据时补一次，捕获后值的所有权、结果独立及 caller cleanup 分开断言。RCB09–12 更宽存储布局/多路返回仍须独立合同。 |
+| CL06 / P2 | 固定身份与禁止项 | D：RCB05 明定 move()->Int、ADR0049 copy snapshot、TM-06b 固定 Unit Map choice；[accepted_source_lowering](../../crates/lang-cli/tests/native_cli/accepted_source_lowering.rs)::`storing_a_function_value_is_reported_at_the_construction` 对通用容器/类/enum callable 表示的 L0145 是原边界，不能用 erased ABI 绕过。借用或 mutating closure 不可逃逸，owned 捕获只在闭包 drop 释放、不可反复 invocation 移出捕获本身；fresh/clone String 或 fresh Resource 可以独立返回。普通 move capture 默认只读，不打开 inout、线程移交、未知布局；Transferable 不是 Copyable 同义。 |
+
+### 循环：携带值、provider、元素及退出边
+
+| ID / 优先级 | 合同维度 | 现状、具体锚点与有限剩余 |
+| --- | --- | --- |
+| L01 / P1 | while 携带 Copyable 值 | S：[scalar](../../crates/lang-codegen/src/ssa/refine_subset_tests/scalar.rs)::`scalar_calls_control_and_generic_execute_through_the_native_entry` 的 Int sum_to，[loop_replay](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/loop_replay.rs)。P：相同 while 条件/Int index，只换 Long/Float accumulator；标量不生成 owner Drop。String/Resource 携带属于真实 owner 生命周期，转 E2 LP/CF/P0-03，不按标量替换。 |
+| L02 / P1 | 具名/临时 Array、List、MutableList 的 Borrow element | A：TM-03 旧双入口 native 8/8，本地 c52 严格8及邻接2；S：[provider_loop_edges](../../crates/lang-codegen/src/ssa/refine_subset_tests/temporary_sequential_for/provider_loop_edges.rs) 的 array break/exhaust、String continue、factory continue。P：同形缺失的 named/temporary List 或 MutableList 一次代表性替换 Int/Long/Float、String、Resource；Continue 只结束元素借用，其他退出先 EndElement/FinishProvider/EndSource，临时 source 唯一 Drop，传入 provider 不误 drop。 |
+| L03 / P1 | Map key 固定合法、value 三类 | S：[nullable_map_values](../../crates/lang-cli/tests/native_cli/nullable_map_values.rs) 的 string tuple presence 内层 while break/continue、Float payload occupancy，[integer_map_keys](../../crates/lang-cli/tests/native_cli/integer_map_keys.rs)。P：固定可 Hashable Int 或 String key，补同一 Map 迭代 value 的缺失代表，插入顺序及 Borrow key/value；Resource 在容器清理而非循环元素 move。 |
+| L04 / P1 | nullable / when / join provider | S：[loop_binding_narrowing](../../crates/lang-cli/tests/native_cli/loop_binding_narrowing.rs) 的 nullable scalar、owned nullable、early exit、enum/Result；[while_flow_tests](../../crates/lang-codegen/src/ssa/while_flow_tests.rs)。P：同一已准入具体来源及合法选路，补未证活跃 tag/owner 对应结束次序；多代跨源、多 root 和复杂合流复用 E2 有界合同，不扩任意来源。 |
+| L05 / P2 对账 | integer Range、View | S：[integer_range](../../crates/lang-cli/tests/native_cli/integer_range.rs) 的 Long 和 empty range 测试，已有 E2/E3 Range 实际切片。D：Range 是整数 contract，不能改成 Float/String/Resource；View 为非拥有借用，不搬走元素或把尚无 Map 支持当回归。同形合法 View payload 缺证才作 P1 小探针。 |
+
+### 容器：元素能力与容器 owner 分离
+
+| ID / 优先级 | 合同维度 | 现状、具体锚点与有限剩余 |
+| --- | --- | --- |
+| TM-C01 / P1 | own 交付及泛型 inout | S：[unit_generic_container_tests](../../crates/lang-codegen/src/native/unit_generic_container_tests.rs) 的 scalar/string、resource relay 逆序 drop，[generic_inout_list](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/generic_inout_list.rs)、[mutable_list_delivery](../../crates/lang-cli/tests/native_cli/mutable_list_delivery.rs)。P：复用同形 direct/relay 或 generic inout，补缺失三类元素而不改变容器 owned/borrow ABI；TM03b 已排队不重复。 |
+| TM-C02 / P1 | read / Borrow / Copy | S：[element_place_internal_errors](../../crates/lang-cli/tests/native_cli/element_place_internal_errors.rs) 的 resource element index 保留容器、copyable assertion、field value copy-or-reject。P：保持同一 provider，Copyable 读值 vs String/Resource 借用，实际 loan end；禁止隐式 move 出 Borrow 元素；显式 clone/remove 各自合同。 |
+| TM-C03 / P1 | replace/swap/remove | S：[inout_array_replace](../../crates/lang-cli/tests/project_cli/inout_array_replace.rs) old result/early RHS return，[element_place_internal_errors](../../crates/lang-cli/tests/native_cli/element_place_internal_errors.rs) index-before-value 和 swap，[non_empty_map_of_native](../../crates/lang-cli/tests/native_cli/non_empty_map_of_native.rs) put/remove。P：合法同形补 String/Resource 旧 owner 返回/清理及 Long/Float 值；正常 commit 与 RHS 提前退出分别断言，保留 bounds/alias/所有权负控。 |
+| TM-C04 / P1 | Map value access、field、MBC | S：[generic_map_params](../../crates/lang-cli/tests/native_cli/generic_map_params.rs)、[nullable_map_values](../../crates/lang-cli/tests/native_cli/nullable_map_values.rs)、[v1_leveldb_this_map](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/v1_leveldb_this_map.rs)，MBC 本地 #1032 现有切片复用；`this_map_binding.rs::prove_current_receiver_map_binding` 固定 String/String 是静态门而非全局拒绝。P：固定 String 或 Int 合法键，只切换 V；Copyable get vs MoveOnly requireValue/withValue 借用，nullable get 不擅自 flatten。D：Hashable 独立，Float/Double 及普通未 Hashable 类不能当 Map key。 |
+| TM-C05 / P0 | nullable V 的 owning remove | S：Guide12 Map 修改合同 `remove(K): V?` 对 nullable V flatten；[SPEC0288](../../docs/archive/specs/0288-map-native-execution.md) §2.11–2.13、[SPEC0294](../../docs/archive/specs/0294-map-put-control-exit.md) 历史明确未支持；[lower_frontend_map_tests](../../crates/lang-codegen/src/ssa/lower_frontend_map_tests.rs)::`map_nullable_value_owned_remove_remains_unsupported` 和 [mutable_list_delivery_tests](../../crates/lang-codegen/src/ssa/mutable_list_delivery_tests.rs)::`unit_map_nullable_value_owned_remove_remains_unsupported` 仍是预期 UnsupportedNode，不是生产通过。P：先固定 Int key，Int?/String?/Resource? present value、present null、missing，移除后 size/contains 区分占位；两种 null 均按既有 flatten，真实 entry/key cleanup 与返回值 transfer。实际首拒确认后才修窄缺口，禁止新三态 API 或改变 nullable get/[]。 |
+| TM-C06 / P1 | nested projection、field / element | A：BR-X04、VPL01 本地狭义接入随 #1032 待交付；[brx04_ordinary](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/brx04_ordinary.rs) 同源实际计划、Refine、bounds。S：[element_place_internal_errors](../../crates/lang-cli/tests/native_cli/element_place_internal_errors.rs) named/temporary root 负控。P：仅合法同形叶能力缺证；D：临时容器写入、任意计算投影、共享借用移出及活借用突变不打开。 |
+
+### 横向能力：独立缺口，按优先级去重
+
+| ID / 优先级 | 合同维度 | 现状、具体锚点与剩余 |
+| --- | --- | --- |
+| TM-X01 / P0 | generic own T 条件选值 | S：[已知限制](../../docs/tutorials/known-limitations.md) 历史 generic own 条件返回 deferred，非本树实际结果。P：先用精确 `fun <T> pick(flag:Boolean,own a:T,own b:T):T=if(flag)a else b` 两臂都合法 owned，Int/Long/String/Resource × 真/假；选中值转 caller、未选资源唯一清理、caller 唯一 deinit。与 [ownership_elvis_fallback_move](../../crates/lang-frontend/tests/ownership_elvis_fallback_move.rs) 一臂 Borrow 泛型的拒绝区别；确认首拒再修。 |
+| TM-X02 / P1 | R02b 标量 class factory | A：R02 原 Int 单字段 companion factory 的严格本地已有回执；[companion_factory](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/companion_factory.rs)。P：保持具体 class、单一字段、同名义调用及 owned return，替换 Long，不扩通用工厂。 |
+| TM-X03 / P1 | non-source inout 辅助参数 + Borrow return | S：[borrow_result_boundary_tests](../../crates/lang-codegen/src/ssa/borrow_result_boundary_tests.rs) 的 single/unit lowering unsupported；[mixed_borrow_boundary_tests](../../crates/lang-codegen/src/ssa/mixed_borrow_boundary_tests.rs) 与 [exclusive_auxiliary](../../crates/lang-frontend/tests/unit_direct_call_loan_ends/exclusive_auxiliary.rs) 独立来源。P：实际到达调用、source 与 other 分根，aux loan 在 CallReturn End、结果仍活；只补非来源 inout 普通路径，与 X09 分开。 |
+| TM-X04 / P1 | static generic interface R→R | S：[unit_interface_delegation_tests](../../crates/lang-codegen/src/native/unit_interface_delegation_tests.rs)::`generic_interface_owner_and_callable_delegation_links_and_runs` Long。P：保持 concrete static dispatch，替换 String/Resource 同一 own R 进/出、资源 caller 唯一 cleanup；不扩 dynamic interface。 |
+| TM-X05 / P1 | generic inout 一跳 | S：[generic_scalar_inout](../../crates/lang-cli/tests/native_cli/generic_scalar_inout.rs) 直接 Int/Bool/NullableInt/Resource，一跳 Int。P：现有一跳 String/Resource 合法同合同，准确写回、旧值 drop，禁止从 inout move-out。 |
+| TM-X06 / P1 | tagged aggregate Result/enum/Nullable | S：[result_generic_propagation](../../crates/lang-cli/tests/native_cli/result_generic_propagation.rs)、[result_payload_composition](../../crates/lang-cli/tests/native_cli/result_payload_composition.rs)、[generic_enum_case_value](../../crates/lang-cli/tests/native_cli/generic_enum_case_value.rs)、[nullable_owner_delivery](../../crates/lang-cli/tests/native_cli/nullable_owner_delivery.rs)；复用 TM02/03b，不重跑。P：仅缺实际 active payload、同一 tag、具名物理 cleanup 的类别探针，不泛化 layout 统一。 |
+| TM-X07 / P1 | nested RHS 提前退出 | S：[element_place_internal_errors](../../crates/lang-cli/tests/native_cli/element_place_internal_errors.rs)、[nested_field_assignment](../../crates/lang-cli/tests/native_cli/nested_field_assignment.rs)、[inout_array_replace](../../crates/lang-cli/tests/project_cli/inout_array_replace.rs)。P：同一 RHS return/? 与正常 write pair，旧值唯一 owner、未提交不写回、退出时 pending owner 清理；与 TM-C03 共用 probe，不再建矩阵。 |
+| TM-X08 / P2 | generic nominal own deinit | D：[generic_resource_class](../../crates/lang-cli/tests/native_cli/generic_resource_class.rs)::`generic_class_with_own_deinit_stays_rejected` 明确当前边界；generic holder 含资源字段不等于 generic own deinit。独立 instance 析构设计，不自动开放。 |
+| TM-X09 / P2 | inout source borrowed result | D：Guide10 允许 shared reborrow，但当前普通生产实现延迟；[mixed_borrow_boundary_tests](../../crates/lang-codegen/src/ssa/mixed_borrow_boundary_tests.rs)、[exclusive_auxiliary](../../crates/lang-frontend/tests/unit_direct_call_loan_ends/exclusive_auxiliary.rs) 有明确 deferred 边界；不是语言永久禁令。先设计 parent suspension、result/child End 后 resume，不允许 exclusive result，不能由 X03 自动放开。 |
+
+**有限收尾顺序**：P0 X01/C05 先真实探针而不是假定新缺陷；其余 P0 既有候选等已安排的实际验证。P1 优先消化已有证据，CL04、L01、TM-07（具名/consumer/receiver lender，固定真实调用及 Long/Float 返回，String/Resource fresh caller owner 另核，见上节静态锚点）和上述具体余项按来源相同的小组推进。闭包所有权、循环、容器各自的非法负控与 P2 设计边界不得改作正例。仅真实首拒或合法已证缺项才拆开发任务。
 
 核销不得依赖一个具体类型名就宣告整个能力族通过。只有标明固定版本、实际双入口、严格 SSA/LLVM 与普通 route/必要物理清理证据的合法切片才能升级对应状态；D10 全局退役还须继续使用真实消费者清册。不因本表 native 回执归整或固定语料通过而提前删除 Compatibility。

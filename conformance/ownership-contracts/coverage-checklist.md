@@ -19,7 +19,7 @@ CF/LP/BR/FX/CB 有界核销见 [2026-12-24 本轮逐项核销与交付边界](..
 
 历史本地验收所依据的 official main `5fad120a5ee3efdf84c4a8d9c311365d62d73e1e`（tree `13425ddc9e24f8f3a0c4b23910ba457c41c81e2c`，#1026 已合入；#1015 / SPEC-1576 与 #1023 已先合入）。本地主批 `9cd20b9c12613981343181036bc9ef57cc6e5a31` 初次 STOP75 未启动；随后 `0e8f79de628e11711f4440319ae4ccb4dd06cf72` 实际完成 FE 14/14，CG 编译失败，经独立修复及分树定向复验，最终本地候选 `42f60de4330138051537b5f64693d1e124f09817`（tree `f51d965e0c5275e44136c44702a6669a8b3985b6`，相对 5fad 104 文件）**68/68 个不重复的定向 selector 有实际通过证据**（原 66 加 2 个 TM03 邻控）。这是同一合流链各自精确树上的通过，不是 42f 整套重跑：FE 源在 0e8..42f 无变化，CG/CLI 按受影响路径复验。旧失败与取消/停止记录保留；当前仅本地窄验收，未推送、未开 PR、未合入 main。
 
-本节是原 [残余逐项组合清单](residual-composition-checklist.md) 中 E2 14 行的当前调度索引，并纳入用户明确认领的 V1 真实 P0 缺口与交界依赖；原条目、历史失败和验收分母不删除、不回填，RCB 14 行仍在原表。E2 只负责真实的 typed/ownership 事实、形成/存活/结束、owner/loan/drop 和控制边合同，E3 负责消费同轮事实的 Refine/SSA/LLVM/原生交付；D10 负责 [已确认合法消费者与退役](../../docs/architecture/unit-retirement-d10-checklist.md)。类型能力族另有本地主批 `conformance/ownership-contracts/type-mode-family-coverage-checklist.md`（TM-01–08）；尚未合入的 companion 不作为本页独立交付。SPEC/Guide 语义不变，roadmap E2 保持 in-progress。
+本节是原 [残余逐项组合清单](residual-composition-checklist.md) 中 E2 14 行的当前调度索引，并纳入用户明确认领的 V1 真实 P0 缺口与交界依赖；原条目、历史失败和验收分母不删除、不回填，RCB 14 行仍在原表。E2 只负责真实的 typed/ownership 事实、形成/存活/结束、owner/loan/drop 和控制边合同，E3 负责消费同轮事实的 Refine/SSA/LLVM/原生交付；D10 负责 [已确认合法消费者与退役](../../docs/architecture/unit-retirement-d10-checklist.md)。类型能力族另有本地主批 `conformance/ownership-contracts/type-mode-family-coverage-checklist.md`（TM-01–08 及闭包/循环/容器/横向能力有限矩阵）；尚未合入的 companion 不作为本页独立交付。SPEC/Guide 语义不变，roadmap E2 保持 in-progress。
 
 **状态**：本节局部通过只核销实际原样有界形态；`OBSERVED` 是证据定位非实施通过；普通准入、私有 receipt 和严格诊断通过不等价。只有已获用户批准的有限具体缺口能进入开发；宽邻控逐个先判合法性、留边界，无额外合同则不进入 V1 剩余开发。
 
