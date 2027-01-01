@@ -33,8 +33,7 @@ impl Case {
     }
 }
 
-// Extract the actual CLI strings, including the scalar format substitutions
-// and Rust escaped braces, instead of creating a different repro.
+// Extract actual CLI strings, not a different repro.
 fn source(case: Case, explicit: bool) -> String {
     let census = CLI.split_once("mod generic_return_census {").unwrap().1;
     let constant = if explicit { "EXPLICIT" } else { "EXPRESSION" };
@@ -149,11 +148,7 @@ fn inspect(
         assert_eq!(span.source_id(), source);
         (actor, span)
     };
-    let (pick, pick_span) = actor(if variant == Variant::Renamed {
-        "choose"
-    } else {
-        "pick"
-    });
+    let (pick, pick_span) = actor(variant.worker_name());
     let (main, main_span) = actor("main");
     let owner = pick.source_unit();
     assert_eq!(main.source_unit(), owner);
@@ -300,7 +295,6 @@ fn inspect(
             ownership_checking::UnitDropPoint,
             type_checking::{UnitItemId, UnitStatementId},
         };
-        // Observe actual source/point facts before selecting a new route family.
         let mut points = vec![UnitDropPoint::FunctionEntry(UnitItemId::new(
             owner,
             main.root(),
@@ -426,7 +420,11 @@ fn inspect(
         .expect("actual sealed ordinary Unit");
     let lower = || {
         route_gate_trace::observe_partial(&[pick_span, main_span], || {
-            observe(|| lower_owned_unit_with_entry(&view, main.id()))
+            let result = observe(|| lower_owned_unit_with_entry(&view, main.id()));
+            if variant == Variant::Reversed {
+                route_gate_trace::assert_r08_reversed_worker_rejected(pick_span, main_span);
+            }
+            result
         })
     };
     #[cfg(feature = "loan-observation-test-support")]
@@ -438,10 +436,14 @@ fn inspect(
     #[cfg(feature = "loan-observation-test-support")]
     {
         println!("actual final verifier count={}", verifier.len());
-        assert!(verifier.len() <= 1);
+        assert!(verifier.len() <= usize::from(variant != Variant::Reversed));
         for row in &verifier {
             println!("{row}");
         }
+    }
+    if variant == Variant::Reversed {
+        let span = ast.expressions().get(control.expression()).unwrap().span();
+        return r08_caller::assert_reversed_boundary(lowered, &routes, visited, span, sources);
     }
     match lowered {
         Err(error) => {
@@ -462,10 +464,10 @@ fn inspect(
                 r08_caller::log_tape(&program, entry, main_span);
             }
             if strict_r08 {
-                let checks = (&routes, explicit || variant == Variant::Reversed);
+                let checks = (&routes, explicit);
                 r08_caller::assert_caller(&program, entry, pick_span, main_span, checks);
             }
-            if !explicit && variant != Variant::Reversed {
+            if !explicit {
                 match case {
                     Case::Float => assert_float_selection(&program, entry, pick_span, &routes),
                     Case::String => {
@@ -492,7 +494,6 @@ observation!(string_expression_single, Case::String, false, false);
 observation!(string_expression_project, Case::String, false, true);
 observation!(float_explicit_control, Case::Float, true, false);
 observation!(string_explicit_control, Case::String, true, false);
-
 #[test]
 #[ignore = "D10 R08 caller ledger only; existing Compatibility route may remain"]
 fn r08_string_caller_ledger_single() {

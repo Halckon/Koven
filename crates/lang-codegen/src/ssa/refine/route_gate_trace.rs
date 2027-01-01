@@ -111,6 +111,38 @@ pub(in crate::ssa) fn observe_partial<T>(spans: &[Span], lower: impl FnOnce() ->
     (result, observed)
 }
 
+/// Independently assert the observed rejected worker and unvisited caller
+/// while the actual partial trace is still installed. No completed lowering
+/// or successful Compatibility output is claimed by a chosen route.
+pub(in crate::ssa) fn assert_r08_reversed_worker_rejected(worker: Span, caller: Span) {
+    TRACE.with(|slot| {
+        let slot = slot.borrow();
+        let trace = slot.as_ref().expect("active actual partial trace");
+        let row = trace
+            .rows
+            .get(&worker)
+            .expect("actual worker route visited");
+        assert_eq!(row.entry, [true]);
+        assert_eq!(
+            row.subset,
+            [(
+                (true, true, false),
+                [Some(true), Some(true), Some(true), Some(false)]
+            )]
+        );
+        assert_eq!(row.boundary, ["subset-and-fallback-rejected"]);
+        assert_eq!(row.chosen, ["compatibility"]);
+        assert!(
+            !trace.rows.contains_key(&caller),
+            "failed worker cannot deliver caller route"
+        );
+        assert!(
+            !trace.verified,
+            "no final identity evidence for failed Unit"
+        );
+    });
+}
+
 pub(in crate::ssa) fn expression_field_output(scope: Span, accepted: bool) {
     record(scope, |row| row.expression_field_output.push(accepted));
 }

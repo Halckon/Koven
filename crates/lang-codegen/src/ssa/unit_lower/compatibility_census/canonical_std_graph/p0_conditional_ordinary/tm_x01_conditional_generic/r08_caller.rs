@@ -13,6 +13,14 @@ pub(super) enum Variant {
     Reversed,
 }
 impl Variant {
+    pub(super) fn worker_name(self) -> &'static str {
+        if self == Self::Renamed {
+            "choose"
+        } else {
+            "pick"
+        }
+    }
+
     pub(super) fn prepare(self, source: &str) -> String {
         match self {
             Self::Original => source.to_owned(),
@@ -83,14 +91,44 @@ fn r08_string_explicit_outside_project() {
 }
 
 #[test]
-#[ignore = "D10 R08 reversed generic worker is an adjacent legal but unadmitted caller control"]
+#[ignore = "D10 R08 adjacent legal reversed worker: exact known MissingFact boundary, not supported"]
 fn r08_string_reversed_worker_outside_single() {
     inspect(Case::String, false, false, false, true, Variant::Reversed);
 }
 #[test]
-#[ignore = "D10 R08 reversed generic worker is an adjacent legal but unadmitted caller control"]
+#[ignore = "D10 R08 adjacent legal reversed worker: exact known MissingFact boundary, not supported"]
 fn r08_string_reversed_worker_outside_project() {
     inspect(Case::String, false, true, false, true, Variant::Reversed);
+}
+
+/// Exact actual negative boundary (not a successful Compatibility program).
+/// Names/types and ordinary ownership are checked before this observer.
+pub(super) fn assert_reversed_boundary(
+    lowered: Result<(Program, FunctionId), crate::ssa::lowering_support::LoweringError>,
+    routes: &Counts,
+    visited: bool,
+    span: Span,
+    sources: &SourceMap,
+) {
+    use crate::ssa::lowering_support::LoweringErrorKind;
+    assert!(
+        visited,
+        "actual worker must have reached the route classifier"
+    );
+    let error = match lowered {
+        Err(error) => error,
+        Ok(_) => panic!("newly supported reversed worker requires a distinct delivery review"),
+    };
+    assert_eq!(error.kind, LoweringErrorKind::MissingFact);
+    assert_eq!(error.span, Some(span));
+    assert_eq!(sources.slice(span), Ok("if (flag) b else a"));
+    assert!(
+        routes.is_empty(),
+        "failed Unit has no completed canonical route receipt"
+    );
+    println!(
+        "R08 adjacent reversed worker: exact {error:?} at authored control; ordinary names/types/ownership clean, SSA/LLVM/native not executed"
+    );
 }
 
 pub(super) fn assert_caller(
