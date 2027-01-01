@@ -51,18 +51,6 @@ fn run_kovenc(args: &[&str]) -> Output {
 fn cli_rejects_v06_unsupported_combinations() {
     let cases = [
         (
-            "inout_str_nullable_ret",
-            "fun bad(inout s: String): Int? { s = s + \"!\"; return 1 }\n",
-            "bad",
-            "inout String parameters are only supported on Unit-, scalar-, POD-struct-, or opaque-handle-returning functions",
-        ),
-        (
-            "inout_str_str_ret",
-            "fun bad(inout s: String): String { s = s + \"!\"; return \"x\" }\n",
-            "bad",
-            "inout String parameters are only supported on Unit-, scalar-, POD-struct-, or opaque-handle-returning functions",
-        ),
-        (
             "cb_inout_handle",
             "class Item(var n: Int)\nfun bad(cb: (inout Item) -> Int): Int { var x = Item(1); return cb(x) }\n",
             "bad",
@@ -78,13 +66,7 @@ fn cli_rejects_v06_unsupported_combinations() {
             "cb_non_pod_class_ret",
             "class Item(var n: Int)\nfun bad(cb: (Int) -> Item): Int { val x = cb(1); return x.n }\n",
             "bad",
-            "callback return type currently supports Unit, fixed-width integers, Boolean, Char, Float, Double, String, POD value classes, and nullable scalars/POD value classes",
-        ),
-        (
-            "cb_nullable_string_ret",
-            "fun bad(cb: (Int) -> String?): Int { val s = cb(1); return if (s == null) 0 else 1 }\n",
-            "bad",
-            "callback return type currently supports Unit, fixed-width integers, Boolean, Char, Float, Double, String, POD value classes, and nullable scalars/POD value classes",
+            "callback return type currently supports Unit, fixed-width integers, Boolean, Char, Float, Double, String, String?, POD value classes, and nullable scalars/POD value classes",
         ),
     ];
 

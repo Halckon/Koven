@@ -8,22 +8,21 @@ mod helpers;
 mod out_helpers;
 #[path = "c_library_lowering_pod.rs"]
 mod pod_helpers;
+#[path = "c_library_lowering_sig.rs"]
+mod sig_helpers;
 
 use std::path::Path;
 
 use inkwell::{
     AddressSpace, IntPredicate,
-    attributes::{Attribute, AttributeLoc},
     context::Context,
-    module::Linkage,
     targets::FileType,
-    types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum},
-    values::{BasicMetadataValueEnum, FunctionValue, PointerValue, ValueKind},
+    values::{BasicMetadataValueEnum, PointerValue, ValueKind},
 };
 use lang_frontend::source::SourceMap;
 
 use crate::{
-    c_abi::{CArgExtension, CLibraryExportPlan, CParamPassing, CResultPlan, CScalarType},
+    c_abi::{CLibraryExportPlan, CParamPassing, CResultPlan, CScalarType},
     llvm::runtime::AbortMessage,
     ssa::model::Program,
 };
@@ -78,33 +77,8 @@ pub(crate) fn emit_verified_library_object(
         .map_err(|error| LlvmAdapterError::Object(format!("write library object: {error}")))
 }
 
-fn c_scalar_basic_type<'ctx>(context: &'ctx Context, scalar: CScalarType) -> BasicTypeEnum<'ctx> {
-    match scalar {
-        CScalarType::Bool => context.bool_type().into(),
-        CScalarType::Int8 | CScalarType::Uint8 => context.i8_type().into(),
-        CScalarType::Int16 | CScalarType::Uint16 => context.i16_type().into(),
-        CScalarType::Char | CScalarType::Int32 | CScalarType::Uint32 => context.i32_type().into(),
-        CScalarType::Int64 | CScalarType::Uint64 => context.i64_type().into(),
-        CScalarType::Float32 => context.f32_type().into(),
-        CScalarType::Float64 => context.f64_type().into(),
-    }
-}
-
-fn apply_ext_attr(
-    context: &Context,
-    function: FunctionValue<'_>,
-    loc: AttributeLoc,
-    ext: CArgExtension,
-) {
-    if let Some(name) = ext.llvm_attribute_name() {
-        let kind = Attribute::get_named_enum_kind_id(name);
-        if kind != 0 {
-            function.add_attribute(loc, context.create_enum_attribute(kind, 0));
-        }
-    }
-}
-
 use out_helpers::InOutWritebackKind;
+use sig_helpers::{DeclaredWrapper, c_scalar_basic_type};
 
 impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
     pub(super) fn define_c_export_wrappers(
@@ -113,7 +87,6 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
     ) -> Result<(), LlvmAdapterError> {
         let builder = self.context.create_builder();
         let ptr_type = self.context.ptr_type(AddressSpace::default());
-        let size_type = self.runtime.size_type();
         for export in &export_plan.exports {
             let internal_id = export.internal_function.ok_or_else(|| {
                 LlvmAdapterError::Build(format!(
@@ -132,202 +105,12 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 })?
                 .value;
 
-            let mut param_types: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::new();
-            for param in &export.parameters {
-                match param.passing {
-                    CParamPassing::ByValue => {
-                        let scalar = param.ty.ok_or_else(|| {
-                            LlvmAdapterError::Build("missing scalar type for ByValue param".into())
-                        })?;
-                        param_types.push(c_scalar_basic_type(self.context, scalar).into());
-                    }
-                    CParamPassing::InOutPointer
-                    | CParamPassing::NullableScalarPtr
-                    | CParamPassing::PodStructConstPtr(_)
-                    | CParamPassing::PodStructInOutPtr(_)
-                    | CParamPassing::NullablePodStructPtr(_)
-                    | CParamPassing::OpaqueHandlePtr(_)
-                    | CParamPassing::OpaqueHandleInOutPtr(_) => {
-                        param_types.push(ptr_type.into());
-                    }
-                    CParamPassing::StringView
-                    | CParamPassing::ScalarSliceView
-                    | CParamPassing::PodStructSliceView(_) => {
-                        param_types.push(ptr_type.into());
-                        param_types.push(size_type.into());
-                    }
-                    CParamPassing::CallbackFn(_) => {
-                        param_types.push(ptr_type.into());
-                        param_types.push(ptr_type.into());
-                    }
-                    CParamPassing::InOutStringBuffer => {
-                        param_types.push(ptr_type.into());
-                        param_types.push(size_type.into());
-                        param_types.push(ptr_type.into());
-                    }
-                }
-            }
-
-            match export.result {
-                CResultPlan::StringBuffer => {
-                    param_types.push(ptr_type.into());
-                    param_types.push(size_type.into());
-                    param_types.push(ptr_type.into());
-                }
-                CResultPlan::NullableScalarOut { .. }
-                | CResultPlan::PodStructOut { .. }
-                | CResultPlan::NullablePodStructOut { .. } => {
-                    param_types.push(ptr_type.into());
-                }
-                CResultPlan::Direct { .. } | CResultPlan::OpaqueHandleOut { .. }
-                    if export.has_inout_string() =>
-                {
-                    param_types.push(ptr_type.into());
-                }
-                CResultPlan::Void
-                | CResultPlan::Direct { .. }
-                | CResultPlan::OpaqueHandleOut { .. } => {}
-            }
-
-            let fn_type = if export.has_inout_string() {
-                self.context.i32_type().fn_type(&param_types, false)
-            } else {
-                match export.result {
-                    CResultPlan::Void | CResultPlan::PodStructOut { .. } => {
-                        self.context.void_type().fn_type(&param_types, false)
-                    }
-                    CResultPlan::Direct { ty, .. } => {
-                        c_scalar_basic_type(self.context, ty).fn_type(&param_types, false)
-                    }
-                    CResultPlan::StringBuffer => {
-                        self.context.i32_type().fn_type(&param_types, false)
-                    }
-                    CResultPlan::NullableScalarOut { .. }
-                    | CResultPlan::NullablePodStructOut { .. } => {
-                        self.context.bool_type().fn_type(&param_types, false)
-                    }
-                    CResultPlan::OpaqueHandleOut { .. } => ptr_type.fn_type(&param_types, false),
-                }
-            };
-
-            let wrapper =
-                self.llvm
-                    .add_function(&export.export_name, fn_type, Some(Linkage::External));
-
-            // Intentionally do NOT attach `nonnull` on pointer parameters so LLVM
-            // cannot fold away our runtime null-pointer boundary checks.
-            let mut phys_idx = 0u32;
-            for param in &export.parameters {
-                match param.passing {
-                    CParamPassing::ByValue
-                    | CParamPassing::InOutPointer
-                    | CParamPassing::NullableScalarPtr
-                    | CParamPassing::PodStructConstPtr(_)
-                    | CParamPassing::PodStructInOutPtr(_)
-                    | CParamPassing::NullablePodStructPtr(_)
-                    | CParamPassing::OpaqueHandlePtr(_)
-                    | CParamPassing::OpaqueHandleInOutPtr(_) => {
-                        if let Some(llvm_param) = wrapper.get_nth_param(phys_idx) {
-                            llvm_param.set_name(&param.name);
-                        }
-                        apply_ext_attr(
-                            self.context,
-                            wrapper,
-                            AttributeLoc::Param(phys_idx),
-                            param.extension,
-                        );
-                        phys_idx += 1;
-                    }
-                    CParamPassing::StringView
-                    | CParamPassing::ScalarSliceView
-                    | CParamPassing::PodStructSliceView(_) => {
-                        if let Some(ptr_param) = wrapper.get_nth_param(phys_idx) {
-                            ptr_param.set_name(&format!("{}_ptr", param.name));
-                        }
-                        if let Some(len_param) = wrapper.get_nth_param(phys_idx + 1) {
-                            len_param.set_name(&format!("{}_len", param.name));
-                        }
-                        phys_idx += 2;
-                    }
-                    CParamPassing::CallbackFn(_) => {
-                        if let Some(fn_param) = wrapper.get_nth_param(phys_idx) {
-                            fn_param.set_name(&format!("{}_fn", param.name));
-                        }
-                        if let Some(data_param) = wrapper.get_nth_param(phys_idx + 1) {
-                            data_param.set_name(&format!("{}_data", param.name));
-                        }
-                        phys_idx += 2;
-                    }
-                    CParamPassing::InOutStringBuffer => {
-                        for (offset, suffix) in [(0, "ptr"), (1, "cap"), (2, "len")] {
-                            if let Some(p) = wrapper.get_nth_param(phys_idx + offset) {
-                                p.set_name(&format!("{}_{suffix}", param.name));
-                            }
-                        }
-                        phys_idx += 3;
-                    }
-                }
-            }
-            let out_buf_base = if export.result == CResultPlan::StringBuffer {
-                let base = phys_idx;
-                if let Some(p) = wrapper.get_nth_param(base) {
-                    p.set_name("out_ptr");
-                }
-                if let Some(p) = wrapper.get_nth_param(base + 1) {
-                    p.set_name("out_cap");
-                }
-                if let Some(p) = wrapper.get_nth_param(base + 2) {
-                    p.set_name("out_len");
-                }
-                Some(base)
-            } else {
-                None
-            };
-            let out_nullable_idx = if matches!(
-                export.result,
-                CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. }
-            ) {
-                let idx = phys_idx;
-                if let Some(p) = wrapper.get_nth_param(idx) {
-                    p.set_name("out_val");
-                }
-                Some(idx)
-            } else {
-                None
-            };
-            let out_pod_idx = if matches!(export.result, CResultPlan::PodStructOut { .. })
-                || (export.has_inout_string()
-                    && matches!(
-                        export.result,
-                        CResultPlan::Direct { .. } | CResultPlan::OpaqueHandleOut { .. }
-                    )) {
-                let idx = phys_idx;
-                if let Some(p) = wrapper.get_nth_param(idx) {
-                    p.set_name("out_val");
-                }
-                Some(idx)
-            } else {
-                None
-            };
-            match export.result {
-                CResultPlan::Direct { extension, .. } if !export.has_inout_string() => {
-                    apply_ext_attr(self.context, wrapper, AttributeLoc::Return, extension);
-                }
-                CResultPlan::Direct { .. } => {}
-                CResultPlan::NullableScalarOut { .. }
-                | CResultPlan::NullablePodStructOut { .. } => {
-                    apply_ext_attr(
-                        self.context,
-                        wrapper,
-                        AttributeLoc::Return,
-                        CArgExtension::for_scalar(export.target, CScalarType::Bool),
-                    );
-                }
-                CResultPlan::Void
-                | CResultPlan::StringBuffer
-                | CResultPlan::PodStructOut { .. }
-                | CResultPlan::OpaqueHandleOut { .. } => {}
-            }
+            let DeclaredWrapper {
+                function: wrapper,
+                out_buf_base,
+                out_nullable_idx,
+                out_pod_idx,
+            } = self.declare_c_export_wrapper(export)?;
 
             let entry_bb = self.context.append_basic_block(wrapper, "entry");
             builder.position_at_end(entry_bb);
@@ -383,6 +166,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     | CParamPassing::PodStructSliceView(_)
                     | CParamPassing::PodStructInOutPtr(_)
                     | CParamPassing::OpaqueHandlePtr(_)
+                    | CParamPassing::NullableOpaqueHandlePtr(_)
                     | CParamPassing::OpaqueHandleInOutPtr(_) => {
                         let ssa_ty = param.ssa_type.ok_or_else(|| {
                             LlvmAdapterError::Build("missing SSA slot type".into())
@@ -834,6 +618,16 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             &param.name,
                         )?);
                     }
+                    CParamPassing::NullableOpaqueHandlePtr(_) => {
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("nullable handle")
+                            .into_pointer_value();
+                        phys_arg_idx += 1;
+                        let slot = param_slots[idx].expect("NullableOpaqueHandlePtr slot");
+                        builder.build_store(slot, raw_ptr)?;
+                        call_args.push(slot.into());
+                    }
                     CParamPassing::OpaqueHandleInOutPtr(_) => {
                         let pp = wrapper
                             .get_nth_param(phys_arg_idx)
@@ -935,12 +729,40 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         builder.build_return(Some(&status))?;
                     }
                 }
-                CResultPlan::StringBuffer => {
+                CResultPlan::StringBuffer | CResultPlan::NullableStringBuffer => {
+                    let inout_status = if inout_string_writebacks.is_empty() {
+                        None
+                    } else {
+                        Some(self.lower_inout_string_writebacks(
+                            &builder,
+                            wrapper,
+                            &inout_string_writebacks,
+                        )?)
+                    };
                     let out_buf =
                         out_buf_params.expect("StringBuffer return always has out_buf_params");
-                    self.lower_string_buffer_return(&builder, wrapper, export, call_site, out_buf)?;
+                    self.lower_string_buffer_return(
+                        &builder,
+                        wrapper,
+                        export,
+                        call_site,
+                        out_buf,
+                        (
+                            export.result == CResultPlan::NullableStringBuffer,
+                            inout_status,
+                        ),
+                    )?;
                 }
                 CResultPlan::NullableScalarOut { ty } => {
+                    let inout_status = if inout_string_writebacks.is_empty() {
+                        None
+                    } else {
+                        Some(self.lower_inout_string_writebacks(
+                            &builder,
+                            wrapper,
+                            &inout_string_writebacks,
+                        )?)
+                    };
                     let out_val = out_nullable_ptr
                         .expect("NullableScalarOut return always has out_val pointer");
                     self.lower_nullable_return(
@@ -948,11 +770,20 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         wrapper,
                         export,
                         call_site,
-                        (ty == CScalarType::Bool, None),
+                        (ty == CScalarType::Bool, None, inout_status),
                         out_val,
                     )?;
                 }
                 CResultPlan::NullablePodStructOut { struct_index } => {
+                    let inout_status = if inout_string_writebacks.is_empty() {
+                        None
+                    } else {
+                        Some(self.lower_inout_string_writebacks(
+                            &builder,
+                            wrapper,
+                            &inout_string_writebacks,
+                        )?)
+                    };
                     let out_val = out_nullable_ptr
                         .expect("NullablePodStructOut return always has out_val pointer");
                     let pod_bool_out = export_plan.pod_structs[struct_index]
@@ -963,7 +794,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         wrapper,
                         export,
                         call_site,
-                        (false, pod_bool_out),
+                        (false, pod_bool_out, inout_status),
                         out_val,
                     )?;
                 }
@@ -981,7 +812,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         &inout_string_writebacks,
                     )?;
                 }
-                CResultPlan::OpaqueHandleOut { .. } => {
+                CResultPlan::OpaqueHandleOut { .. }
+                | CResultPlan::NullableOpaqueHandleOut { .. } => {
                     self.lower_opaque_handle_return(
                         &builder,
                         wrapper,
@@ -989,6 +821,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         call_site,
                         out_pod_ptr,
                         &inout_string_writebacks,
+                        matches!(export.result, CResultPlan::NullableOpaqueHandleOut { .. }),
                     )?;
                 }
             }

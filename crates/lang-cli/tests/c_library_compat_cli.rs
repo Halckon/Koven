@@ -196,7 +196,7 @@ fn cli_builds_const_unit_library_and_links_with_cpp17_host() {
 const REJECTION_SOURCE: &str = r#"
 fun okA(x: Int): Int = x + 1
 fun okB(x: Int): Int = x + 2
-fun badInoutStr(inout s: String): Unit { s = "hi" }
+fun badInoutStr(inout s: List<Int>): Unit {}
 "#;
 
 #[test]

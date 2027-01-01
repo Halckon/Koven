@@ -728,4 +728,20 @@ mod tests {
             "{shared_pc}"
         );
     }
+
+    #[test]
+    fn safe_tool_path_and_shell_quote_handle_leading_dash_spaces_and_single_quotes() {
+        use super::{safe_tool_path, shell_quote_if_needed};
+
+        assert_eq!(
+            safe_tool_path(Path::new("-out/libfoo.a")),
+            PathBuf::from("./-out/libfoo.a")
+        );
+        assert_eq!(
+            safe_tool_path(Path::new("/abs/-out/libfoo.a")),
+            PathBuf::from("/abs/-out/libfoo.a")
+        );
+        assert_eq!(shell_quote_if_needed("-I/tmp/dist,v1"), "-I/tmp/dist,v1");
+        assert_eq!(shell_quote_if_needed("-I/tmp/a b'c"), "'-I/tmp/a b'\\''c'");
+    }
 }

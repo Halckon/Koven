@@ -7,7 +7,7 @@ use super::{
     CPodFieldType, CPodStructDef, CResultPlan, symbols,
 };
 
-fn fresh_c_param_name(
+pub(super) fn fresh_c_param_name(
     base: &str,
     typedef_names: &BTreeSet<&str>,
     used: &mut BTreeSet<String>,
@@ -202,6 +202,12 @@ impl CFnAbiPlan {
                         param.name, opaque_handles[idx].c_typedef
                     ));
                 }
+                CParamPassing::NullableOpaqueHandlePtr(idx) => {
+                    notes.push(format!(
+                        "{} nullable const {}*",
+                        param.name, opaque_handles[idx].c_typedef
+                    ));
+                }
                 CParamPassing::OpaqueHandleInOutPtr(idx) => {
                     notes.push(format!(
                         "{} non-null inout {}** (*arg non-null)",
@@ -210,25 +216,64 @@ impl CFnAbiPlan {
                 }
                 CParamPassing::CallbackFn(idx) => {
                     let cb = &callbacks[idx];
-                    let mut flags = Vec::new();
+                    let mut flags: Vec<String> = Vec::new();
                     let ret_pod_idx = cb.ret_pod_struct.map(|(i, _)| i).or(match cb.ret_nullable {
                         Some((super::CCallbackNullableRet::PodStruct(i), _)) => Some(i),
                         _ => None,
                     });
                     if cb.ret_string.is_some() {
-                        flags.push("2-stage UTF-8 out buffer, 0=ok/1=buffer_too_small");
+                        if cb.ret_string_nullable {
+                            flags.push(
+                                "2-stage nullable UTF-8 out buffer, 0=ok/1=buffer_too_small/2=null"
+                                    .to_owned(),
+                            );
+                        } else {
+                            flags.push(
+                                "2-stage UTF-8 out buffer, 0=ok/1=buffer_too_small".to_owned(),
+                            );
+                        }
                     } else if cb.ret_pod_struct.is_some() || cb.ret_nullable.is_some() {
-                        flags.push("writes non-null out_val");
+                        flags.push("writes non-null out_val".to_owned());
                     }
                     if cb.has_bool_return()
                         || ret_pod_idx.is_some_and(|i| pod_structs[i].has_bool_field(pod_structs))
                     {
-                        flags.push("bool-normalized");
+                        flags.push("bool-normalized".to_owned());
                     }
                     if cb.needs_unicode_check()
                         || ret_pod_idx.is_some_and(|i| pod_structs[i].has_char_field(pod_structs))
                     {
-                        flags.push("Unicode");
+                        flags.push("Unicode".to_owned());
+                    }
+                    let mut c_arg_idx = 0usize;
+                    for cb_param in &cb.params {
+                        match cb_param.kind {
+                            super::CCallbackParamKind::OpaqueHandle(h) => {
+                                flags.push(format!(
+                                    "arg{c_arg_idx} non-null const {}*",
+                                    opaque_handles[h].c_typedef
+                                ));
+                                c_arg_idx += 1;
+                            }
+                            super::CCallbackParamKind::NullableOpaqueHandle(h) => {
+                                flags.push(format!(
+                                    "arg{c_arg_idx} nullable const {}*",
+                                    opaque_handles[h].c_typedef
+                                ));
+                                c_arg_idx += 1;
+                            }
+                            super::CCallbackParamKind::StringView
+                            | super::CCallbackParamKind::ScalarSliceView(_)
+                            | super::CCallbackParamKind::PodStructSliceView(_) => {
+                                c_arg_idx += 2;
+                            }
+                            super::CCallbackParamKind::Scalar(_)
+                            | super::CCallbackParamKind::NullableScalar(_)
+                            | super::CCallbackParamKind::PodStruct(_)
+                            | super::CCallbackParamKind::NullablePodStruct(_) => {
+                                c_arg_idx += 1;
+                            }
+                        }
                     }
                     let extra = if flags.is_empty() {
                         String::new()
@@ -243,23 +288,59 @@ impl CFnAbiPlan {
             }
         }
         if self.has_inout_string() {
-            if matches!(
+            if matches!(self.result, CResultPlan::OpaqueHandleOut { .. }) {
+                notes.push(
+                    "writes non-null out_val (even on 1=buffer_too_small; caller must release)"
+                        .to_owned(),
+                );
+            } else if matches!(
                 self.result,
-                CResultPlan::Direct { .. }
-                    | CResultPlan::PodStructOut { .. }
-                    | CResultPlan::OpaqueHandleOut { .. }
+                CResultPlan::Direct { .. } | CResultPlan::PodStructOut { .. }
             ) {
                 notes.push("writes non-null out_val".to_owned());
             }
-            notes.push("returns 0=ok/1=buffer_too_small".to_owned());
+            if self.result == CResultPlan::StringBuffer {
+                notes.push("returns 0=ok/1=buffer_too_small (out_len non-null)".to_owned());
+            } else if self.result == CResultPlan::NullableStringBuffer {
+                notes.push(
+                    "returns 0=ok/1=buffer_too_small/2=null/3=buffer_too_small+null (out_len non-null; untouched on 2/3)"
+                        .to_owned(),
+                );
+            } else if let CResultPlan::NullableOpaqueHandleOut { handle_index } = self.result {
+                notes.push(format!(
+                    "returns 0=ok/1=buffer_too_small/2=null/3=buffer_too_small+null (writes non-null owned handle to out_val on 0/1; release with {}; untouched on 2/3)",
+                    opaque_handles[handle_index].free_symbol
+                ));
+            } else if matches!(
+                self.result,
+                CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. }
+            ) {
+                notes.push(
+                    "returns 0=ok/1=buffer_too_small/2=null/3=buffer_too_small+null (writes non-null out_val on 0/1; untouched on 2/3)"
+                        .to_owned(),
+                );
+            } else {
+                notes.push("returns 0=ok/1=buffer_too_small".to_owned());
+            }
         }
         match self.result {
-            CResultPlan::StringBuffer => {
+            CResultPlan::StringBuffer if !self.has_inout_string() => {
                 notes.push("returns 0=ok/1=buffer_too_small (out_len non-null)".to_owned());
             }
-            CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. } => {
+            CResultPlan::StringBuffer => {}
+            CResultPlan::NullableStringBuffer if !self.has_inout_string() => {
+                notes.push(
+                    "returns 0=ok/1=buffer_too_small/2=null (out_len non-null; untouched on 2)"
+                        .to_owned(),
+                );
+            }
+            CResultPlan::NullableStringBuffer => {}
+            CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. }
+                if !self.has_inout_string() =>
+            {
                 notes.push("returns true if written to non-null out_val".to_owned());
             }
+            CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. } => {}
             CResultPlan::PodStructOut { .. } if !self.has_inout_string() => {
                 notes.push("writes non-null out_val".to_owned());
             }
@@ -269,6 +350,13 @@ impl CFnAbiPlan {
                     opaque_handles[handle_index].free_symbol
                 ));
             }
+            CResultPlan::NullableOpaqueHandleOut { handle_index } if !self.has_inout_string() => {
+                notes.push(format!(
+                    "returns nullable owned handle; release non-null with {}",
+                    opaque_handles[handle_index].free_symbol
+                ));
+            }
+            CResultPlan::NullableOpaqueHandleOut { .. } => {}
             CResultPlan::PodStructOut { .. } | CResultPlan::Void | CResultPlan::Direct { .. } => {}
         }
         if notes.is_empty() {
@@ -350,7 +438,8 @@ impl CFnAbiPlan {
                         pod_structs[idx].name
                     )
                 }
-                CParamPassing::OpaqueHandlePtr(idx) => {
+                CParamPassing::OpaqueHandlePtr(idx)
+                | CParamPassing::NullableOpaqueHandlePtr(idx) => {
                     let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
                     format!("const {} *{name}", opaque_handles[idx].c_typedef)
                 }
@@ -377,7 +466,7 @@ impl CFnAbiPlan {
             })
             .collect();
         match self.result {
-            CResultPlan::StringBuffer => {
+            CResultPlan::StringBuffer | CResultPlan::NullableStringBuffer => {
                 let out_ptr = fresh_c_param_name("out_ptr", &typedef_names, &mut used_names);
                 let out_cap = fresh_c_param_name("out_cap", &typedef_names, &mut used_names);
                 let out_len = fresh_c_param_name("out_len", &typedef_names, &mut used_names);
@@ -398,7 +487,10 @@ impl CFnAbiPlan {
                 let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
                 parts.push(format!("{} *{out_val}", ty.c_type_name()));
             }
-            CResultPlan::OpaqueHandleOut { handle_index } if self.has_inout_string() => {
+            CResultPlan::OpaqueHandleOut { handle_index }
+            | CResultPlan::NullableOpaqueHandleOut { handle_index }
+                if self.has_inout_string() =>
+            {
                 let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
                 parts.push(format!(
                     "{} **{out_val}",
@@ -407,7 +499,8 @@ impl CFnAbiPlan {
             }
             CResultPlan::Void
             | CResultPlan::Direct { .. }
-            | CResultPlan::OpaqueHandleOut { .. } => {}
+            | CResultPlan::OpaqueHandleOut { .. }
+            | CResultPlan::NullableOpaqueHandleOut { .. } => {}
         }
         let params = if parts.is_empty() {
             "void".to_owned()
@@ -415,7 +508,10 @@ impl CFnAbiPlan {
             parts.join(", ")
         };
         let ret_ty = match self.result {
-            CResultPlan::OpaqueHandleOut { handle_index } if !self.has_inout_string() => {
+            CResultPlan::OpaqueHandleOut { handle_index }
+            | CResultPlan::NullableOpaqueHandleOut { handle_index }
+                if !self.has_inout_string() =>
+            {
                 format!("{} *", opaque_handles[handle_index].c_typedef)
             }
             _ => self.c_return_type_name().to_owned(),
