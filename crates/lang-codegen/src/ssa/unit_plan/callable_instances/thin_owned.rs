@@ -325,7 +325,9 @@ impl CallablePlanner<'_> {
                     if *owner == caller && *expression == argument))
                 .ok_or_else(miss)?,
         };
-        if !self.plan.thin_owned_declarations.insert(declaration) {
+        if matches!(exit, ThinOwnedExit::Relay { .. })
+            && !self.plan.thin_owned_declarations.insert(declaration)
+        {
             return Err(refused());
         }
         resolved.key.callable_arguments.push((0, token));

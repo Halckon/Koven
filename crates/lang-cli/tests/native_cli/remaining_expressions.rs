@@ -798,5 +798,23 @@ fun main(): Unit {
 "#,
             "77\n",
         ),
+        (
+            r#"fun apply(own f: move () -> Int): Int = f()
+fun dbl(x: Int): Int = x * 2
+fun wrapExpr(): Int = 10 + apply(move { 32 })
+fun wrapReturn(): Int {
+    return apply(move { 99 })
+}
+fun main(): Unit {
+    println("${apply(move { 42 })}")
+    val x = 1 + apply(move { 41 })
+    println("${x}")
+    println("${wrapExpr()}")
+    println("${dbl(apply(move { 21 }))}")
+    println("${wrapReturn()}")
+}
+"#,
+            "42\n42\n42\n42\n99\n",
+        ),
     ]);
 }
