@@ -415,3 +415,22 @@ fn indexed_owned_value_field_loans_do_not_alias_sibling_paths_or_sources() {
         assert_ne!(row.4, other.4);
     }
 }
+
+impl super::RefineDropIndex {
+    pub(in crate::ssa::refine) fn non_source_inout_handoff<'a>(
+        &self,
+        call: UnitExpressionId,
+        facts: &'a [lang_frontend::ownership_checking::UnitBorrowCallHandoffFact],
+    ) -> Option<&'a lang_frontend::ownership_checking::UnitBorrowCallHandoffFact> {
+        let rows = self.non_source_inout_handoffs.get_or_init(|| {
+            let mut rows = std::collections::HashMap::new();
+            for (ordinal, fact) in facts.iter().enumerate() {
+                rows.entry(fact.source_loan().call())
+                    .and_modify(|entry| *entry = None)
+                    .or_insert(Some(ordinal));
+            }
+            rows
+        });
+        facts.get((*rows.get(&call)?)?)
+    }
+}
