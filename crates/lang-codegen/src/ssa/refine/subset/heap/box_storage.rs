@@ -5,7 +5,7 @@ use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::ConstructionRootKind,
     type_checking::{
-        IntrinsicTypeConstructor, ParameterMode, UnitAggregateProjectionKind,
+        IntrinsicTypeConstructor, ParameterMode, RcOperationKind, UnitAggregateProjectionKind,
         UnitAggregateProjectionReceiver, UnitConstructionTarget, UnitTypeId, UnitTypeKind,
     },
 };
@@ -68,6 +68,12 @@ impl Checker<'_, '_> {
                     .is_some()
                 {
                     return self.lent_handle_type(root) == Some(access.box_type);
+                }
+                if self.inputs.typed.rc_operation(self.id(root)).is_some() {
+                    return self.rc_operation_on_owner(root).is_some_and(|operation| {
+                        operation.kind() == RcOperationKind::Value
+                            && self.c(operation.payload_type()) == access.box_type
+                    });
                 }
                 self.reference(root).is_some_and(|symbol| {
                     self.known.contains(&symbol) && self.view_symbols.contains(&symbol)

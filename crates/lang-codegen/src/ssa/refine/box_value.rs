@@ -8,8 +8,9 @@ use lang_frontend::{
     },
     parser::Expression,
     type_checking::{
-        ExpressionCategory, IntrinsicTypeConstructor, ParameterMode, UnitAggregateProjectionKind,
-        UnitCallReceiverOrigin, UnitConstructionTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
+        ExpressionCategory, IntrinsicTypeConstructor, ParameterMode, RcOperationKind,
+        UnitAggregateProjectionKind, UnitCallReceiverOrigin, UnitConstructionTarget,
+        UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -152,7 +153,11 @@ impl RefineInputs<'_> {
                 if self
                     .typed
                     .aggregate_projection(id(owner_expression))
-                    .is_some_and(|field| field.kind() == UnitAggregateProjectionKind::Field) =>
+                    .is_some_and(|field| field.kind() == UnitAggregateProjectionKind::Field)
+                    || self
+                        .typed
+                        .rc_operation(id(owner_expression))
+                        .is_some_and(|operation| operation.kind() == RcOperationKind::Value) =>
             {
                 BoxValueOwner::Lent
             }
