@@ -3,18 +3,18 @@ use super::RefineInputs;
 use crate::ssa::borrow_result_support::non_source_inout::{self, NonSourceInoutCallProof};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
-    name_resolution::{UnitReferenceTarget, UnitSymbolId},
+    name_resolution::{ScopeKind, SymbolKind, UnitReferenceTarget, UnitSymbolId},
     ownership_checking::{
         BorrowBindingStorage, LoanKind, OwnershipBindingKind, UnitCallArgumentOwnershipKind,
         UnitDropPoint, UnitLoanTarget,
     },
     parser::{
-        AssignmentOperator, Expression, Item, NameMarker, ParameterModeMarker, Statement,
-        VariableKind,
+        AssignmentOperator, Expression, FunctionBody, FunctionForm, Item, NameMarker,
+        ParameterModeMarker, Statement, StringPart, VariableKind,
     },
     type_checking::{
-        BuiltinType, CallableResultSource, ExpressionCategory, ParameterMode, UnitCallTarget,
-        UnitCallableTarget, UnitExpressionId, UnitStatementId,
+        BuiltinType, CallableResultSource, ExpressionCategory, ParameterMode, StringOperationKind,
+        UnitCallTarget, UnitCallableTarget, UnitExpressionId, UnitStatementId,
     },
 };
 
@@ -59,13 +59,89 @@ impl RefineInputs<'_> {
         else {
             return None;
         };
+        let names = i.names.names();
+        let name_unit = names.source_units().get(i.source_unit.index())?;
+        let source_unit = names.index().source_units().get(i.source_unit.index())?;
+        if source_unit.id() != i.source_unit
+            || source_unit.source_id() != i.parsed.source_id()
+            || name_unit.source_unit() != i.source_unit
+        {
+            return None;
+        }
+        let caller = i.source_plan.source(i.source_token)?;
+        let UnitCallableTarget::Declaration(caller_decl) = caller.target() else {
+            return None;
+        };
+        if caller.is_specialized() || caller.deinit_owner().is_some() {
+            return None;
+        }
+        let ordinary = |decl: lang_frontend::name_resolution::DeclarationId| {
+            let row = names.index().declarations().get(decl.index())?;
+            let signature = i.typed.signatures().declaration(decl)?.callable()?;
+            if row.id() != decl
+                || row.kind() != SymbolKind::Function
+                || row.source_unit() != i.source_unit
+                || signature.target() != UnitCallableTarget::Declaration(decl)
+                || signature.name_span() != row.name_span()
+                || signature.receiver().is_some()
+                || signature.extension_receiver_symbol().is_some()
+                || !signature.has_body()
+                || !signature.type_parameters().is_empty()
+                || signature.return_type() != i.return_type
+                || signature.result_source() != CallableResultSource::Owned
+            {
+                return None;
+            }
+            let item = ast.items().get(row.root()).ok()?;
+            let Item::Function {
+                name: NameMarker::Present(name),
+                extension_receiver: None,
+                type_parameters,
+                parameters,
+                form,
+                ..
+            } = item.payload()
+            else {
+                return None;
+            };
+            let block = match form {
+                FunctionForm::ImplicitUnitBlock(block)
+                | FunctionForm::Explicit {
+                    result_source: None,
+                    body: FunctionBody::Block(block),
+                    ..
+                } => *block,
+                _ => return None,
+            };
+            (*name == row.name_span()
+                && type_parameters.is_empty()
+                && item.span().source_id() == i.parsed.source_id())
+            .then_some((row.root(), parameters.as_slice(), signature, block))
+        };
+        let (caller_item, caller_parameters, caller_signature, caller_body) =
+            ordinary(caller_decl)?;
+        if Some(caller_item) != i.function_item
+            || caller_body != body
+            || !caller_parameters.is_empty()
+            || !caller_signature.parameters().is_empty()
+        {
+            return None;
+        }
         let descriptor = i.typed.call(call)?;
         let UnitCallTarget::Declaration(decl) = descriptor.target() else {
             return None;
         };
         let signature = i.typed.signatures().declaration(decl)?.callable()?;
-        let (actual_decl, string, _, _) = non_source_inout::signature(i.typed, signature)?;
+        let (actual_decl, string, formal_source, formal_aux) =
+            non_source_inout::signature(i.typed, signature)?;
+        let declaration = names.index().declarations().get(decl.index())?;
         if decl != actual_decl
+            || declaration.id() != decl
+            || declaration.kind() != SymbolKind::Function
+            || declaration.source_unit() != i.source_unit
+            || declaration.name_span() != signature.name_span()
+            || formal_source.source_unit() != i.source_unit
+            || formal_aux.source_unit() != i.source_unit
             || descriptor.expression() != call
             || descriptor.receiver().is_some()
             || descriptor.aborts()
@@ -79,7 +155,6 @@ impl RefineInputs<'_> {
         }
         let site = i.source_plan.call_site(i.source_token, call)?;
         let key = site.dispatch_key()?;
-        let caller = i.source_plan.source(i.source_token)?;
         if key.target() != UnitCallableTarget::Declaration(decl)
             || key.is_specialized()
             || key.deinit_owner().is_some()
@@ -115,7 +190,6 @@ impl RefineInputs<'_> {
         {
             return None;
         }
-        let names = i.names.names();
         let [callee_ref] =
             names.references_at(i.source_unit, ast.expressions().get(*callee).ok()?.span())
         else {
@@ -143,7 +217,6 @@ impl RefineInputs<'_> {
         if source_root == aux_root {
             return None;
         }
-        let name_unit = names.source_units().get(i.source_unit.index())?;
         let local = |stmt: StatementId, symbol: UnitSymbolId| {
             let Statement::LocalVariable { declaration } =
                 ast.statements().get(stmt).ok()?.payload()
@@ -163,23 +236,75 @@ impl RefineInputs<'_> {
                 .resolution()
                 .symbols()
                 .get(symbol.symbol().index())?;
+            let scope = name_unit.resolution().scopes().get(row.scope().index())?;
             (row.id() == symbol.symbol()
+                && symbol.source_unit() == i.source_unit
+                && row.kind() == SymbolKind::Variable
+                && scope.kind() == ScopeKind::Block
+                && scope.span() == Some(ast.statements().get(body).ok()?.span())
                 && row.span() == *marker
                 && !row.is_synthetic()
                 && i.typed.symbol_type(symbol) == Some(string))
             .then_some((*kind, *initializer))
         };
         let at = |id| UnitExpressionId::new(i.source_unit, id);
+        let literal_clone = |expression: ExpressionId| {
+            let id = at(expression);
+            let Expression::Call {
+                callee,
+                arguments,
+                type_arguments,
+                ..
+            } = ast.expressions().get(expression).ok()?.payload()
+            else {
+                return None;
+            };
+            let Expression::Member {
+                receiver,
+                safe: false,
+                ..
+            } = ast.expressions().get(*callee).ok()?.payload()
+            else {
+                return None;
+            };
+            let descriptor = i.typed.string_operation(id)?;
+            let effect = i.owned.string_effect(id)?;
+            (arguments.is_empty()
+                && type_arguments.is_empty()
+                && matches!(ast.expressions().get(*receiver).ok()?.payload(),
+                    Expression::String { parts } if parts.iter().all(|part| matches!(part, StringPart::Text(_))))
+                && descriptor.expression() == id
+                && descriptor.receiver() == at(*receiver)
+                && descriptor.kind() == StringOperationKind::Clone
+                && !descriptor.is_safe()
+                && descriptor.receiver_mode() == ParameterMode::Borrow
+                && descriptor.result_mode() == ParameterMode::Value
+                && descriptor.receiver_type() == string
+                && descriptor.result_type() == string
+                && effect.expression() == id
+                && effect.receiver() == descriptor.receiver()
+                && effect.receiver_type() == string
+                && effect.result_type() == string
+                && effect.kind() == descriptor.kind()
+                && i.typed.expression_type(at(*receiver)) == Some(string)
+                && i.typed.expression_type(id) == Some(string)
+                && i.typed.expression_category(id) == Some(ExpressionCategory::Temporary))
+                .then_some(())
+        };
         for (statement, symbol, kind) in [
             (*source_decl, source_root, VariableKind::Val),
             (*aux_decl, aux_root, VariableKind::Var),
         ] {
-            if local(statement, symbol)?.0 != kind
+            let (actual_kind, initializer) = local(statement, symbol)?;
+            if actual_kind != kind
+                || literal_clone(initializer).is_none()
                 || i.owned
                     .formed_owned_locals()
                     .binary_search(&symbol)
                     .is_err()
-                || i.owned.binding_kind(symbol) != Some(OwnershipBindingKind::Owned)
+                // Ordinary val/var roots are recorded in formed_owned_locals,
+                // not the parameter/iteration binding descriptor table.
+                || i.owned.binding_kind(symbol).is_some()
             {
                 return None;
             }
@@ -327,6 +452,7 @@ impl RefineInputs<'_> {
         let Expression::Assignment {
             target,
             operator: AssignmentOperator::Assign,
+            value,
             ..
         } = ast
             .expressions()
@@ -336,19 +462,24 @@ impl RefineInputs<'_> {
         else {
             return None;
         };
-        if root(*target) != Some(aux_root) {
+        if root(*target) != Some(aux_root) || literal_clone(*value).is_none() {
             return None;
         }
         // Exact tail: print the still-live result, then move the changed auxiliary
         // and the original source. Neither other loan nor result can escape.
+        let mut consume_target = None;
         for (stmt, expected, mode) in [
             (*print, binding, ParameterMode::Borrow),
             (*consume_aux, aux_root, ParameterMode::Value),
             (*consume_source, source_root, ParameterMode::Value),
         ] {
             let expression = statement_expr(stmt)?;
-            let Expression::Call { arguments, .. } =
-                ast.expressions().get(expression).ok()?.payload()
+            let Expression::Call {
+                callee,
+                arguments,
+                type_arguments,
+                ..
+            } = ast.expressions().get(expression).ok()?.payload()
             else {
                 return None;
             };
@@ -358,19 +489,130 @@ impl RefineInputs<'_> {
             let d = i.typed.call(at(expression))?;
             let [m] = d.arguments() else { return None };
             if root(operand.value) != Some(expected)
+                || !type_arguments.is_empty()
                 || operand.mode_marker.is_some()
                 || operand.named_prefix.is_some()
+                || d.expression() != at(expression)
+                || !d.instance().type_arguments().is_empty()
+                || !i.owned.call_site_was_entered(at(expression))
+                || i.owned.call_may_dispatch(at(expression)) != Some(true)
                 || d.receiver().is_some()
                 || d.aborts()
                 || d.result_source() != CallableResultSource::Owned
                 || d.return_type() != i.return_type
+                || m.argument_index() != 0
+                || m.parameter_index() != 0
+                || m.crosses_thread()
                 || m.mode() != mode
                 || m.parameter_type() != string
-                || (mode == ParameterMode::Borrow && !d.prints_line())
+                || (mode == ParameterMode::Borrow
+                    && (!d.prints_line()
+                        || !matches!(
+                            ast.expressions().get(*callee).ok()?.payload(),
+                            Expression::Name
+                        )))
                 || (mode == ParameterMode::Value
                     && !matches!(d.target(), UnitCallTarget::Declaration(_)))
             {
                 return None;
+            }
+            if mode == ParameterMode::Value {
+                let UnitCallTarget::Declaration(target) = d.target() else {
+                    return None;
+                };
+                let callee_node = ast.expressions().get(*callee).ok()?;
+                let [reference] = names.references_at(i.source_unit, callee_node.span()) else {
+                    return None;
+                };
+                let dispatch = i.source_plan.call_site(i.source_token, at(expression))?;
+                let key = dispatch.dispatch_key()?;
+                let fid = *i.function_ids.get(key)?;
+                if !matches!(callee_node.payload(), Expression::Name)
+                    || reference.source_unit() != i.source_unit
+                    || reference.target() != &UnitReferenceTarget::Declaration(target)
+                    || key.target() != UnitCallableTarget::Declaration(target)
+                    || key.is_specialized()
+                    || key.deinit_owner().is_some()
+                    || !dispatch.delegation().is_empty()
+                    || fid == *i.function_ids.get(caller)?
+                    || consume_target.is_some_and(|previous| previous != (target, fid))
+                {
+                    return None;
+                }
+                consume_target = Some((target, fid));
+                let (_, syntax, sig, consume_body) = ordinary(target)?;
+                let [formal] = sig.parameters() else {
+                    return None;
+                };
+                let [parameter] = syntax else { return None };
+                let formal_root = formal.symbol()?;
+                let NameMarker::Present(marker) = parameter.name else {
+                    return None;
+                };
+                let row = name_unit
+                    .resolution()
+                    .symbols()
+                    .get(formal_root.symbol().index())?;
+                if formal.mode() != ParameterMode::Value
+                    || formal.ty() != string
+                    || !matches!(parameter.mode_marker, Some(ParameterModeMarker::Own(_)))
+                    || formal_root.source_unit() != i.source_unit
+                    || row.id() != formal_root.symbol()
+                    || row.kind() != SymbolKind::ValueParameter
+                    || row.span() != marker
+                    || row.is_synthetic()
+                    || i.typed.symbol_type(formal_root) != Some(string)
+                    || i.owned.binding_kind(formal_root) != Some(OwnershipBindingKind::Owned)
+                {
+                    return None;
+                }
+                let Statement::Block { elements } =
+                    ast.statements().get(consume_body).ok()?.payload()
+                else {
+                    return None;
+                };
+                let [print_stmt] = elements.as_slice() else {
+                    return None;
+                };
+                let print_id = statement_expr(*print_stmt)?;
+                let Expression::Call {
+                    callee,
+                    arguments,
+                    type_arguments,
+                    ..
+                } = ast.expressions().get(print_id).ok()?.payload()
+                else {
+                    return None;
+                };
+                let [arg] = arguments.as_slice() else {
+                    return None;
+                };
+                let print = i.typed.call(at(print_id))?;
+                let [mapping] = print.arguments() else {
+                    return None;
+                };
+                if !matches!(
+                    ast.expressions().get(*callee).ok()?.payload(),
+                    Expression::Name
+                ) || !type_arguments.is_empty()
+                    || arg.mode_marker.is_some()
+                    || arg.named_prefix.is_some()
+                    || root(arg.value) != Some(formal_root)
+                    || print.expression() != at(print_id)
+                    || !print.prints_line()
+                    || print.aborts()
+                    || print.receiver().is_some()
+                    || print.result_source() != CallableResultSource::Owned
+                    || print.return_type() != i.return_type
+                    || !print.instance().type_arguments().is_empty()
+                    || mapping.argument_index() != 0
+                    || mapping.parameter_index() != 0
+                    || mapping.mode() != ParameterMode::Borrow
+                    || mapping.parameter_type() != string
+                    || mapping.crosses_thread()
+                {
+                    return None;
+                }
             }
         }
         let point = UnitDropPoint::AfterStatement(UnitStatementId::new(i.source_unit, *print));
