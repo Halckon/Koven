@@ -174,7 +174,9 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - 仅限显式导出函数涉及的非泛型、非 `Copyable`、非 `boxed` 堆 `class` 类型 `T`（SSA 形态 `HeapOwner { boxed: false }`，`class#d<decl>.u<ty>`）；显式拒绝按值消费句柄参数、`Box<T>` / `Rc<T>`（`boxed: true` 或 `SharedOwner`）、泛型 `class` 及与既有导出符号碰撞的 `Koven_T` / `T_free` 名称。
    - 头文件发射 `typedef struct Koven_T Koven_T;` 与 `KOVEN_API void T_free(Koven_T *handle);`（`NULL` 安全空操作，调用 `koven.drop.t<idx>` 释放底层堆对象，并同步写入 ELF `--version-script` 与 Mach-O 导出符号表）。
    - 共享借用参数 `h: T` 映射为 `const Koven_T *argN`（入口非空校验）；独占借用参数 `inout h: T` 映射为 `Koven_T **argN`（入口双重非空校验 `argN != NULL` 与 `*argN != NULL`，通过入口栈槽传入并在返回后回写 `*argN`）；返回拥有所有权的 `T` 映射为 `Koven_T *fn(...)`。
-3. **Linux x86_64 ELF CI 门禁（已新增 workflow）**：
+3. **只读回调（`fn` + `user_data`，已实现，零前端变更）**：
+   - 首期支持同步借用的 `CallableView` 回调参数（不得在导出函数返回后保留函数指针或 `user_data`，禁止跨越 C 栈帧展开异常），拒绝 `inout` / 独占借用回调、永不返回回调与多返回回调。
+   - C 侧映射为 `(R (*argN_fn)(T..., void *user_data), void *argN_data)`（参数名经 `fresh_c_param_name` 避开 `typedef`）；导出包装器入口校验 `argN_fn != NULL`（空指针触发运行时 `abort()`），在栈上构造 `{ c_fn, user_data }` 上下文，通过内部 LLVM trampoline（`koven.c_abi.cb_trampoline.<idx>`）桥接 `CallableView` 描述符 `{ trampoline, ctx_slot }`，并按平台 ABI 标注 `signext`/`zeroext`、对 `Char` 返回值执行 Unicode 标量校验。
+   - 回调参数与返回类型当前覆盖 `Unit`、8 种定宽整数、`Boolean`、`Char`、`Float`、`Double`（含按需包含 `<stdbool.h>` 与契约注释 `non-null synchronous borrowed callback`）。
+4. **Linux x86_64 ELF CI 门禁（已新增 workflow）**：
    - 新增 `.github/workflows/c-abi-linux-elf.yml`，在 `ubuntu-26.04` 固定工具链容器中运行 `lang-codegen --lib c_abi`、`lang-cli --tests c_library_` 及 `nm -D --defined-only` 动态符号可见性检查。
-4. **待评审项（尚未实现）**：
-   - **只读回调（`fn` + `user_data`）**：首期仅限同步借用回调（不得在导出函数返回后保留函数指针或 `user_data`），禁止跨越 C 栈帧展开异常；回调签名按 v0.4 标量/POD/只读视图规则映射，附带 `void *user_data`；参数命名复用 `fresh_c_param_name` 避免遮蔽 `typedef`。
