@@ -24,6 +24,7 @@ mod held_loop_print;
 pub(super) use held_loop_print::HeldLiteralLocals;
 mod imported_boolean;
 mod imported_grouped_field;
+mod named_result_argument;
 pub(super) use imported_boolean::ImportedBooleanSites;
 #[cfg(test)]
 pub(super) mod imported_selector_observation;
@@ -412,7 +413,9 @@ impl DropPlanner<'_, '_> {
                 _ => return None,
             };
             let ty = parameter.parameter_type();
-            if argument.named_prefix.is_some()
+            if (argument.named_prefix.is_some()
+                && (kind != OwnedResultTemporaryKind::ScalarString
+                    || self.named_singleton_result_argument(operand).is_none()))
                 || argument.mode_marker.is_some()
                 || parameter.argument_index() != index
                 || parameter.parameter_index() != index

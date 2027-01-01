@@ -77,8 +77,13 @@ pub use map_iteration::{
     MapIterationComponent, MapIterationLoan, MapIterationOwnershipPlan, MapIterationSourceAccess,
 };
 mod model;
+mod named_numeric_loan;
 mod non_null_assertion;
 mod nullable_when;
+pub use named_numeric_loan::{
+    NamedNumericLoanCallee, NamedNumericLoanResult, named_numeric_loan_callee,
+    named_numeric_loan_caller, named_numeric_loan_result,
+};
 mod ownership_primitive;
 mod range_producer;
 pub(crate) use compilation_unit::check_compilation_unit_ownership_recovering;

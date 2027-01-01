@@ -1,6 +1,7 @@
 //! `RangeView` (`View<T>`), `borrow val` bindings, `Map.requireValue`, and
 //! `borrow_return` / `carrier_return` contracts in the refined CFG.
 mod clone_field_loan;
+mod non_source_inout;
 mod pair_return;
 mod returns;
 mod short_range;
@@ -209,6 +210,25 @@ impl Builder<'_, '_> {
             .get(site.key())
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let target = self.ssa_type(self.expression_type(actual)?, span)?;
+        if descriptor
+            .arguments()
+            .iter()
+            .any(|arg| arg.mode() == ParameterMode::Inout)
+            && let Some(proof) = self.inputs.exact_non_source_inout_borrow_call(id)
+        {
+            if self.inputs.borrow_return.is_some()
+                || forwarded_entry.is_some()
+                || early_controls.is_some()
+                || !nested_range.is_empty()
+                || source != proof.source_loan
+                || index != 0
+            {
+                return Err(error(LoweringErrorKind::InvalidModel, call_span));
+            }
+            return self
+                .lower_non_source_inout_borrow_call(proof, callee, target, call_span)
+                .map(Some);
+        }
         let argument_entry = self.current(call_span)?;
         let proof_source = reborrow_proof.then_some(source.argument());
         let context = match (

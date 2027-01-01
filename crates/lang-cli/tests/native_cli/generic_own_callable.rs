@@ -248,3 +248,22 @@ fn generic_own_identity_legal_adjacent_is_not_admitted() {
         }
     }
 }
+
+// TM03b original generic nullable-container body; only the concrete seed is
+// String. The ordinary caller must transfer that fresh owner to the worker.
+#[test]
+fn tm03b_string_nullable_array_on_both_native_entries() {
+    super::assert_both_native_entries(
+        r#"fun <T> nullable(own x: T): Int {
+    val absent: T? = null
+    val present: T? = x
+    val empty: Array<T> = arrayOf()
+    if (absent != null || present == null) { error("nullable presence mismatch") }
+    return empty.size
+}
+fun main(): Unit {
+    if (nullable<String>("fresh") == 0) { println("nullable-container-ok") }
+}"#,
+        b"nullable-container-ok\n",
+    );
+}

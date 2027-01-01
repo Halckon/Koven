@@ -1,5 +1,7 @@
 //! SPEC-0330 ordinary while flow; bounded successful source only.
 use super::bounded_iteration_run as bounded_run;
+#[path = "while_flow/l01_float.rs"]
+mod l01_float;
 
 use super::{OsStr, TestDirectory, assert_both_native_entries, fs, run};
 

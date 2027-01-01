@@ -65,15 +65,48 @@ impl DropPlanner<'_, '_> {
             .ok()?
             .span();
         let call = self.checker.typed.call(id)?;
+        let numeric = crate::ownership_checking::named_numeric_loan_result(
+            self.checker.typed,
+            call.return_type(),
+        )
+        .is_some();
+        if numeric {
+            let UnitCallTarget::Declaration(target) = call.target() else {
+                return None;
+            };
+            // AdmissionIndex already proves an authored top-level call root.
+            if callable.source_unit() != self.checker.source_unit
+                || crate::ownership_checking::named_numeric_loan_caller(
+                    self.checker.names,
+                    self.checker.parsed,
+                    self.checker.typed,
+                    self.checker.source_unit,
+                    callable.item(),
+                    expression,
+                    target,
+                )? != argument
+            {
+                return None;
+            }
+            crate::ownership_checking::named_numeric_loan_callee(
+                self.checker.names,
+                self.checker.parsed,
+                self.checker.typed,
+                self.checker.source_unit,
+                target,
+                call.return_type(),
+            )?;
+        }
         if !matches!(call.target(), UnitCallTarget::Declaration(_))
             || call.receiver().is_some()
             || call.result_source() != CallableResultSource::Owned
             || call.aborts()
             || !call.instance().type_arguments().is_empty()
-            || !matches!(
-                self.checker.typed.types().get(call.return_type()),
-                Some(UnitTypeKind::Builtin(BuiltinType::Int | BuiltinType::Unit))
-            )
+            || (!numeric
+                && !matches!(
+                    self.checker.typed.types().get(call.return_type()),
+                    Some(UnitTypeKind::Builtin(BuiltinType::Int | BuiltinType::Unit))
+                ))
         {
             return None;
         }

@@ -19,6 +19,9 @@ use lang_frontend::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "generic_nullable_container/type_modes.rs"]
+mod type_modes;
+
 fn original(container: &str, constructor: &str) -> (String, &'static str) {
     let old = include_str!("../../../native/unit_generic_container_tests.rs")
         .split_once(
@@ -166,6 +169,17 @@ fn presence_path(
     length: EntityId,
     error_block: BlockId,
 ) -> bool {
+    presence_trace(function, absent, present, absence, length, error_block).0
+}
+
+fn presence_trace(
+    function: &Function,
+    absent: EntityId,
+    present: EntityId,
+    absence: [bool; 2],
+    length: EntityId,
+    error_block: BlockId,
+) -> (bool, Vec<BlockId>) {
     fn is_null(
         slot: EntityId,
         roots: [EntityId; 2],
@@ -220,8 +234,10 @@ fn presence_path(
     let mut actual = function.entry_block().unwrap();
     let mut transports = BTreeMap::new();
     let mut visited = BTreeSet::new();
+    let mut path = Vec::new();
     loop {
         assert!(visited.insert(actual), "loop-free authored guard");
+        path.push(actual);
         let block = function.block(actual).unwrap();
         let term = block.terminator.as_ref().unwrap();
         let edge = match &term.kind {
@@ -261,14 +277,14 @@ fn presence_path(
                     actual, error_block,
                     "the authored error, not arbitrary failure"
                 );
-                return true;
+                return (true, path);
             }
             TerminatorKind::Return { values } => {
                 let [v] = values.as_slice() else {
                     panic!("actual Int return")
                 };
                 assert!(rooted(function, EntityId::Value(*v), length));
-                return false;
+                return (false, path);
             }
             other => panic!("unexpected guard terminator: {other:?}"),
         };

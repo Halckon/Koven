@@ -353,119 +353,7 @@ pub(in crate::ssa) mod integer {
         },
     };
 
-    pub(in crate::ssa) mod verify_borrow_result {
-        use crate::ssa::{
-            model::*,
-            verify::{VerifyError, VerifyErrorKind, VerifyLocation},
-        };
-
-        pub(in crate::ssa) fn parameter(function: &Function) -> Option<(LoanId, SsaTypeId)> {
-            let index = function.borrow_return?;
-            if let Some(receiver) = function.receiver
-                && (index != 0
-                    || !matches!(
-                        receiver,
-                        EntityType::Loan {
-                            kind: LoanKind::Shared,
-                            ..
-                        }
-                    ))
-            {
-                return None;
-            }
-            if !function.blocks.first()?.parameters.iter().all(|entity| {
-                matches!(
-                    function.entity(*entity).map(|data| data.ty),
-                    Some(
-                        EntityType::Value(_)
-                            | EntityType::Loan {
-                                kind: LoanKind::Shared,
-                                ..
-                            }
-                    )
-                )
-            }) {
-                return None;
-            }
-            let [target] = function.return_types.as_slice() else {
-                return None;
-            };
-            let entity = *function.blocks.first()?.parameters.get(index)?;
-            let EntityId::Loan(loan) = entity else {
-                return None;
-            };
-            matches!(
-                function.entity(entity)?.ty,
-                EntityType::Loan {
-                    kind: LoanKind::Shared,
-                    ..
-                }
-            )
-            .then_some((loan, *target))
-        }
-
-        pub(in crate::ssa) fn call_contract(
-            module: &Module,
-            function: &Function,
-            callee: FunctionId,
-            arguments: &[EntityId],
-            source: LoanId,
-            results: &[EntityType],
-        ) -> bool {
-            let Some(callee) = module.function(callee) else {
-                return false;
-            };
-            let Some((_, target)) = parameter(callee) else {
-                return false;
-            };
-            let Some(index) = callee.borrow_return else {
-                return false;
-            };
-            let Some(entry) = callee.blocks.first() else {
-                return false;
-            };
-            arguments.len() == entry.parameters.len()
-                && arguments.get(index) == Some(&EntityId::Loan(source))
-                && arguments.iter().zip(&entry.parameters).all(|(arg, param)| {
-                    !matches!(arg, EntityId::Place(_))
-                        && callee.entity(*param).is_some_and(|parameter| {
-                            crate::ssa::verify_operation::is_first_class(
-                                module,
-                                parameter.ty.semantic_type(),
-                            ) && function.entity(*arg).map(|data| data.ty) == Some(parameter.ty)
-                        })
-                })
-                && crate::ssa::verify_operation::is_first_class(module, target)
-                && results
-                    == [EntityType::Loan {
-                        kind: LoanKind::Shared,
-                        target,
-                    }]
-        }
-
-        pub(in crate::ssa) fn return_contract(
-            function: &Function,
-            loan: LoanId,
-            block: BlockId,
-            origin: &Origin,
-            errors: &mut Vec<VerifyError>,
-        ) {
-            let valid = parameter(function).is_some_and(|(_, target)| {
-                function.entity(EntityId::Loan(loan)).map(|data| data.ty)
-                    == Some(EntityType::Loan {
-                        kind: LoanKind::Shared,
-                        target,
-                    })
-            });
-            if !valid {
-                errors.push(VerifyError {
-                    kind: VerifyErrorKind::ReturnType { index: 0 },
-                    location: VerifyLocation::Terminator(block),
-                    origin: Some(origin.clone()),
-                });
-            }
-        }
-    }
+    pub(in crate::ssa) mod verify_borrow_result;
 
     pub(in crate::ssa) fn checked_conversion_contract(
         module: &Module,
@@ -873,7 +761,7 @@ pub(in crate::ssa) mod integer {
                     if results.len() == 2 {
                         results[0] == EntityType::Value(owner_ty)
                             && matches!(results[1], EntityType::Value(res_ty)
-                                if is_removed_value(module, val_ty, res_ty))
+                                if is_removed_value(module, (key_ty, val_ty, res_ty)))
                     } else {
                         false
                     }
@@ -895,7 +783,7 @@ pub(in crate::ssa) mod integer {
                         return false;
                     }
                     matches!(results[0], EntityType::Value(res_ty)
-                        if is_removed_value(module, val_ty, res_ty))
+                        if is_removed_value(module, (key_ty, val_ty, res_ty)))
                 }
                 _ => false,
             }
@@ -903,8 +791,10 @@ pub(in crate::ssa) mod integer {
 
         /// `remove` 交付的 `V?` 布局。内联可空只接受 MoveOnly 载荷与它唯一的 niche 选择：
         /// 移出的值连同存在位整体交给结果，缺值时由存在位或空指针表示。
-        fn is_removed_value(module: &Module, value: SsaTypeId, result: SsaTypeId) -> bool {
-            module.map_result_value(result) == Some(value)
+        fn is_removed_value(module: &Module, types: (SsaTypeId, SsaTypeId, SsaTypeId)) -> bool {
+            let (key, value, result) = types;
+            module.flattened_heap_map_remove_ssa(key, value, result)
+                || module.map_result_value(result) == Some(value)
                 || (module.map_container(value).is_some()
                     && module.nullable_map_inner(result) == Some(value))
                 || (module.type_ownership(value) == Some(Ownership::MoveOnly)

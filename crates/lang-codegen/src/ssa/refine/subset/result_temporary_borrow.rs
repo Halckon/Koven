@@ -1,6 +1,7 @@
 //! Admit completed ordinary direct borrows of caller-owned Result temporaries.
 //! The normal builder remains responsible for ending each loan and applying its real drop.
 use super::{Checker, RefineBody};
+mod named_argument;
 use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::{LoanKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget},
@@ -211,7 +212,8 @@ impl Checker<'_, '_> {
                 }
                 _ => return None,
             };
-            if argument.named_prefix.is_some()
+            if (argument.named_prefix.is_some()
+                && (!scalar_string || self.named_singleton_result_argument(source).is_none()))
                 || argument.mode_marker.is_some()
                 || mapped.argument_index() != position
                 || mapped.parameter_index() != position

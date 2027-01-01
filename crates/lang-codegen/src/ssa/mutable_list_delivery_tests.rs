@@ -612,7 +612,7 @@ fun entry(): Unit {
     }
 
     #[test]
-    fn unit_map_nullable_value_owned_remove_remains_unsupported() {
+    fn unit_map_nullable_value_owned_remove_uses_exact_existing_slot() {
         let mut sources = SourceMap::new();
         let (source, file) = parsed(
             &mut sources,
@@ -622,19 +622,46 @@ fun entry(): Unit {
         let inputs = [SourceUnitInput::new("root", "p/entry.ko", source, &file)];
         let (environment, types) = standard_environments();
         let (names, typed, owned) = analyze(&sources, &inputs, &environment, &types);
-        let Err(error) = lower_scalar_unit_with_entry(
-            &sources,
-            &inputs,
-            &names,
-            &types,
-            &typed,
-            &owned,
-            declaration(&names, "p", "entry"),
-        ) else {
-            panic!("nullable owned remove requires a separate Missing contract")
+        let [remove] = typed.types().map_removes() else {
+            panic!("one actual remove")
         };
-        assert_eq!(error.kind, super::super::LoweringErrorKind::UnsupportedNode);
-        assert!(error.span.is_some());
+        assert_eq!(remove.value_type(), remove.result_type());
+        assert_eq!(
+            typed.types().expression_type(remove.expression()),
+            Some(remove.result_type())
+        );
+        let span = file
+            .ast()
+            .expressions()
+            .get(remove.expression().expression())
+            .unwrap()
+            .span();
+        let (lowered, routes) = crate::ssa::unit_lower::compatibility_census::observe(|| {
+            lower_scalar_unit_with_entry(
+                &sources,
+                &inputs,
+                &names,
+                &types,
+                &typed,
+                &owned,
+                declaration(&names, "p", "entry"),
+            )
+        });
+        let (program, entry) = lowered.expect("flattened normal remove");
+        crate::ssa::lower_frontend_tests::map_result_tests::assert_flattened_nullable_remove(
+            &program, entry, span,
+        );
+        let function = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        let origin = function.origin.span();
+        assert!(routes.get("refine").is_some_and(|rows| rows.contains(&(
+            function.name.clone(),
+            origin.start(),
+            origin.end()
+        ))));
     }
 
     #[test]

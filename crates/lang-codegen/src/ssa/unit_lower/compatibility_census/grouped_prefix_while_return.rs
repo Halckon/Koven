@@ -556,7 +556,7 @@ fn original_grouped_prefix_consumer_reports_actual_first_gate() {
         // Adjacent legal programs remain outside this tightly bounded family.
         // They are checked as actual ordinary complete routes, not hard errors.
         for neighbor in [
-            "package app\nfun consume(text: String, flag: Boolean): Unit { println(text); println(text) }",
+            "package app\nfun consume(text: String, flag: Boolean): Unit { println(text); println(text); println(text) }",
             "package app\nfun consume(text: String, flag: Boolean, extra: Boolean): Unit { println(text) }",
         ] {
             let unit = analyze("app/main.ko", neighbor).expect("legal nearby source");
@@ -609,6 +609,278 @@ fn r14_exact_print(
         && block.instructions.as_slice() == [print.id]
         && print.origin == Origin::Source(print_span)
         && print.results.is_empty()
+        && function.return_types.is_empty()
+        && function.receiver.is_none()
+        && function.borrow_return.is_none()
+        && function.carrier_return.is_none()
+        && matches!(block.terminator.as_ref().map(|term| &term.kind), Some(TerminatorKind::Return{values}) if values.is_empty())
+}
+
+/// The previously observed two-output adjacent consumer now has its own
+/// strict oracle; the single-output original and wider controls stay separate.
+#[test]
+#[ignore = "D10-R14 two-output consumer: explicit actual ordinary route and physical verification"]
+fn r14_two_incoming_shared_outputs_strict() {
+    use crate::ssa::{refine::route_gate_trace, verify::verify_program};
+    use lang_frontend::{
+        name_resolution::UnitReferenceTarget,
+        ownership_checking::{
+            LoanKind as SourceLoanKind, OwnershipBindingKind, UnitCallArgumentOwnershipKind,
+            UnitLoanTarget,
+        },
+        parser::{FunctionBody, FunctionForm, Item, Statement},
+        type_checking::{CallableResultSource, ExpressionCategory},
+    };
+
+    // Exact former R14 two-output C neighbor, not a new native or ABI shape.
+    let source = "package app\nfun consume(text: String, flag: Boolean): Unit { println(text); println(text) }";
+    for analyze in [UnitSource::analyze_rooted, UnitSource::analyze] {
+        let unit = analyze("app/main.ko", source).expect("legal original two-output neighbor");
+        unit.assert_frontend_clean();
+        assert_eq!(
+            unit.sources().source_text(unit.parsed().source_id()),
+            Ok(source)
+        );
+        let decl = unit.declaration("consume", SymbolKind::Function);
+        let span = unit.declaration_span(decl);
+        let names = unit.names().names();
+        let record = &names.index().declarations()[decl.index()];
+        assert_eq!(record.id(), decl);
+        let source_unit = record.source_unit();
+        assert_eq!(span.source_id(), unit.parsed().source_id());
+        let typed = unit.types();
+        let owned = unit.ownership();
+        let string = typed.types().builtin(BuiltinType::String).unwrap();
+        let boolean = typed.types().builtin(BuiltinType::Boolean).unwrap();
+        let unit_ty = typed.types().builtin(BuiltinType::Unit).unwrap();
+        let signature = typed
+            .signatures()
+            .declaration(decl)
+            .unwrap()
+            .callable()
+            .unwrap();
+        let [text, flag] = signature.parameters() else {
+            panic!("two actual incoming formal loans");
+        };
+        assert_eq!((text.mode(), text.ty()), (ParameterMode::Borrow, string));
+        assert_eq!((flag.mode(), flag.ty()), (ParameterMode::Borrow, boolean));
+        assert_eq!(signature.return_type(), unit_ty);
+        assert_eq!(signature.result_source(), CallableResultSource::Owned);
+        assert!(signature.receiver().is_none());
+        let text = text.symbol().unwrap();
+        let flag = flag.symbol().unwrap();
+        assert_ne!(text, flag);
+        for symbol in [text, flag] {
+            assert_eq!(symbol.source_unit(), source_unit);
+            assert_eq!(
+                owned.binding_kind(symbol),
+                Some(OwnershipBindingKind::Shared)
+            );
+        }
+        let ast = unit.parsed().ast();
+        let Item::Function {
+            form:
+                FunctionForm::Explicit {
+                    body: FunctionBody::Block(body),
+                    ..
+                },
+            ..
+        } = ast.items().get(record.root()).unwrap().payload()
+        else {
+            panic!("real ordinary consumer block");
+        };
+        let Statement::Block { elements } = ast.statements().get(*body).unwrap().payload() else {
+            panic!("exact source block");
+        };
+        let [first, second] = elements.as_slice() else {
+            panic!("exact two source-ordered outputs");
+        };
+        let mut calls = Vec::new();
+        let mut arguments = Vec::new();
+        let mut print_spans = Vec::new();
+        for statement in [first, second] {
+            let Statement::Expression { expression } =
+                ast.statements().get(*statement).unwrap().payload()
+            else {
+                panic!("direct expression statement");
+            };
+            let node = ast.expressions().get(*expression).unwrap();
+            let Expression::Call {
+                callee,
+                arguments: operands,
+                type_arguments,
+                ..
+            } = node.payload()
+            else {
+                panic!("one actual external print call");
+            };
+            let [operand] = operands.as_slice() else {
+                panic!("one actual Shared text operand");
+            };
+            assert!(type_arguments.is_empty());
+            assert!(operand.mode_marker.is_none() && operand.named_prefix.is_none());
+            let arg_node = ast.expressions().get(operand.value).unwrap();
+            let [reference] = names.references_at(source_unit, arg_node.span()) else {
+                panic!("one actual argument root reference");
+            };
+            assert_eq!(reference.target(), &UnitReferenceTarget::Symbol(text));
+            assert!(matches!(arg_node.payload(), Expression::Name));
+            assert_eq!(unit.sources().slice(node.span()), Ok("println(text)"));
+            let call = UnitExpressionId::new(source_unit, *expression);
+            let arg = UnitExpressionId::new(source_unit, operand.value);
+            calls.push(call);
+            arguments.push(arg);
+            print_spans.push(node.span());
+            let d = typed.call(call).unwrap();
+            let UnitCallTarget::External(target) = d.target() else {
+                panic!("actual external target");
+            };
+            let [callee_reference] =
+                names.references_at(source_unit, ast.expressions().get(*callee).unwrap().span())
+            else {
+                panic!("one actual callee reference");
+            };
+            assert!(match callee_reference.target() {
+                UnitReferenceTarget::External(id) => *id == target,
+                UnitReferenceTarget::ExternalOverloadSet(ids) =>
+                    ids.iter().filter(|&&id| id == target).count() == 1,
+                _ => false,
+            });
+            assert_eq!(d.expression(), call);
+            assert!(d.prints_line() && !d.aborts() && d.receiver().is_none());
+            assert_eq!(d.return_type(), unit_ty);
+            assert_eq!(typed.expression_type(arg), Some(string));
+            assert_eq!(
+                typed.expression_category(arg),
+                Some(ExpressionCategory::Place)
+            );
+            let [mapping] = d.arguments() else {
+                panic!("one formal mapping");
+            };
+            assert_eq!(
+                (
+                    mapping.argument_index(),
+                    mapping.parameter_index(),
+                    mapping.mode()
+                ),
+                (0, 0, ParameterMode::Borrow)
+            );
+            assert_eq!(mapping.parameter_type(), string);
+            assert_eq!(mapping.category(), ExpressionCategory::Place);
+            assert!(!mapping.crosses_thread());
+            assert!(owned.call_site_was_entered(call) && owned.call_argument_completed(arg));
+            assert_eq!(owned.call_may_dispatch(call), Some(true));
+            let [contract] = owned.call_argument_contracts_for(call).collect::<Vec<_>>()[..] else {
+                panic!("one actual argument ownership contract");
+            };
+            assert_eq!(contract.argument(), arg);
+            assert_eq!(contract.parameter_index(), 0);
+            assert_eq!(contract.parameter_type(), string);
+            assert_eq!(contract.kind(), UnitCallArgumentOwnershipKind::SharedLoan);
+            assert_eq!(contract.category(), ExpressionCategory::Place);
+            assert!(!contract.crosses_thread());
+            assert_eq!(contract.call_span(), node.span());
+            assert_eq!(contract.argument_span(), arg_node.span());
+            assert_eq!(contract.loan_begin_span(), arg_node.span());
+            let [loan] = owned
+                .loans()
+                .iter()
+                .filter(|row| row.call() == call)
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual Shared use per call");
+            };
+            assert_eq!(loan.argument(), arg);
+            assert_eq!(loan.kind(), SourceLoanKind::Shared);
+            assert!(
+                matches!(loan.target(), UnitLoanTarget::Place(place) if place.is_root() && place.root()==text)
+            );
+            assert_eq!(loan.begin_span(), arg_node.span());
+            assert_eq!(loan.end_span(), node.span());
+        }
+        assert_ne!(calls[0], calls[1]);
+        assert_ne!(arguments[0], arguments[1]);
+        assert!(print_spans[0].end() < print_spans[1].start());
+        assert_eq!(owned.loans().len(), 2);
+        // This standalone source has no owner or local loan retirement at
+        // all; both actual use facts refer to incoming caller custody.
+        assert!(owned.drops().is_empty());
+        assert!(owned.conditional_receiver_drops().is_empty());
+        assert!(owned.direct_call_loan_ends().is_empty());
+        assert!(owned.borrow_results().ends().is_empty());
+        assert!(owned.value_deliveries().is_empty());
+
+        let [a, b] = print_spans.as_slice() else {
+            unreachable!()
+        };
+        let print_spans = [*a, *b];
+        let expected = [("consume", span.start(), span.end())];
+        route_gate_trace::observe_refine(&expected, || {
+            let (lowered, routes) = observe(|| unit.lower_entry(decl));
+            let (program, entry) = lowered.expect("actual ordinary two-output lowering");
+            verify_program(&program).expect("actual ordinary SSA");
+            crate::llvm::render_verified_program(&program).expect("actual ordinary LLVM");
+            let module = program.module(entry.module()).unwrap();
+            let function = module.function(entry).unwrap();
+            assert_eq!(function.id(), entry);
+            assert_eq!(function.origin, Origin::Source(span));
+            let key = (function.name.clone(), span.start(), span.end());
+            assert_eq!(
+                routes
+                    .iter()
+                    .filter_map(|(&route, rows)| rows.contains(&key).then_some(route))
+                    .collect::<Vec<_>>(),
+                ["refine"]
+            );
+            assert!(r14_exact_two_prints(module, function, print_spans));
+            // The emitted same-typed prints may not interchange their
+            // source origins, duplicate a use, or read the other formal.
+            let mut reversed = function.clone();
+            reversed.instructions[0].origin = Origin::Source(print_spans[1]);
+            reversed.instructions[1].origin = Origin::Source(print_spans[0]);
+            assert!(!r14_exact_two_prints(module, &reversed, print_spans));
+            let mut duplicate = function.clone();
+            duplicate.instructions[1].origin = Origin::Source(print_spans[0]);
+            assert!(!r14_exact_two_prints(module, &duplicate, print_spans));
+            let mut foreign = function.clone();
+            let EntityId::Loan(flag) = foreign.blocks[0].parameters[1] else {
+                unreachable!()
+            };
+            foreign.instructions[1].operation = Operation::PrintString { value: flag };
+            assert!(!r14_exact_two_prints(module, &foreign, print_spans));
+            route_gate_trace::verify(|name, start, end| {
+                assert_eq!((name, start, end), expected[0]);
+                (span, "refine")
+            });
+        });
+    }
+}
+
+fn r14_exact_two_prints(
+    module: &crate::ssa::model::Module,
+    function: &crate::ssa::model::Function,
+    spans: [lang_frontend::source::Span; 2],
+) -> bool {
+    use crate::ssa::model::TerminatorKind;
+    let ([block], [first, second]) = (function.blocks.as_slice(), function.instructions.as_slice())
+    else {
+        return false;
+    };
+    let [EntityId::Loan(text), EntityId::Loan(flag)] = block.parameters.as_slice() else {
+        return false;
+    };
+    text != flag
+        && matches!(function.entity(EntityId::Loan(*text)).map(|row| row.ty), Some(EntityType::Loan{kind: LoanKind::Shared, target}) if module.type_kind(target)==Some(&SsaTypeKind::StringOwner))
+        && matches!(function.entity(EntityId::Loan(*flag)).map(|row| row.ty), Some(EntityType::Loan{kind: LoanKind::Shared, target}) if module.type_kind(target)==Some(&SsaTypeKind::Boolean))
+        && first.id != second.id
+        && function.entry_block() == Some(block.id)
+        && block.instructions.as_slice() == [first.id, second.id]
+        && [first, second].into_iter().zip(spans).all(|(print, span)| {
+            print.operation == (Operation::PrintString { value: *text })
+                && print.block == block.id
+                && print.origin == Origin::Source(span)
+                && print.results.is_empty()
+        })
         && function.return_types.is_empty()
         && function.receiver.is_none()
         && function.borrow_return.is_none()

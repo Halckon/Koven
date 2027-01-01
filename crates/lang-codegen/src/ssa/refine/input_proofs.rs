@@ -2,6 +2,7 @@
 use super::*;
 mod argument_borrow;
 mod grouped_enum;
+mod non_source_inout;
 mod sequential_when;
 mod shared_map_when;
 

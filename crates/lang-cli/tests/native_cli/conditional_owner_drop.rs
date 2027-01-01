@@ -112,3 +112,215 @@ fun main(): Unit { f(false) }
         assert!(stderr.contains("L0131"), "{stderr}\n{source}");
     }
 }
+
+/// TM05a census only: the documented generic conditional-owner gap is not a
+/// new language contract. Each representative independently checks the proven
+/// ordinary FE/build/native stages.
+mod generic_return_census {
+    use super::*;
+
+    const EXPRESSION: &str =
+        "fun <T> pick(flag: Boolean, own a: T, own b: T): T = if (flag) a else b\n";
+    const EXPLICIT: &str =
+        "fun <T> pick(flag: Boolean, own a: T, own b: T): T { if (flag) { return a }; return b }\n";
+
+    fn assert_delivery(definition: &str, caller: &str, expected: &[u8]) {
+        let program = format!("{definition}{caller}");
+        let directory = TestDirectory::create();
+        let single = directory.join("single.ko");
+        fs::write(&single, &program).unwrap();
+        fs::create_dir_all(directory.join("src/app")).unwrap();
+        fs::write(
+            directory.join("src/app/Main.ko"),
+            format!("package app\n{program}"),
+        )
+        .unwrap();
+        let manifest = directory.join("project.toml");
+        fs::write(
+            &manifest,
+            "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"generic-conditional-ownership\"\nsource-roots = [\"src\"]\n",
+        )
+        .unwrap();
+
+        let mut failures = Vec::new();
+        for label in ["single", "project"] {
+            let checked = if label == "single" {
+                run([OsStr::new("check"), single.as_os_str()])
+            } else {
+                run([
+                    OsStr::new("check"),
+                    OsStr::new("--project"),
+                    manifest.as_os_str(),
+                ])
+            };
+            println!("{label} FE: {checked:?}");
+            if checked.status.code() != Some(0) || !checked.stderr.is_empty() {
+                failures.push(format!("{label} FE: {checked:?}"));
+                println!("{label} build/CG and native not run: FE failed");
+                continue;
+            }
+
+            let executable = directory.join(format!("{label}-exe").as_str());
+            let built = if label == "single" {
+                run([
+                    OsStr::new("build"),
+                    single.as_os_str(),
+                    OsStr::new("-o"),
+                    executable.as_os_str(),
+                ])
+            } else {
+                run([
+                    OsStr::new("build"),
+                    OsStr::new("--project"),
+                    manifest.as_os_str(),
+                    OsStr::new("--entry"),
+                    OsStr::new("app.main"),
+                    OsStr::new("-o"),
+                    executable.as_os_str(),
+                ])
+            };
+            println!("{label} build/CG: {built:?}");
+            if built.status.code() != Some(0)
+                || !built.stdout.is_empty()
+                || !built.stderr.is_empty()
+                || !executable.is_file()
+            {
+                failures.push(format!(
+                    "{label} build/CG: {built:?}; executable exists: {}",
+                    executable.is_file()
+                ));
+                println!("{label} native not run: build/CG failed");
+                continue;
+            }
+
+            let native = bounded_iteration_run::run(&executable);
+            println!("{label} native: {native:?}");
+            if native.status.code() != Some(0)
+                || native.stdout != expected
+                || !native.stderr.is_empty()
+            {
+                failures.push(format!(
+                    "{label} native: {native:?}; expected stdout {expected:?}"
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "TM05a delivery failures: {failures:#?}"
+        );
+    }
+
+    fn scalar(definition: &str, ty: &str, left: &str, right: &str) {
+        // Compare selected values rather than relying on Float formatting.
+        let caller = format!(
+            r#"fun main(): Unit {{
+    val l = pick<{ty}>(true, {left}, {right})
+    val r = pick<{ty}>(false, {left}, {right})
+    if (l == {left}) println("left") else println("wrong")
+    if (r == {right}) println("right") else println("wrong")
+}}
+"#
+        );
+        assert_delivery(definition, &caller, b"left\nright\n");
+    }
+
+    fn string(definition: &str) {
+        assert_delivery(
+            definition,
+            r#"fun main(): Unit {
+    val l = pick<String>(true, "left", "discard-right")
+    println(l)
+    val r = pick<String>(false, "discard-left", "right")
+    println(r)
+}
+"#,
+            b"left\nright\n",
+        );
+    }
+
+    fn resource(definition: &str) {
+        assert_delivery(
+            definition,
+            r#"class R(val n: Int) { deinit() { println("drop ${n}") } }
+fun visit(flag: Boolean, l: Int, r: Int): Unit {
+    val selected = pick<R>(flag, R(l), R(r))
+    println("got ${selected.n}")
+    println("leaving")
+}
+fun main(): Unit {
+    visit(true, 1, 2)
+    println("between")
+    visit(false, 3, 4)
+    println("done")
+}
+"#,
+            b"drop 2\ngot 1\nleaving\ndrop 1\nbetween\ndrop 3\ngot 4\nleaving\ndrop 4\ndone\n",
+        );
+    }
+
+    macro_rules! census {
+        ($name:ident, $call:expr) => {
+            #[test]
+            fn $name() {
+                $call;
+            }
+        };
+    }
+
+    census!(expression_int, scalar(EXPRESSION, "Int", "11", "22"));
+    census!(explicit_int, scalar(EXPLICIT, "Int", "11", "22"));
+    census!(expression_long, scalar(EXPRESSION, "Long", "11L", "22L"));
+    census!(explicit_long, scalar(EXPLICIT, "Long", "11L", "22L"));
+    census!(
+        expression_float,
+        scalar(EXPRESSION, "Float", "1.25f", "-0.5f")
+    );
+    census!(explicit_float, scalar(EXPLICIT, "Float", "1.25f", "-0.5f"));
+    census!(expression_string, string(EXPRESSION));
+    #[test]
+    #[ignore = "D10 R08 reversed formal permutation: explicit dual-entry native verification"]
+    fn reversed_expression_string() {
+        assert_delivery(
+            "fun <T> pick(flag: Boolean, own a: T, own b: T): T = if (flag) b else a\n",
+            r#"fun main(): Unit {
+    val l = pick<String>(true, "left", "discard-right")
+    println(l)
+    val r = pick<String>(false, "discard-left", "right")
+    println(r)
+}
+"#,
+            b"discard-right\ndiscard-left\n",
+        );
+    }
+
+    census!(explicit_string, string(EXPLICIT));
+    census!(expression_resource, resource(EXPRESSION));
+    census!(explicit_resource, resource(EXPLICIT));
+
+    #[test]
+    fn wrong_reuse_after_join_stays_rejected() {
+        let program = r#"fun <T> eat(own value: T): Unit { println("eat") }
+fun <T> pick(flag: Boolean, own a: T, own b: T): T {
+    val selected = if (flag) a else b
+    eat(a)
+    return selected
+}
+fun main(): Unit { val r = pick<String>(false, "left", "right"); println(r) }
+"#;
+        let mut failures = Vec::new();
+        for (label, checked) in ["single", "project"]
+            .into_iter()
+            .zip(run_single_and_project("check", program))
+        {
+            println!("{label} FE negative: {checked:?}");
+            let stderr = String::from_utf8_lossy(&checked.stderr);
+            if checked.status.code() != Some(1) || !stderr.contains("error[L0131]") {
+                failures.push(format!("{label}: {checked:?}"));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "TM05a L0131 negative failures: {failures:#?}"
+        );
+    }
+}

@@ -408,6 +408,16 @@ pub(in crate::ssa::unit_lower) fn declare(
         let receipt = source_plan
             .direct_capture_custody(site.0, site.1, layout.thunk.expression)
             .ok_or_else(missing)?;
+        // Only this sealed non-last suffix has the exact same Copyable
+        // result on the outer, helper and callback. Other private callback
+        // families keep their existing independent result rules.
+        if let Some(suffix) = receipt.forwards.iter().find_map(|hop| hop.suffix.as_ref())
+            && (layout.return_type != suffix.result_ty
+                || worker_returns.len() != 1
+                || worker_returns != thunk_returns)
+        {
+            return Err(missing());
+        }
         let mut thunk_parameters = layout.capture_entry.clone();
         thunk_parameters.extend_from_slice(&layout.lambda_entry);
         let register =
@@ -460,7 +470,10 @@ pub(in crate::ssa::unit_lower) fn declare(
             let helper = *ordinary_functions.get(&key).ok_or_else(missing)?;
             let (parameters, returns, view_returns) =
                 variant_signature(module, helper, hop.parameter_index, &layout)?;
-            if view_returns != thunk_returns || helper == ordinary_id {
+            if view_returns != thunk_returns
+                || helper == ordinary_id
+                || (hop.suffix.is_some() && returns != thunk_returns)
+            {
                 return Err(missing());
             }
             let function = register(module, &format!("hop{ordinal}"), parameters, returns)?;

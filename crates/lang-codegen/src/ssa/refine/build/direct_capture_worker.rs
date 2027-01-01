@@ -295,6 +295,12 @@ impl Builder<'_, '_> {
             || self.unit(expression) != suffix.operand
             || self.reference(operand_span) != Ok(suffix.root)
             || ty != suffix.ty
+            || self.inputs.return_type != suffix.result_ty
+            || self
+                .inputs
+                .typed
+                .call(call_id)
+                .is_none_or(|call| call.return_type() != suffix.result_ty)
             || suffix.contract.call() != call_id
             || suffix.contract.argument() != suffix.operand
             || suffix.callback_contract.call() != call_id
