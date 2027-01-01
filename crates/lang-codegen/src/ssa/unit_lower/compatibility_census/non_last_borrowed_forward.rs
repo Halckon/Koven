@@ -145,7 +145,6 @@ fn literal_list(function: &Function, list: EntityId, unit: &UnitSource) -> Optio
 }
 
 #[test]
-#[ignore = "RCB07 exact original two-layout actual source / private SSA witness"]
 fn non_last_callback_forward_uses_actual_incoming_suffix_and_hidden_capture_once() {
     check(source(), BuiltinType::Int, &[true, false]);
 }
@@ -180,7 +179,6 @@ fn result_kind(expected: BuiltinType) -> SsaTypeKind {
 }
 
 #[test]
-#[ignore = "TM06a strict ordinary memory Long return probe"]
 fn tm06a_long_memory() {
     check(
         &adapted("Long", "0L", "toLong"),
@@ -190,13 +188,11 @@ fn tm06a_long_memory() {
 }
 
 #[test]
-#[ignore = "TM06a strict rooted Project Long return probe"]
 fn tm06a_long_project() {
     check(&adapted("Long", "0L", "toLong"), BuiltinType::Long, &[true]);
 }
 
 #[test]
-#[ignore = "TM06a strict ordinary memory Float return probe"]
 fn tm06a_float_memory() {
     check(
         &adapted("Float", "0.0f", "toFloat"),
@@ -206,7 +202,6 @@ fn tm06a_float_memory() {
 }
 
 #[test]
-#[ignore = "TM06a strict rooted Project Float return probe"]
 fn tm06a_float_project() {
     check(
         &adapted("Float", "0.0f", "toFloat"),
@@ -220,7 +215,6 @@ fn check(raw: &str, expected: BuiltinType, layouts: &[bool]) {
 }
 
 #[test]
-#[ignore = "TM06a exact renamed numeric callback and suffix aliases"]
 fn tm06a_renamed_numeric_forward_both_layouts() {
     for (result, zero, convert, expected) in [
         ("Long", "0L", "toLong", BuiltinType::Long),
@@ -930,7 +924,6 @@ fn check_with_names(raw: &str, expected: BuiltinType, layouts: &[bool], renamed:
 }
 
 #[test]
-#[ignore = "TM06a legal mixed numeric callback result remains ordinary fallback"]
 fn tm06a_mixed_results_do_not_publish_private_worker() {
     // The callback returns Int, while the helper and outer return Long.
     // Explicit conversion remains legal and must never grant the new

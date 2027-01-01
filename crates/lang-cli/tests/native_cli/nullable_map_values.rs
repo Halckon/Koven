@@ -263,10 +263,9 @@ fun main(): Unit {
 }
 
 // Guide 12 promises a flattened nullable result for remove, unlike nullable
-// get/indexing. Keep this diagnostic opt-in while actual lowering is unknown.
-// The existing nullable-remove UnsupportedNode tests remain unmodified.
+// get/indexing. This bounded ordinary native regression checks the now-proven
+// owned nullable resource path; wider storage and key controls remain separate.
 #[test]
-#[ignore = "probe current ordinary nullable Map value remove on both public entries"]
 fn nullable_map_owned_resource_remove_flattened_dual_entry_probe() {
     use super::{TestDirectory, bounded_iteration_run, run};
     use std::{ffi::OsStr, fs};
@@ -377,7 +376,6 @@ source-roots = ["src"]
 }
 
 #[test]
-#[ignore = "Guide 12 bounded nullable class remove owned-root mirror; pending actual acceptance"]
 fn nullable_map_owned_resource_remove_keeps_owned_root_and_residue() {
     assert_both_native_entries(
         r#"class Token(val n: Int) { deinit() { println("drop ${this.n}") } }

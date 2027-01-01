@@ -33,19 +33,16 @@ fun main(): Unit {{
 }
 
 #[test]
-#[ignore = "L01 native Float while carrier acceptance on both ordinary entries"]
 fn float_while_preserves_body_control_and_result_both_entries() {
     check(false);
 }
 
 #[test]
-#[ignore = "L01 native Float bare loop carrier acceptance on both ordinary entries"]
 fn float_bare_loop_preserves_body_control_and_result_both_entries() {
     check(true);
 }
 
 #[test]
-#[ignore = "L01 Float32 per-operation rounding on the approved while body, both ordinary entries"]
 fn float_while_rounds_each_carried_update_and_early_return_both_entries() {
     // This is the same f checked by the strict source-qualified SSA route
     // test. At 2^24, adding 1 is a halfway case and rounds back to 2^24 in

@@ -59,33 +59,27 @@ pub(super) fn log_tape(program: &Program, entry: FunctionId, span: Span) {
 }
 
 #[test]
-#[ignore = "D10 R08 ordinary strict caller route; actual SSA/LLVM physical assertion"]
 fn r08_string_caller_strict_single() {
     inspect(Case::String, false, false, false, true, Variant::Original);
 }
 #[test]
-#[ignore = "D10 R08 ordinary strict caller route; actual SSA/LLVM physical assertion"]
 fn r08_string_caller_strict_project() {
     inspect(Case::String, false, true, false, true, Variant::Original);
 }
 #[test]
-#[ignore = "D10 R08 renamed actual source strict route"]
 fn r08_string_caller_renamed_single() {
     inspect(Case::String, false, false, false, true, Variant::Renamed);
 }
 #[test]
-#[ignore = "D10 R08 renamed actual source strict route"]
 fn r08_string_caller_renamed_project() {
     inspect(Case::String, false, true, false, true, Variant::Renamed);
 }
 
 #[test]
-#[ignore = "D10 R08 explicit-worker gate remains a separate Compatibility control"]
 fn r08_string_explicit_outside_single() {
     inspect(Case::String, true, false, false, true, Variant::Original);
 }
 #[test]
-#[ignore = "D10 R08 explicit-worker gate remains a separate Compatibility control"]
 fn r08_string_explicit_outside_project() {
     inspect(Case::String, true, true, false, true, Variant::Original);
 }

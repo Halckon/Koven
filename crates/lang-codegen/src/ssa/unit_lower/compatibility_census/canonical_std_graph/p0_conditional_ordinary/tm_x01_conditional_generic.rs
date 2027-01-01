@@ -482,7 +482,6 @@ fn inspect(
 macro_rules! observation {
     ($name:ident, $case:expr, $explicit:expr, $project:expr) => {
         #[test]
-        #[ignore = "TM-X01 original ordinary strict route and physical cleanup; native acceptance separate"]
         fn $name() {
             inspect($case, $explicit, $project, false, false, Variant::Original);
         }

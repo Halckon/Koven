@@ -138,7 +138,6 @@ fun <T> forward_replace(inout slot: T, own v: T): Unit {
     }
 
     #[test]
-    #[ignore = "TM-X05 census: independently verify same generic inout one-relay String contract"]
     fn string_one_relay_replaces_and_returns_caller_place() {
         assert_delivery(
             r#"fun make(s: String): String { println("rhs " + s); return s.clone() }
@@ -156,7 +155,6 @@ fun main(): Unit {
     }
 
     #[test]
-    #[ignore = "TM-X05 census: independently verify same generic inout one-relay Resource contract"]
     fn resource_one_relay_replaces_and_drops_each_slot_once() {
         assert_delivery(
             r#"class Res(val id: Int) { deinit() { println("drop:${id}") } }

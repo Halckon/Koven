@@ -529,7 +529,6 @@ fn check(
 macro_rules! cases {
     ($test:ident, $case:expr, $project:expr) => {
         #[test]
-        #[ignore = "TM03b explicit ordinary route/physical cleanup probe, no native execution"]
         fn $test() {
             for (container, constructor, kind, physical) in [
                 (
@@ -575,7 +574,6 @@ cases!(tm03b_resource_memory, Case::Resource, false);
 cases!(tm03b_resource_project, Case::Resource, true);
 
 #[test]
-#[ignore = "TM03b String same generic provider and formal, renamed"]
 fn tm03b_string_renamed_provider_and_formal_both_layouts() {
     for project in [false, true] {
         check(
@@ -591,7 +589,6 @@ fn tm03b_string_renamed_provider_and_formal_both_layouts() {
 }
 
 #[test]
-#[ignore = "TM03b neighbor family observation, not a new route contract"]
 fn tm03b_string_adjacent_operands_do_not_use_narrow_family() {
     for project in [false, true] {
         for variant in [
