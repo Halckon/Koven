@@ -125,9 +125,29 @@ fn check(
         .unwrap();
     assert_eq!(sources.slice(node.span()), Ok(authored_call.as_str()));
     println!("TM03b {element}/{container}/{layout}: actual frontend sealed");
-    let (lowered, routes) = observe(|| {
-        lower_scalar_unit_with_entry(&sources, &inputs, &names, &type_env, &typed, &owned, entry)
-    });
+    let lower = || {
+        observe(|| {
+            lower_scalar_unit_with_entry(
+                &sources, &inputs, &names, &type_env, &typed, &owned, entry,
+            )
+        })
+    };
+    // Report only the two actually observed String/Array caller failures.
+    // The scoped observer records the original visited gates, without rerunning
+    // admission or changing the ordinary route, and prints the row before the
+    // unchanged strict physical/route assertions below.
+    let (lowered, routes) =
+        if matches!(case, Case::String) && ssa_kind == SequentialContainerKind::Array {
+            let (result, visited) =
+                crate::ssa::refine::route_gate_trace::observe_partial(&[q_span], lower);
+            assert!(
+                visited,
+                "TM03b String/Array/{layout}: actual caller entry was not observed"
+            );
+            result
+        } else {
+            lower()
+        };
     let (program, id) = lowered.unwrap_or_else(|error| {
         panic!(
             "TM03b {element}/{container}/{layout}: actual lowering {error:?}, completed {routes:?}"
