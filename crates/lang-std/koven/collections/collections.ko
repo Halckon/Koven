@@ -1,7 +1,8 @@
 package koven.collections
 
 // 纯 Koven 通用集合试点：UnionFind、Deque<T>、IntMinHeap、IntMaxHeap、
-// BitSet、IntRingBuffer、Stack<T>、Queue<T> 与 IntFenwickTree。
+// BitSet、IntRingBuffer、Stack<T>、Queue<T>、IntFenwickTree、
+// IntLruCache 与 IntSegmentTree。
 // 不申请任何 runtime intrinsic 授权，仅在用户源引用 `koven.collections` 时按需加载。
 
 class UnionFind(
@@ -475,4 +476,199 @@ fun intFenwickTree(n: Int): IntFenwickTree {
         i = i + 1
     }
     return IntFenwickTree(tree, safeN)
+}
+
+class IntLruCache(
+    var index: MutableMap<Int, Int>,
+    var keys: MutableList<Int>,
+    var vals: MutableList<Int>,
+    var prevs: MutableList<Int>,
+    var nexts: MutableList<Int>,
+    var head: Int,
+    var tail: Int,
+    var freeHead: Int,
+    var len: Int,
+    val capacity: Int
+) {
+    fun size(): Int = this.len
+
+    fun cap(): Int = this.capacity
+
+    fun containsKey(key: Int): Boolean = this.index.get(key) != null
+
+    private inout fun unlink(idx: Int): Unit {
+        val p = this.prevs[idx]
+        val n = this.nexts[idx]
+        if (p != -1) {
+            this.nexts[p] = n
+        } else {
+            this.head = n
+        }
+        if (n != -1) {
+            this.prevs[n] = p
+        } else {
+            this.tail = p
+        }
+        this.prevs[idx] = -1
+        this.nexts[idx] = -1
+    }
+
+    private inout fun pushFront(idx: Int): Unit {
+        this.prevs[idx] = -1
+        this.nexts[idx] = this.head
+        if (this.head != -1) {
+            this.prevs[this.head] = idx
+        } else {
+            this.tail = idx
+        }
+        this.head = idx
+    }
+
+    inout fun get(key: Int): Int? {
+        val idx = this.index.get(key)
+        if (idx == null) {
+            return null
+        }
+        if (idx != this.head) {
+            this.unlink(idx)
+            this.pushFront(idx)
+        }
+        return this.vals[idx]
+    }
+
+    inout fun put(key: Int, value: Int): Unit {
+        if (this.capacity == 0) {
+            return
+        }
+        val existing = this.index.get(key)
+        if (existing != null) {
+            this.vals[existing] = value
+            if (existing != this.head) {
+                this.unlink(existing)
+                this.pushFront(existing)
+            }
+            return
+        }
+        var slot = -1
+        if (this.len == this.capacity) {
+            slot = this.tail
+            val oldKey = this.keys[slot]
+            this.unlink(slot)
+            val _ = this.index.remove(oldKey)
+            this.len = this.len - 1
+        } else if (this.freeHead != -1) {
+            slot = this.freeHead
+            this.freeHead = this.nexts[slot]
+        } else {
+            slot = this.keys.size
+            this.keys.add(0)
+            this.vals.add(0)
+            this.prevs.add(-1)
+            this.nexts.add(-1)
+        }
+        this.keys[slot] = key
+        this.vals[slot] = value
+        this.pushFront(slot)
+        this.index.put(key, slot)
+        this.len = this.len + 1
+    }
+
+    inout fun remove(key: Int): Int? {
+        val idx = this.index.remove(key)
+        if (idx == null) {
+            return null
+        }
+        val v = this.vals[idx]
+        this.unlink(idx)
+        this.nexts[idx] = this.freeHead
+        this.freeHead = idx
+        this.len = this.len - 1
+        return v
+    }
+}
+
+fun intLruCache(capacity: Int): IntLruCache {
+    val safeCap = if (capacity < 0) 0 else capacity
+    return IntLruCache(
+        mutableMapOf(),
+        mutableListOf(),
+        mutableListOf(),
+        mutableListOf(),
+        mutableListOf(),
+        -1,
+        -1,
+        -1,
+        0,
+        safeCap
+    )
+}
+
+class IntSegmentTree(
+    var tree: MutableList<Int>,
+    val length: Int
+) {
+    fun size(): Int = this.length
+
+    fun get(index: Int): Int {
+        if (index < 0 || index >= this.length) {
+            return 0
+        }
+        return this.tree[this.length + index]
+    }
+
+    inout fun set(index: Int, value: Int): Unit {
+        if (index < 0 || index >= this.length) {
+            return
+        }
+        var p = this.length + index
+        this.tree[p] = value
+        p = p / 2
+        while (p >= 1) {
+            this.tree[p] = this.tree[p * 2] + this.tree[p * 2 + 1]
+            p = p / 2
+        }
+    }
+
+    inout fun add(index: Int, delta: Int): Unit {
+        if (index < 0 || index >= this.length) {
+            return
+        }
+        this.set(index, this.tree[this.length + index] + delta)
+    }
+
+    fun rangeSum(start: Int, endExclusive: Int): Int {
+        var l = if (start < 0) 0 else start
+        var r = if (endExclusive > this.length) this.length else endExclusive
+        if (r <= l) {
+            return 0
+        }
+        l = l + this.length
+        r = r + this.length
+        var sum = 0
+        while (l < r) {
+            if ((l and 1) == 1) {
+                sum = sum + this.tree[l]
+                l = l + 1
+            }
+            if ((r and 1) == 1) {
+                r = r - 1
+                sum = sum + this.tree[r]
+            }
+            l = l / 2
+            r = r / 2
+        }
+        return sum
+    }
+}
+
+fun intSegmentTree(n: Int): IntSegmentTree {
+    val safeN = if (n < 0) 0 else n
+    val size = safeN * 2
+    var tree: MutableList<Int> = mutableListOf()
+    var i = 0
+    while (i < size) {
+        tree.add(0)
+        i = i + 1
+    }
+    return IntSegmentTree(tree, safeN)
 }

@@ -180,3 +180,46 @@ fun main(): Unit {
         b"6 0 4 19 7 0\n17 29\n",
     );
 }
+
+#[test]
+fn int_lru_cache_evicts_updates_and_removes() {
+    assert_both_native_entries(
+        r#"import koven.collections.intLruCache
+fun main(): Unit {
+    var lru = intLruCache(2)
+    lru.put(1, 10)
+    lru.put(2, 20)
+    val g1 = lru.get(1) ?: -1
+    lru.put(3, 30)
+    val g2 = lru.get(2) ?: -1
+    lru.put(1, 100)
+    val r3 = lru.remove(3) ?: -1
+    lru.put(4, 40)
+    println("${g1} ${g2} ${r3} ${lru.get(1) ?: -1} ${lru.get(4) ?: -1} ${lru.containsKey(2)} ${lru.size()} ${lru.cap()}")
+}
+"#,
+        b"10 -1 30 100 40 false 2 2\n",
+    );
+}
+
+#[test]
+fn int_segment_tree_supports_point_updates_and_range_sums() {
+    assert_both_native_entries(
+        r#"import koven.collections.intSegmentTree
+fun main(): Unit {
+    var st = intSegmentTree(6)
+    st.set(0, 3)
+    st.set(1, 2)
+    st.set(2, -1)
+    st.set(3, 6)
+    st.set(4, 5)
+    st.set(5, 4)
+    println("${st.size()} ${st.get(2)} ${st.rangeSum(0, 6)} ${st.rangeSum(1, 4)} ${st.rangeSum(4, 2)}")
+    st.add(2, 10)
+    st.set(5, 1)
+    println("${st.get(2)} ${st.rangeSum(1, 4)} ${st.rangeSum(0, 10)}")
+}
+"#,
+        b"6 -1 19 7 0\n9 17 26\n",
+    );
+}
