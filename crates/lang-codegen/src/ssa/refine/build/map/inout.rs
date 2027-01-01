@@ -94,22 +94,31 @@ impl Builder<'_, '_> {
         let key_expr = descriptor.key().expression();
         let key_loans = self.pending_call_loans.len();
         let map_expr = descriptor.receiver().expression();
-        // 兄弟字段作键时没有求值动作，等接收者独占父对象之后再从中借出。
-        let early_key = if self.sibling_field_key(key_expr, descriptor.key_type(), map_expr) {
-            None
-        } else {
-            let Some(key) = self.map_query_key(key_expr, descriptor.key_type())? else {
-                return Ok(Lowered::Diverged);
+        // 兄弟字段作键时等接收者独占父对象之后再从中借出；若有下标则先求值。
+        let (early_key, sibling_indices) =
+            if self.sibling_field_key(key_expr, descriptor.key_type(), map_expr) {
+                let Some(indices) = self.sibling_key_indices(key_expr)? else {
+                    return Ok(Lowered::Diverged);
+                };
+                (None, indices)
+            } else {
+                let Some(key) = self.map_query_key(key_expr, descriptor.key_type())? else {
+                    return Ok(Lowered::Diverged);
+                };
+                (Some(key), Vec::new())
             };
-            Some(key)
-        };
         let result_ty = self.ssa_type(self.expression_type(expression)?, span)?;
         let removed = self.body.slot(EntityType::Value(result_ty));
         match self.mutate_target(descriptor.receiver(), &address, span)? {
             MutateTarget::Inout { loan, field_loans } => {
                 let key = match early_key {
                     Some(key) => key,
-                    None => self.sibling_key_loan(key_expr, map_expr, &field_loans)?,
+                    None => self.sibling_key_loan(
+                        key_expr,
+                        map_expr,
+                        &field_loans,
+                        &sibling_indices,
+                    )?,
                 };
                 self.push(ROp::MapRemoveInout { loan, key }, vec![removed], span)?;
                 self.end_query_key_loans(key_loans, span)?;

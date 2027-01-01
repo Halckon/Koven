@@ -548,8 +548,10 @@ fn supported_nested_runtime_field_recipe_with(
                     supported_nested_runtime_field_recipe_with(typed, owner, *argument, visiting)
                 })
         }
+        UnitTypeKind::Nullable(inner) => {
+            supported_nested_runtime_field_recipe_with(typed, owner, *inner, visiting)
+        }
         UnitTypeKind::Builtin(_)
-        | UnitTypeKind::Nullable(_)
         | UnitTypeKind::Function { .. }
         | UnitTypeKind::Intrinsic { .. }
         | UnitTypeKind::EnumCase { .. }

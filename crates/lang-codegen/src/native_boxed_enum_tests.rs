@@ -872,3 +872,72 @@ fun entry(): Unit {
     let run = emit_link_and_run("box-value-method-receiver.ko", source, "entry");
     assert_success(&run, b"42:42\n");
 }
+
+#[test]
+fn generic_class_nullable_element_mutable_list_field_runs_natively_with_exact_drops() {
+    let source = r#"
+class Guard(val id: Int) { deinit() { println("drop:${this.id}") } }
+class SlotBox<T>(var slots: MutableList<T?>) {
+    inout fun initSlots(n: Int): Unit {
+        var i = 0
+        while (i < n) {
+            this.slots.add(null)
+            i = i + 1
+        }
+    }
+    inout fun put(idx: Int, own item: T): T? = replace(&this.slots[idx], item)
+    inout fun take(idx: Int): T? = replace(&this.slots[idx], null)
+}
+fun entry(): Unit {
+    var ints: SlotBox<Int> = SlotBox(mutableListOf())
+    ints.initSlots(2)
+    ints.put(0, 42)
+    val gotInt = ints.take(0)
+    if (gotInt != null) { println("int:${gotInt}") }
+
+    var guards: SlotBox<Guard> = SlotBox(mutableListOf())
+    guards.initSlots(2)
+    guards.put(0, Guard(1))
+    guards.put(1, Guard(2))
+    val old0 = guards.put(0, Guard(3))
+    if (old0 != null) { println("old:${old0.id}") }
+    println("done")
+}
+"#;
+    let run = emit_link_and_run("generic-nullable-list-field.ko", source, "entry");
+    assert_success(&run, b"int:42\nold:1\ndone\ndrop:1\ndrop:2\ndrop:3\n");
+}
+
+#[test]
+fn map_remove_with_sibling_element_field_key_runs_natively() {
+    let source = r#"
+class Entry(var key: String, var value: Int)
+class Cache(
+    var nodes: MutableList<Entry>,
+    var index: MutableMap<String, Int>,
+    var tail: Int
+) {
+    inout fun add(own k: String, v: Int): Unit {
+        val idx = this.nodes.size
+        this.index[k.clone()] = idx
+        this.nodes.add(Entry(k, v))
+        this.tail = idx
+    }
+    inout fun evictTail(): Int {
+        val removed = this.index.remove(this.nodes[this.tail].key)
+        return removed ?: -1
+    }
+}
+fun entry(): Unit {
+    var cache = Cache(mutableListOf(), mutableMapOf(), -1)
+    cache.add("alpha", 10)
+    cache.add("beta", 20)
+    val ev = cache.evictTail()
+    val a = cache.index["alpha"] ?: -1
+    val b = cache.index["beta"] ?: -1
+    println("${ev}:${a}:${b}")
+}
+"#;
+    let run = emit_link_and_run("map-remove-sibling-element-field.ko", source, "entry");
+    assert_success(&run, b"1:0:-1\n");
+}
