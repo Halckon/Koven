@@ -7,7 +7,7 @@ use lang_frontend::{
         UnitDropPoint, UnitLoanFact, UnitLoanTarget,
     },
     parser::{FunctionBody, FunctionForm, Item},
-    type_checking::{CallableResultSource, ExpressionCategory},
+    type_checking::{CallableResultSource, Copyability, ExpressionCategory},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +15,7 @@ pub(crate) struct NonLastBorrowSuffix {
     pub(in crate::ssa) operand: UnitExpressionId,
     pub(in crate::ssa) root: UnitSymbolId,
     pub(in crate::ssa) ty: UnitTypeId,
+    pub(in crate::ssa) result_ty: UnitTypeId,
     pub(in crate::ssa) contract: UnitCallArgumentOwnershipContract,
     pub(in crate::ssa) loan: UnitLoanFact,
     pub(in crate::ssa) callback_contract: UnitCallArgumentOwnershipContract,
@@ -214,7 +215,16 @@ impl CallablePlanner<'_> {
         }
         let root = xs.symbol()?;
         let int = self.typed.types().builtin(BuiltinType::Int)?;
-        let signature_rejected = callback.symbol() != Some(formal)
+        // The borrowed element and writable capture still use the original
+        // Int contract. Only the independently checked scalar result varies.
+        let result_ty = outer_sig.return_type();
+        let signature_rejected = !matches!(
+            self.typed.types().get(result_ty),
+            Some(UnitTypeKind::Builtin(
+                BuiltinType::Int | BuiltinType::Long | BuiltinType::Float
+            ))
+        ) || self.typed.copyability(result_ty) != Copyability::Copyable
+            || callback.symbol() != Some(formal)
             || root == formal
             || root.source_unit() != source
             || self.owned.binding_kind(root) != Some(OwnershipBindingKind::Shared)
@@ -225,14 +235,13 @@ impl CallablePlanner<'_> {
                     if arguments.as_slice()==[int])
             || !matches!(self.typed.types().get(callback.ty()),
                 Some(UnitTypeKind::Function {move_only:false,return_type,parameters})
-                    if *return_type==int && matches!(parameters.as_slice(), [p] if p.ty()==int && p.mode()==ParameterMode::Borrow))
+                    if *return_type==result_ty && matches!(parameters.as_slice(), [p] if p.ty()==int && p.mode()==ParameterMode::Borrow))
             || callee_callback.ty() != callback.ty()
             || callee_xs.ty() != xs.ty()
             || [xs, callback, callee_callback, callee_xs]
                 .iter()
                 .any(|p| p.mode() != ParameterMode::Borrow)
-            || outer_sig.return_type() != int
-            || target_sig.return_type() != int
+            || target_sig.return_type() != result_ty
             || outer_sig.result_source() != CallableResultSource::Owned
             || target_sig.result_source() != CallableResultSource::Owned
             || outer_sig.receiver().is_some()
@@ -290,7 +299,7 @@ impl CallablePlanner<'_> {
             || desc.receiver().is_some()
             || desc.borrow_return().is_some()
             || desc.aborts()
-            || desc.return_type() != int
+            || desc.return_type() != result_ty
             || desc.result_source() != CallableResultSource::Owned
             || !desc.instance().type_arguments().is_empty()
             || !self.owned.call_site_was_entered(site)
@@ -353,6 +362,7 @@ impl CallablePlanner<'_> {
             operand,
             root,
             ty: xs.ty(),
+            result_ty,
             contract,
             loan,
             callback_contract,
