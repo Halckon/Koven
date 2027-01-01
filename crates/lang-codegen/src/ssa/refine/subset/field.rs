@@ -1,5 +1,7 @@
 //! Subset rules for local variables, assignments, field replacement (SPEC-0358), and drop facts.
 mod conditional_drop;
+#[cfg(test)]
+mod discard_tests;
 pub(super) mod inline_reach;
 mod nested_owner;
 mod unused_result;
@@ -110,14 +112,6 @@ impl Checker<'_, '_> {
         });
         if let Some(fact) = fact.cloned() {
             return self.local_borrow_binding(fact, initializer);
-        }
-        if self
-            .inputs
-            .sources
-            .slice(name_span)
-            .is_ok_and(|name| name == "_")
-        {
-            return false;
         }
         let symbol = self
             .inputs

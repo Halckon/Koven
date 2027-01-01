@@ -280,23 +280,11 @@ fun entry(): Unit { val _ = Holder(42) }"#,
             result
         })
         .collect::<Vec<_>>();
-    for (index, result) in outcomes.into_iter().enumerate() {
-        if index < 6 {
-            expect(
-                result,
-                "direct nullable storage and reachability controls lower normally",
-            );
-        } else {
-            // The original f85 baseline has the same discard-owner cleanup gap.
-            let start = if index == 6 { 53 } else { 63 };
-            assert_eq!(
-                result,
-                Err(format!(
-                    "lower: LoweringError {{ kind: MissingFact, span: Some(Span {{ source_id: SourceId(0), start: {start}, end: {} }}) }}",
-                    start + 1
-                ))
-            );
-        }
+    for result in outcomes {
+        expect(
+            result,
+            "direct nullable storage, reachability controls, and discard owners lower normally",
+        );
     }
 }
 

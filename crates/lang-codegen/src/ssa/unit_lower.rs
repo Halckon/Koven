@@ -671,10 +671,6 @@ impl UnitExpressionLowerer<'_> {
         {
             return self.lower_result_binding(fact.binding(), initializer, span);
         }
-        let discards_binding = self.sources.slice(name_span).is_ok_and(|name| name == "_");
-        if closure.is_some() && discards_binding {
-            return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-        }
         let previous_context = self.closure_binding_context;
         self.closure_binding_context = closure.is_some();
         let lowered = self.lower(initializer);
@@ -682,12 +678,6 @@ impl UnitExpressionLowerer<'_> {
         let lowered = lowered?;
         if lowered == LoweredValue::Diverged {
             return Ok(lowered);
-        }
-        if discards_binding {
-            if let LoweredValue::Value(value) = lowered {
-                self.transfer_owned_expression(initializer, value, span)?;
-            }
-            return Ok(LoweredValue::Unit);
         }
         let symbol = self.declaration_symbol(name_span, SymbolKind::Variable)?;
         let declared = self
@@ -987,11 +977,10 @@ fn parse_integer_literal(
 }
 
 fn require_value(entity: EntityId, span: Span) -> Result<ValueId, LoweringError> {
-    match entity {
-        EntityId::Value(value) => Ok(value),
-        EntityId::Place(_) | EntityId::Loan(_) => {
-            Err(lowering_error(LoweringErrorKind::InvalidModel, span))
-        }
+    if let EntityId::Value(value) = entity {
+        Ok(value)
+    } else {
+        Err(lowering_error(LoweringErrorKind::InvalidModel, span))
     }
 }
 
