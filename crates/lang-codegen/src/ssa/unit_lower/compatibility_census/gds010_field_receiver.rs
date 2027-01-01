@@ -29,7 +29,7 @@ class Queue<T>(var inner: Deque<T>) {
 }
 fun main(): Unit {
     val q = Queue<String>(Deque<String>("item", 3))
-    println(q.size())
+    println("${q.size()}")
 }
 "#;
 
