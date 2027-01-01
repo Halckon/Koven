@@ -485,14 +485,14 @@ fn classify_c_fn_abi_with_pods(
         }
     };
 
-    if result != CResultPlan::Void
+    if !matches!(result, CResultPlan::Void | CResultPlan::Direct { .. })
         && parameters
             .iter()
             .any(|param| param.passing == CParamPassing::InOutStringBuffer)
     {
         return Err(CAbiError::UnsupportedReturn {
             export_name: export_name.to_owned(),
-            reason: "inout String parameters are only supported on Unit-returning functions",
+            reason: "inout String parameters are only supported on Unit- or scalar-returning functions",
         });
     }
 

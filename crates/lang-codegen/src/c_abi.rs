@@ -487,6 +487,14 @@ impl CFnAbiPlan {
                     extension: CArgExtension::None,
                 });
             }
+            CResultPlan::Direct { ty, .. } if self.has_inout_string() => {
+                physical_arguments.push(CPhysicalSlot {
+                    logical_index: self.parameters.len(),
+                    physical_index: physical_arguments.len(),
+                    kind: CSlotKind::MutableScalarPtr(ty),
+                    extension: CArgExtension::None,
+                });
+            }
             CResultPlan::Void | CResultPlan::Direct { .. } => {}
         }
         CCallSitePlan {

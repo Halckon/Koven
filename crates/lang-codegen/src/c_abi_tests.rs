@@ -485,18 +485,18 @@ fn classifier_accepts_shared_and_exclusive_scalar_loans_and_rejects_place_and_no
         assert!(header.contains("#include <stdbool.h>"));
         assert!(header.contains("KOVEN_API int32_t excl_bool_ok(bool *arg0);"));
 
-        assert!(matches!(
-            classify_c_fn_abi(
-                target,
-                module,
-                module.function(exclusive_str_id).expect("exclusive_str"),
-                "exclusive_str_bad",
-            ),
-            Err(CAbiError::UnsupportedReturn {
-                reason: "inout String parameters are only supported on Unit-returning functions",
-                ..
-            })
-        ));
+        let excl_str = classify_c_fn_abi(
+            target,
+            module,
+            module.function(exclusive_str_id).expect("exclusive_str"),
+            "exclusive_str_ok",
+        )
+        .expect("exclusive String with scalar return must be accepted");
+        assert!(excl_str.has_inout_string());
+        assert_eq!(
+            excl_str.render_c_prototype(&[]),
+            "KOVEN_API int32_t exclusive_str_ok(uint8_t *arg0_ptr, size_t arg0_cap, size_t *arg0_len, int32_t *out_val);"
+        );
         assert!(matches!(
             classify_c_fn_abi(
                 target,

@@ -161,17 +161,68 @@ fn classifier_accepts_inout_string_on_unit_functions_and_renders_header() {
         );
     }
 
+    let scalar_ret_plan = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::renamed(
+            "bad_non_unit_return",
+            "c_append_with_ret",
+        )],
+    )
+    .expect("inout String with Direct scalar return should be accepted");
+    let scalar_export = &scalar_ret_plan.exports[0];
+    assert!(scalar_export.has_inout_string());
+    assert_eq!(scalar_export.c_return_type_name(), "int32_t");
+    let scalar_site = scalar_export.call_site_plan(CCallDirection::ExportWrapper);
+    assert_eq!(scalar_site.physical_arguments.len(), 4);
+    assert_eq!(
+        scalar_site.physical_arguments[3].kind,
+        CSlotKind::MutableScalarPtr(CScalarType::Int32)
+    );
+    let scalar_header = scalar_ret_plan.render_c_header("KOVEN_V05_INOUT_STR_RET_H");
+    assert!(
+        scalar_header.contains(
+            "KOVEN_API int32_t c_append_with_ret(uint8_t *arg0_ptr, size_t arg0_cap, size_t *arg0_len, int32_t *out_val);"
+        ),
+        "{scalar_header}"
+    );
+    assert!(
+        scalar_header.contains("writes non-null out_val; returns 0=ok/1=buffer_too_small"),
+        "{scalar_header}"
+    );
+
+    let bad_str_ret_id = module
+        .add_function("bad_str_return", vec![str_ty], dummy_origin())
+        .expect("bad_str_return");
+    {
+        let f = module.function_mut(bad_str_ret_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Exclusive,
+                    target: str_ty,
+                }],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
     let err = plan_c_library_exports(
         CTarget::X86_64LinuxGnu,
         module,
-        &[CExportSpec::same_name("bad_non_unit_return")],
+        &[CExportSpec::same_name("bad_str_return")],
     )
-    .expect_err("inout String with non-Unit return should be rejected");
+    .expect_err("inout String with StringBuffer return should be rejected");
     assert!(
         matches!(
             err,
             CAbiError::UnsupportedReturn {
-                reason: "inout String parameters are only supported on Unit-returning functions",
+                reason: "inout String parameters are only supported on Unit- or scalar-returning functions",
                 ..
             }
         ),

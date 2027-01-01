@@ -172,6 +172,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 | CResultPlan::NullablePodStructOut { .. } => {
                     param_types.push(ptr_type.into());
                 }
+                CResultPlan::Direct { .. } if export.has_inout_string() => {
+                    param_types.push(ptr_type.into());
+                }
                 CResultPlan::Void | CResultPlan::Direct { .. } => {}
             }
 
@@ -269,7 +272,10 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             } else {
                 None
             };
-            let out_pod_idx = if matches!(export.result, CResultPlan::PodStructOut { .. }) {
+            let out_pod_idx = if matches!(export.result, CResultPlan::PodStructOut { .. })
+                || (export.has_inout_string()
+                    && matches!(export.result, CResultPlan::Direct { .. }))
+            {
                 let idx = phys_idx;
                 if let Some(p) = wrapper.get_nth_param(idx) {
                     p.set_name("out_val");
@@ -279,9 +285,10 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 None
             };
             match export.result {
-                CResultPlan::Direct { extension, .. } => {
+                CResultPlan::Direct { extension, .. } if !export.has_inout_string() => {
                     apply_ext_attr(self.context, wrapper, AttributeLoc::Return, extension);
                 }
+                CResultPlan::Direct { .. } => {}
                 CResultPlan::NullableScalarOut { .. }
                 | CResultPlan::NullablePodStructOut { .. } => {
                     apply_ext_attr(
@@ -874,7 +881,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         builder.build_return(Some(&status))?;
                     }
                 }
-                CResultPlan::Direct { .. } => {
+                CResultPlan::Direct { ty, .. } => {
                     let ret_val = match call_site.try_as_basic_value() {
                         ValueKind::Basic(value) => value,
                         ValueKind::Instruction(_) => {
@@ -884,7 +891,28 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             )));
                         }
                     };
-                    builder.build_return(Some(&ret_val))?;
+                    if inout_string_writebacks.is_empty() {
+                        builder.build_return(Some(&ret_val))?;
+                    } else {
+                        let out_val = out_pod_ptr
+                            .expect("Direct return with inout String always has out_val pointer");
+                        if ty == CScalarType::Bool {
+                            let out_byte = builder.build_int_z_extend(
+                                ret_val.into_int_value(),
+                                self.context.i8_type(),
+                                "out_bool_byte",
+                            )?;
+                            builder.build_store(out_val, out_byte)?;
+                        } else {
+                            builder.build_store(out_val, ret_val)?;
+                        }
+                        let status = self.lower_inout_string_writebacks(
+                            &builder,
+                            wrapper,
+                            &inout_string_writebacks,
+                        )?;
+                        builder.build_return(Some(&status))?;
+                    }
                 }
                 CResultPlan::StringBuffer => {
                     let out_buf =

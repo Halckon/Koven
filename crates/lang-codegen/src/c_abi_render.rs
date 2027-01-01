@@ -194,6 +194,9 @@ impl CFnAbiPlan {
             }
         }
         if self.has_inout_string() {
+            if matches!(self.result, CResultPlan::Direct { .. }) {
+                notes.push("writes non-null out_val".to_owned());
+            }
             notes.push("returns 0=ok/1=buffer_too_small".to_owned());
         }
         match self.result {
@@ -297,6 +300,10 @@ impl CFnAbiPlan {
             | CResultPlan::NullablePodStructOut { struct_index } => {
                 let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
                 parts.push(format!("{} *{out_val}", pod_structs[struct_index].name));
+            }
+            CResultPlan::Direct { ty, .. } if self.has_inout_string() => {
+                let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
+                parts.push(format!("{} *{out_val}", ty.c_type_name()));
             }
             CResultPlan::Void | CResultPlan::Direct { .. } => {}
         }

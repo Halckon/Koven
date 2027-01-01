@@ -66,6 +66,11 @@ fun tagAndCount(inout s: String, inout count: Int, suffix: String) {
     s = s + suffix
     count = count + 1
 }
+
+fun appendAndNonEmpty(inout s: String, suffix: String): Boolean {
+    s = s + suffix
+    return s.length > 0
+}
 "#;
 
 const C11_INOUT_STRING_HOST: &str = r#"
@@ -95,6 +100,12 @@ int main(int argc, char **argv) {
         uint8_t buf[4] = { 0xFF, 0xFE, 0, 0 };
         size_t len = 2;
         (void)c_append_suffix(buf, sizeof(buf), &len, (const uint8_t *)"!", 1);
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "null_out_val") == 0) {
+        uint8_t buf[8] = "hi";
+        size_t len = 2;
+        (void)c_append_and_non_empty(buf, sizeof(buf), &len, (const uint8_t *)"!", 1, NULL);
         return 0;
     }
 
@@ -184,6 +195,23 @@ int main(int argc, char **argv) {
         }
     }
 
+    // 9. Combined inout String + Direct bool return via out_val
+    uint8_t bbuf[16] = "a";
+    size_t blen = 1;
+    bool non_empty = false;
+    rc = c_append_and_non_empty(bbuf, sizeof(bbuf), &blen, (const uint8_t *)"b", 1, &non_empty);
+    if (rc != 0 || blen != 2 || memcmp(bbuf, "ab", 2) != 0 || !non_empty) {
+        fprintf(stderr, "append_and_non_empty mismatch: rc=%d blen=%zu non_empty=%d\n", rc, blen, non_empty);
+        return 11;
+    }
+    blen = 0;
+    non_empty = true;
+    rc = c_append_and_non_empty(NULL, 0, &blen, NULL, 0, &non_empty);
+    if (rc != 0 || blen != 0 || non_empty) {
+        fprintf(stderr, "append_and_non_empty empty mismatch: rc=%d blen=%zu non_empty=%d\n", rc, blen, non_empty);
+        return 12;
+    }
+
     printf("c11_v05_inout_string ok\n");
     return 0;
 }
@@ -243,6 +271,8 @@ fn cli_builds_v05_inout_string_and_enforces_guards() {
             "growBoth:c_grow_both",
             "--export",
             "tagAndCount:c_tag_and_count",
+            "--export",
+            "appendAndNonEmpty:c_append_and_non_empty",
         ]);
         assert_eq!(
             out.status.code(),
@@ -269,6 +299,13 @@ fn cli_builds_v05_inout_string_and_enforces_guards() {
     assert!(
         header.contains(
             "KOVEN_API int32_t c_tag_and_count(uint8_t *arg0_ptr, size_t arg0_cap, size_t *arg0_len, int32_t *arg1, const uint8_t *arg2_ptr, size_t arg2_len);"
+        ),
+        "{header}"
+    );
+    assert!(header.contains("#include <stdbool.h>"), "{header}");
+    assert!(
+        header.contains(
+            "KOVEN_API int32_t c_append_and_non_empty(uint8_t *arg0_ptr, size_t arg0_cap, size_t *arg0_len, const uint8_t *arg1_ptr, size_t arg1_len, bool *out_val);"
         ),
         "{header}"
     );
@@ -330,6 +367,10 @@ fn cli_builds_v05_inout_string_and_enforces_guards() {
         (
             "invalid_utf8",
             "invalid UTF-8 passed to C ABI inout String parameter",
+        ),
+        (
+            "null_out_val",
+            "null out_val pointer passed to C ABI struct return",
         ),
     ] {
         let abort_out = Command::new(&c_static_exe)
@@ -418,10 +459,10 @@ fn cli_builds_v05_inout_string_and_enforces_guards() {
         "cpp17_v05_inout_string ok"
     );
 
-    let reject_src = dir.path().join("bad_non_unit.ko");
+    let reject_src = dir.path().join("bad_str_ret.ko");
     fs::write(
         &reject_src,
-        "fun badNonUnit(inout s: String): Int { s = s + \"!\"; return 1 }\n",
+        "fun badStrRet(inout s: String): String { s = s + \"!\"; return \"x\" }\n",
     )
     .expect("write negative test source");
     let bad_out = run_kovenc(&[
@@ -434,17 +475,18 @@ fn cli_builds_v05_inout_string_and_enforces_guards() {
         "--out-dir",
         dist_str,
         "--export",
-        "badNonUnit",
+        "badStrRet",
     ]);
     assert_ne!(
         bad_out.status.code(),
         Some(0),
-        "expected build rejection for non-Unit inout String"
+        "expected build rejection for inout String with String return"
     );
     let bad_stderr = String::from_utf8_lossy(&bad_out.stderr);
     assert!(
-        bad_stderr
-            .contains("inout String parameters are only supported on Unit-returning functions"),
+        bad_stderr.contains(
+            "inout String parameters are only supported on Unit- or scalar-returning functions"
+        ),
         "unexpected stderr:\n{bad_stderr}"
     );
 }
