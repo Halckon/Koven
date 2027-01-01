@@ -1,5 +1,7 @@
 //! Library-mode LLVM lowering entrypoints (no synthetic `main`, C ABI wrappers).
 
+#[path = "c_library_lowering_cb.rs"]
+mod cb_helpers;
 #[path = "c_library_lowering_helpers.rs"]
 mod helpers;
 #[path = "c_library_lowering_out.rs"]

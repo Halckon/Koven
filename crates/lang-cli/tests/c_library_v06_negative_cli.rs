@@ -78,13 +78,13 @@ fn cli_rejects_v06_unsupported_combinations() {
             "cb_non_pod_class_ret",
             "class Item(var n: Int)\nfun bad(cb: (Int) -> Item): Int { val x = cb(1); return x.n }\n",
             "bad",
-            "callback return type currently supports Unit, fixed-width integers, Boolean, Char, Float, Double, and POD value classes",
+            "callback return type currently supports Unit, fixed-width integers, Boolean, Char, Float, Double, POD value classes, and nullable scalars/POD value classes",
         ),
         (
             "cb_string_ret",
             "fun bad(cb: (Int) -> String): Int { val s = cb(1); return s.length }\n",
             "bad",
-            "callback return type currently supports Unit, fixed-width integers, Boolean, Char, Float, Double, and POD value classes",
+            "callback return type currently supports Unit, fixed-width integers, Boolean, Char, Float, Double, POD value classes, and nullable scalars/POD value classes",
         ),
     ];
 

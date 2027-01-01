@@ -497,3 +497,74 @@ fn classifier_accepts_pod_struct_callback_return() {
         "{header}"
     );
 }
+
+#[test]
+fn classifier_accepts_nullable_callback_return_and_scalar_slice_param() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v06_cb_null_ret_slice");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let opt_i32 = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: i32_ty,
+        niche: false,
+    });
+    let list_i32 = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: crate::ssa::model::SequentialContainerKind::List,
+        element: i32_ty,
+    });
+    let cb_ty = module.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: list_i32,
+            }],
+            returns: vec![opt_i32],
+            never_returns: false,
+        },
+    });
+    let fn_id = module
+        .add_function("find_opt", vec![i32_ty], dummy_origin())
+        .expect("find_opt");
+    {
+        let f = module.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(cb_ty)], dummy_origin())
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::renamed("find_opt", "c_find_opt")],
+    )
+    .expect("nullable callback return + scalar slice param should be accepted");
+    assert!(plan.uses_stddef());
+    assert!(plan.uses_bool());
+    assert_eq!(
+        plan.callbacks[0].params[0].kind,
+        CCallbackParamKind::ScalarSliceView(CScalarType::Int32)
+    );
+    assert!(matches!(
+        plan.callbacks[0].ret_nullable,
+        Some((
+            crate::c_abi::callback::CCallbackNullableRet::Scalar(CScalarType::Int32),
+            _
+        ))
+    ));
+    let header = plan.render_c_header("KOVEN_V06_CB_NULL_RET_SLICE_H");
+    assert!(
+        header.contains(
+            "KOVEN_API int32_t c_find_opt(bool (*arg0_fn)(const int32_t *, size_t, int32_t *out_val, void *user_data), void *arg0_data);"
+        ),
+        "{header}"
+    );
+}
