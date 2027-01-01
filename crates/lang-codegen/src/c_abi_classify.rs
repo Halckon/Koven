@@ -618,13 +618,14 @@ fn classify_c_fn_abi_with_registries(
             | CResultPlan::Direct { .. }
             | CResultPlan::PodStructOut { .. }
             | CResultPlan::OpaqueHandleOut { .. }
+            | CResultPlan::NullableStringBuffer
     ) && parameters
         .iter()
         .any(|param| param.passing == CParamPassing::InOutStringBuffer)
     {
         return Err(CAbiError::UnsupportedReturn {
             export_name: export_name.to_owned(),
-            reason: "inout String parameters are only supported on Unit-, scalar-, POD-struct-, or opaque-handle-returning functions",
+            reason: "inout String parameters are only supported on Unit-, scalar-, POD-struct-, opaque-handle-, or nullable-String-returning functions",
         });
     }
 

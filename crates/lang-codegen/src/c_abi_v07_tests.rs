@@ -149,14 +149,22 @@ fn classifier_accepts_nullable_string_callback_return_and_rejects_inout_string_c
         )
         .expect("term");
     }
-    let err = plan_c_library_exports(
+    let combo_plan = plan_c_library_exports(
         CTarget::X86_64LinuxGnu,
         module,
         &[CExportSpec::same_name("inout_and_opt_str")],
     )
-    .expect_err("inout String combined with String? return must be rejected");
+    .expect("inout String combined with String? return should be accepted");
+    assert_eq!(
+        combo_plan.exports[0].result,
+        CResultPlan::NullableStringBuffer
+    );
+    assert!(combo_plan.exports[0].has_inout_string());
+    let combo_header = combo_plan.render_c_header("KOVEN_V07_INOUT_OPT_STR_H");
     assert!(
-        matches!(err, CAbiError::UnsupportedReturn { .. }),
-        "unexpected error: {err:?}"
+        combo_header.contains(
+            "returns 0=ok/1=buffer_too_small/2=null/3=buffer_too_small+null (out_len non-null; untouched on 2/3)"
+        ),
+        "{combo_header}"
     );
 }

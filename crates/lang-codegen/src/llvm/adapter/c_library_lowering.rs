@@ -719,6 +719,15 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     }
                 }
                 CResultPlan::StringBuffer | CResultPlan::NullableStringBuffer => {
+                    let inout_status = if inout_string_writebacks.is_empty() {
+                        None
+                    } else {
+                        Some(self.lower_inout_string_writebacks(
+                            &builder,
+                            wrapper,
+                            &inout_string_writebacks,
+                        )?)
+                    };
                     let out_buf =
                         out_buf_params.expect("StringBuffer return always has out_buf_params");
                     self.lower_string_buffer_return(
@@ -727,7 +736,10 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         export,
                         call_site,
                         out_buf,
-                        export.result == CResultPlan::NullableStringBuffer,
+                        (
+                            export.result == CResultPlan::NullableStringBuffer,
+                            inout_status,
+                        ),
                     )?;
                 }
                 CResultPlan::NullableScalarOut { ty } => {

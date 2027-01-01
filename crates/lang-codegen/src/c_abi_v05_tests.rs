@@ -222,7 +222,7 @@ fn classifier_accepts_inout_string_on_unit_functions_and_renders_header() {
         matches!(
             err,
             CAbiError::UnsupportedReturn {
-                reason: "inout String parameters are only supported on Unit-, scalar-, POD-struct-, or opaque-handle-returning functions",
+                reason: "inout String parameters are only supported on Unit-, scalar-, POD-struct-, opaque-handle-, or nullable-String-returning functions",
                 ..
             }
         ),

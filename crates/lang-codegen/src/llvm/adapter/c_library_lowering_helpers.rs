@@ -540,7 +540,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         export: &CFnAbiPlan,
         call_site: CallSiteValue<'ctx>,
         (out_ptr, out_cap, out_len): (PointerValue<'ctx>, IntValue<'ctx>, PointerValue<'ctx>),
-        nullable: bool,
+        (nullable, inout_status): (bool, Option<IntValue<'ctx>>),
     ) -> Result<(), LlvmAdapterError> {
         let size_type = self.runtime.size_type();
         let ssa_ty = export
@@ -565,7 +565,12 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             let present_bb = self.context.append_basic_block(wrapper, "out_present");
             builder.build_conditional_branch(is_null, null_bb, present_bb)?;
             builder.position_at_end(null_bb);
-            let null_code = self.context.i32_type().const_int(2, false);
+            let null_base = self.context.i32_type().const_int(2, false);
+            let null_code = if let Some(inout_st) = inout_status {
+                builder.build_or(inout_st, null_base, "out_null_status")?
+            } else {
+                null_base
+            };
             builder.build_return(Some(&null_code))?;
             builder.position_at_end(present_bb);
         }
@@ -607,7 +612,12 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             (&small_code, too_small_bb),
         ]);
         self.runtime.emit_drop(builder, ssa_ty, ret_val)?;
-        let status = status_phi.as_basic_value();
+        let base_status = status_phi.as_basic_value().into_int_value();
+        let status = if let Some(inout_st) = inout_status {
+            builder.build_or(base_status, inout_st, "out_merged_status")?
+        } else {
+            base_status
+        };
         builder.build_return(Some(&status))?;
         Ok(())
     }
