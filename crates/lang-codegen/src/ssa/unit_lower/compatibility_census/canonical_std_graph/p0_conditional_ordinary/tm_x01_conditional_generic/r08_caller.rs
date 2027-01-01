@@ -1,18 +1,34 @@
 //! Source-qualified strict caller checks separate from the original ledger
-//! observations. All four tests lower the actual same program, not a hand plan.
+//! observations. The fixtures lower actual source, not a hand plan.
 use super::*;
 use crate::ssa::model::{
     EntityId, FunctionId, LoanKind, Origin, ScalarConstant, SsaTypeKind, TerminatorKind,
 };
 use lang_frontend::source::Span;
 
-pub(super) fn rename(source: &str) -> String {
-    source
-        .replace("pick", "choose")
-        .replace("val l =", "val first =")
-        .replace("println(l)", "println(first)")
-        .replace("val r =", "val second =")
-        .replace("println(r)", "println(second)")
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Variant {
+    Original,
+    Renamed,
+    Reversed,
+}
+impl Variant {
+    pub(super) fn prepare(self, source: &str) -> String {
+        match self {
+            Self::Original => source.to_owned(),
+            Self::Renamed => source
+                .replace("pick", "choose")
+                .replace("val l =", "val first =")
+                .replace("println(l)", "println(first)")
+                .replace("val r =", "val second =")
+                .replace("println(r)", "println(second)"),
+            Self::Reversed => {
+                let old = "if (flag) a else b";
+                assert_eq!(source.matches(old).count(), 1);
+                source.replace(old, "if (flag) b else a")
+            }
+        }
+    }
 }
 
 pub(super) fn log_tape(program: &Program, entry: FunctionId, span: Span) {
@@ -37,33 +53,44 @@ pub(super) fn log_tape(program: &Program, entry: FunctionId, span: Span) {
 #[test]
 #[ignore = "D10 R08 ordinary strict caller route; actual SSA/LLVM physical assertion"]
 fn r08_string_caller_strict_single() {
-    inspect(Case::String, false, false, false, true, false);
+    inspect(Case::String, false, false, false, true, Variant::Original);
 }
 #[test]
 #[ignore = "D10 R08 ordinary strict caller route; actual SSA/LLVM physical assertion"]
 fn r08_string_caller_strict_project() {
-    inspect(Case::String, false, true, false, true, false);
+    inspect(Case::String, false, true, false, true, Variant::Original);
 }
 #[test]
 #[ignore = "D10 R08 renamed actual source strict route"]
 fn r08_string_caller_renamed_single() {
-    inspect(Case::String, false, false, false, true, true);
+    inspect(Case::String, false, false, false, true, Variant::Renamed);
 }
 #[test]
 #[ignore = "D10 R08 renamed actual source strict route"]
 fn r08_string_caller_renamed_project() {
-    inspect(Case::String, false, true, false, true, true);
+    inspect(Case::String, false, true, false, true, Variant::Renamed);
 }
 
 #[test]
 #[ignore = "D10 R08 explicit-worker gate remains a separate Compatibility control"]
 fn r08_string_explicit_outside_single() {
-    inspect(Case::String, true, false, false, true, false);
+    inspect(Case::String, true, false, false, true, Variant::Original);
 }
 #[test]
 #[ignore = "D10 R08 explicit-worker gate remains a separate Compatibility control"]
 fn r08_string_explicit_outside_project() {
-    inspect(Case::String, true, true, false, true, false);
+    inspect(Case::String, true, true, false, true, Variant::Original);
+}
+
+#[test]
+#[ignore = "D10 R08 reversed generic worker is an adjacent legal but unadmitted caller control"]
+fn r08_string_reversed_worker_outside_single() {
+    inspect(Case::String, false, false, false, true, Variant::Reversed);
+}
+#[test]
+#[ignore = "D10 R08 reversed generic worker is an adjacent legal but unadmitted caller control"]
+fn r08_string_reversed_worker_outside_project() {
+    inspect(Case::String, false, true, false, true, Variant::Reversed);
 }
 
 pub(super) fn assert_caller(
@@ -73,7 +100,7 @@ pub(super) fn assert_caller(
     caller_span: Span,
     checks: (&Counts, bool),
 ) {
-    let (routes, explicit) = checks;
+    let (routes, outside) = checks;
     let module = program.module(entry.module()).unwrap();
     let caller = module.function(entry).unwrap();
     let [worker] = module
@@ -87,15 +114,15 @@ pub(super) fn assert_caller(
     assert_eq!(caller.origin, Origin::Source(caller_span));
     for (function, span) in [(caller, caller_span), (worker, worker_span)] {
         let key = (function.name.clone(), span.start(), span.end());
-        let expected = if explicit { "compatibility" } else { "refine" };
-        let other = if explicit { "refine" } else { "compatibility" };
+        let expected = if outside { "compatibility" } else { "refine" };
+        let other = if outside { "refine" } else { "compatibility" };
         assert!(
             routes.get(expected).is_some_and(|r| r.contains(&key)),
             "actual {expected} not selected for {key:?}"
         );
         assert!(!routes.get(other).is_some_and(|r| r.contains(&key)));
     }
-    if explicit {
+    if outside {
         return;
     }
     let [string] = worker.return_types.as_slice() else {

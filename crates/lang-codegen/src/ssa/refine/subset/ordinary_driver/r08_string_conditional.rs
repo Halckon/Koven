@@ -591,18 +591,7 @@ impl Checker<'_, '_> {
         let [first, second] = index.emission_rows(point, drops) else {
             return None;
         };
-        if rows.len() != 2
-            || !rows.contains(first)
-            || !rows.contains(second)
-            || !index
-                .conditional_candidates(
-                    inputs.names,
-                    inputs.source_unit,
-                    scope,
-                    inputs.owned.conditional_receiver_drops(),
-                )?
-                .is_empty()
-        {
+        if rows.len() != 2 || !rows.contains(first) || !rows.contains(second) {
             return None;
         }
         for (row, root) in [(*first, roots[2]), (*second, roots[1])] {
@@ -621,6 +610,12 @@ impl Checker<'_, '_> {
                 return None;
             }
         }
+        self.tm_x01_closed_worker_points(
+            scope,
+            item,
+            [*then_branch, *other],
+            [control, *condition, *yes, *no],
+        )?;
         Some([f.span(), a.span(), b.span()])
     }
 }

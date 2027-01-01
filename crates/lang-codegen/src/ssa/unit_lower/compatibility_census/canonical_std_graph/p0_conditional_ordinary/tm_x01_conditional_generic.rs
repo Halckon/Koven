@@ -11,6 +11,7 @@ use lang_frontend::{
     parser::Expression,
     type_checking::{BuiltinType, ParameterMode, UnitCallTarget, UnitExpressionId},
 };
+use r08_caller::Variant;
 
 const CLI: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -94,12 +95,9 @@ fn inspect(
     project: bool,
     caller_ledger: bool,
     strict_r08: bool,
-    renamed: bool,
+    variant: Variant,
 ) {
-    let mut original = source(case, explicit);
-    if renamed {
-        original = r08_caller::rename(&original);
-    }
+    let original = variant.prepare(&source(case, explicit));
     let project_text = format!("package app\n{original}");
     let (root, path, text) = if project {
         ("src", "app/Main.ko", project_text.as_str())
@@ -151,7 +149,11 @@ fn inspect(
         assert_eq!(span.source_id(), source);
         (actor, span)
     };
-    let (pick, pick_span) = actor(if renamed { "choose" } else { "pick" });
+    let (pick, pick_span) = actor(if variant == Variant::Renamed {
+        "choose"
+    } else {
+        "pick"
+    });
     let (main, main_span) = actor("main");
     let owner = pick.source_unit();
     assert_eq!(main.source_unit(), owner);
@@ -460,10 +462,10 @@ fn inspect(
                 r08_caller::log_tape(&program, entry, main_span);
             }
             if strict_r08 {
-                let checks = (&routes, explicit);
+                let checks = (&routes, explicit || variant == Variant::Reversed);
                 r08_caller::assert_caller(&program, entry, pick_span, main_span, checks);
             }
-            if !explicit {
+            if !explicit && variant != Variant::Reversed {
                 match case {
                     Case::Float => assert_float_selection(&program, entry, pick_span, &routes),
                     Case::String => {
@@ -480,7 +482,7 @@ macro_rules! observation {
         #[test]
         #[ignore = "TM-X01 original ordinary strict route and physical cleanup; native acceptance separate"]
         fn $name() {
-            inspect($case, $explicit, $project, false, false, false);
+            inspect($case, $explicit, $project, false, false, Variant::Original);
         }
     };
 }
@@ -494,13 +496,13 @@ observation!(string_explicit_control, Case::String, true, false);
 #[test]
 #[ignore = "D10 R08 caller ledger only; existing Compatibility route may remain"]
 fn r08_string_caller_ledger_single() {
-    inspect(Case::String, false, false, true, false, false);
+    inspect(Case::String, false, false, true, false, Variant::Original);
 }
 
 #[test]
 #[ignore = "D10 R08 caller ledger only; existing Compatibility route may remain"]
 fn r08_string_caller_ledger_project() {
-    inspect(Case::String, false, true, true, false, false);
+    inspect(Case::String, false, true, true, false, Variant::Original);
 }
 
 /// Walk each actual acyclic CFG edge with its own block-parameter transport.
