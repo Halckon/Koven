@@ -13,7 +13,9 @@ use crate::ssa::{
 };
 use lang_frontend::{
     name_resolution::{SourceUnitInput, SymbolKind},
-    ownership_checking::{LoanKind, UnitCallArgumentOwnershipKind, UnitDropPoint, UnitLoanTarget},
+    ownership_checking::{
+        LoanKind, UnitCallArgumentOwnershipKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget,
+    },
     source::{SourceMap, Span},
     type_checking::{
         BorrowReturnOrigin, BuiltinType, ParameterMode, UnitCallTarget,
@@ -248,6 +250,20 @@ fn tm_x03_non_source_exclusive_handoff_ordinary_both_layouts() {
         // Compare the raw FE publication to the indexed lowering receipt.
         // These observations are not an admission or a successful SSA result.
         let return_point = UnitDropPoint::CallReturn(id);
+        let aux_root = other_place.root();
+        let aux_origin = names.names().source_units()[aux_root.source_unit().index()]
+            .resolution()
+            .symbols()[aux_root.symbol().index()]
+        .span();
+        let old_aux = only(
+            product
+                .drops()
+                .iter()
+                .filter(|row| row.point() == return_point),
+        );
+        assert_eq!(old_aux.target(), UnitDropTarget::Named(aux_root));
+        assert_eq!(old_aux.value_origin(), aux_origin);
+        assert!(!old_aux.is_conditional_temporary());
         println!(
             "TM-X03 CallReturn inventory: drops={:?}, conditional_drops={:?}, binding_ends={:?}, loans={:?}, direct_ends={:?}, deliveries={:?}",
             product
@@ -310,7 +326,13 @@ fn tm_x03_non_source_exclusive_handoff_ordinary_both_layouts() {
             entry_id,
             &sources,
             &routes,
-            [view_span, entry_span, consume_span, call_span],
+            [
+                view_span,
+                entry_span,
+                consume_span,
+                call_span,
+                old_aux.value_origin(),
+            ],
         );
     }
 }
@@ -393,7 +415,13 @@ fn physical(
     entry_id: FunctionId,
     sources: &SourceMap,
     routes: &Counts,
-    [view_span, entry_span, consume_span, call_span]: [Span; 4],
+    [
+        view_span,
+        entry_span,
+        consume_span,
+        call_span,
+        aux_drop_origin,
+    ]: [Span; 5],
 ) {
     let module = program.module(entry_id.module()).unwrap();
     let caller = module.function(entry_id).unwrap();
@@ -554,10 +582,10 @@ fn physical(
             .filter(|i| i.results == [EntityId::Value(replacement)]),
     );
     assert!(position(call) < position(aux_end) && position(aux_end) < position(take));
-    assert!(
-        position(take) < position(replacement_row)
-            && position(replacement_row) < position(old_drop)
-    );
+    // The original String is retired at the actual FE CallReturn
+    // point, not after computing the RHS of the next statement.
+    assert_eq!(old_drop.origin, Origin::Source(aux_drop_origin));
+    assert!(position(take) < position(old_drop) && position(old_drop) < position(replacement_row));
     let print = only(
         caller
             .instructions
