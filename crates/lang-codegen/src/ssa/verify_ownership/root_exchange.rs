@@ -905,7 +905,7 @@ pub(in crate::ssa) mod integer {
         /// 移出的值连同存在位整体交给结果，缺值时由存在位或空指针表示。
         fn is_removed_value(module: &Module, types: (SsaTypeId, SsaTypeId, SsaTypeId)) -> bool {
             let (key, value, result) = types;
-            crate::ssa::lowering_support::flattened_heap_map_remove_ssa(module, key, value, result)
+            module.flattened_heap_map_remove_ssa(key, value, result)
                 || module.map_result_value(result) == Some(value)
                 || (module.map_container(value).is_some()
                     && module.nullable_map_inner(result) == Some(value))
