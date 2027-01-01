@@ -463,6 +463,11 @@ fn expr_contains_linear_call(
                     .any(|arg| expr_contains_linear_call(parsed, arg.value, target))
         }
         Expression::Assignment { value, .. } => expr_contains_linear_call(parsed, *value, target),
+        Expression::If { condition, .. } => expr_contains_linear_call(parsed, *condition, target),
+        Expression::When {
+            subject: Some(subject),
+            ..
+        } => expr_contains_linear_call(parsed, *subject, target),
         _ => false,
     }
 }

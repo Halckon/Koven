@@ -816,5 +816,24 @@ fun main(): Unit {
 "#,
             "42\n42\n42\n42\n99\n",
         ),
+        (
+            r#"fun apply(own f: move () -> Int): Int = f()
+fun main(): Unit {
+    if (apply(move { 5 }) > 3) {
+        println("yes")
+    }
+    if (apply(move { 42 }) == 42 && true) {
+        println("ok")
+    }
+    val r = when (apply(move { 2 })) {
+        1 -> "one"
+        2 -> "two"
+        else -> "other"
+    }
+    println(r)
+}
+"#,
+            "yes\nok\ntwo\n",
+        ),
     ]);
 }
