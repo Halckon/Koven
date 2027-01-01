@@ -243,11 +243,14 @@ impl CFnAbiPlan {
             }
         }
         if self.has_inout_string() {
-            if matches!(
+            if matches!(self.result, CResultPlan::OpaqueHandleOut { .. }) {
+                notes.push(
+                    "writes non-null out_val (even on 1=buffer_too_small; caller must release)"
+                        .to_owned(),
+                );
+            } else if matches!(
                 self.result,
-                CResultPlan::Direct { .. }
-                    | CResultPlan::PodStructOut { .. }
-                    | CResultPlan::OpaqueHandleOut { .. }
+                CResultPlan::Direct { .. } | CResultPlan::PodStructOut { .. }
             ) {
                 notes.push("writes non-null out_val".to_owned());
             }
