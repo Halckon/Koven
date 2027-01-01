@@ -242,3 +242,49 @@ fn original_two_output_false_prefix_projection_project() {
         Route::Refine,
     );
 }
+
+#[test]
+#[ignore = "D10-R06 exact original three-output false prefix; actual same-object Project"]
+fn original_three_output_false_prefix_projection_project() {
+    use sha2::{Digest, Sha256};
+    let sha = |bytes: &[u8]| {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let source = raw(
+        ROUTING,
+        "fn array_for_nullable_text_projection_retires_children_before_dropping_the_root() {",
+        "let source = r#\"",
+    );
+    assert_eq!(source.matches("{ println(label) }").count(), 1);
+    assert_eq!(source.matches("fun f(): Unit {").count(), 1);
+    let original = source
+        .replace("{ println(label) }", "{ println(label) }; break")
+        .replace("fun f(): Unit {", "fun f(): Unit { while (false) {};");
+    assert_eq!(original.matches("{}").count(), 1);
+    let original = original.replace("{}", r#"{ println("x"); println("y"); println("z") }"#);
+    assert_eq!(original.len(), 369);
+    assert_eq!(
+        sha(original.as_bytes()),
+        "525b75690789746e94c7a8b97c3556c3553b86e29d19ae48b4014a4794288f43"
+    );
+    let driver = format!("{original}\nfun main(): Unit {{ f() }}");
+    assert_eq!(driver.len(), 394);
+    assert_eq!(
+        sha(driver.as_bytes()),
+        "8c9d0a8d2cbc8b14a494cf367134cd55bd2908ff50e0c5e0cc7a79a4f28187ed"
+    );
+    assert_eq!(
+        sha(&[super::HEADER, driver.as_bytes()].concat()),
+        "779c379176fb8f8ae172dabb6db8dea8d17365aaa50c230c075b36a71884c450"
+    );
+    observe(
+        "r06-three-output-false-prefix",
+        &driver,
+        b"same\n",
+        r#"fun f(): Unit { while (false) { println("x"); println("y"); println("z") };"#,
+        Route::Refine,
+    );
+}
