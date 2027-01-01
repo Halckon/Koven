@@ -180,70 +180,6 @@ fun main(): Unit {
 }
 
 #[test]
-fn int_fenwick_tree_computes_prefix_and_range_sums() {
-    assert_both_native_entries(
-        r#"import koven.collections.intFenwickTree
-fun main(): Unit {
-    var ft = intFenwickTree(6)
-    ft.add(0, 3)
-    ft.add(1, 2)
-    ft.add(2, -1)
-    ft.add(3, 6)
-    ft.add(4, 5)
-    ft.add(5, 4)
-    println("${ft.size()} ${ft.prefixSum(0)} ${ft.prefixSum(3)} ${ft.prefixSum(6)} ${ft.rangeSum(1, 4)} ${ft.rangeSum(4, 2)}")
-    ft.add(2, 10)
-    println("${ft.rangeSum(1, 4)} ${ft.prefixSum(100)}")
-}
-"#,
-        b"6 0 4 19 7 0\n17 29\n",
-    );
-}
-
-#[test]
-fn int_lru_cache_evicts_updates_and_removes() {
-    assert_both_native_entries(
-        r#"import koven.collections.intLruCache
-fun main(): Unit {
-    var lru = intLruCache(2)
-    lru.put(1, 10)
-    lru.put(2, 20)
-    val g1 = lru.get(1) ?: -1
-    lru.put(3, 30)
-    val g2 = lru.get(2) ?: -1
-    lru.put(1, 100)
-    val r3 = lru.remove(3) ?: -1
-    lru.put(4, 40)
-    println("${g1} ${g2} ${r3} ${lru.get(1) ?: -1} ${lru.get(4) ?: -1} ${lru.containsKey(2)} ${lru.size()} ${lru.cap()}")
-}
-"#,
-        b"10 -1 30 100 40 false 2 2\n",
-    );
-}
-
-#[test]
-fn int_segment_tree_supports_point_updates_and_range_sums() {
-    assert_both_native_entries(
-        r#"import koven.collections.intSegmentTree
-fun main(): Unit {
-    var st = intSegmentTree(6)
-    st.set(0, 3)
-    st.set(1, 2)
-    st.set(2, -1)
-    st.set(3, 6)
-    st.set(4, 5)
-    st.set(5, 4)
-    println("${st.size()} ${st.get(2)} ${st.rangeSum(0, 6)} ${st.rangeSum(1, 4)} ${st.rangeSum(4, 2)}")
-    st.add(2, 10)
-    st.set(5, 1)
-    println("${st.get(2)} ${st.rangeSum(1, 4)} ${st.rangeSum(0, 10)}")
-}
-"#,
-        b"6 -1 19 7 0\n9 17 26\n",
-    );
-}
-
-#[test]
 fn hash_set_and_counter_support_int_and_string_keys() {
     assert_both_native_entries(
         r#"import koven.collections.HashSet
@@ -277,15 +213,46 @@ fun main(): Unit {
 }
 
 #[test]
-fn int_sparse_table_answers_o1_range_min_queries() {
+fn tree_set_maintains_red_black_invariants_for_int_and_string() {
     assert_both_native_entries(
-        r#"import koven.collections.intSparseTable
+        r#"import koven.collections.TreeSet
+import koven.collections.treeSet
 fun main(): Unit {
-    var vals: MutableList<Int> = mutableListOf(7, 2, 3, 0, 5, 10, 3, 12, 18)
-    val st = intSparseTable(vals)
-    println("${st.size()} ${st.rangeMin(0, 4)} ${st.rangeMin(4, 7)} ${st.rangeMin(7, 9)} ${st.rangeMin(1, 3)} ${st.rangeMin(0, 9)} ${st.rangeMin(5, 5)}")
+    var ts: TreeSet<Int> = treeSet<Int>()
+    var i = 0
+    var valid = true
+    while (i < 20) {
+        val inserted = ts.insert(i)
+        if (!inserted || !ts.isValidRedBlack()) {
+            valid = false
+        }
+        i = i + 1
+    }
+    val dup = ts.insert(7)
+    val rmMissing = ts.remove(99)
+    var j = 0
+    while (j < 20) {
+        if (j % 2 == 0) {
+            val removed = ts.remove(j)
+            if (!removed || !ts.isValidRedBlack()) {
+                valid = false
+            }
+        }
+        j = j + 1
+    }
+    println("${valid} ${dup} ${rmMissing} ${ts.size()} ${ts.contains(6)} ${ts.contains(7)} ${ts.contains(19)} ${ts.isValidRedBlack()}")
+
+    var s: TreeSet<String> = treeSet<String>()
+    val s1 = s.insert("mango")
+    val s2 = s.insert("apple")
+    val s3 = s.insert("pear")
+    val s4 = s.insert("banana")
+    val s5 = s.insert("kiwi")
+    val sr = s.remove("apple")
+    val sOk = s1 && s2 && s3 && s4 && s5 && sr && s.isValidRedBlack()
+    println("${sOk} ${s.size()} ${s.contains("apple")} ${s.contains("banana")} ${s.contains("pear")}")
 }
 "#,
-        b"9 0 3 12 2 0 0\n",
+        b"true false false 10 false true true true\ntrue 4 false true true\n",
     );
 }
