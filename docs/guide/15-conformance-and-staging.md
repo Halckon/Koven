@@ -1,8 +1,8 @@
-# Koven v0.107：一致性、Phase 与实施边界
+# Koven v0.108：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.107） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.108） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.107 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.108 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -682,3 +682,10 @@ v0.107 继承 v0.106，不新增语法、关键字与诊断码，只在 `koven.i
 释放凭据，`getenv` 所在标准源只在用户源引用 `koven.system.getenv` 或通配导入 `koven.system` 时加入编译单元；Phase 3 按既有 move-only value class、`own` 接收者与共享借用规则检查；
 Phase 4/5 把打开、单次分块读取、标准流元信息、终端判定与环境变量读取降低为文件 runtime helper，读流析构尽力关闭。元数据与目录创建、同句柄 sync、
 定位、截断、改名与删除、修改环境、子进程，以及库缓冲、预读与跨线程转移不在本版。
+
+## v0.108 启用边界
+
+v0.108 继承 v0.107，不新增语法、关键字与诊断码，只在 `koven.io` 增加[文件元数据与目录创建](13-program-runtime-standard-library.md#文件元数据与目录创建)：`File.metadata`、`File.linkMetadata`、
+`File.isSameFile`、`FileSource.metadata()`、`FileSink.metadata()`、`FileMetadata` 与 `Directory.create`、`Directory.createAll`（[SPEC-1595](../archive/specs/1595-io-s3-file-metadata-and-directories.md)）。Phase 2 按可信标准源与成员签名定型，
+`koven.io` 不因修改时间依赖 `koven.time` 或 `koven.math`；Phase 3 按既有共享借用规则检查读写流的 `metadata()`；Phase 4/5 把 stat、lstat、fstat、mkdir 与逐级创建降低为文件 runtime helper，
+修改时间在 128 位整数上换算后检查 Long 范围。权限位、所有者、访问与创建时间、新的 IoErrorKind case、失败回滚、同句柄 sync、定位、截断、改名与删除不在本版。

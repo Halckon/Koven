@@ -472,18 +472,23 @@ fn a_pseudo_terminal_is_reported_as_a_terminal_in_both_entries() {
             .spawn()
             .unwrap();
         let mut leader = fs::File::from(leader);
+        // 子进程运行期间就读取：Darwin 在最后一个 follower 关闭后丢弃未读内容，退出后再读只得到 EOF。
+        // 读到三行即停；全部关闭后 Linux 报 EIO、Darwin 报 EOF，都结束读取。
+        let reader = std::thread::spawn(move || {
+            use std::io::Read;
+            let mut seen = Vec::new();
+            let mut buffer = [0u8; 4096];
+            while seen.iter().filter(|byte| **byte == b'\n').count() < 3 {
+                match leader.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(count) => seen.extend_from_slice(&buffer[..count]),
+                }
+            }
+            seen
+        });
         let output = child.wait_with_output().unwrap();
         assert_eq!(output.status.code(), Some(0), "{label}");
-        let mut seen = Vec::new();
-        use std::io::Read;
-        let mut buffer = [0u8; 4096];
-        // 伪终端在子进程退出后仍可读出已写内容；读到三行即停（Linux 在全部关闭后报 EIO）。
-        while seen.iter().filter(|byte| **byte == b'\n').count() < 3 {
-            match leader.read(&mut buffer) {
-                Ok(0) | Err(_) => break,
-                Ok(count) => seen.extend_from_slice(&buffer[..count]),
-            }
-        }
+        let seen = reader.join().unwrap();
         let report = String::from_utf8_lossy(&seen).replace('\r', "");
         for stream in ["stdin", "stdout", "stderr"] {
             assert!(

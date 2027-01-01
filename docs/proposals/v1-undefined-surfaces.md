@@ -267,7 +267,7 @@ fun main(args: Array<String>): Unit {
 
 ### 3.6 显式流 owner 与 close（L6，Z5）
 
-> **进展**：写入一侧 `File.sink`／`FileSink` 已由 Guide v0.106 启用（[SPEC-1593](../archive/specs/1593-file-sink.md)），合同以 Guide 13 为准；读取一侧 `File.source`／`FileSource` 与 `stdin.readBytes` 已由 Guide v0.107 启用（[SPEC-1594](../archive/specs/1594-file-source-and-host-info.md)）。
+> **进展**：写入一侧 `File.sink`／`FileSink` 已由 Guide v0.106 启用（[SPEC-1593](../archive/specs/1593-file-sink.md)），合同以 Guide 13 为准；读取一侧 `File.source`／`FileSource` 与 `stdin.readBytes` 已由 Guide v0.107 启用（[SPEC-1594](../archive/specs/1594-file-source-and-host-info.md)）；元数据与目录创建已由 Guide v0.108 启用（[SPEC-1595](../archive/specs/1595-io-s3-file-metadata-and-directories.md)）。
 
 **现状**：[Guide 13 §同步 IO 与资源责任](../guide/13-program-runtime-standard-library.md#同步-io-与资源责任)：
 “显式流 owner 与 close 仍是后继合同”；[§标准流与便利文件](../guide/13-program-runtime-standard-library.md#标准流与便利文件)
