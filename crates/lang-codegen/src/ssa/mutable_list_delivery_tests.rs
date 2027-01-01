@@ -622,12 +622,12 @@ fun entry(): Unit {
         let inputs = [SourceUnitInput::new("root", "p/entry.ko", source, &file)];
         let (environment, types) = standard_environments();
         let (names, typed, owned) = analyze(&sources, &inputs, &environment, &types);
-        let [remove] = typed.map_removes() else {
+        let [remove] = typed.types().map_removes() else {
             panic!("one actual remove")
         };
         assert_eq!(remove.value_type(), remove.result_type());
         assert_eq!(
-            typed.expression_type(remove.expression()),
+            typed.types().expression_type(remove.expression()),
             Some(remove.result_type())
         );
         let span = file

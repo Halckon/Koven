@@ -142,9 +142,11 @@ fn nullable_remove_wider_storage_and_key_stay_unsupported() {
         );
         let analysis = UnitSource::analyze("lowering.ko", &text).expect("legal wider source");
         analysis.assert_frontend_clean();
-        let error = analysis
-            .lower_entry(analysis.declaration("inspect", SymbolKind::Function))
-            .expect_err("bounded slice only");
+        let error =
+            match analysis.lower_entry(analysis.declaration("inspect", SymbolKind::Function)) {
+                Err(error) => error,
+                Ok(_) => panic!("bounded slice only"),
+            };
         assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
         assert_eq!(
             error.span.unwrap().source_id(),
@@ -177,9 +179,11 @@ fn flattened_nullable_remove_rejects_field_and_captured_roots() {
         let text = format!("class Token(val n: Int)\n{body}");
         let analysis = UnitSource::analyze("lowering.ko", &text).expect("legal adjacent source");
         analysis.assert_frontend_clean();
-        let error = analysis
-            .lower_entry(analysis.declaration("inspect", SymbolKind::Function))
-            .expect_err("only an ordinary direct formal or formed local may remove");
+        let error =
+            match analysis.lower_entry(analysis.declaration("inspect", SymbolKind::Function)) {
+                Err(error) => error,
+                Ok(_) => panic!("only an ordinary direct formal or formed local may remove"),
+            };
         assert_eq!(
             error.kind,
             LoweringErrorKind::UnsupportedNode,
