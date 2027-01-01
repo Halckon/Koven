@@ -497,3 +497,42 @@ fun g(o: O, k: String): Int = when (k) {{
         }
     }
 }
+
+#[test]
+fn inout_mutable_map_when_membership_reuses_exclusive_loan() {
+    for relation in ["in", "!in"] {
+        let source = format!(
+            r#"package p
+fun f(inout m: MutableMap<String, Int>, k: String): Int = when (k) {{
+    {relation} m -> 1
+    else -> 0
+}}
+fun g(inout m: MutableMap<Int, String>, k: Int): Int = when (k) {{
+    {relation} m -> 1
+    else -> 0
+}}
+"#
+        );
+        let mut sources = SourceMap::new();
+        let (source_id, file) = parsed(&mut sources, "p/main.ko", &source);
+        let inputs = [SourceUnitInput::new("root", "p/main.ko", source_id, &file)];
+        for name in ["f", "g"] {
+            let (program, routed) = lower(&sources, &inputs, name);
+            let program = program.expect("inout MutableMap when membership lowers cleanly");
+            crate::ssa::verify::verify_program(&program)
+                .expect("inout MutableMap when SSA verifies");
+            let function = program.modules[0]
+                .functions
+                .iter()
+                .find(|f| f.name.starts_with(&format!("koven.p.{name}.d")))
+                .unwrap();
+            assert!(routed.contains(&function.name));
+            assert!(
+                function
+                    .instructions
+                    .iter()
+                    .any(|i| matches!(i.operation, Operation::MapContains { .. }))
+            );
+        }
+    }
+}

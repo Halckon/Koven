@@ -99,11 +99,13 @@ impl Builder<'_, '_> {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
         } else if owner_type != Some(&EntityType::Value(map_ty))
-            && owner_type
-                != Some(&EntityType::Loan {
-                    kind: LoanKind::Shared,
-                    target: map_ty,
-                })
+            && !matches!(
+                owner_type,
+                Some(EntityType::Loan {
+                    kind: LoanKind::Shared | LoanKind::Exclusive,
+                    target,
+                }) if *target == map_ty
+            )
         {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
