@@ -214,12 +214,14 @@ impl Checker<'_, '_> {
         match mode {
             ParameterMode::Inout => false,
             ParameterMode::Value => {
-                // 可空 receiver 的非空边为条件分支：避免在此边移动外层 MoveOnly 具名局部，
-                // 防止空边与非空边对同一局部产生非对称所有权状态。
+                // 可空 receiver 的非空边为条件分支：除临时值外，允许外层具名局部（owned 局部或
+                // Value 形参）按值移入；`build/safe_call.rs` 会在空边对本分支新增死亡的外层绑定
+                // 补齐对称析构。
                 if !non_null
                     && self.copyability_of(param_ty) == Copyability::MoveOnly
                     && self.inputs.typed.expression_category(self.id(value_expr))
                         != Some(ExpressionCategory::Temporary)
+                    && !self.is_movable_named_local(value_expr)
                 {
                     return false;
                 }
@@ -253,5 +255,27 @@ impl Checker<'_, '_> {
                 self.expression_type(value_expr) == Some(param_ty) && self.expression(value_expr)
             }
         }
+    }
+
+    fn is_movable_named_local(&self, value_expr: ExpressionId) -> bool {
+        let root = self.ungrouped(value_expr);
+        if matches!(
+            self.inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(root)
+                .map(|node| node.payload()),
+            Ok(Expression::Name)
+        ) && let Some(symbol) = self.reference(root)
+        {
+            return self.known.contains(&symbol)
+                && self.inputs.typed.non_null_use(self.id(root)).is_none()
+                && matches!(
+                    self.parameter_mode(symbol),
+                    None | Some(ParameterMode::Value)
+                );
+        }
+        false
     }
 }

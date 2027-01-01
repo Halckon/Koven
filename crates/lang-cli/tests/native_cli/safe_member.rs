@@ -940,3 +940,47 @@ fun main(): Unit {
 "#;
     assert_both_native_streams(source, b"hi none hi\nrc none\nok\n", b"");
 }
+
+/// 可空安全方法调用按值消费具名 MoveOnly 局部（含/不含 deinit()），非空边移入 callee，
+/// 空边补齐对称析构；同时验证括号包裹的具名局部与 Value 形参。
+#[test]
+fn safe_call_moves_named_move_only_argument_symmetrically_in_both_entries() {
+    let source = r#"
+class Plain(val id: Int)
+class Res(val id: Int) {
+    deinit() { println("drop:${this.id}") }
+}
+class BoxObj(val tag: Int) {
+    fun takePlain(own p: Plain): Int = this.tag + p.id
+    fun takeRes(own r: Res): Int = this.tag + r.id
+}
+
+fun callPlain(flag: Boolean): Int {
+    val obj: BoxObj? = if (flag) BoxObj(100) else null
+    val p = Plain(7)
+    return obj?.takePlain(p) ?: -1
+}
+
+fun callRes(flag: Boolean): Int {
+    val obj: BoxObj? = if (flag) BoxObj(100) else null
+    val r = Res(7)
+    return obj?.takeRes(r) ?: -1
+}
+
+fun callGroupedParam(flag: Boolean, own r: Res): Int {
+    val obj: BoxObj? = if (flag) BoxObj(200) else null
+    return obj?.takeRes((r)) ?: -2
+}
+
+fun main(): Unit {
+    println("${callPlain(true)} ${callPlain(false)}")
+    println("${callRes(true)} ${callRes(false)}")
+    println("${callGroupedParam(true, Res(3))} ${callGroupedParam(false, Res(4))}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"107 -1\ndrop:7\ndrop:7\n107 -1\ndrop:3\ndrop:4\n203 -2\n",
+        b"",
+    );
+}
