@@ -289,3 +289,156 @@ fn classifier_accepts_inout_string_with_pod_struct_return() {
         "{header}"
     );
 }
+
+#[test]
+fn classifier_accepts_opaque_handle_and_renders_typedef_and_free() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v05_opaque_handle");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let counter_ty = module.declare_heap_owner("Counter").expect("declare Counter");
+    let payload_ty = module
+        .add_aggregate_type("Counter.payload", vec![i32_ty])
+        .expect("payload");
+    module
+        .define_heap_owner(counter_ty, payload_ty)
+        .expect("define Counter");
+
+    let new_id = module
+        .add_function("new_counter", vec![counter_ty], dummy_origin())
+        .expect("new_counter");
+    {
+        let f = module.function_mut(new_id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(i32_ty)], dummy_origin())
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let get_id = module
+        .add_function("get_count", vec![i32_ty], dummy_origin())
+        .expect("get_count");
+    {
+        let f = module.function_mut(get_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: counter_ty,
+                }],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let inc_id = module
+        .add_function("inc_count", vec![], dummy_origin())
+        .expect("inc_count");
+    {
+        let f = module.function_mut(inc_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![
+                    EntityType::Loan {
+                        kind: LoanKind::Exclusive,
+                        target: counter_ty,
+                    },
+                    EntityType::Value(i32_ty),
+                ],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[
+            CExportSpec::renamed("new_counter", "c_new_counter"),
+            CExportSpec::renamed("get_count", "c_get_count"),
+            CExportSpec::renamed("inc_count", "c_inc_count"),
+        ],
+    )
+    .expect("opaque handle plan");
+    assert!(plan.has_opaque_handle());
+    assert!(plan.needs_runtime_abort());
+    assert!(plan.opaque_handle_drop_types().contains(&counter_ty));
+    let header = plan.render_c_header("KOVEN_V05_HANDLE_H");
+    assert!(
+        header.contains("typedef struct Koven_Counter Koven_Counter;"),
+        "{header}"
+    );
+    assert!(
+        header.contains("KOVEN_API void Counter_free(Koven_Counter *handle);"),
+        "{header}"
+    );
+    assert!(
+        header.contains("KOVEN_API Koven_Counter *c_new_counter(int32_t arg0);"),
+        "{header}"
+    );
+    assert!(
+        header.contains("KOVEN_API int32_t c_get_count(const Koven_Counter *arg0);"),
+        "{header}"
+    );
+    assert!(
+        header.contains("KOVEN_API void c_inc_count(Koven_Counter **arg0, int32_t arg1);"),
+        "{header}"
+    );
+    let elf_map = plan.render_elf_version_script("KOVEN_V05");
+    assert!(elf_map.contains("Counter_free;"), "{elf_map}");
+    let macho = plan.render_macho_exported_symbols_list();
+    assert!(macho.contains("_Counter_free\n"), "{macho}");
+
+    // By-value consuming handle param is rejected
+    let consume_id = module
+        .add_function("consume_counter", vec![], dummy_origin())
+        .expect("consume_counter");
+    {
+        let f = module.function_mut(consume_id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(counter_ty)], dummy_origin())
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+    let err = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::same_name("consume_counter")],
+    )
+    .expect_err("by-value handle consume must be rejected");
+    assert!(
+        matches!(
+            err,
+            CAbiError::UnsupportedParameter {
+                reason: "by-value consuming opaque handle parameters are excluded from C ABI; pass borrowed or inout",
+                ..
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+}

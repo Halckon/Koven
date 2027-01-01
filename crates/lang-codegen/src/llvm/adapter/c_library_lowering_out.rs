@@ -1,14 +1,15 @@
 //! Out-parameter validation and `inout` writeback helpers for C ABI export wrappers.
 
 use inkwell::{
-    IntPredicate,
+    AddressSpace, IntPredicate,
     builder::Builder,
+    module::Linkage,
     types::BasicTypeEnum,
     values::{FunctionValue, IntValue, PointerValue},
 };
 
 use crate::{
-    c_abi::{CPodStructDef, CScalarType},
+    c_abi::{COpaqueHandleDef, CPodStructDef, CScalarType},
     llvm::runtime::AbortMessage,
 };
 
@@ -19,6 +20,7 @@ use super::c_scalar_basic_type;
 pub(super) enum InOutWritebackKind<'ctx> {
     Scalar(CScalarType),
     PodStruct(BasicTypeEnum<'ctx>, usize),
+    OpaqueHandle,
 }
 
 impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
@@ -135,7 +137,48 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         builder.build_store(c_ptr, updated)?;
                     }
                 }
+                InOutWritebackKind::OpaqueHandle => {
+                    let ptr_ty = self.context.ptr_type(AddressSpace::default());
+                    let updated = builder.build_load(ptr_ty, slot, &format!("{name}_out"))?;
+                    builder.build_store(c_ptr, updated)?;
+                }
             }
+        }
+        Ok(())
+    }
+
+    pub(super) fn define_opaque_handle_free_wrappers(
+        &self,
+        handles: &[COpaqueHandleDef],
+    ) -> Result<(), LlvmAdapterError> {
+        let ptr_type = self.context.ptr_type(AddressSpace::default());
+        let builder = self.context.create_builder();
+        for handle in handles {
+            let fn_type = self.context.void_type().fn_type(&[ptr_type.into()], false);
+            let wrapper =
+                self.llvm
+                    .add_function(&handle.free_symbol, fn_type, Some(Linkage::External));
+            let param = wrapper
+                .get_nth_param(0)
+                .expect("handle_free has one pointer parameter")
+                .into_pointer_value();
+            param.set_name("handle");
+
+            let entry_bb = self.context.append_basic_block(wrapper, "entry");
+            let drop_bb = self.context.append_basic_block(wrapper, "drop");
+            let done_bb = self.context.append_basic_block(wrapper, "done");
+
+            builder.position_at_end(entry_bb);
+            let is_null = builder.build_is_null(param, "handle_is_null")?;
+            builder.build_conditional_branch(is_null, done_bb, drop_bb)?;
+
+            builder.position_at_end(drop_bb);
+            self.runtime
+                .emit_drop(&builder, handle.ssa_type, param.into())?;
+            builder.build_unconditional_branch(done_bb)?;
+
+            builder.position_at_end(done_bb);
+            builder.build_return(None)?;
         }
         Ok(())
     }

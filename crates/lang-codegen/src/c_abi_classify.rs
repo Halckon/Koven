@@ -12,6 +12,7 @@ use super::CExportSpec;
 use super::{
     AbiFamily, CAbiError, CArgExtension, CFnAbiPlan, CLibraryExportPlan, CParamPassing, CParamPlan,
     CPhysicalSlot, CResultPlan, CScalarType, CSlotKind, CTarget,
+    handle::{COpaqueHandleMeta, COpaqueHandleRegistry},
     pod::{CPodStructMeta, CPodStructRegistry},
     validate_c_export_symbol_name,
 };
@@ -58,16 +59,18 @@ pub(crate) fn classify_c_fn_abi(
     export_name: &str,
 ) -> Result<CFnAbiPlan, CAbiError> {
     let mut pods = CPodStructRegistry::new(None);
-    classify_c_fn_abi_with_pods(target, module, function, export_name, &mut pods)
+    let mut handles = COpaqueHandleRegistry::new(None);
+    classify_c_fn_abi_with_registries(target, module, function, export_name, &mut pods, &mut handles)
 }
 
-/// Classifies a single SSA function under the C ABI contract, registering POD structs in `pods`.
-fn classify_c_fn_abi_with_pods(
+/// Classifies a single SSA function under the C ABI contract, registering POD structs and opaque handles.
+fn classify_c_fn_abi_with_registries(
     target: CTarget,
     module: &Module,
     function: &Function,
     export_name: &str,
     pods: &mut CPodStructRegistry<'_>,
+    handles: &mut COpaqueHandleRegistry<'_>,
 ) -> Result<CFnAbiPlan, CAbiError> {
     validate_c_export_symbol_name(export_name)?;
 
@@ -333,6 +336,55 @@ fn classify_c_fn_abi_with_pods(
             });
             continue;
         }
+        if matches!(kind, SsaTypeKind::HeapOwner { boxed: false, .. }) {
+            if !is_shared_loan && !is_exclusive_loan {
+                return Err(CAbiError::UnsupportedParameter {
+                    export_name: export_name.to_owned(),
+                    index,
+                    reason: "by-value consuming opaque handle parameters are excluded from C ABI; pass borrowed or inout",
+                });
+            }
+            let handle_index = match handles.register(module, ty_id) {
+                Ok(idx) => idx,
+                Err(Ok(err)) => return Err(err),
+                Err(Err(reason)) => {
+                    return Err(CAbiError::UnsupportedParameter {
+                        export_name: export_name.to_owned(),
+                        index,
+                        reason,
+                    });
+                }
+            };
+            let (passing, slot_kind) = if is_exclusive_loan {
+                (
+                    CParamPassing::OpaqueHandleInOutPtr(handle_index),
+                    CSlotKind::MutableHandlePtr(handle_index),
+                )
+            } else {
+                (
+                    CParamPassing::OpaqueHandlePtr(handle_index),
+                    CSlotKind::ConstHandlePtr(handle_index),
+                )
+            };
+            let physical_index = next_physical_index;
+            next_physical_index += 1;
+            parameters.push(CParamPlan {
+                logical_index: index,
+                name: format!("arg{index}"),
+                ty: None,
+                passing,
+                extension: CArgExtension::None,
+                physical_slots: vec![CPhysicalSlot {
+                    logical_index: index,
+                    physical_index,
+                    kind: slot_kind,
+                    extension: CArgExtension::None,
+                }],
+                internal_shared_slot: true,
+                ssa_type: Some(ty_id),
+            });
+            continue;
+        }
         if matches!(kind, SsaTypeKind::Aggregate { .. }) {
             let struct_index = match pods.register(module, ty_id) {
                 Ok(idx) => idx,
@@ -426,6 +478,19 @@ fn classify_c_fn_abi_with_pods(
             match kind {
                 SsaTypeKind::Unit => (CResultPlan::Void, Some(*ty_id)),
                 SsaTypeKind::StringOwner => (CResultPlan::StringBuffer, Some(*ty_id)),
+                SsaTypeKind::HeapOwner { boxed: false, .. } => {
+                    let handle_index = match handles.register(module, *ty_id) {
+                        Ok(idx) => idx,
+                        Err(Ok(err)) => return Err(err),
+                        Err(Err(reason)) => {
+                            return Err(CAbiError::UnsupportedReturn {
+                                export_name: export_name.to_owned(),
+                                reason,
+                            });
+                        }
+                    };
+                    (CResultPlan::OpaqueHandleOut { handle_index }, Some(*ty_id))
+                }
                 SsaTypeKind::Aggregate { .. } => {
                     let struct_index = match pods.register(module, *ty_id) {
                         Ok(idx) => idx,
@@ -516,6 +581,7 @@ pub(crate) fn plan_c_library_exports_by_id_with_meta(
     module: &Module,
     bindings: &[(FunctionId, &str)],
     pod_meta: Option<&BTreeMap<SsaTypeId, CPodStructMeta>>,
+    handle_meta: Option<&BTreeMap<SsaTypeId, COpaqueHandleMeta>>,
 ) -> Result<CLibraryExportPlan, CAbiError> {
     if bindings.is_empty() {
         return Err(CAbiError::EmptyExportWhitelist);
@@ -524,6 +590,7 @@ pub(crate) fn plan_c_library_exports_by_id_with_meta(
     let mut seen_exports = BTreeSet::new();
     let mut exports = Vec::with_capacity(bindings.len());
     let mut pods = CPodStructRegistry::new(pod_meta);
+    let mut handles = COpaqueHandleRegistry::new(handle_meta);
 
     for &(function_id, export_name) in bindings {
         if !seen_exports.insert(export_name) {
@@ -532,7 +599,14 @@ pub(crate) fn plan_c_library_exports_by_id_with_meta(
         let function = module
             .function(function_id)
             .ok_or_else(|| CAbiError::UnknownExportFunction(export_name.to_owned()))?;
-        let plan = classify_c_fn_abi_with_pods(target, module, function, export_name, &mut pods)?;
+        let plan = classify_c_fn_abi_with_registries(
+            target,
+            module,
+            function,
+            export_name,
+            &mut pods,
+            &mut handles,
+        )?;
         exports.push(plan);
     }
 
@@ -542,10 +616,20 @@ pub(crate) fn plan_c_library_exports_by_id_with_meta(
             return Err(CAbiError::DuplicateExportSymbol(pod.name.clone()));
         }
     }
+    let opaque_handles = handles.finish();
+    for handle in &opaque_handles {
+        if seen_exports.contains(handle.c_typedef.as_str()) {
+            return Err(CAbiError::DuplicateExportSymbol(handle.c_typedef.clone()));
+        }
+        if seen_exports.contains(handle.free_symbol.as_str()) {
+            return Err(CAbiError::DuplicateExportSymbol(handle.free_symbol.clone()));
+        }
+    }
 
     Ok(CLibraryExportPlan {
         target,
         pod_structs,
+        opaque_handles,
         exports,
     })
 }
@@ -564,6 +648,7 @@ pub(crate) fn plan_c_library_exports(
     let mut seen_exports = BTreeSet::new();
     let mut exports = Vec::with_capacity(specs.len());
     let mut pods = CPodStructRegistry::new(None);
+    let mut handles = COpaqueHandleRegistry::new(None);
 
     for spec in specs {
         if !seen_exports.insert(spec.export_name.as_str()) {
@@ -574,8 +659,14 @@ pub(crate) fn plan_c_library_exports(
             .iter()
             .find(|func| func.name == spec.function_name)
             .ok_or_else(|| CAbiError::UnknownExportFunction(spec.function_name.clone()))?;
-        let plan =
-            classify_c_fn_abi_with_pods(target, module, function, &spec.export_name, &mut pods)?;
+        let plan = classify_c_fn_abi_with_registries(
+            target,
+            module,
+            function,
+            &spec.export_name,
+            &mut pods,
+            &mut handles,
+        )?;
         exports.push(plan);
     }
 
@@ -585,10 +676,20 @@ pub(crate) fn plan_c_library_exports(
             return Err(CAbiError::DuplicateExportSymbol(pod.name.clone()));
         }
     }
+    let opaque_handles = handles.finish();
+    for handle in &opaque_handles {
+        if seen_exports.contains(handle.c_typedef.as_str()) {
+            return Err(CAbiError::DuplicateExportSymbol(handle.c_typedef.clone()));
+        }
+        if seen_exports.contains(handle.free_symbol.as_str()) {
+            return Err(CAbiError::DuplicateExportSymbol(handle.free_symbol.clone()));
+        }
+    }
 
     Ok(CLibraryExportPlan {
         target,
         pod_structs,
+        opaque_handles,
         exports,
     })
 }

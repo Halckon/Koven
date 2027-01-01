@@ -143,7 +143,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     | CParamPassing::NullableScalarPtr
                     | CParamPassing::PodStructConstPtr(_)
                     | CParamPassing::PodStructInOutPtr(_)
-                    | CParamPassing::NullablePodStructPtr(_) => {
+                    | CParamPassing::NullablePodStructPtr(_)
+                    | CParamPassing::OpaqueHandlePtr(_)
+                    | CParamPassing::OpaqueHandleInOutPtr(_) => {
                         param_types.push(ptr_type.into());
                     }
                     CParamPassing::StringView
@@ -174,7 +176,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 CResultPlan::Direct { .. } if export.has_inout_string() => {
                     param_types.push(ptr_type.into());
                 }
-                CResultPlan::Void | CResultPlan::Direct { .. } => {}
+                CResultPlan::Void
+                | CResultPlan::Direct { .. }
+                | CResultPlan::OpaqueHandleOut { .. } => {}
             }
 
             let fn_type = if export.has_inout_string() {
@@ -194,6 +198,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     | CResultPlan::NullablePodStructOut { .. } => {
                         self.context.bool_type().fn_type(&param_types, false)
                     }
+                    CResultPlan::OpaqueHandleOut { .. } => ptr_type.fn_type(&param_types, false),
                 }
             };
 
@@ -211,7 +216,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     | CParamPassing::NullableScalarPtr
                     | CParamPassing::PodStructConstPtr(_)
                     | CParamPassing::PodStructInOutPtr(_)
-                    | CParamPassing::NullablePodStructPtr(_) => {
+                    | CParamPassing::NullablePodStructPtr(_)
+                    | CParamPassing::OpaqueHandlePtr(_)
+                    | CParamPassing::OpaqueHandleInOutPtr(_) => {
                         if let Some(llvm_param) = wrapper.get_nth_param(phys_idx) {
                             llvm_param.set_name(&param.name);
                         }
@@ -299,7 +306,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 }
                 CResultPlan::Void
                 | CResultPlan::StringBuffer
-                | CResultPlan::PodStructOut { .. } => {}
+                | CResultPlan::PodStructOut { .. }
+                | CResultPlan::OpaqueHandleOut { .. } => {}
             }
 
             let entry_bb = self.context.append_basic_block(wrapper, "entry");
@@ -352,7 +360,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     | CParamPassing::InOutStringBuffer
                     | CParamPassing::ScalarSliceView
                     | CParamPassing::PodStructSliceView(_)
-                    | CParamPassing::PodStructInOutPtr(_) => {
+                    | CParamPassing::PodStructInOutPtr(_)
+                    | CParamPassing::OpaqueHandlePtr(_)
+                    | CParamPassing::OpaqueHandleInOutPtr(_) => {
                         let ssa_ty = param.ssa_type.ok_or_else(|| {
                             LlvmAdapterError::Build("missing SSA slot type".into())
                         })?;
@@ -741,6 +751,68 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             &param.name,
                         ));
                     }
+                    CParamPassing::OpaqueHandlePtr(_) => {
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper OpaqueHandlePtr parameter")
+                            .into_pointer_value();
+                        phys_arg_idx += 1;
+                        let is_null =
+                            builder.build_is_null(raw_ptr, &format!("{}_is_null", param.name))?;
+                        self.runtime.abort_if(
+                            &builder,
+                            wrapper,
+                            is_null,
+                            &param.name,
+                            AbortMessage::Text("null handle passed to C ABI parameter"),
+                        )?;
+                        let slot = param_slots[idx]
+                            .expect("OpaqueHandlePtr always has an entry stack slot");
+                        builder.build_store(slot, raw_ptr)?;
+                        call_args.push(slot.into());
+                    }
+                    CParamPassing::OpaqueHandleInOutPtr(_) => {
+                        let handle_ptr_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper OpaqueHandleInOutPtr parameter")
+                            .into_pointer_value();
+                        phys_arg_idx += 1;
+                        let pp_is_null = builder
+                            .build_is_null(handle_ptr_ptr, &format!("{}_pp_is_null", param.name))?;
+                        self.runtime.abort_if(
+                            &builder,
+                            wrapper,
+                            pp_is_null,
+                            &format!("{}_pp", param.name),
+                            AbortMessage::Text("null inout handle pointer passed to C ABI parameter"),
+                        )?;
+                        let loaded_handle = builder
+                            .build_load(
+                                ptr_type,
+                                handle_ptr_ptr,
+                                &format!("{}_in_handle", param.name),
+                            )?
+                            .into_pointer_value();
+                        let h_is_null = builder
+                            .build_is_null(loaded_handle, &format!("{}_is_null", param.name))?;
+                        self.runtime.abort_if(
+                            &builder,
+                            wrapper,
+                            h_is_null,
+                            &param.name,
+                            AbortMessage::Text("null inout handle passed to C ABI parameter"),
+                        )?;
+                        let slot = param_slots[idx]
+                            .expect("OpaqueHandleInOutPtr always has an entry stack slot");
+                        builder.build_store(slot, loaded_handle)?;
+                        call_args.push(slot.into());
+                        inout_writebacks.push((
+                            handle_ptr_ptr,
+                            slot,
+                            InOutWritebackKind::OpaqueHandle,
+                            &param.name,
+                        ));
+                    }
                 }
             }
 
@@ -892,8 +964,21 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         builder.build_return(Some(&status))?;
                     }
                 }
+                CResultPlan::OpaqueHandleOut { .. } => {
+                    let ret_val = match call_site.try_as_basic_value() {
+                        ValueKind::Basic(value) => value,
+                        ValueKind::Instruction(_) => {
+                            return Err(LlvmAdapterError::Build(format!(
+                                "C export `{}` expected opaque handle return value from internal function",
+                                export.export_name
+                            )));
+                        }
+                    };
+                    builder.build_return(Some(&ret_val))?;
+                }
             }
         }
+        self.define_opaque_handle_free_wrappers(&export_plan.opaque_handles)?;
         Ok(())
     }
 }

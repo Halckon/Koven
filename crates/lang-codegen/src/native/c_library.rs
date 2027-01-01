@@ -11,7 +11,7 @@ use lang_frontend::{
 
 use crate::{
     c_abi::{
-        CLibraryExportPlan, CTarget, extract_pod_struct_metadata,
+        CLibraryExportPlan, CTarget, extract_opaque_handle_metadata, extract_pod_struct_metadata,
         plan_c_library_exports_by_id_with_meta,
     },
     llvm,
@@ -131,8 +131,14 @@ fn emit_c_library_program(
     let target = CTarget::host()
         .map_err(|err| native_error(NativeObjectErrorKind::Backend, err.to_string()))?;
     let pod_meta = extract_pod_struct_metadata(ssa_module, names, types);
-    let export_plan =
-        plan_c_library_exports_by_id_with_meta(target, ssa_module, &id_bindings, Some(&pod_meta))
+    let handle_meta = extract_opaque_handle_metadata(ssa_module, names, types);
+    let export_plan = plan_c_library_exports_by_id_with_meta(
+        target,
+        ssa_module,
+        &id_bindings,
+        Some(&pod_meta),
+        Some(&handle_meta),
+    )
             .map_err(|err| native_error(NativeObjectErrorKind::InvalidEntry, err.to_string()))?;
     let temporary = SiblingObject::reserve(output)?;
     llvm::emit_verified_library_object(program, sources, &export_plan, temporary.path())

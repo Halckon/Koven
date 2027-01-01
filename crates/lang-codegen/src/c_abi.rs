@@ -291,6 +291,10 @@ pub enum CParamPassing {
     NullablePodStructPtr(usize),
     /// Read-only POD struct sequence view (`const S *argN_ptr, size_t argN_len`) for `List<S>` / `Array<S>`.
     PodStructSliceView(usize),
+    /// Borrowed non-null opaque handle (`const Koven_T *argN`) for `h: T`.
+    OpaqueHandlePtr(usize),
+    /// Exclusive non-null opaque handle (`Koven_T *argN`) for `inout h: T`.
+    OpaqueHandleInOutPtr(usize),
 }
 
 /// Physical C ABI representation of one argument slot.
@@ -306,6 +310,10 @@ pub enum CSlotKind {
     ConstStructPtr(usize),
     /// Non-null mutable pointer to POD struct (`S *`).
     MutableStructPtr(usize),
+    /// Non-null read-only opaque handle (`const Koven_T *`).
+    ConstHandlePtr(usize),
+    /// Non-null mutable opaque handle (`Koven_T *`).
+    MutableHandlePtr(usize),
     /// Read-only byte pointer (`const uint8_t *`).
     ConstBytePtr,
     /// Writable output byte pointer (`uint8_t *`).
@@ -380,6 +388,11 @@ pub enum CResultPlan {
         /// Index into `CLibraryExportPlan::pod_structs`.
         struct_index: usize,
     },
+    /// Owned opaque heap-class handle returned directly (`Koven_T *`); release with `<T>_free`.
+    OpaqueHandleOut {
+        /// Index into `CLibraryExportPlan::opaque_handles`.
+        handle_index: usize,
+    },
 }
 
 impl CResultPlan {
@@ -391,6 +404,7 @@ impl CResultPlan {
             Self::Direct { ty, .. } => ty.c_type_name(),
             Self::StringBuffer => "int32_t",
             Self::NullableScalarOut { .. } | Self::NullablePodStructOut { .. } => "bool",
+            Self::OpaqueHandleOut { .. } => "void *",
         }
     }
 }
@@ -495,7 +509,7 @@ impl CFnAbiPlan {
                     extension: CArgExtension::None,
                 });
             }
-            CResultPlan::Void | CResultPlan::Direct { .. } => {}
+            CResultPlan::Void | CResultPlan::Direct { .. } | CResultPlan::OpaqueHandleOut { .. } => {}
         }
         CCallSitePlan {
             family: self.family,
@@ -562,6 +576,8 @@ pub struct CLibraryExportPlan {
     pub target: CTarget,
     /// Topologically ordered C11/C++17 POD struct definitions referenced by `exports`.
     pub pod_structs: Vec<CPodStructDef>,
+    /// Opaque heap-class handle definitions referenced by `exports`.
+    pub opaque_handles: Vec<COpaqueHandleDef>,
     /// Ordered, validated C export plans.
     pub exports: Vec<CFnAbiPlan>,
 }
@@ -617,6 +633,7 @@ impl CLibraryExportPlan {
         Ok(Self {
             target,
             pod_structs: Vec::new(),
+            opaque_handles: Vec::new(),
             exports,
         })
     }
@@ -760,6 +777,17 @@ impl CLibraryExportPlan {
         !self.pod_structs.is_empty()
     }
 
+    /// Returns true if any exported signature uses an opaque resource handle.
+    #[must_use]
+    pub fn has_opaque_handle(&self) -> bool {
+        !self.opaque_handles.is_empty()
+    }
+
+    /// Returns SSA `HeapOwner` type ids that require `koven.drop.t*` for `<T>_free`.
+    pub(crate) fn opaque_handle_drop_types(&self) -> BTreeSet<SsaTypeId> {
+        self.opaque_handles.iter().map(|h| h.ssa_type).collect()
+    }
+
     /// Returns true if any C export wrapper emits a runtime safety abort check.
     #[must_use]
     pub fn needs_runtime_abort(&self) -> bool {
@@ -771,6 +799,7 @@ impl CLibraryExportPlan {
             || self.has_nullable_scalar_return()
             || self.has_scalar_slice_view()
             || self.has_pod_struct()
+            || self.has_opaque_handle()
     }
 
     /// Returns true if any C export wrapper needs the non-null empty-view sentinel.
@@ -895,6 +924,8 @@ impl std::error::Error for CAbiError {}
 
 #[path = "c_abi_classify.rs"]
 mod classify;
+#[path = "c_abi_handle.rs"]
+mod handle;
 #[path = "c_abi_pod.rs"]
 mod pod;
 #[path = "c_abi_render.rs"]
@@ -905,6 +936,8 @@ mod symbols;
 pub(crate) use classify::plan_c_library_exports_by_id_with_meta;
 #[cfg(test)]
 pub(crate) use classify::{classify_c_fn_abi, plan_c_library_exports};
+pub use handle::COpaqueHandleDef;
+pub(crate) use handle::extract_opaque_handle_metadata;
 pub(crate) use pod::extract_pod_struct_metadata;
 pub use pod::{CPodField, CPodFieldType, CPodStructDef};
 pub use symbols::{sanitize_library_header_guard, validate_c_export_symbol_name};
