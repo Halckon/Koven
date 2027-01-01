@@ -1,13 +1,16 @@
 //! TM-X02/R02b actual Long companion route, not a new production contract.
 use super::*;
 use crate::ssa::{
-    model::{Function, Instruction, SsaTypeKind, ValueId},
+    model::{
+        ComparisonOperator, Function, Instruction, PlaceAccess, SsaTypeId, SsaTypeKind, ValueId,
+    },
     refine::route_gate_trace,
     refine_subset_tests::from_same_producer,
 };
 use lang_frontend::{
     name_resolution::{Namespace, UnitReferenceTarget},
     parser::Expression,
+    source::Span,
     type_checking::{
         BuiltinType, CallableResultSource, UnitCallTarget, UnitCallableTarget,
         UnitConstructionTarget,
@@ -199,7 +202,7 @@ fn inspect(rooted: bool) {
                 "TM-X02 rooted={rooted} FIRST LOWER ERROR={error:?} source={:?} visited={visited} completed={routes:?}; SSA/LLVM/native NOT REACHED; diagnostic only",
                 error.span.map(|span| unit.sources().slice(span))
             );
-            return;
+            panic!("previously successful ordinary Long companion lowering rejected");
         }
     };
     crate::ssa::verify::verify_program(&program).expect("actual ordinary SSA");
@@ -214,7 +217,7 @@ fn inspect(rooted: bool) {
             .filter(|f| f.origin == Origin::Source(factory)),
     );
     assert_ne!(worker.id(), entry);
-    for actor in [worker, caller] {
+    let route = |actor: &Function| {
         let span = actor.origin.span();
         let key = (actor.name.clone(), span.start(), span.end());
         let chosen = only(
@@ -223,6 +226,12 @@ fn inspect(rooted: bool) {
                 .filter_map(|(&route, entries)| entries.contains(&key).then_some(route)),
         );
         assert!(matches!(chosen, "refine" | "compatibility"));
+        chosen
+    };
+    let caller_route = route(caller);
+    for actor in [worker, caller] {
+        let span = actor.origin.span();
+        let chosen = route(actor);
         println!(
             "TM-X02 actual actor {:?} route={chosen}, span={span:?}",
             actor.id()
@@ -322,6 +331,27 @@ fn inspect(rooted: bool) {
             .iter()
             .all(|r| !matches!(r.operation, Operation::Drop { .. }))
     );
+    if caller_route == "compatibility" {
+        assert_eq!(
+            route(worker),
+            "compatibility",
+            "only the observed C/C pair has this diagnostic oracle"
+        );
+        assert_compatibility_field_read(
+            caller,
+            call_instruction,
+            *actual,
+            field_ty,
+            field_span,
+            unit.sources(),
+        );
+        println!(
+            "TM-X02 rooted={rooted} physical i64 Compatibility owner/allocation/call/place read/drop verified; Refine and native not certified"
+        );
+        return;
+    }
+    // Refine must retain the actual Shared receiver and ordered End, not a
+    // Compatibility place-read substitute.
     let root = only(
         caller
             .instructions
@@ -396,9 +426,116 @@ fn inspect(rooted: bool) {
     );
 }
 
+/// The observed Compatibility caller uses a direct place read, not a created
+/// Shared loan. Authenticate the exact same owner and field before retiring it.
+fn assert_compatibility_field_read(
+    caller: &Function,
+    call: &Instruction,
+    owner: ValueId,
+    field_ty: SsaTypeId,
+    span: Span,
+    sources: &lang_frontend::source::SourceMap,
+) {
+    let payload = only(
+        caller
+            .instructions
+            .iter()
+            .filter(|row| row.operation == Operation::HeapPayloadPlace { owner }),
+    );
+    let [EntityId::Place(payload_place)] = payload.results.as_slice() else {
+        panic!("actual heap payload place")
+    };
+    let field = only(caller.instructions.iter().filter(|row| {
+        row.operation
+            == Operation::FieldPlace {
+                base: *payload_place,
+                field: 0,
+            }
+    }));
+    let [EntityId::Place(field_place)] = field.results.as_slice() else {
+        panic!("actual field zero place")
+    };
+    let read = only(caller.instructions.iter().filter(|row| {
+        row.operation
+            == Operation::Read {
+                source: PlaceAccess::Place(*field_place),
+            }
+    }));
+    let [EntityId::Value(read_value)] = read.results.as_slice() else {
+        panic!("actual Long field result")
+    };
+    for row in [payload, field, read] {
+        assert_eq!(row.origin, Origin::Source(span));
+    }
+    assert_eq!(sources.slice(span), Ok("p.x"));
+    let ty = |value| {
+        caller
+            .entity(EntityId::Value(value))
+            .unwrap()
+            .ty
+            .semantic_type()
+    };
+    assert_eq!(ty(*read_value), field_ty);
+    assert!(
+        !caller.instructions.iter().any(|row| matches!(row.operation,
+            Operation::RootPlace { owner: actual } if actual == owner
+        ) || matches!(row.operation, Operation::BorrowBegin { place, .. }
+        if place == *payload_place || place == *field_place))
+    );
+    let compare = only(caller.instructions.iter().filter(|row| {
+        matches!(row.operation, Operation::Compare { operator: ComparisonOperator::Equal, left, .. }
+            if left == *read_value)
+    }));
+    let Operation::Compare { right, .. } = compare.operation else {
+        unreachable!()
+    };
+    assert_eq!(ty(right), field_ty);
+    let zero = only(
+        caller
+            .instructions
+            .iter()
+            .filter(|row| row.results == [EntityId::Value(right)]),
+    );
+    assert_eq!(
+        zero.operation,
+        Operation::Constant(ScalarConstant::Integer(0))
+    );
+    assert_eq!(sources.slice(zero.origin.span()), Ok("0L"));
+    assert_eq!(sources.slice(compare.origin.span()), Ok("p.x == 0L"));
+    let [EntityId::Value(predicate)] = compare.results.as_slice() else {
+        panic!("actual comparison predicate")
+    };
+    let same_owner =
+        |value| from_same_producer(caller, EntityId::Value(value), EntityId::Value(owner));
+    let drop = only(
+        caller
+            .instructions
+            .iter()
+            .filter(|row| matches!(row.operation, Operation::Drop { owner } if same_owner(owner))),
+    );
+    let block = caller.block(call.block).unwrap();
+    let pos = |row: &Instruction| {
+        assert_eq!(row.block, call.block);
+        block
+            .instructions
+            .iter()
+            .position(|&id| id == row.id)
+            .unwrap()
+    };
+    for pair in [call, payload, field, read, drop, zero, compare].windows(2) {
+        assert!(
+            pos(pair[0]) < pos(pair[1]),
+            "actual Compatibility read and cleanup order"
+        );
+    }
+    assert!(matches!(&block.terminator.as_ref().unwrap().kind,
+        TerminatorKind::Conditional { condition, .. } if condition == predicate));
+    assert_owner_retirement(caller, read, same_owner);
+}
+
 fn assert_owner_retirement(
     caller: &Function,
-    end: &Instruction,
+    last_access: &Instruction,
     same_owner: impl Fn(ValueId) -> bool,
 ) {
     use std::collections::BTreeSet;
@@ -414,13 +551,13 @@ fn assert_owner_retirement(
         let block = caller.block(id).unwrap();
         for instruction in &block.instructions {
             let row = caller.instruction(*instruction).unwrap();
-            if row.id == end.id {
+            if row.id == last_access.id {
                 ended = true;
             }
             if let Operation::Drop { owner } = row.operation
                 && same_owner(owner)
             {
-                assert!(ended, "owner drop before actual receiver End");
+                assert!(ended, "owner drop before actual field read or receiver End");
                 retired += 1;
             }
         }
