@@ -669,6 +669,22 @@ fn certified_lexical_int_writer_wrapper_runs_single_and_project() {
     }
 }
 
+/// Exact former limitation source; its execution, not build success alone,
+/// is the prerequisite to retiring the matching tutorial/manifest row.
+#[test]
+fn captured_mutating_closure_original_tutorial_runs_single_and_project() {
+    assert_both_native_entries(
+        r#"fun main(): Unit { var c = 0
+    val add = { c += 1
+        println("${c}") }
+    val twice = { add()
+        add() }
+    twice() }
+"#,
+        b"1\n2\n",
+    );
+}
+
 /// 没有不重叠证明的独占调用保持拒绝：超出窄词法合同的再捕获，以及接收函数值的可写闭包被借出（接收方能在它执行
 /// 期间经实参再次进入同一环境）。
 #[test]
