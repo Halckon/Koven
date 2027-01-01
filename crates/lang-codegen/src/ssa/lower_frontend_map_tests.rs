@@ -159,7 +159,7 @@ fn nullable_remove_wider_storage_and_key_stay_unsupported() {
 // storage. The flattened nullable result must not silently expand to them.
 #[test]
 fn flattened_nullable_remove_rejects_field_and_captured_roots() {
-    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
     use lang_frontend::name_resolution::SymbolKind;
 
     for (label, body) in [
@@ -177,6 +177,38 @@ fn flattened_nullable_remove_rejects_field_and_captured_roots() {
         ),
     ] {
         let text = format!("class Token(val n: Int)\n{body}");
+        if label == "capture" {
+            // This exact ordinary closure is rejected by FE: its captured
+            // named receiver cannot grant an exclusive mutation loan. Do
+            // not mistake the genuine source diagnostic for a native gate.
+            let Err(rejection) = UnitSource::analyze("lowering.ko", &text) else {
+                panic!("immutable captured Map receiver must not reach lowering");
+            };
+            assert!(matches!(rejection.kind, SourceRejectionKind::Diagnostics));
+            assert_eq!(
+                rejection.report.stages,
+                [("parse", 0), ("names", 0), ("types", 0), ("ownership", 1),]
+            );
+            let [(stage, diagnostic)] = rejection.report.diagnostics.as_slice() else {
+                panic!("one exact captured receiver diagnostic");
+            };
+            assert_eq!(*stage, "ownership");
+            assert_eq!(diagnostic.code().to_string(), "L0135");
+            assert_eq!(
+                diagnostic.message(),
+                "captured bindings are immutable in v1 closures"
+            );
+            let primary = diagnostic.primary_span();
+            let receiver = text.find("m.remove(1)").unwrap();
+            assert_eq!((receiver, receiver + 1), (109, 110));
+            assert_eq!((primary.start(), primary.end()), (receiver, receiver + 1));
+            assert_eq!(
+                rejection.sources.source_text(primary.source_id()),
+                Ok(text.as_str())
+            );
+            assert_eq!(rejection.sources.slice(primary), Ok("m"));
+            continue;
+        }
         let analysis = UnitSource::analyze("lowering.ko", &text).expect("legal adjacent source");
         analysis.assert_frontend_clean();
         let error =
