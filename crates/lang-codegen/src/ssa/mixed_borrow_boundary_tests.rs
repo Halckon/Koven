@@ -102,17 +102,13 @@ fn mixed_value_borrow_inout_source_remains_frontend_deferred() {
 }
 
 #[test]
-fn mixed_value_borrow_non_source_inout_remains_lowering_unsupported() {
-    for source in [
-        include_str!("../../tests/fixtures/mixed_borrow/non_source_inout.ko"),
-        include_str!("../../tests/fixtures/mixed_borrow/non_source_inout_writeback.ko"),
-    ] {
-        for lowered in [memory_unit(source), unit(source)] {
-            assert_eq!(
-                lowered.err().unwrap().kind,
-                LoweringErrorKind::UnsupportedNode
-            );
-        }
+fn mixed_value_borrow_non_source_inout_writeback_remains_lowering_unsupported() {
+    let source = include_str!("../../tests/fixtures/mixed_borrow/non_source_inout_writeback.ko");
+    for lowered in [memory_unit(source), unit(source)] {
+        assert_eq!(
+            lowered.err().unwrap().kind,
+            LoweringErrorKind::UnsupportedNode
+        );
     }
 }
 

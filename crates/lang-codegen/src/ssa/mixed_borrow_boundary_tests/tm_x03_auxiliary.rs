@@ -1,14 +1,20 @@
-//! TM-X03: actual first ordinary lower refusal for the same existing source.
+//! TM-X03: exact existing legal source, ordinary FE/route/physical handoff proof.
 use crate::ssa::{
-    LoweringErrorKind,
+    model::{
+        EntityId, EntityType, Function, FunctionId, Instruction, LoanId, LoanKind as SsaLoanKind,
+        Operation, Origin, PlaceId, Program, TerminatorKind, ValueId,
+    },
     refine::route_gate_trace,
-    unit_lower::{compatibility_census::observe, lower_scalar_unit_with_entry},
+    unit_lower::{
+        compatibility_census::{Counts, observe},
+        lower_scalar_unit_with_entry,
+    },
     unit_lower_test_support::{analyze, parsed},
 };
 use lang_frontend::{
     name_resolution::{SourceUnitInput, SymbolKind},
     ownership_checking::{LoanKind, UnitCallArgumentOwnershipKind, UnitDropPoint, UnitLoanTarget},
-    source::SourceMap,
+    source::{SourceMap, Span},
     type_checking::{
         BorrowReturnOrigin, BuiltinType, ParameterMode, UnitCallTarget,
         complete_compilation_unit_types, standard_environments,
@@ -20,8 +26,7 @@ const RAW: &str = include_str!(concat!(
 ));
 
 #[test]
-#[ignore = "TM-X03 existing legal source first-gate diagnostic, not ordinary ABI support"]
-fn tm_x03_non_source_exclusive_handoff_first_gate_both_layouts() {
+fn tm_x03_non_source_exclusive_handoff_ordinary_both_layouts() {
     let (provider_text, tail) = RAW.split_once("fun entry()").unwrap();
     assert_eq!(format!("{provider_text}fun entry(){tail}"), RAW);
     for rooted in [false, true] {
@@ -255,19 +260,315 @@ fn tm_x03_non_source_exclusive_handoff_first_gate_both_layouts() {
                     )
                 })
             });
-        let Err(error) = lowered else {
-            panic!("TM-X03 unexpectedly emitted; review this diagnostic before changing it")
-        };
-        println!(
-            "TM-X03 rooted={rooted}: first lowering error={error:?}, source={:?}, actual route visited={visited}, completed={routes:?}; SSA/LLVM/native not reached",
-            error.span.map(|span| sources.slice(span))
+        let (program, entry_id) = lowered.expect("exact approved ordinary TM-X03");
+        assert!(visited, "real ordinary route selection");
+        crate::ssa::verify::verify_program(&program).expect("actual SSA");
+        crate::llvm::render_verified_program_with_entry(&program, entry_id).expect("actual LLVM");
+        let consume = declaration("consume", p);
+        let consume_span = provider.ast().items().get(consume.root()).unwrap().span();
+        physical(
+            &program,
+            entry_id,
+            &sources,
+            &routes,
+            [view_span, entry_span, consume_span, call_span],
         );
-        assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-        assert_eq!(
-            error.span,
-            Some(contract.marker_span()),
-            "actual first refusal at callee borrow marker"
-        );
-        assert_eq!(sources.slice(error.span.unwrap()), Ok("borrow"));
     }
+}
+
+fn only<T>(mut rows: impl Iterator<Item = T>) -> T {
+    let row = rows.next().expect("unique physical row");
+    assert!(rows.next().is_none(), "duplicate physical row");
+    row
+}
+
+fn value(i: &Instruction) -> ValueId {
+    let [EntityId::Value(v)] = i.results.as_slice() else {
+        panic!("one actual value result")
+    };
+    *v
+}
+
+fn root_for_loan(
+    caller: &Function,
+    loan: LoanId,
+    kind: SsaLoanKind,
+) -> (PlaceId, ValueId, &Instruction) {
+    let begin = only(
+        caller
+            .instructions
+            .iter()
+            .filter(|i| i.results == [EntityId::Loan(loan)]),
+    );
+    let Operation::BorrowBegin {
+        place,
+        kind: actual,
+    } = begin.operation
+    else {
+        panic!("actual root loan begin")
+    };
+    assert_eq!(actual, kind);
+    let root = only(
+        caller
+            .instructions
+            .iter()
+            .filter(|i| i.results == [EntityId::Place(place)]),
+    );
+    let Operation::RootPlace { owner } = root.operation else {
+        panic!("actual root place")
+    };
+    (place, owner, begin)
+}
+
+/// Derive owner from the cloned literal's SSA loan, not just matching its String type.
+fn literal_clone(caller: &Function, sources: &SourceMap, text: &str) -> ValueId {
+    let clone = only(caller.instructions.iter().filter(|i| {
+        matches!(i.operation, Operation::StringClone { .. })
+            && sources.slice(i.origin.span()).ok() == Some(text)
+    }));
+    let Operation::StringClone { source } = clone.operation else {
+        unreachable!()
+    };
+    let (_, original, _) = root_for_loan(caller, source, SsaLoanKind::Shared);
+    let literal = only(
+        caller
+            .instructions
+            .iter()
+            .filter(|i| i.results == [EntityId::Value(original)]),
+    );
+    let spelling = text
+        .strip_prefix('"')
+        .unwrap()
+        .strip_suffix(".clone()")
+        .unwrap()
+        .strip_suffix('"')
+        .unwrap();
+    assert!(
+        matches!(&literal.operation, Operation::StringLiteral { bytes, .. } if bytes == spelling.as_bytes())
+    );
+    value(clone)
+}
+
+fn physical(
+    program: &Program,
+    entry_id: FunctionId,
+    sources: &SourceMap,
+    routes: &Counts,
+    [view_span, entry_span, consume_span, call_span]: [Span; 4],
+) {
+    let module = program.module(entry_id.module()).unwrap();
+    let caller = module.function(entry_id).unwrap();
+    assert_eq!(caller.origin, Origin::Source(entry_span));
+    let view = only(
+        module
+            .functions
+            .iter()
+            .filter(|f| f.origin == Origin::Source(view_span)),
+    );
+    let consume = only(
+        module
+            .functions
+            .iter()
+            .filter(|f| f.origin == Origin::Source(consume_span)),
+    );
+    for actor in [caller, view] {
+        let span = actor.origin.span();
+        let key = (actor.name.clone(), span.start(), span.end());
+        let chosen = routes
+            .iter()
+            .filter_map(|(&route, rows)| rows.contains(&key).then_some(route))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            chosen,
+            ["refine"],
+            "source-qualified actual actor {:?}, routes {routes:?}",
+            actor.id()
+        );
+    }
+    assert_ne!(view.id(), caller.id());
+    assert_ne!(consume.id(), view.id());
+    assert_eq!(view.borrow_return, Some(0));
+    let [provider_block] = view.blocks.as_slice() else {
+        panic!("exact identity provider")
+    };
+    let [EntityId::Loan(formal_source), EntityId::Loan(formal_aux)] =
+        provider_block.parameters.as_slice()
+    else {
+        panic!("actual Shared and Exclusive incoming parameters")
+    };
+    let [string] = view.return_types.as_slice() else {
+        panic!("one return type")
+    };
+    assert_ne!(formal_source, formal_aux);
+    assert_eq!(
+        view.entity(EntityId::Loan(*formal_source)).unwrap().ty,
+        EntityType::Loan {
+            kind: SsaLoanKind::Shared,
+            target: *string
+        }
+    );
+    assert_eq!(
+        view.entity(EntityId::Loan(*formal_aux)).unwrap().ty,
+        EntityType::Loan {
+            kind: SsaLoanKind::Exclusive,
+            target: *string
+        }
+    );
+    assert!(
+        matches!(provider_block.terminator.as_ref().unwrap().kind, TerminatorKind::BorrowReturn { loan } if loan == *formal_source)
+    );
+    assert!(
+        view.instructions.is_empty(),
+        "provider cannot retire, mutate or otherwise use the incoming aux"
+    );
+
+    let [block] = caller.blocks.as_slice() else {
+        panic!("exact straight-line caller")
+    };
+    let position = |i: &Instruction| {
+        only(
+            block
+                .instructions
+                .iter()
+                .enumerate()
+                .filter_map(|(n, id)| (*id == i.id).then_some(n)),
+        )
+    };
+    let call = only(
+        caller
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.operation, Operation::BorrowCall { .. })),
+    );
+    assert_eq!(call.origin, Origin::Source(call_span));
+    let Operation::BorrowCall {
+        callee,
+        arguments,
+        source,
+    } = &call.operation
+    else {
+        unreachable!()
+    };
+    assert_eq!(*callee, view.id());
+    let [EntityId::Loan(original), EntityId::Loan(aux)] = arguments.as_slice() else {
+        panic!("real parameter-ordered source + unrelated inout")
+    };
+    assert_eq!(source, original);
+    let [EntityId::Loan(result)] = call.results.as_slice() else {
+        panic!("actual Shared borrow result")
+    };
+    assert!(original != aux && original != result && aux != result);
+    for (loan, kind) in [
+        (*original, SsaLoanKind::Shared),
+        (*aux, SsaLoanKind::Exclusive),
+        (*result, SsaLoanKind::Shared),
+    ] {
+        assert_eq!(
+            caller.entity(EntityId::Loan(loan)).unwrap().ty,
+            EntityType::Loan {
+                kind,
+                target: *string
+            }
+        );
+    }
+    let (_, source_owner, source_begin) = root_for_loan(caller, *original, SsaLoanKind::Shared);
+    let (aux_place, aux_owner, aux_begin) = root_for_loan(caller, *aux, SsaLoanKind::Exclusive);
+    assert_ne!(source_owner, aux_owner);
+    assert_eq!(
+        source_owner,
+        literal_clone(caller, sources, r#""kept".clone()"#)
+    );
+    assert_eq!(
+        aux_owner,
+        literal_clone(caller, sources, r#""other".clone()"#)
+    );
+    assert!(position(source_begin) < position(aux_begin) && position(aux_begin) < position(call));
+    let end = |loan| {
+        only(
+            caller
+                .instructions
+                .iter()
+                .filter(|i| i.operation == Operation::BorrowEnd { loan }),
+        )
+    };
+    let aux_end = end(*aux);
+    assert_eq!(aux_end.origin.span(), call_span);
+    let take = only(caller.instructions.iter().filter(|i| {
+        i.operation
+            == Operation::RootPlaceTake {
+                owner: aux_owner,
+                place: aux_place,
+            }
+    }));
+    let retrieved = value(take);
+    let old_drop = only(
+        caller
+            .instructions
+            .iter()
+            .filter(|i| i.operation == Operation::Drop { owner: retrieved }),
+    );
+    let replacement = literal_clone(caller, sources, r#""changed".clone()"#);
+    let replacement_row = only(
+        caller
+            .instructions
+            .iter()
+            .filter(|i| i.results == [EntityId::Value(replacement)]),
+    );
+    assert!(position(call) < position(aux_end) && position(aux_end) < position(take));
+    assert!(
+        position(take) < position(replacement_row)
+            && position(replacement_row) < position(old_drop)
+    );
+    let print = only(
+        caller
+            .instructions
+            .iter()
+            .filter(|i| i.operation == Operation::PrintString { value: *result }),
+    );
+    let result_end = end(*result);
+    let source_end = end(*original);
+    let consume_call = |owner| {
+        only(caller.instructions.iter().filter(|i| matches!(&i.operation, Operation::DirectCall {callee,receiver:None,arguments} if *callee==consume.id() && arguments == &[EntityId::Value(owner)])))
+    };
+    let changed_use = consume_call(replacement);
+    let source_use = consume_call(source_owner);
+    assert_eq!(
+        sources.slice(changed_use.origin.span()),
+        Ok("consume(other)")
+    );
+    assert_eq!(
+        sources.slice(source_use.origin.span()),
+        Ok("consume(source)")
+    );
+    assert!(position(old_drop) < position(print) && position(print) < position(result_end));
+    assert!(position(result_end) < position(source_end));
+    assert!(position(source_end) < position(source_use));
+    assert!(
+        position(print) < position(changed_use) && position(changed_use) < position(source_use)
+    );
+    for owner in [source_owner, aux_owner, replacement] {
+        assert!(
+            caller
+                .instructions
+                .iter()
+                .all(|i| i.operation != Operation::Drop { owner }),
+            "source/aux replacement ownership is transferred or taken back, no duplicate caller Drop"
+        );
+    }
+    println!(
+        "TM-X03 ordinary actors {:?}/{:?}: call {:?}, exact Shared/Exclusive source and aux {:?}/{:?}; End {:?}, writeback {:?}, replacement {:?}, print {:?}, result End {:?}, source End {:?}, consumers {:?}/{:?}",
+        view.id(),
+        caller.id(),
+        call.id,
+        original,
+        aux,
+        aux_end.id,
+        take.id,
+        replacement_row.id,
+        print.id,
+        result_end.id,
+        source_end.id,
+        changed_use.id,
+        source_use.id
+    );
 }
