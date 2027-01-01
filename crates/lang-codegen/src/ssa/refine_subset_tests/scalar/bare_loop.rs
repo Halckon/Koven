@@ -46,33 +46,10 @@ fn ordinary_scalar_bare_loop_routes_without_nullable_anchor() {
 // from the carried result. These are diagnostic probes until measured; no
 // route override, synthetic proof or additional production admission.
 fn check_copyable_loop(long: bool, bare: bool, rooted: bool) {
-    use crate::ssa::{
-        model::{
-            CheckedArithmeticOperator, EntityId, FloatOperator, Operation, Origin, SsaTypeKind,
-            TerminatorKind,
-        },
-        refine::observe_routing,
-        unit_lower::lower_scalar_unit_with_entry,
-        unit_lower_test_support::{analyze, parsed},
-        verify::verify_program,
-    };
-    use lang_frontend::{
-        name_resolution::SourceUnitInput, source::SourceMap, type_checking::standard_environments,
-    };
-
-    let (ty, zero, step, early, expected) = if long {
-        (
-            "Long",
-            "0L",
-            "3L",
-            "9L",
-            SsaTypeKind::Integer {
-                bits: 64,
-                signed: true,
-            },
-        )
+    let (ty, zero, step, early) = if long {
+        ("Long", "0L", "3L", "9L")
     } else {
-        ("Float", "0.0f", "1.5f", "9.0f", SsaTypeKind::Float32)
+        ("Float", "0.0f", "1.5f", "9.0f")
     };
     let (head, tail) = if bare {
         ("loop", "if (i >= limit) { break }")
@@ -97,10 +74,46 @@ fn check_copyable_loop(long: bool, bare: bool, rooted: bool) {
          return total\n\
          }}\n"
     );
+    check_copyable_loop_source(&source, long, head, step, early, rooted);
+}
+
+fn check_copyable_loop_source(
+    source: &str,
+    long: bool,
+    head: &str,
+    step: &str,
+    early: &str,
+    rooted: bool,
+) {
+    use crate::ssa::{
+        model::{
+            CheckedArithmeticOperator, EntityId, FloatOperator, Operation, Origin, SsaTypeKind,
+            TerminatorKind,
+        },
+        refine::observe_routing,
+        unit_lower::lower_scalar_unit_with_entry,
+        unit_lower_test_support::{analyze, parsed},
+        verify::verify_program,
+    };
+    use lang_frontend::{
+        name_resolution::SourceUnitInput, source::SourceMap, type_checking::standard_environments,
+    };
+
+    let (ty, expected) = if long {
+        (
+            "Long",
+            SsaTypeKind::Integer {
+                bits: 64,
+                signed: true,
+            },
+        )
+    } else {
+        ("Float", SsaTypeKind::Float32)
+    };
     let layout = if rooted { "rooted" } else { "memory" };
     let mut sources = SourceMap::new();
-    let (sid, file) = parsed(&mut sources, "copyable-loop.ko", &source);
-    assert_eq!(sources.source_text(sid), Ok(source.as_str()));
+    let (sid, file) = parsed(&mut sources, "copyable-loop.ko", source);
+    assert_eq!(sources.source_text(sid), Ok(source));
     let input = if rooted {
         SourceUnitInput::new("root", "copyable-loop.ko", sid, &file)
     } else {
@@ -284,6 +297,18 @@ copyable_loop_probe!(l01_float_while_memory, false, false, false);
 copyable_loop_probe!(l01_float_while_rooted, false, false, true);
 copyable_loop_probe!(l01_float_bare_memory, false, true, false);
 copyable_loop_probe!(l01_float_bare_rooted, false, true, true);
+
+#[test]
+#[ignore = "L01 same source as native rounding control, actual strict route and physical width"]
+fn l01_float_rounding_controls_both_layouts() {
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/l01-float32-rounding.ko.in"
+    ));
+    for rooted in [false, true] {
+        check_copyable_loop_source(source, false, "while (i < limit)", "1.0f", "1f", rooted);
+    }
+}
 
 // Names and literal values are deliberately different from the original
 // witnesses. Check the new family's actual decision, not just route names.
