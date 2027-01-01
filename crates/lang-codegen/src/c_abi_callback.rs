@@ -508,4 +508,70 @@ mod tests {
         assert!(str_cb.needs_stddef());
         assert!(!str_cb.has_bool_return());
     }
+
+    #[test]
+    fn render_c_contract_comment_distinguishes_callback_handle_nullability_positions() {
+        use super::super::{CFnAbiPlan, CParamPassing, CParamPlan, CResultPlan};
+
+        let mut program = Program::default();
+        let module = program.add_module("cb_nullability");
+        let ty = |index| SsaTypeId { module, index };
+
+        let handles = vec![COpaqueHandleDef {
+            name: "Item".to_owned(),
+            c_typedef: "Koven_Item".to_owned(),
+            free_symbol: "Item_free".to_owned(),
+            ssa_type: ty(0),
+        }];
+        let cb = CCallbackSignature {
+            params: vec![
+                CCallbackParam {
+                    kind: CCallbackParamKind::StringView,
+                    is_loan: true,
+                    ssa_type: ty(1),
+                },
+                CCallbackParam {
+                    kind: CCallbackParamKind::OpaqueHandle(0),
+                    is_loan: true,
+                    ssa_type: ty(0),
+                },
+                CCallbackParam {
+                    kind: CCallbackParamKind::NullableOpaqueHandle(0),
+                    is_loan: true,
+                    ssa_type: ty(2),
+                },
+            ],
+            ret: None,
+            ret_pod_struct: None,
+            ret_nullable: None,
+            ret_string: None,
+            ret_string_nullable: false,
+            is_callable_view: true,
+        };
+        let plan = CFnAbiPlan {
+            family: super::super::AbiFamily::C,
+            target: super::super::CTarget::Aarch64AppleDarwin,
+            export_name: "c_visit".to_owned(),
+            internal_function: None,
+            parameters: vec![CParamPlan {
+                logical_index: 0,
+                name: "cb".to_owned(),
+                ty: None,
+                passing: CParamPassing::CallbackFn(0),
+                extension: super::super::CArgExtension::None,
+                physical_slots: vec![],
+                internal_shared_slot: false,
+                ssa_type: None,
+            }],
+            result: CResultPlan::Void,
+            result_ssa_type: None,
+        };
+        let comment = plan
+            .render_c_contract_comment(&[], &handles, &[cb])
+            .expect("callback contract comment");
+        assert_eq!(
+            comment,
+            "/* Contract: cb: non-null synchronous borrowed callback (must not escape, arg2 non-null const Koven_Item*, arg3 nullable const Koven_Item*) */"
+        );
+    }
 }

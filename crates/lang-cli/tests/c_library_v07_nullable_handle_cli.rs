@@ -225,6 +225,23 @@ fn cli_v07_nullable_opaque_handle_c11_static_shared_and_abort() {
         !abort_run.status.success(),
         "expected abort on NULL out_val pointer"
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(
+            abort_run.status.signal(),
+            Some(6),
+            "expected SIGABRT (6) on NULL out_val pointer, got status {:?}, stderr:\n{}",
+            abort_run.status,
+            String::from_utf8_lossy(&abort_run.stderr)
+        );
+    }
+    let abort_stderr = String::from_utf8_lossy(&abort_run.stderr);
+    let expected_diag = "null out_val pointer passed to C ABI scalar return";
+    assert!(
+        abort_stderr.contains(expected_diag),
+        "missing diagnostic {expected_diag:?}, got stderr:\n{abort_stderr}"
+    );
 
     let exe_static = dir.path().join("host_static");
     let cc_static = Command::new("cc")

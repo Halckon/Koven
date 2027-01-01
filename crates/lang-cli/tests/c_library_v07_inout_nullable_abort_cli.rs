@@ -1,6 +1,7 @@
 //! End-to-end v0.7 runtime abort-probe tests for `inout String` combined with
-//! nullable returns (`Int?`, `POD?`, `String?`): verifies `SIGABRT` / non-zero crash on
-//! `NULL out_val`, `NULL out_len`, `NULL arg0_len`, and `*arg0_len > arg0_cap`.
+//! nullable returns (`Int?`, `POD?`, `String?`): verifies `SIGABRT` and exact
+//! runtime diagnostic on `NULL out_val`, `NULL out_len`, `NULL arg0_len`, and
+//! `*arg0_len > arg0_cap`, plus a normal-call control in the same host binary.
 
 use std::{
     fs,
@@ -49,6 +50,29 @@ fn run_kovenc(args: &[&str]) -> Output {
         .expect("spawn kovenc")
 }
 
+fn assert_contract_abort(output: &Output, label: &str, expected_diag: &str) {
+    assert!(
+        !output.status.success(),
+        "{label} unexpectedly exited cleanly"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(
+            output.status.signal(),
+            Some(6),
+            "{label} expected SIGABRT (6), got status {:?}, stderr:\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(expected_diag),
+        "{label} missing diagnostic {expected_diag:?}, got stderr:\n{stderr}"
+    );
+}
+
 const SOURCE_KO: &str = r#"
 value class OptPair(val a: Int, val b: Boolean)
 
@@ -89,7 +113,14 @@ int main(int argc, char **argv) {
     int mode = atoi(argv[1]);
     uint8_t buf[8] = "hi";
     size_t len = 2;
-    if (mode == 1) {
+    if (mode == 0) {
+        /* Normal-call control confirming the shared library loaded cleanly. */
+        int32_t out = 0;
+        if (c_io_opt_int(buf, sizeof(buf), &len, true, &out) != 0 || out != 7 || len != 2) {
+            return 97;
+        }
+        printf("ok\n");
+    } else if (mode == 1) {
         /* NULL out_val on Int? */
         (void)c_io_opt_int(buf, sizeof(buf), &len, false, NULL);
     } else if (mode == 2) {
@@ -175,11 +206,35 @@ fn cli_v07_inout_nullable_runtime_abort_probes() {
         String::from_utf8_lossy(&cc.stderr)
     );
 
-    for mode in ["1", "2", "3", "4", "5"] {
+    let normal = Command::new(&exe).arg("0").output().expect("run probe 0");
+    assert_eq!(
+        normal.status.code(),
+        Some(0),
+        "normal-call control failed:\n{}",
+        String::from_utf8_lossy(&normal.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&normal.stdout).trim(), "ok");
+
+    for (mode, expected_diag) in [
+        (
+            "1",
+            "null out_val pointer passed to C ABI nullable scalar return",
+        ),
+        (
+            "2",
+            "null out_val pointer passed to C ABI nullable scalar return",
+        ),
+        ("3", "null out_len pointer passed to C ABI String return"),
+        (
+            "4",
+            "null len pointer passed to C ABI inout String parameter",
+        ),
+        (
+            "5",
+            "inout String length exceeds buffer capacity in C ABI parameter",
+        ),
+    ] {
         let run = Command::new(&exe).arg(mode).output().expect("run probe");
-        assert!(
-            !run.status.success(),
-            "probe mode {mode} unexpectedly exited cleanly"
-        );
+        assert_contract_abort(&run, &format!("probe mode {mode}"), expected_diag);
     }
 }

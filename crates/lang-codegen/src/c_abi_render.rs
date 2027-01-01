@@ -216,7 +216,7 @@ impl CFnAbiPlan {
                 }
                 CParamPassing::CallbackFn(idx) => {
                     let cb = &callbacks[idx];
-                    let mut flags = Vec::new();
+                    let mut flags: Vec<String> = Vec::new();
                     let ret_pod_idx = cb.ret_pod_struct.map(|(i, _)| i).or(match cb.ret_nullable {
                         Some((super::CCallbackNullableRet::PodStruct(i), _)) => Some(i),
                         _ => None,
@@ -224,23 +224,56 @@ impl CFnAbiPlan {
                     if cb.ret_string.is_some() {
                         if cb.ret_string_nullable {
                             flags.push(
-                                "2-stage nullable UTF-8 out buffer, 0=ok/1=buffer_too_small/2=null",
+                                "2-stage nullable UTF-8 out buffer, 0=ok/1=buffer_too_small/2=null"
+                                    .to_owned(),
                             );
                         } else {
-                            flags.push("2-stage UTF-8 out buffer, 0=ok/1=buffer_too_small");
+                            flags.push(
+                                "2-stage UTF-8 out buffer, 0=ok/1=buffer_too_small".to_owned(),
+                            );
                         }
                     } else if cb.ret_pod_struct.is_some() || cb.ret_nullable.is_some() {
-                        flags.push("writes non-null out_val");
+                        flags.push("writes non-null out_val".to_owned());
                     }
                     if cb.has_bool_return()
                         || ret_pod_idx.is_some_and(|i| pod_structs[i].has_bool_field(pod_structs))
                     {
-                        flags.push("bool-normalized");
+                        flags.push("bool-normalized".to_owned());
                     }
                     if cb.needs_unicode_check()
                         || ret_pod_idx.is_some_and(|i| pod_structs[i].has_char_field(pod_structs))
                     {
-                        flags.push("Unicode");
+                        flags.push("Unicode".to_owned());
+                    }
+                    let mut c_arg_idx = 0usize;
+                    for cb_param in &cb.params {
+                        match cb_param.kind {
+                            super::CCallbackParamKind::OpaqueHandle(h) => {
+                                flags.push(format!(
+                                    "arg{c_arg_idx} non-null const {}*",
+                                    opaque_handles[h].c_typedef
+                                ));
+                                c_arg_idx += 1;
+                            }
+                            super::CCallbackParamKind::NullableOpaqueHandle(h) => {
+                                flags.push(format!(
+                                    "arg{c_arg_idx} nullable const {}*",
+                                    opaque_handles[h].c_typedef
+                                ));
+                                c_arg_idx += 1;
+                            }
+                            super::CCallbackParamKind::StringView
+                            | super::CCallbackParamKind::ScalarSliceView(_)
+                            | super::CCallbackParamKind::PodStructSliceView(_) => {
+                                c_arg_idx += 2;
+                            }
+                            super::CCallbackParamKind::Scalar(_)
+                            | super::CCallbackParamKind::NullableScalar(_)
+                            | super::CCallbackParamKind::PodStruct(_)
+                            | super::CCallbackParamKind::NullablePodStruct(_) => {
+                                c_arg_idx += 1;
+                            }
+                        }
                     }
                     let extra = if flags.is_empty() {
                         String::new()
