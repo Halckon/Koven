@@ -92,6 +92,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     forwarded_sources: OnceCell<forwarded_sources::Rows>,
     direct_call_ends: OnceCell<direct_call_ends::Rows>,
     temporary_regions: OnceCell<temporary_regions::Rows>,
+    named_regions: OnceCell<temporary_regions::Rows>,
     indexed_lexical: OnceCell<indexed_lexical::Rows>,
     binding_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     binding_markers: OnceCell<HashMap<UnitSymbolId, Span>>,

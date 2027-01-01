@@ -440,6 +440,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                 || checker.bounded_result_temporary_borrows().is_some()
                 || checker.bounded_constructed_generic_borrow().is_some()
                 || checker.linear_scalar_body()
+                || checker.closed_named_numeric_callee().is_some()
                 || checker.closed_float_scalar_loop()
                 || checker.tm_x01_conditional()
                 || checker.r08_string_conditional_driver().is_some()

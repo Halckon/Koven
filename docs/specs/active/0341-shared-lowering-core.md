@@ -22542,3 +22542,30 @@ Unit checker 使用惰性、不可变的稀疏 span 索引复用原直线函数�
 - 保留：`test-d10` job 本身及不依赖该 feature 的步骤（Unit root-set、标准 callable 配额、parent receipt、child cycle、scalar owner entry、普通 D10 project 的两条 `d10_project_cli` 用例）；catalog identity 控制只剩不需 feature 的 `origin_probe::ci_only_catalog_authorization_rejects_foreign_inputs` 一条。原以 `any(test, feature = "d10-catalog-experiment")` 门控、仍被普通测试使用的代码改为 `cfg(test)` 保留。
 - 迁回普通测试：原 feature 门控测试里只用普通 Unit API 的两条回归迁入 `ssa/entry_call_lowering_regression_tests.rs`（`cfg(test)`），并在 `test-d10` 中按精确名执行：具名 `Int` 实参的两条根 `Shared` 借用在 Rooted 与 MemoryDocument 布局下各有且仅有一个 `CallReturn` 结束事实并通过 SSA/LLVM 验证；显式 `if` 终止写入成功降级、相邻 Elvis 写法按原 span 精确拒绝为 `UnsupportedNode`。
 - 默认构建、生产 selector、Unit Compatibility 与 E2/E3 路径不变；E2 两源实验、E3 Compatibility 与旧单 checker 不在本次范围。删除前基线 `main@7d9a0ae1`，原实现以 git 历史为准。
+
+
+### TM07-N：Protocol 3 具名 Borrow String 的数值返回窄补齐（2027-01-01）
+
+此前 P3 Int/Unit 的实施合同、历史验收及相邻边界不变。基于 `eb684b20` 的实际
+Long/Float × 两布局普通源码：FE clean、同一个具名 String 根的 Shared Begin、CallReturn
+End 后 Named Drop；P3 Unsupported、生产 named receipt 0、caller/callee 均 Compatibility，
+SSA/LLVM 合法。此为 D10 路由缺项，不是原程序编译失败。
+
+本次明确批准仅补同一源文件中的普通非泛型 `own String` 唯一形参 caller，显式 Unit
+返回、唯一直接 Name 调用，唯一实际 Borrow String 形参，丢弃 Owned Copyable Long 或 Float
+返回（原 Int/Unit 保持）。callee 必须为真实 source / declaration / FunctionId 对应的普通
+表达式函数，未使用的唯一 Shared String 形参；新数值分支只接字面量 Boolean If 及两条
+真实 Long-suffixed / Float-suffixed、类型一致的字面量臂。未选臂也严格检查，不推广旧 Int
+算术、其他 Scalar、其他形参、receiver、class root、literal temporary、P2/P4、MoveOnly 返回或 ABI。
+
+FE 与 SSA 路由共用只读源码证明；各阶段独立检查实际 ownership binding、唯一 Shared
+loan / source / argument / CallReturn End / 同根 Drop。真实 Complete3 catalog 才发生产
+receipt；ordinary observer-off 或缺失 receipt 仍按原事实构建，不伪造 Complete3。采用现有
+索引核对 source-qualified 端点、重复记录、scope/point；数值 receipt 的实际 DirectCall
+结果必须与冻结 type table 一致（Long i64、Float f32），并由独立 verifier 复验调用签名。
+不引入新 SSA/LLVM 指令或 ABI，不改变传统 producer。
+
+实际验收待执行：原 Long/Float 两布局、改名形态必须取得真实 R/R、SSA/LLVM、完整
+Begin/Call/End/Drop、真实 P3 receipt 及具体数值返回；observer-off 必须无新增 receipt 并保持
+同实际产物；保留原 Int/Unit/Boolean、多参数、重复/live、Borrow root、class、其他数值等
+相邻边界。未执行实际选择器前不得核销此迁移，不把本片等同全局 Compatibility 退役。

@@ -2,6 +2,7 @@
 //! receiver calls, and literal String temporary calls. The complete subset precheck remains mandatory.
 mod independent_call;
 mod local_borrow;
+mod named_numeric;
 mod r05_inspect;
 mod r05_owned_sink;
 mod r05_transition;
@@ -26,7 +27,8 @@ use lang_frontend::{
 
 impl Checker<'_, '_> {
     pub(super) fn bounded_named_call(&self) -> Option<UnitExpressionId> {
-        self.bounded_named_borrow_call(false)
+        self.bounded_named_numeric_call()
+            .or_else(|| self.bounded_named_borrow_call(false))
     }
 
     /// Route an ordinary class argument without enrolling it in the String receipt.

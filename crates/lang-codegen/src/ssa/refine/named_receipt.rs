@@ -305,7 +305,8 @@ mod emitted {
                     && receiver.is_none()
                     && arguments.as_slice() == [entity(p.loan)?]
                     && data.results.len() == usize::from(p.returns_value)
-                    && data.results.iter().all(|e| matches!(e, EntityId::Value(_))) => {}
+                    && data.results.iter().all(|e| matches!(e, EntityId::Value(_)))
+                    && p.numeric_result_type.is_none_or(|ty| matches!(data.results.as_slice(), [result] if function.entity(*result).is_some_and(|entity| entity.ty == crate::ssa::model::EntityType::Value(ty)))) => {}
                 (3, Operation::BorrowEnd { loan })
                     if EntityId::Loan(*loan) == entity(p.loan)? && data.results.is_empty() => {}
                 (4, Operation::Drop { owner })
@@ -363,7 +364,7 @@ mod emitted {
 use super::body::{BlockRef, ROp, Slot};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{FunctionId, LoanKind},
+    model::{FunctionId, LoanKind, SsaTypeId, SsaTypeKind},
 };
 pub(super) use emitted::Emitted;
 use lang_frontend::{
@@ -398,6 +399,7 @@ struct Plan {
     root: UnitSymbolId,
     drop_index: usize,
     returns_value: bool,
+    numeric_result_type: Option<SsaTypeId>,
     owner: Option<Slot>,
     place: Option<Slot>,
     loan: Option<Slot>,
@@ -409,6 +411,7 @@ struct Plan {
 impl Plans {
     pub(in crate::ssa::refine) fn new(
         inputs: &super::RefineInputs<'_>,
+        types: &super::RefineTypes<'_>,
     ) -> Result<Self, LoweringError> {
         let mut result = Self::default();
         let Some(call) = super::subset::named_route::bounded_named_call(inputs) else {
@@ -417,50 +420,82 @@ impl Plans {
         let item = inputs.function_item.ok_or_else(|| invalid(inputs.span))?;
         let callable = UnitItemId::new(inputs.source_unit, item);
         let fail = || error(LoweringErrorKind::MissingFact, inputs.span);
-        for observation in inputs.owned.loan_action_observations() {
-            for region in observation.regions().iter().filter(|r| {
-                r.protocol_version() == 3
-                    && r.coverage() == UnitLoanActionCoverage::Complete
-                    && r.callable() == Some(callable)
-            }) {
-                if observation.source() != inputs.source_unit
-                    || !observation.owns_region(region)
-                    || region.call() != call
-                    || !result.entries.is_empty()
-                {
-                    return Err(fail());
-                }
-                let ids = region.action_ids().collect::<Vec<_>>();
-                let actions = ids
-                    .iter()
-                    .map(|id| observation.action(id).ok_or_else(fail))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let [
-                    UnitLoanAction::Begin(begin),
-                    UnitLoanAction::Cleanup {
-                        point: end_point,
-                        action: UnitIterationCleanupAction::EndCallLoan(end),
-                    },
-                    UnitLoanAction::Cleanup {
-                        point,
-                        action: UnitIterationCleanupAction::Drop(drop),
-                    },
-                ] = actions.as_slice()
-                else {
-                    return Err(fail());
-                };
-                let UnitLoanTarget::Place(root) = begin.target() else {
-                    return Err(fail());
-                };
-                if begin.call() != call
-                    || end != begin
-                    || inputs
-                        .owned
-                        .loans()
+        let ty = inputs
+            .concrete(inputs.typed.call(call).ok_or_else(fail)?.return_type())
+            .ok_or_else(fail)?;
+        let numeric =
+            lang_frontend::ownership_checking::named_numeric_loan_result(inputs.typed, ty);
+        let numeric_index = if numeric.is_some() {
+            Some(inputs.drop_index.ok_or_else(fail)?)
+        } else {
+            None
+        };
+        let observations = inputs.owned.loan_action_observations();
+        let rows: std::borrow::Cow<'_, [(usize, usize)]> = if let Some(index) = numeric_index {
+            index.named_region_rows(callable, observations).into()
+        } else {
+            observations
+                .iter()
+                .enumerate()
+                .flat_map(|(catalog, observation)| {
+                    observation
+                        .regions()
                         .iter()
-                        .filter(|loan| *loan == begin)
-                        .count()
-                        != 1
+                        .enumerate()
+                        .filter_map(move |(ordinal, r)| {
+                            (r.protocol_version() == 3
+                                && r.coverage() == UnitLoanActionCoverage::Complete
+                                && r.callable() == Some(callable))
+                            .then_some((catalog, ordinal))
+                        })
+                })
+                .collect::<Vec<_>>()
+                .into()
+        };
+        for &(catalog, ordinal) in rows.iter() {
+            let observation = observations.get(catalog).ok_or_else(fail)?;
+            let region = observation.regions().get(ordinal).ok_or_else(fail)?;
+            if observation.source() != inputs.source_unit
+                || !observation.owns_region(region)
+                || region.call() != call
+                || !result.entries.is_empty()
+            {
+                return Err(fail());
+            }
+            let ids = region.action_ids().collect::<Vec<_>>();
+            let actions = ids
+                .iter()
+                .map(|id| observation.action(id).ok_or_else(fail))
+                .collect::<Result<Vec<_>, _>>()?;
+            let [
+                UnitLoanAction::Begin(begin),
+                UnitLoanAction::Cleanup {
+                    point: end_point,
+                    action: UnitIterationCleanupAction::EndCallLoan(end),
+                },
+                UnitLoanAction::Cleanup {
+                    point,
+                    action: UnitIterationCleanupAction::Drop(drop),
+                },
+            ] = actions.as_slice()
+            else {
+                return Err(fail());
+            };
+            let UnitLoanTarget::Place(root) = begin.target() else {
+                return Err(fail());
+            };
+            let missing_loan_identity = if let Some(index) = numeric_index {
+                index.exact_call_loan(call, begin.argument(), inputs.owned.loans()) != Some(begin)
+                    || index.call_loan_count(call, inputs.owned.loans()) != 1
+                    || !matches!(index.direct_call_end_rows(*point, inputs.owned.direct_call_loan_ends()), [row] if inputs.owned.direct_call_loan_ends().get(*row).is_some_and(|fact| fact.loan() == begin && fact.point() == *point && fact.preceding_drops() == 0 && fact.preceding_call_loan_ends() == 0))
+            } else {
+                inputs
+                    .owned
+                    .loans()
+                    .iter()
+                    .filter(|loan| *loan == begin)
+                    .count()
+                    != 1
                     || inputs
                         .owned
                         .direct_call_loan_ends()
@@ -468,114 +503,151 @@ impl Plans {
                         .filter(|fact| fact.loan() == begin && fact.point() == *point)
                         .count()
                         != 1
-                    || !root.is_root()
-                    || root.root().source_unit() != inputs.source_unit
-                    || *point != UnitDropPoint::CallReturn(call)
-                    || *end_point != *point
-                    || drop.point() != *point
-                    || drop.target() != UnitDropTarget::Named(root.root())
-                {
-                    return Err(fail());
-                }
-                let contracts = inputs
-                    .owned
-                    .call_argument_contracts()
+            };
+            if begin.call() != call
+                || end != begin
+                || missing_loan_identity
+                || !root.is_root()
+                || root.root().source_unit() != inputs.source_unit
+                || *point != UnitDropPoint::CallReturn(call)
+                || *end_point != *point
+                || drop.point() != *point
+                || drop.target() != UnitDropTarget::Named(root.root())
+            {
+                return Err(fail());
+            }
+            let all_contracts = inputs.owned.call_argument_contracts();
+            let contracts = if let Some(index) = numeric_index {
+                index
+                    .argument_contract_rows(call, all_contracts)
+                    .iter()
+                    .map(|&row| all_contracts.get(row).ok_or_else(fail))
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                all_contracts
                     .iter()
                     .filter(|c| c.call() == call)
-                    .collect::<Vec<_>>();
-                let [contract] = contracts.as_slice() else {
-                    return Err(fail());
-                };
-                let typed_call = inputs.typed.call(call).ok_or_else(fail)?;
-                let [argument] = typed_call.arguments() else {
-                    return Err(fail());
-                };
-                if begin.argument().source_unit() != inputs.source_unit
-                    || contract.argument() != begin.argument()
-                    || contract.kind()
-                        != lang_frontend::ownership_checking::UnitCallArgumentOwnershipKind::SharedLoan
-                    || contract.parameter_index() != argument.parameter_index()
-                    || contract.parameter_type() != argument.parameter_type()
-                    || contract.category() != argument.category()
-                    || contract.crosses_thread()
-                    || argument.crosses_thread()
-                    || contract.argument_span() != begin.begin_span()
-                    || contract.loan_begin_span() != begin.begin_span()
-                    || contract.call_span() != begin.end_span()
-                    || contract.parameter_span() != begin.parameter_span()
-                {
-                    return Err(fail());
-                }
-                let indices = inputs
-                    .owned
-                    .drops()
+                    .collect::<Vec<_>>()
+            };
+            let [contract] = contracts.as_slice() else {
+                return Err(fail());
+            };
+            let typed_call = inputs.typed.call(call).ok_or_else(fail)?;
+            let [argument] = typed_call.arguments() else {
+                return Err(fail());
+            };
+            if begin.argument().source_unit() != inputs.source_unit
+                || contract.argument() != begin.argument()
+                || contract.kind()
+                    != lang_frontend::ownership_checking::UnitCallArgumentOwnershipKind::SharedLoan
+                || contract.parameter_index() != argument.parameter_index()
+                || contract.parameter_type() != argument.parameter_type()
+                || contract.category() != argument.category()
+                || contract.crosses_thread()
+                || argument.crosses_thread()
+                || contract.argument_span() != begin.begin_span()
+                || contract.loan_begin_span() != begin.begin_span()
+                || contract.call_span() != begin.end_span()
+                || contract.parameter_span() != begin.parameter_span()
+            {
+                return Err(fail());
+            }
+            let all_drops = inputs.owned.drops();
+            let indices = if let Some(index) = numeric_index {
+                index
+                    .emission_rows(*point, all_drops)
+                    .iter()
+                    .copied()
+                    .filter(|&row| all_drops.get(row) == Some(drop))
+                    .collect::<Vec<_>>()
+            } else {
+                all_drops
                     .iter()
                     .enumerate()
                     .filter(|(_, fact)| **fact == *drop)
                     .map(|(i, _)| i)
-                    .collect::<Vec<_>>();
-                let [drop_index] = indices.as_slice() else {
-                    return Err(fail());
-                };
-                let caller_key = inputs
-                    .source_plan
-                    .source(inputs.source_token)
-                    .ok_or_else(fail)?;
-                let UnitCallableTarget::Declaration(id) = caller_key.target() else {
-                    return Err(fail());
-                };
-                let declaration = inputs
-                    .names
-                    .names()
-                    .index()
-                    .declarations()
-                    .iter()
-                    .find(|d| d.id() == id)
-                    .ok_or_else(fail)?;
-                if UnitItemId::new(declaration.source_unit(), declaration.root()) != callable {
-                    return Err(fail());
-                }
-                let caller = *inputs.function_ids.get(caller_key).ok_or_else(fail)?;
-                let site = inputs
-                    .source_plan
-                    .call_site(inputs.source_token, call)
-                    .ok_or_else(fail)?;
-                if !site.delegation().is_empty() {
-                    return Err(fail());
-                }
-                let callee = *inputs
-                    .function_ids
-                    .get(site.dispatch_key().ok_or_else(fail)?)
-                    .ok_or_else(fail)?;
-                if callee == caller {
-                    return Err(fail());
-                }
-                let ty = inputs
-                    .concrete(inputs.typed.call(call).ok_or_else(fail)?.return_type())
-                    .ok_or_else(fail)?;
-                let returns_value = match inputs.typed.types().get(ty) {
-                    Some(UnitTypeKind::Builtin(BuiltinType::Int)) => true,
-                    Some(UnitTypeKind::Builtin(BuiltinType::Unit)) => false,
-                    _ => return Err(fail()),
-                };
-                result.entries.push(Plan {
-                    ids,
-                    callable,
-                    caller,
-                    call,
-                    callee,
-                    fact: (*begin).clone(),
-                    root: root.root(),
-                    drop_index: *drop_index,
-                    returns_value,
-                    owner: None,
-                    place: None,
-                    loan: None,
-                    stage: 0,
-                    drop_authorized: false,
-                    block: None,
-                });
+                    .collect::<Vec<_>>()
+            };
+            let [drop_index] = indices.as_slice() else {
+                return Err(fail());
+            };
+            let caller_key = inputs
+                .source_plan
+                .source(inputs.source_token)
+                .ok_or_else(fail)?;
+            let UnitCallableTarget::Declaration(id) = caller_key.target() else {
+                return Err(fail());
+            };
+            let declaration = inputs
+                .names
+                .names()
+                .index()
+                .declarations()
+                .get(id.index())
+                .filter(|d| d.id() == id)
+                .ok_or_else(fail)?;
+            if UnitItemId::new(declaration.source_unit(), declaration.root()) != callable {
+                return Err(fail());
             }
+            let caller = *inputs.function_ids.get(caller_key).ok_or_else(fail)?;
+            let site = inputs
+                .source_plan
+                .call_site(inputs.source_token, call)
+                .ok_or_else(fail)?;
+            if !site.delegation().is_empty() {
+                return Err(fail());
+            }
+            let callee = *inputs
+                .function_ids
+                .get(site.dispatch_key().ok_or_else(fail)?)
+                .ok_or_else(fail)?;
+            if callee == caller {
+                return Err(fail());
+            }
+            let numeric_result_type = if let Some(kind) = numeric {
+                use lang_frontend::ownership_checking::NamedNumericLoanResult;
+                let physical = *types.type_ids.get(&ty).ok_or_else(fail)?;
+                let expected = match kind {
+                    NamedNumericLoanResult::Long => SsaTypeKind::Integer {
+                        bits: 64,
+                        signed: true,
+                    },
+                    NamedNumericLoanResult::Float => SsaTypeKind::Float32,
+                };
+                if physical.module() != caller.module()
+                    || physical.module() != callee.module()
+                    || types.ssa_types.get(physical.index) != Some(&expected)
+                {
+                    return Err(fail());
+                }
+                Some(physical)
+            } else {
+                None
+            };
+            let returns_value = match inputs.typed.types().get(ty) {
+                Some(UnitTypeKind::Builtin(BuiltinType::Int)) => true,
+                Some(UnitTypeKind::Builtin(BuiltinType::Unit)) => false,
+                _ if numeric_result_type.is_some() => true,
+                _ => return Err(fail()),
+            };
+            result.entries.push(Plan {
+                ids,
+                callable,
+                caller,
+                call,
+                callee,
+                fact: (*begin).clone(),
+                root: root.root(),
+                drop_index: *drop_index,
+                returns_value,
+                numeric_result_type,
+                owner: None,
+                place: None,
+                loan: None,
+                stage: 0,
+                drop_authorized: false,
+                block: None,
+            });
         }
         Ok(result)
     }
