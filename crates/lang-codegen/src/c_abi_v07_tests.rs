@@ -268,12 +268,11 @@ fn classifier_accepts_nullable_opaque_handle_param_and_return_and_inout_combo() 
         header.contains("returns nullable owned handle; release non-null with "),
         "{header}"
     );
-    assert!(
-        header.contains(
-            "returns 0=ok/1=buffer_too_small/2=null/3=buffer_too_small+null (writes non-null out_val on 0/1; untouched on 2/3)"
-        ),
-        "{header}"
+    let free_sym = &plan.opaque_handles[0].free_symbol;
+    let expected_note = format!(
+        "returns 0=ok/1=buffer_too_small/2=null/3=buffer_too_small+null (writes non-null owned handle to out_val on 0/1; release with {free_sym}; untouched on 2/3)"
     );
+    assert!(header.contains(&expected_note), "{header}");
 }
 
 #[test]

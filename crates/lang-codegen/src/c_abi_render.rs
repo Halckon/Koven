@@ -273,11 +273,14 @@ impl CFnAbiPlan {
                     "returns 0=ok/1=buffer_too_small/2=null/3=buffer_too_small+null (out_len non-null; untouched on 2/3)"
                         .to_owned(),
                 );
+            } else if let CResultPlan::NullableOpaqueHandleOut { handle_index } = self.result {
+                notes.push(format!(
+                    "returns 0=ok/1=buffer_too_small/2=null/3=buffer_too_small+null (writes non-null owned handle to out_val on 0/1; release with {}; untouched on 2/3)",
+                    opaque_handles[handle_index].free_symbol
+                ));
             } else if matches!(
                 self.result,
-                CResultPlan::NullableScalarOut { .. }
-                    | CResultPlan::NullablePodStructOut { .. }
-                    | CResultPlan::NullableOpaqueHandleOut { .. }
+                CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. }
             ) {
                 notes.push(
                     "returns 0=ok/1=buffer_too_small/2=null/3=buffer_too_small+null (writes non-null out_val on 0/1; untouched on 2/3)"
