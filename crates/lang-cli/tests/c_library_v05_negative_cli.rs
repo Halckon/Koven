@@ -191,4 +191,34 @@ fun bad(x: Int, inout cb: (Int) -> Int): Int {
         &["bad"],
         "UnsupportedNode",
     );
+
+    assert_rejected(
+        "cb_pod_param",
+        r#"
+value class Pair(val x: Int, val y: Int)
+
+fun bad(cb: (Pair) -> Int): Int {
+    return cb(Pair(1, 2))
+}
+"#,
+        &["bad"],
+        "callback parameters currently support fixed-width integers, Boolean, Char, Float, and Double",
+    );
+
+    assert_rejected(
+        "handle_free_symbol_collision",
+        r#"
+class Item(var x: Int)
+
+fun makeItem(x: Int): Item {
+    return Item(x)
+}
+
+fun Item_free(x: Int): Int {
+    return x
+}
+"#,
+        &["makeItem", "Item_free"],
+        "Item_free",
+    );
 }
