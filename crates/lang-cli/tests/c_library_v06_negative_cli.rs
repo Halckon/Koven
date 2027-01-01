@@ -54,13 +54,13 @@ fn cli_rejects_v06_unsupported_combinations() {
             "inout_str_nullable_ret",
             "fun bad(inout s: String): Int? { s = s + \"!\"; return 1 }\n",
             "bad",
-            "inout String parameters are only supported on Unit-, scalar-, POD-struct-, or opaque-handle-returning functions",
+            "inout String parameters are only supported on Unit-, scalar-, POD-struct-, opaque-handle-, or nullable-String-returning functions",
         ),
         (
             "inout_str_str_ret",
             "fun bad(inout s: String): String { s = s + \"!\"; return \"x\" }\n",
             "bad",
-            "inout String parameters are only supported on Unit-, scalar-, POD-struct-, or opaque-handle-returning functions",
+            "inout String parameters are only supported on Unit-, scalar-, POD-struct-, opaque-handle-, or nullable-String-returning functions",
         ),
         (
             "cb_inout_handle",

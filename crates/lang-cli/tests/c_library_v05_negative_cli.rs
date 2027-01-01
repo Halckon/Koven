@@ -95,7 +95,7 @@ fun bad(inout s: String): String {
 }
 "#,
         &["bad"],
-        "inout String parameters are only supported on Unit-, scalar-, POD-struct-, or opaque-handle-returning functions",
+        "inout String parameters are only supported on Unit-, scalar-, POD-struct-, opaque-handle-, or nullable-String-returning functions",
     );
 
     assert_rejected(
@@ -106,7 +106,7 @@ fun bad(inout s: String): Int? {
 }
 "#,
         &["bad"],
-        "inout String parameters are only supported on Unit-, scalar-, POD-struct-, or opaque-handle-returning functions",
+        "inout String parameters are only supported on Unit-, scalar-, POD-struct-, opaque-handle-, or nullable-String-returning functions",
     );
 }
 
