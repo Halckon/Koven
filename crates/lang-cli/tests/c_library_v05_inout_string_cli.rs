@@ -72,12 +72,12 @@ fun appendAndNonEmpty(inout s: String, suffix: String): Boolean {
     return s.length > 0
 }
 
-value class AppendStats(val oldLen: Int, val newLen: Int)
+value class AppendStats(val oldLen: Int, val newLen: Int, val grew: Boolean)
 
 fun appendWithStats(inout s: String, suffix: String): AppendStats {
     val oldLen = s.length
     s = s + suffix
-    return AppendStats(oldLen, s.length)
+    return AppendStats(oldLen, s.length, s.length > oldLen)
 }
 "#;
 
@@ -114,6 +114,12 @@ int main(int argc, char **argv) {
         uint8_t buf[8] = "hi";
         size_t len = 2;
         (void)c_append_and_non_empty(buf, sizeof(buf), &len, (const uint8_t *)"!", 1, NULL);
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "null_stats_out_val") == 0) {
+        uint8_t buf[8] = "hi";
+        size_t len = 2;
+        (void)c_append_with_stats(buf, sizeof(buf), &len, (const uint8_t *)"!", 1, NULL);
         return 0;
     }
 
@@ -220,23 +226,30 @@ int main(int argc, char **argv) {
         return 12;
     }
 
-    // 10. Combined inout String + POD struct return via out_val
+    // 10. Combined inout String + POD struct (with bool) return via out_val
     uint8_t pbuf[16] = "hi";
     size_t plen = 2;
-    AppendStats stats = { -1, -1 };
+    AppendStats stats = { -1, -1, false };
     rc = c_append_with_stats(pbuf, sizeof(pbuf), &plen, (const uint8_t *)" there", 6, &stats);
-    if (rc != 0 || plen != 8 || memcmp(pbuf, "hi there", 8) != 0 || stats.oldLen != 2 || stats.newLen != 8) {
-        fprintf(stderr, "append_with_stats mismatch: rc=%d plen=%zu old=%d new=%d\n", rc, plen, stats.oldLen, stats.newLen);
+    if (rc != 0 || plen != 8 || memcmp(pbuf, "hi there", 8) != 0 || stats.oldLen != 2 || stats.newLen != 8 || !stats.grew) {
+        fprintf(stderr, "append_with_stats mismatch: rc=%d plen=%zu old=%d new=%d grew=%d\n", rc, plen, stats.oldLen, stats.newLen, stats.grew);
         return 13;
     }
     uint8_t psmall[4] = "hi";
     plen = 2;
     stats.oldLen = -1;
     stats.newLen = -1;
+    stats.grew = false;
     rc = c_append_with_stats(psmall, sizeof(psmall), &plen, (const uint8_t *)" there", 6, &stats);
-    if (rc != 1 || plen != 8 || stats.oldLen != 2 || stats.newLen != 8) {
-        fprintf(stderr, "append_with_stats too_small mismatch: rc=%d plen=%zu old=%d new=%d\n", rc, plen, stats.oldLen, stats.newLen);
+    if (rc != 1 || plen != 8 || stats.oldLen != 2 || stats.newLen != 8 || !stats.grew) {
+        fprintf(stderr, "append_with_stats too_small mismatch: rc=%d plen=%zu old=%d new=%d grew=%d\n", rc, plen, stats.oldLen, stats.newLen, stats.grew);
         return 14;
+    }
+    stats.grew = true;
+    rc = c_append_with_stats(pbuf, sizeof(pbuf), &plen, NULL, 0, &stats);
+    if (rc != 0 || plen != 8 || stats.oldLen != 8 || stats.newLen != 8 || stats.grew) {
+        fprintf(stderr, "append_with_stats noop mismatch: rc=%d plen=%zu old=%d new=%d grew=%d\n", rc, plen, stats.oldLen, stats.newLen, stats.grew);
+        return 15;
     }
 
     printf("c11_v05_inout_string ok\n");
@@ -400,6 +413,10 @@ fn cli_builds_v05_inout_string_and_enforces_guards() {
         (
             "null_out_val",
             "null out_val pointer passed to C ABI scalar return",
+        ),
+        (
+            "null_stats_out_val",
+            "null out_val pointer passed to C ABI struct return",
         ),
     ] {
         let abort_out = Command::new(&c_static_exe)
