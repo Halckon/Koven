@@ -379,3 +379,67 @@ fun main(): Unit {
         b"drop:1\nhi\ndrop:2\nempty\nb\nnone\ndrop:3\nok\n10:2:1:0\ndrop:0\ndrop:1\ndrop:2\ndrop:10\n",
     );
 }
+
+#[test]
+fn enum_when_diverging_elvis_payload_runs_end_to_end() {
+    let source = r#"
+class Res(val id: Int) {
+    deinit() {
+        println("drop:${this.id}")
+    }
+}
+
+enum class E {
+    A(r: Res?, sib: Res),
+    B
+}
+
+enum class E1 {
+    A(r: Res?),
+    B
+}
+
+fun fOwn(own e: E1): Int = when (e) {
+    E1.B -> 0
+    is E1.A -> (e.r ?: return -2).id
+}
+
+fun fNull(own e: E1?): Int = when (e) {
+    null -> -1
+    E1.B -> 0
+    is E1.A -> (e.r ?: return -2).id
+}
+
+fun fOwnSib(own e: E): Int = when (e) {
+    E.B -> 0
+    is E.A -> (e.r ?: return -2).id
+}
+
+fun fNullSib(own e: E?): Int = when (e) {
+    null -> -1
+    E.B -> 0
+    is E.A -> (e.r ?: return -2).id
+}
+
+fun fLocal(): Int {
+    val e: E? = E.A(Res(40), Res(41))
+    return when (e) {
+        null -> -1
+        E.B -> 0
+        is E.A -> (e.r ?: return -2).id
+    }
+}
+
+fun main(): Unit {
+    println("own:${fOwn(E1.B)}:${fOwn(E1.A(null))}:${fOwn(E1.A(Res(5)))}")
+    println("null:${fNull(null)}:${fNull(E1.B)}:${fNull(E1.A(null))}:${fNull(E1.A(Res(6)))}")
+    println("sib:${fOwnSib(E.B)}:${fOwnSib(E.A(null, Res(11)))}:${fOwnSib(E.A(Res(12), Res(13)))}")
+    println("nsib:${fNullSib(null)}:${fNullSib(E.B)}:${fNullSib(E.A(null, Res(21)))}:${fNullSib(E.A(Res(22), Res(23)))}")
+    println("loc:${fLocal()}")
+}
+"#;
+    assert_both_native_entries(
+        source,
+        b"drop:5\nown:0:-2:5\ndrop:6\nnull:-1:0:-2:6\ndrop:11\ndrop:13\ndrop:12\nsib:0:-2:12\ndrop:21\ndrop:23\ndrop:22\nnsib:-1:0:-2:22\ndrop:41\ndrop:40\nloc:40\n",
+    );
+}
