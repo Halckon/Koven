@@ -5,10 +5,7 @@ use super::*;
 use crate::ssa::model::FunctionId;
 use lang_frontend::{
     name_resolution::UnitSymbolId,
-    ownership_checking::{
-        OwnershipBindingKind, UnitConditionalOwnerEdge, UnitConditionalOwnerState,
-        UnitValueDeliveryKind, UnitValueDeliverySource,
-    },
+    ownership_checking::{OwnershipBindingKind, UnitValueDeliveryKind, UnitValueDeliverySource},
     parser::{NameMarker, ParameterModeMarker, VariableKind},
     type_checking::{
         Copyability, UnitExpressionId, UnitItemId, UnitTypeId, UnitTypeKind,
@@ -542,25 +539,6 @@ impl Checker<'_, '_> {
         else {
             return None;
         };
-        for (expr, root, ty) in [
-            (*condition, roots[0], boolean),
-            (*yes, roots[1], generic),
-            (*no, roots[2], generic),
-        ] {
-            let node = ast.expressions().get(expr).ok()?;
-            let [reference] = self.references_at(node.span()) else {
-                return None;
-            };
-            if !matches!(node.payload(), Expression::Name)
-                || reference.source_unit() != inputs.source_unit
-                || reference.target() != &UnitReferenceTarget::Symbol(root)
-                || inputs.typed.expression_type(self.id(expr)) != Some(ty)
-                || inputs.typed.expression_category(self.id(expr))
-                    != Some(ExpressionCategory::Place)
-            {
-                return None;
-            }
-        }
         let id = self.id(control);
         if inputs.typed.expression_type(id) != Some(generic)
             || inputs.typed.expression_category(id) != Some(ExpressionCategory::Temporary)
@@ -569,19 +547,8 @@ impl Checker<'_, '_> {
         {
             return None;
         }
+        self.tm_x01_source_permutation(control, [*condition, *yes, *no], roots, boolean, generic)?;
         let conditional = inputs.owned.conditional_owners()?;
-        use UnitConditionalOwnerState::{Held, Moved};
-        if conditional.edge(UnitConditionalOwnerEdge::Branch {
-            control: id,
-            branch: 0,
-        }) != [(roots[1], Moved), (roots[2], Held)]
-            || conditional.edge(UnitConditionalOwnerEdge::Branch {
-                control: id,
-                branch: 1,
-            }) != [(roots[1], Held), (roots[2], Moved)]
-        {
-            return None;
-        }
         // Reuse the same actual complementary retirement evidence consumed by
         // the worker's existing TM-X01 proof. Never admit merely by signature.
         let index = inputs.drop_index?;
