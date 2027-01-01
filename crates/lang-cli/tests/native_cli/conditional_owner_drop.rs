@@ -278,6 +278,22 @@ fun main(): Unit {
     );
     census!(explicit_float, scalar(EXPLICIT, "Float", "1.25f", "-0.5f"));
     census!(expression_string, string(EXPRESSION));
+    #[test]
+    #[ignore = "D10 R08 reversed formal permutation: explicit dual-entry native verification"]
+    fn reversed_expression_string() {
+        assert_delivery(
+            "fun <T> pick(flag: Boolean, own a: T, own b: T): T = if (flag) b else a\n",
+            r#"fun main(): Unit {
+    val l = pick<String>(true, "left", "discard-right")
+    println(l)
+    val r = pick<String>(false, "discard-left", "right")
+    println(r)
+}
+"#,
+            b"discard-right\ndiscard-left\n",
+        );
+    }
+
     census!(explicit_string, string(EXPLICIT));
     census!(expression_resource, resource(EXPRESSION));
     census!(explicit_resource, resource(EXPLICIT));
