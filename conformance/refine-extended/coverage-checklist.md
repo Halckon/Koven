@@ -33,9 +33,9 @@ D10 当前剩余真实消费者、生成路由与旧 oracle 退役独立对账�
 
 **最新 official main `96583d5d23740c4c066fc0f8ebb74dce1963c30f`**（#1025 sha2 0.11.3、#1027 SPEC-1592/1593、Guide v0.106）：新增 FE/CG/标准源图与 CLI 依赖，以下 5fad 本地分树签收仍为历史精确回执，新隔离合流待受影响定向复验；不可推算当前完整真实路由。
 
-**本地实际签收，尚未合入 main**：合流代码候选 `42f60de4330138051537b5f64693d1e124f09817` 基于上述官方树。定向串行验收按精确 selector（含 group/features）取最新真实结果，共 **68/68 PASS**（FE 14、CG 37 含 feature、CLI/Project 17 含 feature）。这是连续修复树的去重证据，不是最终树单次运行 68 个 selector：初次失败、随后修复复验、编译与测试列表均分账，不计入通过数。详见下方 12-31 最新回执。#1026 的官方合并 CI 另计，macOS 取消不是 PASS；未签收完整双平台 CI，未推送/合入此候选。
+**验收当时本地实际签收，尚未合入 main（历史状态）**：合流代码候选 `42f60de4330138051537b5f64693d1e124f09817` 基于上述官方树。定向串行验收按精确 selector（含 group/features）取最新真实结果，共 **68/68 PASS**（FE 14、CG 37 含 feature、CLI/Project 17 含 feature）。这是连续修复树的去重证据，不是最终树单次运行 68 个 selector：初次失败、随后修复复验、编译与测试列表均分账，不计入通过数。详见下方 12-31 最新回执。#1026 的官方合并 CI 另计，macOS 取消不是 PASS；当时未签收完整双平台 CI，亦未推送/合入此候选；后继正式交付以本节 #1032/#1036 窄合同状态为准。
 
-**证据状态**：`历史 ACTUAL` = 在固定旧树实际通过或观察；`STATIC` = 已实施或复审源码，仍未经过实际新树编译；`待实际` = 已有源码/合同或观察器，尚无对应真实证据；`FAIL(stage)` = 实际首拒，不能用硬拒绝替代合法支持。FE、实际 ordinary Unit Refine 路由、SSA/LLVM、公开单文件与 Project 行为、真实 Project 同对象路由逐层记录；私有/feature-only/prepared 成功不等于普通入口。本表只列尚需开发或核验的有穷条目；复用 [E2 所有权/借用核销](../ownership-contracts/coverage-checklist.md) 和 [残余组合明细](../ownership-contracts/residual-composition-checklist.md)，不重复分派其前端工作。类型能力专项逐项详见 [TM-01–TM-08 及闭包、循环、容器、横向能力核销](../ownership-contracts/type-mode-family-coverage-checklist.md)（该新文档随上述本地合流待交付，未单独合入 main）；D10 的生产消费者、真实 Project/生成实例普查、旧路径退役以 [D10 R01–R17](../../docs/architecture/unit-retirement-d10-checklist.md) 为唯一分派账本。
+**证据状态**：`历史 ACTUAL` = 在固定旧树实际通过或观察；`STATIC` = 已实施或复审源码，仍未经过实际新树编译；`待实际` = 已有源码/合同或观察器，尚无对应真实证据；`FAIL(stage)` = 实际首拒，不能用硬拒绝替代合法支持。FE、实际 ordinary Unit Refine 路由、SSA/LLVM、公开单文件与 Project 行为、真实 Project 同对象路由逐层记录；私有/feature-only/prepared 成功不等于普通入口。本表只列尚需开发或核验的有穷条目；复用 [E2 所有权/借用核销](../ownership-contracts/coverage-checklist.md) 和 [残余组合明细](../ownership-contracts/residual-composition-checklist.md)，不重复分派其前端工作。类型能力专项逐项详见 [TM-01–TM-08 及闭包、循环、容器、横向能力核销](../ownership-contracts/type-mode-family-coverage-checklist.md)（该文档在上述验收当时待随本地合流交付，未单独合入 main；后继正式交付见专项现有对账）；D10 的生产消费者、真实 Project/生成实例普查、旧路径退役以 [D10 R01–R17](../../docs/architecture/unit-retirement-d10-checklist.md) 为唯一分派账本。
 
 | ID / 优先级 | 当前证据及实际剩余 | 责任 / 依赖 | 核销门（不扩大合同） |
 |---|---|---|---|
