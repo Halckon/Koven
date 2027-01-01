@@ -2,12 +2,19 @@ package koven.collections
 
 import koven.text.toCharArray
 
-// 纯 Koven 通用集合：
+// 纯 Koven 通用集合（所有内部存储字段均为 private，请通过工厂函数与公开方法访问）：
 // - 已通用化：Deque<T>、Stack<T>、Queue<T>、RingBuffer<T>、MinHeap<T: Comparable>、MaxHeap<T: Comparable>、
 //   HashSet<T: Hashable>、Counter<T: Hashable>、TreeSet<T: Comparable>（红黑树）、TreeMap<K: Comparable, V>（红黑树）、
-//   PriorityQueue<T, C: Cmp<T>>、FenwickTree<T, G: Group<T>>、SegmentTree<T, M: Monoid<T>>、
-//   SparseTable<T, M: Monoid<T>>（静态策略 interface + 具名 object）
+//   PriorityQueue<T, C: Cmp<T>>、FenwickTree<T, G: AbelianGroup<T>>、SegmentTree<T, M: Monoid<T>>、
+//   SparseTable<T, M: IdempotentMonoid<T>>（静态策略 interface + 具名 object）
 // - 天然非泛型：UnionFind（0..n-1 节点编号）、BitSet（Long 位图）、Trie（Unicode 前缀树）
+// - 边界与契约说明：
+//   * 容量/长度参数为负时按 0 处理（UnionFind、BitSet、RingBuffer、FenwickTree、SegmentTree）。
+//   * 越界更新忽略；空区间/越界查询返回 null（栈/队列/堆弹出）或策略单位元 identity()（树状数组/线段树/稀疏表）。
+//   * 代数策略定律由实现方保证：
+//     - Monoid<T>（SegmentTree）：结合律 + 单位元（不要求交换律或幂等律）。
+//     - IdempotentMonoid<T>（SparseTable）：在 Monoid<T> 基础上额外要求幂等律 combine(a, a) == a。
+//     - AbelianGroup<T>（FenwickTree）：结合律 + 单位元 + 逆元 + 交换律 combine(a, b) == combine(b, a)。
 // - 暂不实现的具体类型（V1 缺口 / V2 延后登记）：
 //   * LruCache<K: Hashable, V>：V1 已有 `K: Hashable`，但不蕴含 `Copyable`；缺乏 Map 条目句柄、
 //     公开哈希接口与更广泛类型系统扩展，暂不强行交付或引入公开 KeyCloner 参数，登记为 V2 依赖（G-DS-012）。
@@ -16,9 +23,9 @@ import koven.text.toCharArray
 // 不申请任何 runtime intrinsic 授权，仅在用户源引用 `koven.collections` 时按需加载。
 
 class UnionFind(
-    var parent: MutableList<Int>,
-    var rank: MutableList<Int>,
-    var components: Int
+    private var parent: MutableList<Int>,
+    private var rank: MutableList<Int>,
+    private var components: Int
 ) {
     fun size(): Int = this.parent.size
 
@@ -60,21 +67,22 @@ class UnionFind(
 }
 
 fun unionFind(n: Int): UnionFind {
+    val safeN = if (n < 0) 0 else n
     var parent: MutableList<Int> = mutableListOf()
     var rank: MutableList<Int> = mutableListOf()
     var i = 0
-    while (i < n) {
+    while (i < safeN) {
         parent.add(i)
         rank.add(0)
         i = i + 1
     }
-    return UnionFind(parent, rank, n)
+    return UnionFind(parent, rank, safeN)
 }
 
 class Deque<T>(
-    var buf: MutableList<T?>,
-    var head: Int,
-    var len: Int
+    private var buf: MutableList<T?>,
+    private var head: Int,
+    private var len: Int
 ) {
     fun size(): Int = this.len
 
@@ -144,7 +152,7 @@ class Deque<T>(
 
 fun <T> deque(): Deque<T> = Deque(mutableListOf(), 0, 0)
 
-class MinHeap<T: Comparable>(var data: MutableList<T>) {
+class MinHeap<T: Comparable>(private var data: MutableList<T>) {
     fun size(): Int = this.data.size
 
     fun isEmpty(): Boolean = this.data.size == 0
@@ -205,7 +213,7 @@ class MinHeap<T: Comparable>(var data: MutableList<T>) {
 
 fun <T: Comparable> minHeap(): MinHeap<T> = MinHeap(mutableListOf())
 
-class MaxHeap<T: Comparable>(var data: MutableList<T>) {
+class MaxHeap<T: Comparable>(private var data: MutableList<T>) {
     fun size(): Int = this.data.size
 
     fun isEmpty(): Boolean = this.data.size == 0
@@ -267,8 +275,8 @@ class MaxHeap<T: Comparable>(var data: MutableList<T>) {
 fun <T: Comparable> maxHeap(): MaxHeap<T> = MaxHeap(mutableListOf())
 
 class BitSet(
-    var words: MutableList<Long>,
-    val length: Int
+    private var words: MutableList<Long>,
+    private val length: Int
 ) {
     fun bitCount(): Int = this.length
 
@@ -356,9 +364,9 @@ fun bitSet(numBits: Int): BitSet {
 }
 
 class RingBuffer<T>(
-    var buf: MutableList<T?>,
-    var head: Int,
-    var len: Int
+    private var buf: MutableList<T?>,
+    private var head: Int,
+    private var len: Int
 ) {
     fun capacity(): Int = this.buf.size
 
@@ -413,7 +421,7 @@ fun <T> ringBuffer(capacity: Int): RingBuffer<T> {
     return RingBuffer(buf, 0, 0)
 }
 
-class Stack<T>(var data: MutableList<T>) {
+class Stack<T>(private var data: MutableList<T>) {
     fun size(): Int = this.data.size
 
     fun isEmpty(): Boolean = this.data.size == 0
@@ -427,7 +435,7 @@ class Stack<T>(var data: MutableList<T>) {
 
 fun <T> stack(): Stack<T> = Stack(mutableListOf())
 
-class Queue<T>(var inner: Deque<T>) {
+class Queue<T>(private var inner: Deque<T>) {
     fun size(): Int = this.inner.size()
 
     fun isEmpty(): Boolean = this.inner.isEmpty()
@@ -441,7 +449,7 @@ class Queue<T>(var inner: Deque<T>) {
 
 fun <T> queue(): Queue<T> = Queue(deque<T>())
 
-class HashSet<T: Hashable>(var inner: MutableMap<T, Boolean>) {
+class HashSet<T: Hashable>(private var inner: MutableMap<T, Boolean>) {
     fun size(): Int = this.inner.size
 
     fun isEmpty(): Boolean = this.inner.size == 0
@@ -462,8 +470,8 @@ class HashSet<T: Hashable>(var inner: MutableMap<T, Boolean>) {
 fun <T: Hashable> hashSet(): HashSet<T> = HashSet(mutableMapOf())
 
 class Counter<T: Hashable>(
-    var counts: MutableMap<T, Int>,
-    var totalCount: Int
+    private var counts: MutableMap<T, Int>,
+    private var totalCount: Int
 ) {
     fun size(): Int = this.counts.size
 
@@ -496,12 +504,12 @@ class Counter<T: Hashable>(
 fun <T: Hashable> counter(): Counter<T> = Counter(mutableMapOf(), 0)
 
 class TreeSet<T: Comparable>(
-    var keys: MutableList<T>,
-    var left: MutableList<Int>,
-    var right: MutableList<Int>,
-    var parent: MutableList<Int>,
-    var isRed: MutableList<Boolean>,
-    var root: Int
+    private var keys: MutableList<T>,
+    private var left: MutableList<Int>,
+    private var right: MutableList<Int>,
+    private var parent: MutableList<Int>,
+    private var isRed: MutableList<Boolean>,
+    private var root: Int
 ) {
     fun size(): Int = this.keys.size
 
@@ -793,11 +801,20 @@ class TreeSet<T: Comparable>(
         return true
     }
 
-    private fun checkSubtree(idx: Int, expectedParent: Int): Int {
+    private fun checkSubtree(idx: Int, expectedParent: Int, lowIdx: Int, highIdx: Int): Int {
         if (idx == -1) {
             return 1
         }
+        if (idx < 0 || idx >= this.keys.size) {
+            return -1
+        }
         if (this.parent[idx] != expectedParent) {
+            return -1
+        }
+        if (lowIdx != -1 && this.keys[idx] <= this.keys[lowIdx]) {
+            return -1
+        }
+        if (highIdx != -1 && this.keys[idx] >= this.keys[highIdx]) {
             return -1
         }
         val l = this.left[idx]
@@ -805,31 +822,49 @@ class TreeSet<T: Comparable>(
         if (this.isRed[idx] && (this.nodeIsRed(l) || this.nodeIsRed(r))) {
             return -1
         }
-        if (l != -1 && this.keys[l] >= this.keys[idx]) {
-            return -1
-        }
-        if (r != -1 && this.keys[r] <= this.keys[idx]) {
-            return -1
-        }
-        val lb = this.checkSubtree(l, idx)
+        val lb = this.checkSubtree(l, idx, lowIdx, idx)
         if (lb < 0) {
             return -1
         }
-        val rb = this.checkSubtree(r, idx)
+        val rb = this.checkSubtree(r, idx, idx, highIdx)
         if (rb < 0 || lb != rb) {
             return -1
         }
         return lb + (if (this.isRed[idx]) 0 else 1)
     }
 
+    private fun countSubtree(idx: Int, remaining: Int): Int {
+        if (idx == -1) {
+            return 0
+        }
+        if (remaining <= 0 || idx < 0 || idx >= this.keys.size) {
+            return -1
+        }
+        val lc = this.countSubtree(this.left[idx], remaining - 1)
+        if (lc < 0) {
+            return -1
+        }
+        val rc = this.countSubtree(this.right[idx], remaining - 1 - lc)
+        if (rc < 0) {
+            return -1
+        }
+        return 1 + lc + rc
+    }
+
     fun isValidRedBlack(): Boolean {
         if (this.root == -1) {
             return this.keys.size == 0
         }
+        if (this.root < 0 || this.root >= this.keys.size) {
+            return false
+        }
         if (this.isRed[this.root]) {
             return false
         }
-        return this.checkSubtree(this.root, -1) >= 1
+        if (this.countSubtree(this.root, this.keys.size) != this.keys.size) {
+            return false
+        }
+        return this.checkSubtree(this.root, -1, -1, -1) >= 1
     }
 }
 
@@ -843,13 +878,13 @@ fun <T: Comparable> treeSet(): TreeSet<T> = TreeSet(
 )
 
 class TreeMap<K: Comparable, V>(
-    var keys: MutableList<K>,
-    var vals: MutableList<V?>,
-    var left: MutableList<Int>,
-    var right: MutableList<Int>,
-    var parent: MutableList<Int>,
-    var isRed: MutableList<Boolean>,
-    var root: Int
+    private var keys: MutableList<K>,
+    private var vals: MutableList<V?>,
+    private var left: MutableList<Int>,
+    private var right: MutableList<Int>,
+    private var parent: MutableList<Int>,
+    private var isRed: MutableList<Boolean>,
+    private var root: Int
 ) {
     fun size(): Int = this.keys.size
 
@@ -963,6 +998,7 @@ class TreeMap<K: Comparable, V>(
         var y = -1
         var x = this.root
         var goLeft = false
+        var found = -1
         while (x != -1) {
             y = x
             if (key < this.keys[x]) {
@@ -972,8 +1008,12 @@ class TreeMap<K: Comparable, V>(
                 x = this.right[x]
                 goLeft = false
             } else {
-                return replace(&this.vals[x], value)
+                found = x
+                break
             }
+        }
+        if (found != -1) {
+            return replace(&this.vals[found], value)
         }
         val z = this.keys.size
         this.keys.add(key)
@@ -1145,11 +1185,20 @@ class TreeMap<K: Comparable, V>(
         return this.swapRemovedWithLast(target)
     }
 
-    private fun checkSubtree(idx: Int, expectedParent: Int): Int {
+    private fun checkSubtree(idx: Int, expectedParent: Int, lowIdx: Int, highIdx: Int): Int {
         if (idx == -1) {
             return 1
         }
+        if (idx < 0 || idx >= this.keys.size) {
+            return -1
+        }
         if (this.parent[idx] != expectedParent) {
+            return -1
+        }
+        if (lowIdx != -1 && this.keys[idx] <= this.keys[lowIdx]) {
+            return -1
+        }
+        if (highIdx != -1 && this.keys[idx] >= this.keys[highIdx]) {
             return -1
         }
         val l = this.left[idx]
@@ -1157,31 +1206,49 @@ class TreeMap<K: Comparable, V>(
         if (this.isRed[idx] && (this.nodeIsRed(l) || this.nodeIsRed(r))) {
             return -1
         }
-        if (l != -1 && this.keys[l] >= this.keys[idx]) {
-            return -1
-        }
-        if (r != -1 && this.keys[r] <= this.keys[idx]) {
-            return -1
-        }
-        val lb = this.checkSubtree(l, idx)
+        val lb = this.checkSubtree(l, idx, lowIdx, idx)
         if (lb < 0) {
             return -1
         }
-        val rb = this.checkSubtree(r, idx)
+        val rb = this.checkSubtree(r, idx, idx, highIdx)
         if (rb < 0 || lb != rb) {
             return -1
         }
         return lb + (if (this.isRed[idx]) 0 else 1)
     }
 
+    private fun countSubtree(idx: Int, remaining: Int): Int {
+        if (idx == -1) {
+            return 0
+        }
+        if (remaining <= 0 || idx < 0 || idx >= this.keys.size) {
+            return -1
+        }
+        val lc = this.countSubtree(this.left[idx], remaining - 1)
+        if (lc < 0) {
+            return -1
+        }
+        val rc = this.countSubtree(this.right[idx], remaining - 1 - lc)
+        if (rc < 0) {
+            return -1
+        }
+        return 1 + lc + rc
+    }
+
     fun isValidRedBlack(): Boolean {
         if (this.root == -1) {
             return this.keys.size == 0
         }
+        if (this.root < 0 || this.root >= this.keys.size) {
+            return false
+        }
         if (this.isRed[this.root]) {
             return false
         }
-        return this.checkSubtree(this.root, -1) >= 1
+        if (this.countSubtree(this.root, this.keys.size) != this.keys.size) {
+            return false
+        }
+        return this.checkSubtree(this.root, -1, -1, -1) >= 1
     }
 }
 
@@ -1196,10 +1263,10 @@ fun <K: Comparable, V> treeMap(): TreeMap<K, V> = TreeMap(
 )
 
 class Trie(
-    var edges: MutableMap<Long, Int>,
-    var isEnd: MutableList<Boolean>,
-    var passCount: MutableList<Int>,
-    var wordCount: Int
+    private var edges: MutableMap<Long, Int>,
+    private var isEnd: MutableList<Boolean>,
+    private var passCount: MutableList<Int>,
+    private var wordCount: Int
 ) {
     fun size(): Int = this.wordCount
 
@@ -1213,6 +1280,7 @@ class Trie(
         }
         val chars = word.toCharArray()
         var cur = 0
+        this.passCount[0] = this.passCount[0] + 1
         var i = 0
         while (i < chars.size) {
             val key = this.edgeKey(cur, chars[i])
@@ -1292,20 +1360,28 @@ interface Cmp<T> {
     borrow fun compare(a: T, b: T): Int
 }
 
+// 幺半群契约（SegmentTree）：结合律 + 单位元，不要求交换律或幂等律。
 interface Monoid<T> {
     borrow fun identity(): T
     borrow fun combine(a: T, b: T): T
 }
 
-interface Group<T> {
+// 幂等幺半群契约（SparseTable）：在 Monoid<T> 基础上要求幂等律 combine(a, a) == a。
+interface IdempotentMonoid<T> {
+    borrow fun identity(): T
+    borrow fun combine(a: T, b: T): T
+}
+
+// 交换群契约（FenwickTree）：结合律 + 单位元 + 逆元 + 交换律 combine(a, b) == combine(b, a)。
+interface AbelianGroup<T> {
     borrow fun identity(): T
     borrow fun combine(a: T, b: T): T
     borrow fun invert(a: T): T
 }
 
 class PriorityQueue<T, C: Cmp<T>>(
-    var data: MutableList<T>,
-    val cmp: C
+    private var data: MutableList<T>,
+    private val cmp: C
 ) {
     fun size(): Int = this.data.size
 
@@ -1370,10 +1446,10 @@ fun <T, C: Cmp<T>> priorityQueue(own cmp: C): PriorityQueue<T, C> {
     return PriorityQueue(data, cmp)
 }
 
-class FenwickTree<T, G: Group<T>>(
-    var bit: MutableList<T>,
-    val length: Int,
-    val group: G
+class FenwickTree<T, G: AbelianGroup<T>>(
+    private var bit: MutableList<T>,
+    private val length: Int,
+    private val group: G
 ) {
     fun size(): Int = this.length
 
@@ -1413,7 +1489,7 @@ class FenwickTree<T, G: Group<T>>(
     }
 }
 
-fun <T, G: Group<T>> fenwickTree(n: Int, own group: G): FenwickTree<T, G> {
+fun <T, G: AbelianGroup<T>> fenwickTree(n: Int, own group: G): FenwickTree<T, G> {
     val safeN = if (n < 0) 0 else n
     var bit: MutableList<T> = mutableListOf()
     var i = 0
@@ -1425,9 +1501,9 @@ fun <T, G: Group<T>> fenwickTree(n: Int, own group: G): FenwickTree<T, G> {
 }
 
 class SegmentTree<T, M: Monoid<T>>(
-    var tree: MutableList<T>,
-    val length: Int,
-    val monoid: M
+    private var tree: MutableList<T>,
+    private val length: Int,
+    private val monoid: M
 ) {
     fun size(): Int = this.length
 
@@ -1479,11 +1555,11 @@ fun <T, M: Monoid<T>> segmentTree(n: Int, own monoid: M): SegmentTree<T, M> {
     return SegmentTree(tree, safeN, monoid)
 }
 
-class SparseTable<T, M: Monoid<T>>(
-    var table: MutableList<T>,
-    val length: Int,
-    val levels: Int,
-    val monoid: M
+class SparseTable<T, M: IdempotentMonoid<T>>(
+    private var table: MutableList<T>,
+    private val length: Int,
+    private val levels: Int,
+    private val monoid: M
 ) {
     fun size(): Int = this.length
 
@@ -1503,7 +1579,7 @@ class SparseTable<T, M: Monoid<T>>(
     }
 }
 
-fun <T, M: Monoid<T>> sparseTable(items: MutableList<T>, own monoid: M): SparseTable<T, M> {
+fun <T, M: IdempotentMonoid<T>> sparseTable(items: MutableList<T>, own monoid: M): SparseTable<T, M> {
     val n = items.size
     var table: MutableList<T> = mutableListOf()
     if (n == 0) {

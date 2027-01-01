@@ -296,10 +296,13 @@ fun main(): Unit {
     val a3 = tr.insert("app")
     val a4 = tr.insert("中文")
     val a5 = tr.insert("中文测试")
-    println("${a1} ${a2} ${a3} ${a4} ${a5} ${tr.size()} ${tr.contains("app")} ${tr.contains("ap")} ${tr.startsWith("ap")} ${tr.countWithPrefix("app")} ${tr.countWithPrefix("中文")} ${tr.countWithPrefix("无")}")
+    val emptyBefore = tr.countWithPrefix("")
+    val a6 = tr.insert("")
+    val a7 = tr.insert("")
+    println("${a1} ${a2} ${a3} ${a4} ${a5} ${emptyBefore} ${a6} ${a7} ${tr.size()} ${tr.countWithPrefix("")} ${tr.contains("")} ${tr.contains("app")} ${tr.contains("ap")} ${tr.startsWith("ap")} ${tr.countWithPrefix("app")} ${tr.countWithPrefix("中文")} ${tr.countWithPrefix("无")}")
 }
 "#,
-        b"true true false true true 4 true false true 2 2 0\n",
+        b"true true false true true 4 true false 5 5 true true false true 2 2 0\n",
     );
 }
 
@@ -335,11 +338,11 @@ fun main(): Unit {
 #[test]
 fn fenwick_tree_and_segment_tree_support_static_group_and_monoid_policies() {
     assert_both_native_entries(
-        r#"import koven.collections.Group
+        r#"import koven.collections.AbelianGroup
 import koven.collections.Monoid
 import koven.collections.fenwickTree
 import koven.collections.segmentTree
-object IntSumGroup : Group<Int> {
+object IntSumGroup : AbelianGroup<Int> {
     override borrow fun identity(): Int = 0
     override borrow fun combine(a: Int, b: Int): Int = a + b
     override borrow fun invert(a: Int): Int = 0 - a
@@ -384,16 +387,16 @@ fun main(): Unit {
 fn sparse_table_and_heap_with_top_work_with_static_policies() {
     assert_both_native_entries(
         r#"import koven.collections.Cmp
-import koven.collections.Monoid
+import koven.collections.IdempotentMonoid
 import koven.collections.maxHeap
 import koven.collections.minHeap
 import koven.collections.priorityQueue
 import koven.collections.sparseTable
-object IntMinMonoid : Monoid<Int> {
+object IntMinMonoid : IdempotentMonoid<Int> {
     override borrow fun identity(): Int = 2147483647
     override borrow fun combine(a: Int, b: Int): Int = if (a <= b) a else b
 }
-object StrMinMonoid : Monoid<String> {
+object StrMinMonoid : IdempotentMonoid<String> {
     override borrow fun identity(): String = "~"
     override borrow fun combine(a: String, b: String): String = if (a < b) a + "" else b + ""
 }
@@ -439,5 +442,106 @@ fun main(): Unit {
 }
 "#,
         b"6:2:1:3:1\napple:apple:apple\nmin:alpha\nmax:zeta\npq:30\nfalse:true:true:true\n",
+    );
+}
+
+#[test]
+fn union_find_clamps_negative_capacity() {
+    assert_both_native_entries(
+        r#"import koven.collections.unionFind
+fun main(): Unit {
+    val uf = unionFind(-1)
+    println("${uf.size()}:${uf.componentCount()}")
+}
+"#,
+        b"0:0\n",
+    );
+}
+
+#[test]
+fn tree_set_and_map_match_reference_model_across_mixed_mutations() {
+    assert_both_native_entries(
+        r#"import koven.collections.TreeMap
+import koven.collections.TreeSet
+import koven.collections.treeMap
+import koven.collections.treeSet
+fun main(): Unit {
+    var ts: TreeSet<Int> = treeSet<Int>()
+    var tm: TreeMap<Int, Int> = treeMap<Int, Int>()
+    var refPresent: MutableList<Boolean> = mutableListOf()
+    var refVal: MutableList<Int> = mutableListOf()
+    var k = 0
+    while (k < 20) {
+        refPresent.add(false)
+        refVal.add(0)
+        k = k + 1
+    }
+
+    var seq: MutableList<Int> = mutableListOf()
+    seq.add(10)
+    seq.add(5)
+    seq.add(15)
+    seq.add(2)
+    seq.add(7)
+    seq.add(12)
+    seq.add(18)
+    seq.add(1)
+    seq.add(6)
+    seq.add(8)
+    seq.add(11)
+    seq.add(14)
+    seq.add(19)
+    seq.add(0)
+    seq.add(13)
+
+    var ok = true
+    var i = 0
+    while (i < seq.size) {
+        val key = seq[i]
+        val v = i * 3 + 1
+        val insOk = ts.insert(key) == !refPresent[key]
+        val old = tm.put(key, v)
+        val mapOk = if (refPresent[key]) (old != null && old == refVal[key]) else (old == null)
+        refPresent[key] = true
+        refVal[key] = v
+        ok = ok && insOk && mapOk && ts.isValidRedBlack() && tm.isValidRedBlack()
+        i = i + 1
+    }
+
+    var del: MutableList<Int> = mutableListOf()
+    del.add(10)
+    del.add(5)
+    del.add(15)
+    del.add(9)
+    del.add(0)
+    del.add(18)
+    del.add(7)
+    del.add(14)
+    del.add(1)
+
+    i = 0
+    while (i < del.size) {
+        val key = del[i]
+        val rmS = ts.remove(key) == refPresent[key]
+        val rmM = tm.remove(key)
+        val mapOk = if (refPresent[key]) (rmM != null && rmM == refVal[key]) else (rmM == null)
+        refPresent[key] = false
+        ok = ok && rmS && mapOk && ts.isValidRedBlack() && tm.isValidRedBlack()
+        i = i + 1
+    }
+
+    var refCount = 0
+    k = 0
+    while (k < 20) {
+        if (refPresent[k]) {
+            refCount = refCount + 1
+        }
+        ok = ok && (ts.contains(k) == refPresent[k]) && (tm.containsKey(k) == refPresent[k])
+        k = k + 1
+    }
+    println("${ok}:${ts.size()}:${tm.size()}:${refCount}")
+}
+"#,
+        b"true:7:7:7\n",
     );
 }
