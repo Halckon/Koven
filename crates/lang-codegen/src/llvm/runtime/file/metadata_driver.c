@@ -183,7 +183,7 @@ int main(void) {
     assert(raw > 0 && field(raw, 8) == 10);
     release(raw);
     close(fd);
-    assert(handle_metadata(fd) == -5);
+    assert(handle_metadata(fd) == -18); /* SPEC-1597：EBADF 有独立的码，对外仍是 Other。 */
 
     /* 单级创建：新建成功；已存在（目录、文件、根）为 ALREADY_EXISTS；父不存在与空路径为 NotFound。 */
     reset();

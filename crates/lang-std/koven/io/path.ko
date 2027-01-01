@@ -10,11 +10,24 @@ public enum class IoErrorKind {
     Other
 }
 
+// SPEC-1597：宿主失败的稳定原因，补充 IoErrorKind，不替代它。库自身的检查（NUL、负上限、超过 maxBytes、
+// 已存在等）与未单列的宿主原因均为 Unspecified。后续版本可能增加 case，穷尽 when 应保留 else 分支。
+public enum class IoErrorReason {
+    Unspecified,
+    NotFound,
+    NotADirectory,
+    LinkLoop,
+    NameTooLong,
+    WouldBlock,
+    BadHandle
+}
+
 public class IoError(
     public val kind: IoErrorKind,
     public val operation: String,
     public val path: String?,
-    public val description: String
+    public val description: String,
+    public val reason: IoErrorReason
 ) : Display {
     public override fun toString(): String {
         val prefix = this.operation + ": "
@@ -60,15 +73,15 @@ private fun joinedLengthFits(parent: Int, child: Int, separator: Int, limit: Int
 private fun joinWithinLimit(parent: String, child: String, limit: Int): Result<String, IoError> {
     val parentLength = textByteLength(parent)
     if (containsNul(parent, parentLength)) {
-        return Err(IoError(IoErrorKind.InvalidInput, "Path.join", parent.clone(), "parent contains NUL"))
+        return Err(IoError(IoErrorKind.InvalidInput, "Path.join", parent.clone(), "parent contains NUL", IoErrorReason.Unspecified))
     }
     val childLength = textByteLength(child)
     if (!validChild(child, childLength)) {
-        return Err(IoError(IoErrorKind.InvalidInput, "Path.join", child.clone(), "child is not a single file name"))
+        return Err(IoError(IoErrorKind.InvalidInput, "Path.join", child.clone(), "child is not a single file name", IoErrorReason.Unspecified))
     }
     val separator = if (needsSeparator(parent, parentLength)) { 1 } else { 0 }
     if (!joinedLengthFits(parentLength, childLength, separator, limit)) {
-        return Err(IoError(IoErrorKind.LimitExceeded, "Path.join", parent.clone(), "joined path is too long"))
+        return Err(IoError(IoErrorKind.LimitExceeded, "Path.join", parent.clone(), "joined path is too long", IoErrorReason.Unspecified))
     }
 
     if (separator == 0) { return Ok(parent + child) }

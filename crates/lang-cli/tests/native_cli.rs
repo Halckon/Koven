@@ -327,6 +327,9 @@ mod generic_enum_case_value;
 mod guide_box_case;
 #[path = "native_cli/io_directory.rs"]
 mod io_directory;
+#[cfg(unix)]
+#[path = "native_cli/io_error_reasons.rs"]
+mod io_error_reasons;
 #[path = "native_cli/io_file.rs"]
 mod io_file;
 #[cfg(unix)]

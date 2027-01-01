@@ -194,7 +194,13 @@ static void check_sink_append_and_close(void) {
 int main(void) {
     alarm(10);
     assert(file_status(ENOENT) == -1);
-    assert(file_status(ENOTDIR) == -1);
+    /* SPEC-1597：以下宿主原因各有独立的码，Koven 侧保持原分类。 */
+    assert(file_status(ENOTDIR) == -14);
+    assert(file_status(ELOOP) == -15);
+    assert(file_status(ENAMETOOLONG) == -16);
+    assert(file_status(EAGAIN) == -17);
+    assert(file_status(EWOULDBLOCK) == -17);
+    assert(file_status(EBADF) == -18);
     assert(file_status(EPERM) == -2);
     assert(file_status(EFBIG) == -3);
     assert(file_status(EDQUOT) == -3);
@@ -206,6 +212,10 @@ int main(void) {
     assert(stdout_write("x", 1) == 3);
     write_error = ENOTDIR;
     assert(stderr_write("x", 1) == 3);
+    write_error = EAGAIN;
+    assert(stdout_write("x", 1) == 4);
+    write_error = EBADF;
+    assert(stderr_write("x", 1) == 5);
     check_progress(-1, 0, 0);
     check_progress(-1, ENOSPC, -5);
     check_progress(-1, EDQUOT, -3);

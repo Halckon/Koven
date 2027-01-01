@@ -709,6 +709,9 @@ impl Builder<'_, '_> {
             (FileOperation::StreamIsTerminal, [stream]) => FileCall::StreamIsTerminal {
                 stream: self.text_index_slot(*stream, span)?,
             },
+            (FileOperation::StreamWaitReadable, [stream]) => FileCall::StreamWaitReadable {
+                stream: self.text_index_slot(*stream, span)?,
+            },
             (FileOperation::EnvironmentRead, [name]) => FileCall::EnvironmentRead { name: *name },
             // SPEC-1600：占位实参读出为值。
             (FileOperation::ProcessInvocationName, [unused]) => FileCall::InvocationName {
