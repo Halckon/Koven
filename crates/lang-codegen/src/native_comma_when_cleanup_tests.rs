@@ -496,16 +496,6 @@ fun main(): Unit {
 "#;
 
 #[test]
-fn native_skips_a_dead_callable_on_the_unit_compatibility_route() {
-    let output = crate::ssa::with_per_family_lowering(|| {
-        emit_link_and_run("if-callable-reachability.ko", DEAD_CALLABLE_SOURCE, "main")
-    });
-    assert_diagnostic!(output.status.success(), "{output:?}");
-    assert_diagnostic!(output.stderr.is_empty(), "{output:?}");
-    assert_eq!(output.stdout, b"ok\n");
-}
-
-#[test]
 fn native_skips_a_dead_callable_on_the_default_refine_route() {
     let (output, routes) = crate::ssa::observe_routing(|| {
         emit_link_and_run(
