@@ -2,10 +2,9 @@
 
 use inkwell::{
     AddressSpace, IntPredicate,
-    attributes::{Attribute, AttributeLoc},
     builder::Builder,
     module::Linkage,
-    types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum},
+    types::BasicTypeEnum,
     values::{
         BasicMetadataValueEnum, CallSiteValue, FunctionValue, IntValue, PointerValue, ValueKind,
     },
@@ -13,8 +12,7 @@ use inkwell::{
 
 use crate::{
     c_abi::{
-        CArgExtension, CCallbackSignature, CFnAbiPlan, COpaqueHandleDef, CPodStructDef,
-        CScalarType, CTarget,
+        CCallbackSignature, CFnAbiPlan, COpaqueHandleDef, CPodStructDef, CScalarType, CTarget,
     },
     llvm::runtime::AbortMessage,
 };
@@ -186,153 +184,12 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         }
         Ok(())
     }
-    pub(super) fn define_callback_trampoline(
-        &self,
-        cb_idx: usize,
-        cb_sig: &CCallbackSignature,
-        target: CTarget,
-    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
-        let name = format!("koven.c_abi.cb_trampoline.{cb_idx}");
-        if let Some(existing) = self.llvm.get_function(&name) {
-            return Ok(existing);
-        }
-        let ptr_type = self.context.ptr_type(AddressSpace::default());
-        let mut tramp_params: Vec<BasicMetadataTypeEnum<'ctx>> = vec![ptr_type.into()];
-        let mut c_params: Vec<BasicMetadataTypeEnum<'ctx>> =
-            Vec::with_capacity(cb_sig.params.len() + 1);
-        for p in &cb_sig.params {
-            let scalar_ty = c_scalar_basic_type(self.context, p.ty);
-            if p.is_loan {
-                tramp_params.push(ptr_type.into());
-            } else {
-                tramp_params.push(scalar_ty.into());
-            }
-            c_params.push(scalar_ty.into());
-        }
-        c_params.push(ptr_type.into()); // void *user_data
-
-        let (tramp_fn_ty, c_fn_ty) = match cb_sig.ret {
-            None => (
-                self.context.void_type().fn_type(&tramp_params, false),
-                self.context.void_type().fn_type(&c_params, false),
-            ),
-            Some(CScalarType::Bool) => (
-                self.context.bool_type().fn_type(&tramp_params, false),
-                self.context.i8_type().fn_type(&c_params, false),
-            ),
-            Some(ret) => {
-                let rty = c_scalar_basic_type(self.context, ret);
-                (
-                    rty.fn_type(&tramp_params, false),
-                    rty.fn_type(&c_params, false),
-                )
-            }
-        };
-
-        let tramp = self
-            .llvm
-            .add_function(&name, tramp_fn_ty, Some(Linkage::Internal));
-        let builder = self.context.create_builder();
-        let entry_bb = self.context.append_basic_block(tramp, "entry");
-        builder.position_at_end(entry_bb);
-
-        let ctx_ty = self
-            .context
-            .struct_type(&[ptr_type.into(), ptr_type.into()], false);
-        let env_ptr = tramp.get_nth_param(0).expect("env").into_pointer_value();
-        let c_fn_slot = builder.build_struct_gep(ctx_ty, env_ptr, 0, "cb_fn_slot")?;
-        let data_slot = builder.build_struct_gep(ctx_ty, env_ptr, 1, "cb_data_slot")?;
-        let c_fn_ptr = builder
-            .build_load(ptr_type, c_fn_slot, "cb_fn")?
-            .into_pointer_value();
-        let user_data = builder
-            .build_load(ptr_type, data_slot, "cb_user_data")?
-            .into_pointer_value();
-
-        let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> =
-            Vec::with_capacity(cb_sig.params.len() + 1);
-        for (i, p) in cb_sig.params.iter().enumerate() {
-            let arg_val = tramp
-                .get_nth_param((i + 1) as u32)
-                .expect("trampoline param");
-            let val = if p.is_loan {
-                let scalar_ty = c_scalar_basic_type(self.context, p.ty);
-                builder.build_load(
-                    scalar_ty,
-                    arg_val.into_pointer_value(),
-                    &format!("cb_arg{i}"),
-                )?
-            } else {
-                arg_val
-            };
-            call_args.push(val.into());
-        }
-        call_args.push(user_data.into());
-
-        let call = builder.build_indirect_call(c_fn_ty, c_fn_ptr, &call_args, "")?;
-        for (i, p) in cb_sig.params.iter().enumerate() {
-            let ext = CArgExtension::for_scalar(target, p.ty);
-            if let Some(attr_name) = ext.llvm_attribute_name() {
-                let kind = Attribute::get_named_enum_kind_id(attr_name);
-                if kind != 0 {
-                    call.add_attribute(
-                        AttributeLoc::Param(i as u32),
-                        self.context.create_enum_attribute(kind, 0),
-                    );
-                }
-            }
-        }
-        if let Some(ret) = cb_sig.ret {
-            if ret != CScalarType::Bool {
-                let ext = CArgExtension::for_scalar(target, ret);
-                if let Some(attr_name) = ext.llvm_attribute_name() {
-                    let kind = Attribute::get_named_enum_kind_id(attr_name);
-                    if kind != 0 {
-                        call.add_attribute(
-                            AttributeLoc::Return,
-                            self.context.create_enum_attribute(kind, 0),
-                        );
-                    }
-                }
-            }
-            let ret_val = match call.try_as_basic_value() {
-                ValueKind::Basic(v) => v,
-                ValueKind::Instruction(_) => {
-                    return Err(LlvmAdapterError::Build(
-                        "C ABI callback trampoline expected scalar return value".to_owned(),
-                    ));
-                }
-            };
-            if ret == CScalarType::Bool {
-                let norm = builder.build_int_compare(
-                    IntPredicate::NE,
-                    ret_val.into_int_value(),
-                    self.context.i8_type().const_zero(),
-                    "cb_ret_bool",
-                )?;
-                builder.build_return(Some(&norm))?;
-            } else {
-                if ret == CScalarType::Char {
-                    self.emit_char_scalar_check(
-                        &builder,
-                        tramp,
-                        ret_val.into_int_value(),
-                        "cb_ret",
-                    )?;
-                }
-                builder.build_return(Some(&ret_val))?;
-            }
-        } else {
-            builder.build_return(None)?;
-        }
-        Ok(tramp)
-    }
 
     pub(super) fn lower_callback_param(
         &self,
         builder: &Builder<'ctx>,
         wrapper: FunctionValue<'ctx>,
-        spec: (usize, &CCallbackSignature, CTarget),
+        spec: (usize, &CCallbackSignature, CTarget, &[CPodStructDef]),
         ptrs: (
             PointerValue<'ctx>,
             PointerValue<'ctx>,
@@ -341,7 +198,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         ),
         name: &str,
     ) -> Result<BasicMetadataValueEnum<'ctx>, LlvmAdapterError> {
-        let (cb_idx, cb_sig, target) = spec;
+        let (cb_idx, cb_sig, target, pod_structs) = spec;
         let (c_fn_ptr, user_data, ctx_slot, view_slot) = ptrs;
         let is_null = builder.build_is_null(c_fn_ptr, &format!("{name}_is_null"))?;
         self.runtime.abort_if(
@@ -364,7 +221,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             .into_struct_value();
         builder.build_store(ctx_slot, ctx_val)?;
 
-        let tramp = self.define_callback_trampoline(cb_idx, cb_sig, target)?;
+        let tramp = self.define_callback_trampoline(cb_idx, cb_sig, target, pod_structs)?;
         let tramp_ptr = tramp.as_global_value().as_pointer_value();
         let view_ty = self
             .context
@@ -383,6 +240,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             Ok(view_val.into())
         }
     }
+
     pub(super) fn lower_opaque_handle_param(
         &self,
         builder: &Builder<'ctx>,
@@ -479,6 +337,42 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         if inout_string_writebacks.is_empty() {
             builder.build_return(None)?;
         } else {
+            let status =
+                self.lower_inout_string_writebacks(builder, wrapper, inout_string_writebacks)?;
+            builder.build_return(Some(&status))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn lower_opaque_handle_return(
+        &self,
+        builder: &Builder<'ctx>,
+        wrapper: FunctionValue<'ctx>,
+        export: &CFnAbiPlan,
+        call_site: CallSiteValue<'ctx>,
+        out_pod_ptr: Option<PointerValue<'ctx>>,
+        inout_string_writebacks: &[(
+            PointerValue<'ctx>,
+            IntValue<'ctx>,
+            PointerValue<'ctx>,
+            PointerValue<'ctx>,
+            crate::ssa::model::SsaTypeId,
+            &str,
+        )],
+    ) -> Result<(), LlvmAdapterError> {
+        let ret_val = match call_site.try_as_basic_value() {
+            ValueKind::Basic(value) => value,
+            ValueKind::Instruction(_) => {
+                return Err(LlvmAdapterError::Build(format!(
+                    "C export `{}` expected opaque handle return value from internal function",
+                    export.export_name
+                )));
+            }
+        };
+        if inout_string_writebacks.is_empty() {
+            builder.build_return(Some(&ret_val))?;
+        } else {
+            builder.build_store(out_pod_ptr.expect("out_val"), ret_val)?;
             let status =
                 self.lower_inout_string_writebacks(builder, wrapper, inout_string_writebacks)?;
             builder.build_return(Some(&status))?;

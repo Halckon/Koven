@@ -210,13 +210,33 @@ impl CFnAbiPlan {
                 }
                 CParamPassing::CallbackFn(idx) => {
                     let cb = &callbacks[idx];
-                    let bool_note = if cb.has_bool_return() {
-                        ", bool-normalized"
+                    let mut flags = Vec::new();
+                    let ret_pod_idx = cb.ret_pod_struct.map(|(i, _)| i).or(match cb.ret_nullable {
+                        Some((super::CCallbackNullableRet::PodStruct(i), _)) => Some(i),
+                        _ => None,
+                    });
+                    if cb.ret_string.is_some() {
+                        flags.push("2-stage UTF-8 out buffer, 0=ok/1=buffer_too_small");
+                    } else if cb.ret_pod_struct.is_some() || cb.ret_nullable.is_some() {
+                        flags.push("writes non-null out_val");
+                    }
+                    if cb.has_bool_return()
+                        || ret_pod_idx.is_some_and(|i| pod_structs[i].has_bool_field(pod_structs))
+                    {
+                        flags.push("bool-normalized");
+                    }
+                    if cb.needs_unicode_check()
+                        || ret_pod_idx.is_some_and(|i| pod_structs[i].has_char_field(pod_structs))
+                    {
+                        flags.push("Unicode");
+                    }
+                    let extra = if flags.is_empty() {
+                        String::new()
                     } else {
-                        ""
+                        format!(", {}", flags.join(", "))
                     };
                     notes.push(format!(
-                        "{}: non-null synchronous borrowed callback (must not escape{bool_note})",
+                        "{}: non-null synchronous borrowed callback (must not escape{extra})",
                         param.name
                     ));
                 }
@@ -225,7 +245,9 @@ impl CFnAbiPlan {
         if self.has_inout_string() {
             if matches!(
                 self.result,
-                CResultPlan::Direct { .. } | CResultPlan::PodStructOut { .. }
+                CResultPlan::Direct { .. }
+                    | CResultPlan::PodStructOut { .. }
+                    | CResultPlan::OpaqueHandleOut { .. }
             ) {
                 notes.push("writes non-null out_val".to_owned());
             }
@@ -349,7 +371,7 @@ impl CFnAbiPlan {
                     );
                     format!(
                         "{}, void *{data_name}",
-                        callbacks[idx].render_c_fn_ptr_param(&fn_name)
+                        callbacks[idx].render_c_fn_ptr_param(&fn_name, pod_structs, opaque_handles)
                     )
                 }
             })
@@ -376,6 +398,13 @@ impl CFnAbiPlan {
                 let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
                 parts.push(format!("{} *{out_val}", ty.c_type_name()));
             }
+            CResultPlan::OpaqueHandleOut { handle_index } if self.has_inout_string() => {
+                let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
+                parts.push(format!(
+                    "{} **{out_val}",
+                    opaque_handles[handle_index].c_typedef
+                ));
+            }
             CResultPlan::Void
             | CResultPlan::Direct { .. }
             | CResultPlan::OpaqueHandleOut { .. } => {}
@@ -386,7 +415,7 @@ impl CFnAbiPlan {
             parts.join(", ")
         };
         let ret_ty = match self.result {
-            CResultPlan::OpaqueHandleOut { handle_index } => {
+            CResultPlan::OpaqueHandleOut { handle_index } if !self.has_inout_string() => {
                 format!("{} *", opaque_handles[handle_index].c_typedef)
             }
             _ => self.c_return_type_name().to_owned(),

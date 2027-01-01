@@ -531,7 +531,7 @@ fn cli_builds_v05_inout_string_and_enforces_guards() {
     let bad_stderr = String::from_utf8_lossy(&bad_out.stderr);
     assert!(
         bad_stderr.contains(
-            "inout String parameters are only supported on Unit-, scalar-, or POD-struct-returning functions"
+            "inout String parameters are only supported on Unit-, scalar-, POD-struct-, or opaque-handle-returning functions"
         ),
         "unexpected stderr:\n{bad_stderr}"
     );

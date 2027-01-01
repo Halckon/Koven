@@ -185,3 +185,24 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - 组合与边界专项：`crates/lang-cli/tests/c_library_v05_callback_edge_cli.rs`（`Char` 回调返回 Unicode 校验与多回调 `user_data` 隔离）、`crates/lang-cli/tests/c_library_v05_callback_scalars_cli.rs`（窄整数/64 位整数/`Float`/`Double` 回调 `signext`/`zeroext` 端到端验证）、`crates/lang-cli/tests/c_library_v05_multi_handle_cli.rs`（双独立不透明句柄并发借用/独立释放与 `nm` 符号白名单）、`crates/lang-cli/tests/c_library_v05_inout_callback_cli.rs`（`inout String` + 只读回调 + 标量 `out_val`、`(Char) -> Int` 与 `(Boolean) -> Boolean` 回调）、`crates/lang-cli/tests/c_library_v05_inout_handle_pod_cli.rs`（`inout String` + 句柄借用 + 混合 `PodStructOut` 返回与空指针中止探针）、`crates/lang-cli/tests/c_library_v05_colink_cli.rs`（双独立 v0.5 静态库共链无内部符号冲突）、`crates/lang-cli/tests/c_library_v05_concurrency_cli.rs`（4 线程 × 500 次 `pthread` 并发压力测试，覆盖句柄分配/修改/释放、回调 `user_data` 与 `inout String` 无共享可变全局状态）、`crates/lang-cli/tests/c_library_v05_workspace_cli.rs`（workspace 成员声明式 `[c-library]` 导出句柄/回调/`inout String`/`.pc`）、`crates/lang-cli/tests/c_library_v05_alias_utf8_cli.rs`（多别名导出、空 `inout String` 与多字节 UTF-8 往返）、`crates/lang-cli/tests/c_library_v05_cpp_raii_cli.rs`（C++17 `std::unique_ptr` RAII、`std::string` 扩容重试与无捕获 lambda 回调）。
    - 独立负例矩阵 `crates/lang-cli/tests/c_library_v05_negative_cli.rs`（10 项）：每项使用独立最小源码并精确断言 C ABI 拒绝原因（`inout String` 非法返回、泛型 `class` 句柄、`Koven_T`/`T_free` 碰撞、回调 `String`/POD 参数与 `String` 返回值）及前端阶段拒绝（`inout` 回调 `UnsupportedNode`）。
    - 纯 SSA 层直测（`crates/lang-codegen/src/c_abi_v05_tests.rs`）：覆盖 `inout_callback_param_is_rejected_at_ssa_layer`、`exclusive_loan_callback_param_is_rejected` 与 `never_returning_and_multi_return_callbacks_are_rejected_at_ssa_layer`。
+
+---
+
+## C ABI v0.6 演进（进行中，零前端变更）
+
+在保持 v0.1–v0.5 兼容的前提下，v0.6 在 `lang-codegen` 分类、头文件渲染与 LLVM 导出包装器层继续扩展：
+
+1. **`inout String` 组合不透明句柄返回（`Koven_T **out_val`）**：
+   - C 侧签名：`int32_t fn(..., uint8_t *argN_ptr, size_t argN_cap, size_t *argN_len, Koven_T **out_val)`（`0=ok`、`1=buffer_too_small`）。
+   - 入口校验 `out_val != NULL`；无论返回 `0` 还是 `1`，内部函数返回的拥有所有权句柄均写入 `*out_val` 并交由调用方负责调用 `<T>_free` 释放。
+2. **只读回调参数扩展至 `String` 视图、只读标量/POD 切片、可空标量、POD 结构体、可空 POD 结构体与借用不透明句柄**：
+   - 回调参数模型 `CCallbackParamKind` 扩展支持 `StringView`（`(const uint8_t *, size_t)`）、`ScalarSliceView(CScalarType)`（`List<T>` / `Array<T>` -> `(const T *, size_t)`）、`PodStructSliceView(usize)`（`List<S>` / `Array<S>` -> `(const S *, size_t)`，按需包含 `<stddef.h>`/`<stdbool.h>`）、`NullableScalar(CScalarType)`（`const T *`，`NULL` 表示 `null`，`Boolean` 按 `0/1` 规范化）、`PodStruct(usize)`（`const S *`）、`NullablePodStruct(usize)`（`const S *`，`NULL` 表示 `null`）与 `OpaqueHandle(usize)`（`const Koven_T *`），显式拒绝回调签名中的按值消费 `String` / 句柄参数。
+   - Trampoline（已独立拆分为 `c_library_lowering_cb.rs`）对 `StringView`、`ScalarSliceView` 与 `PodStructSliceView` 解包 `{ ptr, len }` 双槽并按物理 C 参数下标绑定 `signext`/`zeroext` 属性；对可空标量 / 可空 POD 在 `present == true` 分支写入栈槽并执行 `Boolean` `i1 -> i8` 转换，否则传 `NULL`；对含 `Boolean` 字段的 POD 结构体自动在入口栈槽完成 `i1 -> i8`（`0/1`）转换后再传递给 C 回调；对借用不透明句柄解引用 loan 槽位后直接透传 `const Koven_T *`。
+   - 头文件 `/* Contract: ... */` 注释对回调参数补齐 `writes non-null out_val`、`bool-normalized` 与 `Unicode` 契约说明。
+3. **只读回调支持返回 `String` 缓冲、POD 值类结构体与可空标量/POD**：
+   - `String` 返回 C 侧签名：`int32_t (*argN_fn)(..., uint8_t *out_ptr, size_t out_cap, size_t *out_len, void *user_data)`（两阶段协议：先以 `(NULL, 0, &out_len)` 探测长度，返回 `0` 且 `*out_len == 0` 时零分配返回空串；返回 `1` 且 `*out_len > 0` 时按精确长度调用 `malloc` 并二次调用拷贝，校验状态码 `0`、长度一致及 RFC 3629 UTF-8，非法返回触发运行时 `abort()`）。
+   - POD 返回 C 侧签名：`void (*argN_fn)(..., S *out_val, void *user_data)`（避免 SysV AMD64 / AAPCS64 按值返回结构体 ABI 差异）。
+   - 可空返回 C 侧签名：`bool (*argN_fn)(..., T/S *out_val, void *user_data)`（`true` 表示写入 `*out_val` 并按 `i8 != 0 -> i1` / Unicode 规则规范化或校验）。
+   - Trampoline 在入口块预分配栈槽并在 `void *user_data` 前传入 `out_val` / `(out_ptr, out_cap, out_len)`。
+4. **v0.6 端到端验证矩阵（20 项）**：
+   - 覆盖 `c_library_v06_inout_string_handle_cli`、`c_library_v06_callback_pod_handle_cli`、`c_library_v06_callback_string_cli`、`c_library_v06_callback_string_ret_cli`、`c_library_v06_callback_multi_cli`、`c_library_v06_callback_bool_char_null_ret_cli`、`c_library_v06_callback_pod_bool_char_cli`、`c_library_v06_callback_nullable_cli`、`c_library_v06_callback_pod_ret_cli`、`c_library_v06_callback_nullable_ret_cli`、`c_library_v06_callback_slice_cli`、`c_library_v06_callback_pod_slice_cli`、`c_library_v06_callback_char_cli`、`c_library_v06_mixed_stress_cli`（单导出混合 `inout String` + 句柄 + POD 切片 + 两阶段 `String` 回调 300 轮及 `status == 1` 缓冲不足句柄返回校验）、`c_library_v06_dylib_symbols_cli`（动态库导出符号白名单卫生性）、`c_library_v06_cpp_raii_cli`（C++17 `unique_ptr` RAII + `std::string` 扩容重试 + 无捕获 lambda 多字节 UTF-8 回调）、`c_library_v06_header_c11_cpp17_cli`、`c_library_v06_negative_cli`、`c_library_v06_concurrency_cli`（4 线程 × 500 轮）与 `c_library_v06_combined_cli`（多文件 `[c-library]` + `.pc` + C11/C++17 RAII）。

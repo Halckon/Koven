@@ -515,6 +515,14 @@ impl CFnAbiPlan {
                     extension: CArgExtension::None,
                 });
             }
+            CResultPlan::OpaqueHandleOut { handle_index } if self.has_inout_string() => {
+                physical_arguments.push(CPhysicalSlot {
+                    logical_index: self.parameters.len(),
+                    physical_index: physical_arguments.len(),
+                    kind: CSlotKind::MutableHandlePtr(handle_index),
+                    extension: CArgExtension::None,
+                });
+            }
             CResultPlan::Void
             | CResultPlan::Direct { .. }
             | CResultPlan::OpaqueHandleOut { .. } => {}
@@ -827,6 +835,7 @@ impl CLibraryExportPlan {
             || self.has_inout_string()
             || self.has_scalar_slice_view()
             || self.has_pod_slice_view()
+            || self.callbacks.iter().any(|cb| cb.ret_string.is_some())
     }
 
     /// Returns true if any exported signature uses `size_t` (requiring `<stddef.h>`).
@@ -837,6 +846,7 @@ impl CLibraryExportPlan {
             || self.has_string_buffer_return()
             || self.has_scalar_slice_view()
             || self.has_pod_slice_view()
+            || self.callbacks.iter().any(CCallbackSignature::needs_stddef)
     }
 
     /// Returns true if any exported signature uses `bool` (including `bool` fields in POD structs).
@@ -954,7 +964,7 @@ mod render;
 #[path = "c_abi_symbols.rs"]
 mod symbols;
 
-pub use callback::{CCallbackParam, CCallbackSignature};
+pub use callback::{CCallbackNullableRet, CCallbackParam, CCallbackParamKind, CCallbackSignature};
 pub(crate) use classify::plan_c_library_exports_by_id_with_meta;
 #[cfg(test)]
 pub(crate) use classify::{classify_c_fn_abi, plan_c_library_exports};
@@ -983,3 +993,7 @@ mod v04_tests;
 #[cfg(test)]
 #[path = "c_abi_v05_tests.rs"]
 mod v05_tests;
+
+#[cfg(test)]
+#[path = "c_abi_v06_tests.rs"]
+mod v06_tests;

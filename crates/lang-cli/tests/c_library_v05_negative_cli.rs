@@ -1,6 +1,7 @@
-//! End-to-end CLI negative-case matrix for C ABI v0.5.
-//! Each case uses its own isolated minimal `.ko` source and asserts the exact
-//! C ABI rejection reason so unrelated parse or type-check errors cannot mask regressions.
+//! End-to-end CLI negative-case matrix for C ABI v0.5 exclusions that remain
+//! excluded in v0.6. Each case uses its own isolated minimal `.ko` source and
+//! asserts the exact C ABI rejection reason so unrelated parse or type-check
+//! errors cannot mask regressions.
 
 use std::{
     fs,
@@ -94,20 +95,7 @@ fun bad(inout s: String): String {
 }
 "#,
         &["bad"],
-        "inout String parameters are only supported on Unit-, scalar-, or POD-struct-returning functions",
-    );
-
-    assert_rejected(
-        "inout_str_ret_handle",
-        r#"
-class Item(var x: Int)
-
-fun bad(inout s: String): Item {
-    return Item(s.length)
-}
-"#,
-        &["bad"],
-        "inout String parameters are only supported on Unit-, scalar-, or POD-struct-returning functions",
+        "inout String parameters are only supported on Unit-, scalar-, POD-struct-, or opaque-handle-returning functions",
     );
 
     assert_rejected(
@@ -118,7 +106,7 @@ fun bad(inout s: String): Int? {
 }
 "#,
         &["bad"],
-        "inout String parameters are only supported on Unit-, scalar-, or POD-struct-returning functions",
+        "inout String parameters are only supported on Unit-, scalar-, POD-struct-, or opaque-handle-returning functions",
     );
 }
 
@@ -158,28 +146,6 @@ fun readPod(p: Koven_Item): Int {
 
 #[test]
 fn v05_callback_exclusions_are_rejected() {
-    assert_rejected(
-        "cb_string_param",
-        r#"
-fun bad(cb: (String) -> Int): Int {
-    return cb("hi")
-}
-"#,
-        &["bad"],
-        "callback parameters currently support fixed-width integers, Boolean, Char, Float, and Double",
-    );
-
-    assert_rejected(
-        "cb_string_return",
-        r#"
-fun bad(cb: (Int) -> String): Int {
-    return cb(1).length
-}
-"#,
-        &["bad"],
-        "callback return type currently supports Unit, fixed-width integers, Boolean, Char, Float, and Double",
-    );
-
     // `inout` callable parameters are rejected earlier by frontend lowering before C ABI classification.
     assert_rejected(
         "cb_inout_param",
@@ -190,19 +156,6 @@ fun bad(x: Int, inout cb: (Int) -> Int): Int {
 "#,
         &["bad"],
         "UnsupportedNode",
-    );
-
-    assert_rejected(
-        "cb_pod_param",
-        r#"
-value class Pair(val x: Int, val y: Int)
-
-fun bad(cb: (Pair) -> Int): Int {
-    return cb(Pair(1, 2))
-}
-"#,
-        &["bad"],
-        "callback parameters currently support fixed-width integers, Boolean, Char, Float, and Double",
     );
 
     assert_rejected(

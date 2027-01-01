@@ -78,6 +78,7 @@ pub(super) struct RuntimeAbi<'ctx> {
 #[derive(Clone, Default)]
 pub(super) struct CAbiRuntimeNeeds {
     pub(super) needs_abort: bool,
+    pub(super) needs_allocation: bool,
     pub(super) needs_empty_string: bool,
     pub(super) min_sentinel_alignment: u32,
     pub(super) drop_types: BTreeSet<SsaTypeId>,
@@ -95,6 +96,7 @@ impl<'ctx> RuntimeAbi<'ctx> {
     ) -> Result<Self, LlvmAdapterError> {
         let mut requirements = RuntimeRequirements::collect(module, native_entry)?;
         requirements.needs_abort |= c_abi_needs.needs_abort;
+        requirements.needs_allocation |= c_abi_needs.needs_allocation;
         requirements.needs_empty_string |= c_abi_needs.needs_empty_string;
         for ty in c_abi_needs.drop_types {
             requirements.collect_drop_type(module, ty)?;

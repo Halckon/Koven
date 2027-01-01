@@ -355,9 +355,10 @@ fn classify_c_fn_abi_with_registries(
                     reason: "inout callback parameters are excluded from C ABI; pass as read-only borrowed callback",
                 });
             }
-            let cb_sig = match classify_callback_signature(module, signature, true) {
+            let cb_sig = match classify_callback_signature(module, signature, true, pods, handles) {
                 Ok(sig) => sig,
-                Err(reason) => {
+                Err(Ok(err)) => return Err(err),
+                Err(Err(reason)) => {
                     return Err(CAbiError::UnsupportedParameter {
                         export_name: export_name.to_owned(),
                         index,
@@ -608,14 +609,17 @@ fn classify_c_fn_abi_with_registries(
 
     if !matches!(
         result,
-        CResultPlan::Void | CResultPlan::Direct { .. } | CResultPlan::PodStructOut { .. }
+        CResultPlan::Void
+            | CResultPlan::Direct { .. }
+            | CResultPlan::PodStructOut { .. }
+            | CResultPlan::OpaqueHandleOut { .. }
     ) && parameters
         .iter()
         .any(|param| param.passing == CParamPassing::InOutStringBuffer)
     {
         return Err(CAbiError::UnsupportedReturn {
             export_name: export_name.to_owned(),
-            reason: "inout String parameters are only supported on Unit-, scalar-, or POD-struct-returning functions",
+            reason: "inout String parameters are only supported on Unit-, scalar-, POD-struct-, or opaque-handle-returning functions",
         });
     }
 
