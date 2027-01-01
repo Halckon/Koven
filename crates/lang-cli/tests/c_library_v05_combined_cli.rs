@@ -531,9 +531,13 @@ fn multi_file_project_exports_combined_v05_c_library_for_c_cpp_and_python() {
     } else {
         &["-D", "--defined-only", "--format=posix"]
     };
-    if let Ok(nm_out) = Command::new("nm").args(nm_args).arg(&shared_lib).output()
-        && nm_out.status.success()
-    {
+    if let Ok(nm_out) = Command::new("nm").args(nm_args).arg(&shared_lib).output() {
+        assert!(
+            nm_out.status.success(),
+            "nm failed for {}:\n{}",
+            shared_lib.display(),
+            String::from_utf8_lossy(&nm_out.stderr)
+        );
         let stdout = String::from_utf8_lossy(&nm_out.stdout);
         let mut exported: Vec<String> = stdout
             .lines()
