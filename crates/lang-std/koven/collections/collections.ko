@@ -414,56 +414,19 @@ class Stack<T>(var data: MutableList<T>) {
 
 fun <T> stack(): Stack<T> = Stack(mutableListOf())
 
-class Queue<T>(
-    var buf: MutableList<T?>,
-    var head: Int,
-    var len: Int
-) {
-    fun size(): Int = this.len
+class Queue<T>(var inner: Deque<T>) {
+    fun size(): Int = this.inner.size()
 
-    fun isEmpty(): Boolean = this.len == 0
-
-    private inout fun grow(): Unit {
-        val oldCap = this.buf.size
-        val newCap = if (oldCap == 0) 8 else oldCap * 2
-        var next: MutableList<T?> = mutableListOf()
-        var i = 0
-        while (i < this.len) {
-            val idx = (this.head + i) % oldCap
-            val v = replace(&this.buf[idx], null)
-            next.add(v)
-            i = i + 1
-        }
-        while (next.size < newCap) {
-            next.add(null)
-        }
-        this.buf = next
-        this.head = 0
-    }
+    fun isEmpty(): Boolean = this.inner.isEmpty()
 
     inout fun enqueue(own value: T): Unit {
-        if (this.len == this.buf.size) {
-            this.grow()
-        }
-        val cap = this.buf.size
-        val idx = (this.head + this.len) % cap
-        val _ = replace(&this.buf[idx], value)
-        this.len = this.len + 1
+        this.inner.pushBack(value)
     }
 
-    inout fun dequeue(): T? {
-        if (this.len == 0) {
-            return null
-        }
-        val v = replace(&this.buf[this.head], null)
-        val cap = this.buf.size
-        this.head = (this.head + 1) % cap
-        this.len = this.len - 1
-        return v
-    }
+    inout fun dequeue(): T? = this.inner.popFront()
 }
 
-fun <T> queue(): Queue<T> = Queue(mutableListOf(), 0, 0)
+fun <T> queue(): Queue<T> = Queue(deque<T>())
 
 class IntFenwickTree(
     var tree: MutableList<Int>,

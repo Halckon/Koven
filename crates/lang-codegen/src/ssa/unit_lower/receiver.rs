@@ -118,6 +118,44 @@ impl UnitExpressionLowerer<'_> {
         if fact.kind() == UnitReceiverOwnershipKind::SharedLoan
             && let UnitReceiverOwnershipTarget::Place(place) = fact.target()
             && place.is_root()
+            && let leaf =
+                self.ungroup_nullable_text_operand(expression.expression(), fact.begin_span())?
+            && let Some(field) = self.current_receiver_field(leaf, fact.begin_span())?
+        {
+            let super::aggregate::CurrentReceiverFieldStorage::Heap { receiver } = field.storage
+            else {
+                return Err(lowering_error(
+                    LoweringErrorKind::UnsupportedNode,
+                    fact.begin_span(),
+                ));
+            };
+            let leaf_id = UnitExpressionId::new(self.source_unit, leaf);
+            if self
+                .typed
+                .aggregate_projection(leaf_id)
+                .is_none_or(|projection| projection.field() != place.root())
+                || field.ssa_type != target
+            {
+                return Err(lowering_error(
+                    LoweringErrorKind::MissingFact,
+                    fact.begin_span(),
+                ));
+            }
+            let loan = self.lower_shared_heap_field_loan(
+                receiver,
+                field.field,
+                target,
+                fact.begin_span(),
+            )?;
+            return Ok(Some(LoweredReceiver {
+                entity: EntityId::Loan(loan),
+                created_loans: vec![(loan, fact.end_span())],
+                writeback: None,
+            }));
+        }
+        if fact.kind() == UnitReceiverOwnershipKind::SharedLoan
+            && let UnitReceiverOwnershipTarget::Place(place) = fact.target()
+            && place.is_root()
             && self.direct_place_symbol(expression.expression(), fact.begin_span())? == place.root()
             && let Some(loan) = self.borrow_bindings.get(&place.root()).copied()
         {
