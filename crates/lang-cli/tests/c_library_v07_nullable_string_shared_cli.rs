@@ -244,7 +244,9 @@ fn cli_v07_nullable_string_shared_whitelist_and_inout_combo() {
     );
     let stderr = String::from_utf8_lossy(&neg.stderr);
     assert!(
-        stderr.contains("inout String parameters are only supported"),
+        stderr.contains(
+            "inout String parameters are not supported on non-nullable String-returning functions"
+        ),
         "unexpected stderr:\n{stderr}"
     );
 }

@@ -18,6 +18,12 @@ use super::super::super::LlvmAdapterError;
 use super::super::ModuleLowerer;
 use super::c_scalar_basic_type;
 
+type NullableReturnMeta<'a, 'ctx> = (
+    bool,
+    Option<(&'a [CPodStructDef], usize)>,
+    Option<IntValue<'ctx>>,
+);
+
 impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
     pub(super) fn lower_nullable_scalar_param(
         &self,
@@ -628,7 +634,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         wrapper: FunctionValue<'ctx>,
         export: &CFnAbiPlan,
         call_site: CallSiteValue<'ctx>,
-        (bool_scalar_out, pod_bool_out): (bool, Option<(&[CPodStructDef], usize)>),
+        (bool_scalar_out, pod_bool_out, inout_status): NullableReturnMeta<'_, 'ctx>,
         out_val: PointerValue<'ctx>,
     ) -> Result<(), LlvmAdapterError> {
         let ret_val = match call_site.try_as_basic_value() {
@@ -672,7 +678,18 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         builder.build_unconditional_branch(done_bb)?;
 
         builder.position_at_end(done_bb);
-        builder.build_return(Some(&present))?;
+        if let Some(inout_st) = inout_status {
+            let null_bit = builder.build_select(
+                present,
+                self.context.i32_type().const_zero(),
+                self.context.i32_type().const_int(2, false),
+                "out_null_bit",
+            )?;
+            let status = builder.build_or(inout_st, null_bit.into_int_value(), "out_status")?;
+            builder.build_return(Some(&status))?;
+        } else {
+            builder.build_return(Some(&present))?;
+        }
         Ok(())
     }
 

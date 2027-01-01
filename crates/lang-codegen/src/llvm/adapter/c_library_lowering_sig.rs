@@ -244,7 +244,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 apply_ext_attr(self.context, wrapper, AttributeLoc::Return, extension);
             }
             CResultPlan::Direct { .. } => {}
-            CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. } => {
+            CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. }
+                if !export.has_inout_string() =>
+            {
                 apply_ext_attr(
                     self.context,
                     wrapper,
@@ -252,6 +254,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     CArgExtension::for_scalar(export.target, CScalarType::Bool),
                 );
             }
+            CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. } => {}
             CResultPlan::Void
             | CResultPlan::StringBuffer
             | CResultPlan::NullableStringBuffer

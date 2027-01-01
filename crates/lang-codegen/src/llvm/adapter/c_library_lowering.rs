@@ -743,6 +743,15 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     )?;
                 }
                 CResultPlan::NullableScalarOut { ty } => {
+                    let inout_status = if inout_string_writebacks.is_empty() {
+                        None
+                    } else {
+                        Some(self.lower_inout_string_writebacks(
+                            &builder,
+                            wrapper,
+                            &inout_string_writebacks,
+                        )?)
+                    };
                     let out_val = out_nullable_ptr
                         .expect("NullableScalarOut return always has out_val pointer");
                     self.lower_nullable_return(
@@ -750,11 +759,20 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         wrapper,
                         export,
                         call_site,
-                        (ty == CScalarType::Bool, None),
+                        (ty == CScalarType::Bool, None, inout_status),
                         out_val,
                     )?;
                 }
                 CResultPlan::NullablePodStructOut { struct_index } => {
+                    let inout_status = if inout_string_writebacks.is_empty() {
+                        None
+                    } else {
+                        Some(self.lower_inout_string_writebacks(
+                            &builder,
+                            wrapper,
+                            &inout_string_writebacks,
+                        )?)
+                    };
                     let out_val = out_nullable_ptr
                         .expect("NullablePodStructOut return always has out_val pointer");
                     let pod_bool_out = export_plan.pod_structs[struct_index]
@@ -765,7 +783,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         wrapper,
                         export,
                         call_site,
-                        (false, pod_bool_out),
+                        (false, pod_bool_out, inout_status),
                         out_val,
                     )?;
                 }
