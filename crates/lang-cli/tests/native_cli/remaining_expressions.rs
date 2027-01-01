@@ -738,6 +738,106 @@ fun main() { val k = 4; println("${ap(move { k + 1 })}") }
     }
 }
 
+/// 无捕获 `own f: move () -> Int` 在线性表达式（插值、二元运算、表达式体、调用实参、赋值与 `return`）中可端到端运行。
+#[test]
+fn thin_owned_linear_call_nesting_runs_end_to_end() {
+    both(&[
+        (
+            r#"fun apply(own f: move () -> Int): Int = f()
+fun main(): Unit {
+    println("${apply(move { 42 })}")
+}
+"#,
+            "42\n",
+        ),
+        (
+            r#"fun apply(own f: move () -> Int): Int = f()
+fun main(): Unit {
+    val x = 1 + apply(move { 41 })
+    println("${x}")
+}
+"#,
+            "42\n",
+        ),
+        (
+            r#"fun apply(own f: move () -> Int): Int = f()
+fun wrapExpr(): Int = 10 + apply(move { 32 })
+fun main(): Unit {
+    println("${wrapExpr()}")
+}
+"#,
+            "42\n",
+        ),
+        (
+            r#"fun apply(own f: move () -> Int): Int = f()
+fun dbl(x: Int): Int = x * 2
+fun main(): Unit {
+    println("${dbl(apply(move { 21 }))}")
+}
+"#,
+            "42\n",
+        ),
+        (
+            r#"fun apply(own f: move () -> Int): Int = f()
+fun wrapReturn(): Int {
+    return apply(move { 99 })
+}
+fun main(): Unit {
+    println("${wrapReturn()}")
+}
+"#,
+            "99\n",
+        ),
+        (
+            r#"fun apply(own f: move () -> Int): Int = f()
+fun main(): Unit {
+    var y = 0
+    y = apply(move { 77 })
+    println("${y}")
+}
+"#,
+            "77\n",
+        ),
+        (
+            r#"fun apply(own f: move () -> Int): Int = f()
+fun dbl(x: Int): Int = x * 2
+fun wrapExpr(): Int = 10 + apply(move { 32 })
+fun wrapReturn(): Int {
+    return apply(move { 99 })
+}
+fun main(): Unit {
+    println("${apply(move { 42 })}")
+    val x = 1 + apply(move { 41 })
+    println("${x}")
+    println("${wrapExpr()}")
+    println("${dbl(apply(move { 21 }))}")
+    println("${wrapReturn()}")
+}
+"#,
+            "42\n42\n42\n42\n99\n",
+        ),
+        (
+            r#"fun apply(own f: move () -> Int): Int = f()
+fun main(): Unit {
+    if (apply(move { 5 }) > 3) {
+        println("yes")
+    }
+    if (apply(move { 42 }) == 42 && true) {
+        println("ok")
+    }
+    val r = when (apply(move { 2 })) {
+        1 -> "one"
+        2 -> "two"
+        else -> "other"
+    }
+    println(r)
+}
+"#,
+            "yes\nok\ntwo\n",
+        ),
+    ]);
+}
+
 /// `withValue` loans an inout Map read-only until the synchronous callback returns.
 #[test]
 fn with_value_reborrows_inout_map_for_a_scoped_callback() {

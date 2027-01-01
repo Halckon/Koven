@@ -64,13 +64,50 @@ impl Builder<'_, '_> {
         expected: UnitTypeId,
         span: Span,
     ) -> Result<Slot, LoweringError> {
-        if self.symbol_type(symbol) != Some(expected)
-            && let Some(slot) = self.narrowed_value(symbol)
-        {
-            self.value(ROp::Alias { source: slot }, self.body.slots[slot.0], span)
-        } else {
-            self.copyable_read(symbol, span)
+        if self.symbol_type(symbol) != Some(expected) {
+            if let Some(slot) = self.narrowed_value(symbol) {
+                return self.value(ROp::Alias { source: slot }, self.body.slots[slot.0], span);
+            }
+            if !self.move_only(expected)
+                && self.symbol_type(symbol).is_some_and(|declared| {
+                    matches!(
+                        self.inputs.typed.types().get(declared),
+                        Some(lang_frontend::type_checking::UnitTypeKind::Nullable(inner))
+                            if self.c(*inner) == expected
+                    )
+                })
+            {
+                let owner = self.copyable_read(symbol, span)?;
+                let inner_ssa = self.ssa_type(expected, span)?;
+                let proof = self.body.slot(EntityType::Loan {
+                    kind: crate::ssa::model::LoanKind::Shared,
+                    target: inner_ssa,
+                });
+                let when_null = self.body.block();
+                let when_non_null = self.body.block();
+                self.body.blocks[when_non_null.0].view = Some(proof);
+                self.terminate(
+                    RTerm::NullBranch {
+                        owner,
+                        when_null,
+                        when_non_null,
+                    },
+                    span,
+                )?;
+                self.block = Some(when_null);
+                self.terminate(
+                    RTerm::Abort(crate::ssa::refine::body::RAbort::UnmatchedWhen),
+                    span,
+                )?;
+                self.block = Some(when_non_null);
+                return self.value(
+                    ROp::NullableTake { owner, proof },
+                    EntityType::Value(inner_ssa),
+                    span,
+                );
+            }
         }
+        self.copyable_read(symbol, span)
     }
 
     /// A Copyable binding or Borrow parameter read by value.

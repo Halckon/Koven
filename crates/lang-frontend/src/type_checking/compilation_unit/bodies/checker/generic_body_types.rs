@@ -251,7 +251,95 @@ impl BodyChecker<'_> {
             }
         }
         dispatch.publish(&mut self.signatures, limit)?;
+        if completed.is_none() {
+            self.materialize_enum_payload_types(limit)?;
+        }
         self.parts.completed_root_displays = completed_root_displays;
+        Ok(())
+    }
+
+    /// Publish concrete payload types for every reachable generic `enum class` instance so
+    /// codegen can lower unused recursive/swapped/mutual variants without missing `Box`/`Rc`/`List`
+    /// specializations in `UnitTypeTable`.
+    fn materialize_enum_payload_types(
+        &mut self,
+        limit: usize,
+    ) -> Result<(), CompilationUnitTypeError> {
+        let mut concrete = ConcreteTypes::for_closed_arguments();
+        let owner_count = self.signatures.types().len();
+        let mut pending = std::collections::VecDeque::new();
+        let mut queued = BTreeSet::new();
+        for index in 0..owner_count {
+            let owner_type = UnitTypeId::new(index);
+            if matches!(
+                self.signatures.types().get(owner_type),
+                Some(UnitTypeKind::Nominal { arguments, .. }) if !arguments.is_empty()
+            ) && queued.insert(owner_type)
+            {
+                pending.push_back(owner_type);
+            }
+        }
+        let mut per_decl = BTreeMap::<DeclarationId, usize>::new();
+        while let Some(owner_type) = pending.pop_front() {
+            let Some(UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            }) = self.signatures.types().get(owner_type).cloned()
+            else {
+                continue;
+            };
+            if arguments.is_empty() {
+                continue;
+            }
+            let Some(nominal) = self
+                .signatures
+                .declaration(declaration)
+                .and_then(|signature| signature.nominal())
+                .cloned()
+            else {
+                continue;
+            };
+            if nominal.kind() != NominalKind::EnumClass
+                || nominal.type_parameters().len() != arguments.len()
+            {
+                continue;
+            }
+            let mut is_concrete = true;
+            for &argument in &arguments {
+                is_concrete &= concrete.is_concrete(self.signatures.types(), argument)?;
+            }
+            if !is_concrete {
+                continue;
+            }
+            let count = per_decl.entry(declaration).or_default();
+            if *count >= limit {
+                continue;
+            }
+            *count += 1;
+            let substitutions = nominal
+                .type_parameters()
+                .iter()
+                .copied()
+                .zip(arguments.iter().copied())
+                .collect::<BTreeMap<_, _>>();
+            let before = self.signatures.types().len();
+            for case in nominal.enum_cases() {
+                for payload in case.payloads() {
+                    let _ = self.substitute_type(payload.ty(), &substitutions)?;
+                }
+            }
+            let after = self.signatures.types().len();
+            for index in before..after {
+                let next_type = UnitTypeId::new(index);
+                if matches!(
+                    self.signatures.types().get(next_type),
+                    Some(UnitTypeKind::Nominal { arguments, .. }) if !arguments.is_empty()
+                ) && queued.insert(next_type)
+                {
+                    pending.push_back(next_type);
+                }
+            }
+        }
         Ok(())
     }
 

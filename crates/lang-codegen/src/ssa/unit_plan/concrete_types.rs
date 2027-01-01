@@ -145,6 +145,7 @@ pub(crate) fn resolve_concrete_type(
                 | IntrinsicTypeConstructor::List
                 | IntrinsicTypeConstructor::MutableList
                 | IntrinsicTypeConstructor::Rc
+                | IntrinsicTypeConstructor::Box
                 | IntrinsicTypeConstructor::Map
                 | IntrinsicTypeConstructor::MutableMap
         ) && contains_type_parameter(typed, kind) =>
@@ -281,13 +282,7 @@ pub(crate) fn resolve_enum_runtime_payload_types(
             case.payloads()
                 .iter()
                 .map(|payload| {
-                    resolve_direct_type_argument(
-                        typed,
-                        payload.ty(),
-                        &substitutions,
-                        None,
-                        payload.span(),
-                    )
+                    resolve_type_argument(typed, payload.ty(), &substitutions, None, payload.span())
                 })
                 .collect()
         })

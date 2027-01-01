@@ -300,3 +300,27 @@ fun main(): Unit {
         b"8 9\nstep 1\nyes 2\nstep 3\n1 3\nfalse\nyes 0\nstep 6\ntrue\n",
     );
 }
+
+#[test]
+fn elvis_in_string_concat_right_runs_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun maybe(b: Boolean): String? = if (b) "ok" else null
+
+fun call(f: (Boolean) -> String?): String = (f(true) ?: "x") + ":" + (f(false) ?: "none")
+
+fun earlyExit(b1: Boolean, b2: Boolean): String =
+    (maybe(b1) ?: "x") + ":" + (maybe(b2) ?: return "early")
+
+fun main(): Unit {
+    println(call({ b -> if (b) "ok" else null }))
+    println((maybe(true) ?: "x") + ":" + (maybe(false) ?: "none"))
+    println((maybe(true) ?: "x") + (maybe(false) ?: "none"))
+    println("p:" + ((maybe(true) ?: "x") + ":" + (maybe(false) ?: "y")))
+    println(earlyExit(true, true))
+    println(earlyExit(true, false))
+    println(earlyExit(false, true))
+}
+"#,
+        b"ok:none\nok:none\noknone\np:ok:y\nok:ok\nearly\nx:ok\n",
+    );
+}
