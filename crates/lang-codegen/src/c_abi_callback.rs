@@ -121,13 +121,26 @@ impl CCallbackSignature {
             })
     }
 
-    /// Renders the C function-pointer parameter declaration `ret (*name)(..., void *user_data)`.
+    /// Renders the C function-pointer parameter declaration `ret (*name)(..., void *user_data)`,
+    /// disambiguating trailing parameter names so they never shadow any emitted POD or handle typedef.
     pub fn render_c_fn_ptr_param(
         &self,
         name: &str,
         pod_structs: &[CPodStructDef],
         opaque_handles: &[COpaqueHandleDef],
     ) -> String {
+        use std::collections::BTreeSet;
+
+        use super::render::fresh_c_param_name;
+
+        let mut typedef_names: BTreeSet<&str> =
+            pod_structs.iter().map(|s| s.name.as_str()).collect();
+        for h in opaque_handles {
+            typedef_names.insert(h.c_typedef.as_str());
+        }
+        let mut used_names = BTreeSet::new();
+        used_names.insert(name.to_owned());
+
         let ret_ty = if self.ret_string.is_some() {
             "int32_t"
         } else if self.ret_nullable.is_some() {
@@ -160,22 +173,28 @@ impl CCallbackSignature {
             })
             .collect();
         if self.ret_string.is_some() {
-            arg_types.push("uint8_t *out_ptr".to_owned());
-            arg_types.push("size_t out_cap".to_owned());
-            arg_types.push("size_t *out_len".to_owned());
+            let out_ptr = fresh_c_param_name("out_ptr", &typedef_names, &mut used_names);
+            let out_cap = fresh_c_param_name("out_cap", &typedef_names, &mut used_names);
+            let out_len = fresh_c_param_name("out_len", &typedef_names, &mut used_names);
+            arg_types.push(format!("uint8_t *{out_ptr}"));
+            arg_types.push(format!("size_t {out_cap}"));
+            arg_types.push(format!("size_t *{out_len}"));
         } else if let Some((struct_idx, _)) = self.ret_pod_struct {
-            arg_types.push(format!("{} *out_val", pod_structs[struct_idx].name));
+            let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
+            arg_types.push(format!("{} *{out_val}", pod_structs[struct_idx].name));
         } else if let Some((kind, _)) = self.ret_nullable {
+            let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
             match kind {
                 CCallbackNullableRet::Scalar(ty) => {
-                    arg_types.push(format!("{} *out_val", ty.c_type_name()));
+                    arg_types.push(format!("{} *{out_val}", ty.c_type_name()));
                 }
                 CCallbackNullableRet::PodStruct(struct_idx) => {
-                    arg_types.push(format!("{} *out_val", pod_structs[struct_idx].name));
+                    arg_types.push(format!("{} *{out_val}", pod_structs[struct_idx].name));
                 }
             }
         }
-        arg_types.push("void *user_data".to_owned());
+        let user_data = fresh_c_param_name("user_data", &typedef_names, &mut used_names);
+        arg_types.push(format!("void *{user_data}"));
         format!("{ret_ty} (*{name})({})", arg_types.join(", "))
     }
 
@@ -370,4 +389,89 @@ pub(crate) fn classify_callback_signature(
         ret_string,
         is_callable_view,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ssa::model::Program;
+
+    use super::{
+        CCallbackNullableRet, CCallbackParam, CCallbackParamKind, CCallbackSignature,
+        COpaqueHandleDef, CPodStructDef, CScalarType, SsaTypeId,
+    };
+
+    #[test]
+    fn render_c_fn_ptr_param_avoids_shadowing_typedefs_and_fn_name() {
+        let mut program = Program::default();
+        let module = program.add_module("cb_shadow");
+        let ty = |index| SsaTypeId { module, index };
+
+        let pods = vec![
+            CPodStructDef {
+                name: "out_val".to_owned(),
+                fields: vec![],
+                ssa_type: ty(0),
+            },
+            CPodStructDef {
+                name: "out_ptr".to_owned(),
+                fields: vec![],
+                ssa_type: ty(1),
+            },
+        ];
+        let handles = vec![COpaqueHandleDef {
+            name: "UserData".to_owned(),
+            c_typedef: "user_data".to_owned(),
+            free_symbol: "free_user_data".to_owned(),
+            ssa_type: ty(2),
+        }];
+
+        let pod_cb = CCallbackSignature {
+            params: vec![CCallbackParam {
+                kind: CCallbackParamKind::Scalar(CScalarType::Int32),
+                is_loan: false,
+                ssa_type: ty(3),
+            }],
+            ret: None,
+            ret_pod_struct: Some((0, ty(0))),
+            ret_nullable: None,
+            ret_string: None,
+            is_callable_view: true,
+        };
+        assert_eq!(
+            pod_cb.render_c_fn_ptr_param("cb_fn", &pods, &handles),
+            "void (*cb_fn)(int32_t, out_val *out_val_p, void *user_data_p)"
+        );
+
+        let str_cb = CCallbackSignature {
+            params: vec![],
+            ret: None,
+            ret_pod_struct: None,
+            ret_nullable: None,
+            ret_string: Some(ty(4)),
+            is_callable_view: true,
+        };
+        assert_eq!(
+            str_cb.render_c_fn_ptr_param("cb_fn", &pods, &handles),
+            "int32_t (*cb_fn)(uint8_t *out_ptr_p, size_t out_cap, size_t *out_len, void *user_data_p)"
+        );
+
+        let null_cb = CCallbackSignature {
+            params: vec![],
+            ret: None,
+            ret_pod_struct: None,
+            ret_nullable: Some((CCallbackNullableRet::Scalar(CScalarType::Char), ty(5))),
+            ret_string: None,
+            is_callable_view: true,
+        };
+        assert_eq!(
+            null_cb.render_c_fn_ptr_param("cb_fn", &pods, &handles),
+            "bool (*cb_fn)(uint32_t *out_val_p, void *user_data_p)"
+        );
+        assert!(null_cb.has_bool_return());
+        assert!(null_cb.needs_stdbool());
+        assert!(null_cb.needs_unicode_check());
+        assert!(!null_cb.needs_stddef());
+        assert!(str_cb.needs_stddef());
+        assert!(!str_cb.has_bool_return());
+    }
 }

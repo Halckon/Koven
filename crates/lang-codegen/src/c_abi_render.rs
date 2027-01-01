@@ -7,7 +7,7 @@ use super::{
     CPodFieldType, CPodStructDef, CResultPlan, symbols,
 };
 
-fn fresh_c_param_name(
+pub(super) fn fresh_c_param_name(
     base: &str,
     typedef_names: &BTreeSet<&str>,
     used: &mut BTreeSet<String>,
