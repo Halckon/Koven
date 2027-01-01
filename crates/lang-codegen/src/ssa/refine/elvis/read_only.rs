@@ -81,7 +81,7 @@ fn reads(
             right,
             ..
         } => {
-            let compares = matches!(
+            let borrows_operands = matches!(
                 operator,
                 BinaryOperator::Equal
                     | BinaryOperator::NotEqual
@@ -89,8 +89,22 @@ fn reads(
                     | BinaryOperator::LessEqual
                     | BinaryOperator::Greater
                     | BinaryOperator::GreaterEqual
-            );
-            next(*left, compares) && next(*right, compares)
+                    | BinaryOperator::In
+                    | BinaryOperator::NotIn
+            ) || (*operator == BinaryOperator::Add
+                && inputs
+                    .typed
+                    .expression_type(id)
+                    .and_then(|ty| inputs.concrete(ty))
+                    .is_some_and(|ty| {
+                        matches!(
+                            inputs.typed.types().get(ty),
+                            Some(lang_frontend::type_checking::UnitTypeKind::Builtin(
+                                lang_frontend::type_checking::BuiltinType::String
+                            ))
+                        )
+                    }));
+            next(*left, borrows_operands) && next(*right, borrows_operands)
         }
         Expression::Call { arguments, .. } => {
             let Some(call) = inputs.typed.call(id) else {

@@ -959,3 +959,25 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_read_only_fallback_allows_membership_and_string_concat() {
+    assert_both_native_entries(
+        r#"
+fun main(): Unit {
+    val m = mapOf("a" to 1)
+    val xs = listOf(1, 2, 3)
+    val s = "hi"
+    val ob: Boolean? = null
+    val oi: Int? = null
+    val b1 = ob ?: ("a" in m)
+    val b2 = ob ?: (2 in xs)
+    val b3 = ob ?: (4 !in xs)
+    val n = oi ?: (s + "!").length
+    val b4 = ob ?: ((s + "!") == "hi!")
+    println("${b1} ${b2} ${b3} ${n} ${b4} ${m.size} ${xs.size} ${s}")
+}
+"#,
+        b"true true true 3 true 1 3 hi\n",
+    );
+}
