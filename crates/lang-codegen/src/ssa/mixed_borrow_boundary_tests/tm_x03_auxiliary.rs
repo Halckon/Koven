@@ -245,6 +245,44 @@ fn tm_x03_non_source_exclusive_handoff_ordinary_both_layouts() {
             "TM-X03 rooted={rooted}: FE clean; return={ret:?}, call={id:?}, source={source:?}, auxiliary CallReturn End={aux:?}, binding={binding:?}, result End={end:?}"
         );
 
+        // Compare the raw FE publication to the indexed lowering receipt.
+        // These observations are not an admission or a successful SSA result.
+        let return_point = UnitDropPoint::CallReturn(id);
+        println!(
+            "TM-X03 CallReturn inventory: drops={:?}, conditional_drops={:?}, binding_ends={:?}, loans={:?}, direct_ends={:?}, deliveries={:?}",
+            product
+                .drops()
+                .iter()
+                .filter(|row| row.point() == return_point)
+                .collect::<Vec<_>>(),
+            product
+                .conditional_receiver_drops()
+                .iter()
+                .filter(|row| row.point() == return_point)
+                .collect::<Vec<_>>(),
+            product
+                .borrow_results()
+                .ends()
+                .iter()
+                .filter(|row| row.point() == return_point)
+                .collect::<Vec<_>>(),
+            product
+                .loans()
+                .iter()
+                .filter(|row| row.call() == id)
+                .collect::<Vec<_>>(),
+            product
+                .direct_call_loan_ends()
+                .iter()
+                .filter(|row| row.loan().call() == id)
+                .collect::<Vec<_>>(),
+            product
+                .value_deliveries()
+                .iter()
+                .filter(|row| row.call() == id)
+                .collect::<Vec<_>>(),
+        );
+
         // One actual ordinary lower; no second route, SSA or LLVM fabricated.
         let ((lowered, routes), visited) =
             route_gate_trace::observe_partial(&[view_span, entry_span], || {

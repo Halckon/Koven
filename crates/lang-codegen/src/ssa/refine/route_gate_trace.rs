@@ -130,6 +130,15 @@ pub(in crate::ssa) fn enable_x03(scope: Span) {
     });
 }
 
+/// Avoid evaluating diagnostic-only queries for other traces and tests.
+pub(in crate::ssa) fn x03_enabled(scope: Span) -> bool {
+    TRACE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|trace| trace.x03_scope == Some(scope))
+    })
+}
+
 pub(in crate::ssa) fn x03_stage(
     scope: Span,
     point: Option<Span>,

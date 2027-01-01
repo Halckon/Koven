@@ -482,6 +482,55 @@ impl RefineInputs<'_> {
                 .value_delivery_rows(call, i.owned.value_deliveries())
                 .is_empty()
         {
+            // Observe the actual indexed lowering facts only on rejection,
+            // keeping the ordinary admission and its short-circuit order intact.
+            #[cfg(test)]
+            if super::super::route_gate_trace::x03_enabled(i.span) {
+                for (stage, accepted) in [
+                    (
+                        "call-return-no-drops",
+                        index
+                            .emission_rows(return_point, i.owned.drops())
+                            .is_empty(),
+                    ),
+                    (
+                        "call-return-no-conditional-drops",
+                        index
+                            .first_conditional_emission(
+                                return_point,
+                                i.owned.conditional_receiver_drops(),
+                            )
+                            .is_none(),
+                    ),
+                    (
+                        "call-return-no-binding-ends",
+                        index
+                            .binding_end_rows(return_point, i.owned.borrow_results().ends())
+                            .is_empty(),
+                    ),
+                    (
+                        "call-return-exact-two-loans",
+                        index.call_loan_count(call, loans) == 2,
+                    ),
+                    (
+                        "call-return-no-direct-ends",
+                        index.direct_call_end_count(call, i.owned.direct_call_loan_ends()) == 0,
+                    ),
+                    (
+                        "call-return-no-value-deliveries",
+                        index
+                            .value_delivery_rows(call, i.owned.value_deliveries())
+                            .is_empty(),
+                    ),
+                ] {
+                    super::super::route_gate_trace::x03_stage(
+                        i.span,
+                        Some(node.span()),
+                        stage,
+                        accepted,
+                    );
+                }
+            }
             return None;
         }
         #[cfg(test)]
