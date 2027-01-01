@@ -47,7 +47,10 @@ fn ordinary_scalar_bare_loop_routes_without_nullable_anchor() {
 // route override, synthetic proof or additional production admission.
 fn check_copyable_loop(long: bool, bare: bool, rooted: bool) {
     use crate::ssa::{
-        model::{EntityId, Operation, Origin, SsaTypeKind, TerminatorKind},
+        model::{
+            CheckedArithmeticOperator, EntityId, FloatOperator, Operation, Origin, SsaTypeKind,
+            TerminatorKind,
+        },
         refine::observe_routing,
         unit_lower::lower_scalar_unit_with_entry,
         unit_lower_test_support::{analyze, parsed},
@@ -149,37 +152,49 @@ fn check_copyable_loop(long: bool, bare: bool, rooted: bool) {
         bits: 32,
         signed: true,
     };
-    let mut real_control = false;
-    let mut real_carrier = false;
+    let mut control_updates = 0;
+    let mut carrier_updates = 0;
+    let mut early_updates = 0;
+    let add_step = format!("total + {step}");
+    let add_early = format!("total + {early}");
     for row in &function.instructions {
-        match row.operation {
-            Operation::CheckedArithmetic { left, right, .. } => {
-                if scalar_kind(left) == Some(&int) && scalar_kind(right) == Some(&int) {
-                    real_control = true;
-                }
-                if long
-                    && scalar_kind(left) == Some(&expected)
-                    && scalar_kind(right) == Some(&expected)
-                {
-                    real_carrier = true;
-                }
-            }
+        let (left, right, float) = match row.operation {
+            Operation::CheckedArithmetic {
+                operator: CheckedArithmeticOperator::Add,
+                left,
+                right,
+            } => (left, right, false),
             Operation::FloatArithmetic {
+                operator: FloatOperator::Add,
                 left,
                 right: Some(right),
-                ..
-            } if !long => {
-                if scalar_kind(left) == Some(&expected) && scalar_kind(right) == Some(&expected) {
-                    real_carrier = true;
-                }
-            }
+            } => (left, right, true),
             Operation::Drop { .. } => panic!("Copyable scalar loop must not drop an owner"),
-            _ => {}
+            _ => continue,
+        };
+        let at = row.origin.span();
+        assert_eq!(at.source_id(), sid);
+        let spelling = sources.slice(at).unwrap();
+        if spelling == "i + 1" {
+            assert!(!float);
+            assert_eq!(scalar_kind(left), Some(&int));
+            assert_eq!(scalar_kind(right), Some(&int));
+            control_updates += 1;
+        } else if spelling == add_step || spelling == add_early {
+            assert_eq!(float, !long);
+            assert_eq!(scalar_kind(left), Some(&expected));
+            assert_eq!(scalar_kind(right), Some(&expected));
+            if spelling == add_step {
+                carrier_updates += 1;
+            } else {
+                early_updates += 1;
+            }
         }
     }
-    assert!(
-        real_control && real_carrier,
-        "separate actual arithmetic types"
+    assert_eq!(
+        (control_updates, carrier_updates, early_updates),
+        (1, 1, 1),
+        "separate source-qualified control, body carrier and early-return arithmetic"
     );
     let mut returns = 0;
     let mut branches = 0;
