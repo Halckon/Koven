@@ -21,10 +21,13 @@ use crate::{
 /// Only the two newly authorized Copyable result representations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NamedNumericLoanResult {
+    /// Builtin signed 64-bit integer.
     Long,
+    /// Builtin 32-bit floating-point value.
     Float,
 }
 
+/// Classify only the exact supported builtin Copyable result types.
 pub fn named_numeric_loan_result(
     typed: &CompilationUnitTypes,
     ty: UnitTypeId,
@@ -42,10 +45,15 @@ pub fn named_numeric_loan_result(
 /// Actual authored callee identity and bounded syntax, not a receipt.
 #[derive(Clone, Copy, Debug)]
 pub struct NamedNumericLoanCallee {
+    /// Authored declaration root in the verified source AST.
     pub item: ItemId,
+    /// Source-qualified identity of the sole Borrow String formal.
     pub formal: UnitSymbolId,
+    /// Exact authored function span in the verified source.
     pub scope: Span,
+    /// Authored expressions in control, condition, true arm, false arm order.
     pub expressions: [ExpressionId; 4],
+    /// Authored branch statements in true, false order.
     pub branches: [StatementId; 2],
 }
 
