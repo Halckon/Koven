@@ -16,6 +16,13 @@ struct Row {
     factory: Vec<(Span, &'static str, bool)>,
     callbacks: Vec<&'static str>,
     expression_field_output: Vec<bool>,
+    tm03b_string_driver: Vec<bool>,
+    l01_float_loop: Vec<bool>,
+    non_last_planner: Vec<(
+        lang_frontend::type_checking::UnitExpressionId,
+        &'static str,
+        bool,
+    )>,
 }
 struct Observation {
     expected: Vec<Key>,
@@ -125,6 +132,88 @@ pub(in crate::ssa) fn assert_expression_field_output(scope: Span, accepted: bool
             assert!(
                 !values.contains(&true),
                 "adjacent source must not use new expression admission: {values:?}"
+            );
+        }
+    });
+}
+
+pub(in crate::ssa) fn tm03b_string_driver(span: Span, accepted: bool) {
+    record(span, |row| row.tm03b_string_driver.push(accepted));
+}
+
+pub(in crate::ssa) fn assert_tm03b_string_driver(span: Span, expected: bool) {
+    TRACE.with(|slot| {
+        let slot = slot.borrow();
+        let trace = slot.as_ref().expect("actual scoped route observation");
+        let row = trace.rows.get(&span).expect("actual caller entry");
+        if expected {
+            assert_eq!(
+                row.tm03b_string_driver,
+                [true],
+                "one actual new family admission: {row:?}"
+            );
+        } else {
+            assert!(
+                !row.tm03b_string_driver.contains(&true),
+                "adjacent source must not use the new family: {row:?}"
+            );
+        }
+    });
+}
+
+/// Test-only recording of the original planner visit. The source-qualified
+/// expression identity accompanies the actual span; this is not a precheck.
+pub(in crate::ssa) fn non_last_planner_gate(
+    span: Span,
+    call: lang_frontend::type_checking::UnitExpressionId,
+    stage: &'static str,
+    accepted: bool,
+) {
+    record(span, |row| {
+        row.non_last_planner.push((call, stage, accepted))
+    });
+}
+
+pub(in crate::ssa) fn assert_non_last_planner_sites(
+    sites: &[(Span, lang_frontend::type_checking::UnitExpressionId)],
+) {
+    TRACE.with(|slot| {
+        let slot = slot.borrow();
+        let trace = slot.as_ref().expect("actual scoped route observation");
+        for &(span, call) in sites {
+            let Some(row) = trace.rows.get(&span) else {
+                continue; // A genuinely unvisited stage is left absent.
+            };
+            let mut stages = std::collections::BTreeSet::new();
+            for &(actual, stage, _) in &row.non_last_planner {
+                assert_eq!(actual, call, "actual source-qualified planner call");
+                assert!(
+                    stages.insert(stage),
+                    "duplicate actual planner stage {stage} at {span:?}"
+                );
+            }
+        }
+    });
+}
+
+pub(in crate::ssa) fn l01_float_loop(span: Span, accepted: bool) {
+    record(span, |row| row.l01_float_loop.push(accepted));
+}
+
+pub(in crate::ssa) fn assert_l01_float_loop(span: Span, expected: bool) {
+    TRACE.with(|slot| {
+        let slot = slot.borrow();
+        let trace = slot.as_ref().expect("actual scoped route observation");
+        let visits = trace
+            .rows
+            .get(&span)
+            .map_or(&[][..], |row| row.l01_float_loop.as_slice());
+        if expected {
+            assert_eq!(visits, [true], "one actual narrow Float loop admission");
+        } else {
+            assert!(
+                !visits.contains(&true),
+                "adjacent source not admitted by Float loop family: {visits:?}"
             );
         }
     });

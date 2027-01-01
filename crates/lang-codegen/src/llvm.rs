@@ -1,6 +1,8 @@
 //! LLVM 21 / Inkwell 兼容边界。
 
 mod adapter;
+#[cfg(feature = "project-route-observation-test-support")]
+pub(crate) use adapter::module_lowering::p003_compile_only::verify_without_native_entry;
 mod aggregate {
     //! First-class aggregate value operation lowering。
 

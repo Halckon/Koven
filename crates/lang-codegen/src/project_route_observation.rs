@@ -1,5 +1,8 @@
 //! Nondefault test-only evidence from the actual Project object transaction.
 //! No production CLI surface, alternate lowering entry, or route decision.
+mod p003_compile_only;
+pub use p003_compile_only::{PollCompileReceipt, verify_original_poll};
+
 use crate::{
     llvm::entry::NativeEntryPlan,
     ssa::model::{Function, FunctionId, Operation, Origin, Program},
@@ -210,7 +213,7 @@ enum Phase {
 
 struct Scope {
     phase: Phase,
-    object: PathBuf,
+    object: Option<PathBuf>,
     source_registry: Option<(DeclarationId, Vec<SourceReceipt>)>,
     lambdas: HashMap<Span, usize>,
     planned: BTreeMap<FunctionId, SourceEvidence>,
@@ -252,6 +255,18 @@ pub fn observe_project_object<T, E>(
     object: &Path,
     emit: impl FnOnce() -> Result<T, E>,
 ) -> (Result<T, E>, Option<ProjectObjectReceipt>) {
+    let (result, scope) = capture_scope(Some(object.to_owned()), emit);
+    let receipt = if result.is_ok() && scope.cleanly_published() {
+        scope.published
+    } else {
+        None
+    };
+    (result, receipt)
+}
+
+// Private scoped observation shared by the existing actual object transaction
+// and the feature-only non-publishing P0-03 compile check.
+fn capture_scope<T>(object: Option<PathBuf>, observe: impl FnOnce() -> T) -> (T, Scope) {
     ACTIVE.with(|slot| {
         let mut slot = slot.borrow_mut();
         if let Some(active) = slot.as_mut() {
@@ -266,7 +281,7 @@ pub fn observe_project_object<T, E>(
         let invalid = false;
         *slot = Some(Scope {
             phase: Phase::Idle,
-            object: object.to_owned(),
+            object,
             source_registry: None,
             lambdas: HashMap::new(),
             planned: BTreeMap::new(),
@@ -285,16 +300,11 @@ pub fn observe_project_object<T, E>(
         }
     }
     let _reset = Reset;
-    let result = emit();
+    let result = observe();
     let scope = ACTIVE
         .with(|slot| slot.take())
         .expect("active Project observation");
-    let receipt = if result.is_ok() && scope.cleanly_published() {
-        scope.published
-    } else {
-        None
-    };
-    (result, receipt)
+    (result, scope)
 }
 
 fn with_scope(f: impl FnOnce(&mut Scope)) {
@@ -548,10 +558,14 @@ pub(crate) fn emitted(program: &Program, entry: NativeEntryPlan, sibling: &Path,
             scope.invalid = true;
             return;
         }
+        let Some(object_path) = scope.object.clone() else {
+            scope.invalid = true;
+            return;
+        };
         scope.staged = Some((
             sibling.to_owned(),
             ProjectObjectReceipt {
-                object_path: scope.object.clone(),
+                object_path,
                 object_bytes: bytes.to_vec(),
                 entry: identity(entry),
                 entry_declaration: declaration,
@@ -573,7 +587,10 @@ pub(crate) fn published(sibling: &Path, object: &Path) {
             scope.invalid = true;
             return;
         };
-        if staged_path != sibling || scope.object != object || scope.published.is_some() {
+        if staged_path != sibling
+            || scope.object.as_deref() != Some(object)
+            || scope.published.is_some()
+        {
             scope.invalid = true;
             return;
         }

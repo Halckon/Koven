@@ -50,6 +50,7 @@ use scalar_text::control;
 mod channel;
 mod tagged;
 mod thread;
+mod tm_x01_conditional;
 #[cfg(test)]
 pub(super) mod trim_gate_probe;
 use super::{RefineBody, RefineInputs};
@@ -72,6 +73,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tagged::receiver;
 struct Checker<'i, 'a> {
     inputs: &'i RefineInputs<'a>,
+    flattened_remove_roots: std::cell::OnceCell<map::FlattenedRemoveRoots>,
     vpl_call: Option<UnitExpressionId>,
     /// Parameters and locals declared so far, with whether they are `var`.
     indexed_member_list_owners: BTreeSet<UnitSymbolId>,
@@ -439,7 +441,12 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                 || checker.bounded_result_temporary_borrows().is_some()
                 || checker.bounded_constructed_generic_borrow().is_some()
                 || checker.linear_scalar_body()
+                || checker.closed_named_numeric_callee().is_some()
+                || checker.closed_float_scalar_loop()
+                || checker.tm_x01_conditional()
+                || checker.r08_string_conditional_driver().is_some()
                 || checker.literal_or_same_root_string_driver()
+                || checker.tm03b_owned_literal_string_driver()
                 || checker.r05_owner_driver()
                 || checker.borrowed_receiver_field_arithmetic().is_some()
                 || checker.constructed_receiver_scalar_condition().is_some()
@@ -554,6 +561,7 @@ impl<'i, 'a> Checker<'i, 'a> {
     ) -> Self {
         Self {
             inputs,
+            flattened_remove_roots: std::cell::OnceCell::new(),
             vpl_call: None,
             indexed_member_list_owners: BTreeSet::new(),
             known,

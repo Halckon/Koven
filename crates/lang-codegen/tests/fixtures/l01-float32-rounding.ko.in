@@ -1,0 +1,12 @@
+fun f(limit: Int, mode: Int): Float {
+    var i = 0
+    var total = 16777216.0f
+    while (i < limit) {
+        i = i + 1
+        if (i == 2) { continue }
+        total = total + 1.0f
+        if (mode == 2) { return total + 1f }
+        if (mode == 1) { break }
+    }
+    return total
+}

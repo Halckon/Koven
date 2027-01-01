@@ -1,4 +1,6 @@
 mod forwarding_phis;
+#[cfg(feature = "project-route-observation-test-support")]
+pub(in crate::llvm) mod p003_compile_only;
 
 use std::path::Path;
 

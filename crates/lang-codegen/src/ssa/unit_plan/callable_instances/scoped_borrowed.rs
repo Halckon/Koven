@@ -289,6 +289,27 @@ impl Evidence {
 }
 
 impl CallablePlanner<'_> {
+    #[cfg(test)]
+    fn observe_non_last_planner(
+        &self,
+        call: UnitExpressionId,
+        stage: &'static str,
+        accepted: bool,
+    ) {
+        if let Some(node) = self
+            .parsed
+            .get(call.source_unit().index())
+            .and_then(|parsed| parsed.ast().expressions().get(call.expression()).ok())
+        {
+            crate::ssa::refine::route_gate_trace::non_last_planner_gate(
+                node.span(),
+                call,
+                stage,
+                accepted,
+            );
+        }
+    }
+
     /// Record the proof only alongside an already frozen direct dispatch.
     /// Missing proof never authorizes the exclusive capture in the ordinary ABI.
     pub(super) fn freeze_borrowed_callback_custody(
@@ -296,10 +317,15 @@ impl CallablePlanner<'_> {
         caller: SourceToken,
         call: &UnitCallDescriptor,
     ) {
-        let Some(proof) = self.borrowed_callback_custody(caller, call) else {
+        let proof = self.borrowed_callback_custody(caller, call);
+        let site = call.expression();
+        #[cfg(test)]
+        self.observe_non_last_planner(site, "custody-proof", proof.is_some());
+        let Some(proof) = proof else {
+            #[cfg(test)]
+            self.observe_non_last_planner(site, "custody-published", false);
             return;
         };
-        let site = call.expression();
         self.plan
             .borrowed_callback_formation
             .entry((caller, proof.formation))
@@ -312,6 +338,8 @@ impl CallablePlanner<'_> {
         self.plan
             .borrowed_callback_custody
             .insert((caller, site), proof);
+        #[cfg(test)]
+        self.observe_non_last_planner(site, "custody-published", true);
     }
 
     fn borrowed_callback_custody(
@@ -485,30 +513,31 @@ impl CallablePlanner<'_> {
             }
             let (source_unit, span) = (template.source_unit, template.span);
             let mut visited = BTreeSet::from([worker.target()]);
-            let (invokes, forwards, initializer) =
-                match self.formal_tree(source_unit, span, formal, 0, &mut visited) {
-                    Some((invokes, forwards)) if (!list && !string) || forwards.is_empty() => {
-                        (invokes, forwards, None)
+            let tree = self.formal_tree(source_unit, span, formal, 0, &mut visited);
+            #[cfg(test)]
+            self.observe_non_last_planner(site, "formal-tree-accepted", tree.is_some());
+            let (invokes, forwards, initializer) = match tree {
+                Some((invokes, forwards)) if (!list && !string) || forwards.is_empty() => {
+                    (invokes, forwards, None)
+                }
+                None if list => {
+                    if captures.keys().any(|&s| {
+                        !self
+                            .typed
+                            .symbol_type(s)
+                            .is_some_and(|ty| self.scalar_primitive(ty))
+                    }) {
+                        return None;
                     }
-                    None if list => {
-                        if captures.keys().any(|&s| {
-                            !self
-                                .typed
-                                .symbol_type(s)
-                                .is_some_and(|ty| self.scalar_primitive(ty))
-                        }) {
-                            return None;
-                        }
-                        let (constructor, lambda, invoke) =
-                            self.list_initializer(worker, formal)?;
-                        (
-                            BTreeSet::from([invoke]),
-                            Vec::new(),
-                            Some((constructor, lambda)),
-                        )
-                    }
-                    _ => return None,
-                };
+                    let (constructor, lambda, invoke) = self.list_initializer(worker, formal)?;
+                    (
+                        BTreeSet::from([invoke]),
+                        Vec::new(),
+                        Some((constructor, lambda)),
+                    )
+                }
+                _ => return None,
+            };
             if forwards.iter().any(|hop| hop.suffix.is_some())
                 && (extension
                     || template.source_unit != site.source_unit()
@@ -779,7 +808,17 @@ impl CallablePlanner<'_> {
                 if visited.len() != 1 {
                     return None;
                 }
-                Some(self.non_last_borrow_suffix(*visited.first()?, formal, call_id, target)?)
+                #[cfg(test)]
+                self.observe_non_last_planner(call_id, "non-last-attempt", true);
+                let result =
+                    self.non_last_borrow_suffix(*visited.first()?, formal, call_id, target);
+                #[cfg(test)]
+                self.observe_non_last_planner(
+                    call_id,
+                    "non-last-suffix-accepted",
+                    result.is_some(),
+                );
+                Some(result?)
             } else {
                 return None;
             };

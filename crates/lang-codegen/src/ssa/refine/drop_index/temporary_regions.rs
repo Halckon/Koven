@@ -44,3 +44,30 @@ impl RefineDropIndex {
             .map_or(&[], Vec::as_slice)
     }
 }
+
+/// P3 complete region ordinals preserve multiplicity and original catalog ownership.
+impl RefineDropIndex {
+    pub(in crate::ssa::refine) fn named_region_rows(
+        &self,
+        callable: UnitItemId,
+        observations: &[UnitLoanActionObservation],
+    ) -> &[(usize, usize)] {
+        self.named_regions
+            .get_or_init(|| {
+                let mut rows = Rows::new();
+                for (catalog, observation) in observations.iter().enumerate() {
+                    for (ordinal, region) in observation.regions().iter().enumerate() {
+                        if region.protocol_version() == 3
+                            && region.coverage() == UnitLoanActionCoverage::Complete
+                            && let Some(item) = region.callable()
+                        {
+                            rows.entry(item).or_default().push((catalog, ordinal));
+                        }
+                    }
+                }
+                rows
+            })
+            .get(&callable)
+            .map_or(&[], Vec::as_slice)
+    }
+}

@@ -2,6 +2,7 @@
 //! `IntRange`/`LongRange` value operations, and `String.clone()` (SPEC-0371).
 mod abandoned_call_prefix;
 mod entry_owner_return;
+mod float_loop;
 mod guarded_string_return;
 mod receiver_routes;
 mod safe_clone;

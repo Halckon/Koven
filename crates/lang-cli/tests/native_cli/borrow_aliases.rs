@@ -265,3 +265,14 @@ fn an_alias_keeps_its_source_borrowed() {
         }
     }
 }
+
+/// Exact TM-X03 source; only entry spelling changes for the existing CLI harness.
+#[test]
+fn unrelated_inout_handoff_keeps_borrow_result_and_allows_replacement() {
+    const RAW: &str =
+        include_str!("../../../lang-codegen/tests/fixtures/mixed_borrow/non_source_inout.ko");
+    assert_eq!(RAW.matches("fun entry()").count(), 1);
+    let source = RAW.replacen("fun entry()", "fun main()", 1);
+    assert_eq!(source.replacen("fun main()", "fun entry()", 1), RAW);
+    assert_both_native_entries(&source, b"kept\nchanged\nkept\n");
+}

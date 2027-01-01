@@ -125,6 +125,15 @@ fun f2(b: Boolean): Unit { println("t") }"#,
     ]);
 }
 
+/// Same ordinary persistent-root writer as the Double capture above, using Float32.
+#[test]
+fn bound_float_writer_updates_its_root_both_entries() {
+    both(&[(
+        r#"fun main() { var d = 1.5f; val f = { d = d * 2.0f }; f(); f(); println("${d}") }"#,
+        "6.0\n",
+    )]);
+}
+
 /// 一个闭包可写、只读混合捕获多个根；先后形成的闭包各自独占一段时间。
 #[test]
 fn one_closure_mixes_writable_and_shared_captures() {

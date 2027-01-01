@@ -2,12 +2,12 @@
 use super::{SymbolKind, UnitSource, generated_routes, observe};
 use crate::ssa::model::{
     EntityId, EntityType, Function, FunctionId, Instruction, LoanKind, Operation, Origin,
-    ScalarConstant,
+    ScalarConstant, SsaTypeKind,
 };
 use lang_frontend::{
     ownership_checking::{LoanKind as CheckedLoanKind, UnitClosureCaptureSource, UnitLoanTarget},
     parser::Expression,
-    type_checking::{UnitCallTarget, UnitCallableTarget, UnitExpressionId},
+    type_checking::{BuiltinType, UnitCallTarget, UnitCallableTarget, UnitExpressionId},
 };
 
 const CLI: &str = include_str!(concat!(
@@ -30,6 +30,7 @@ fn source() -> &'static str {
         .0;
     assert_eq!(raw.len(), 299);
     assert_eq!(&raw[162..178], "helper(step, xs)");
+    assert_eq!(raw.find("{ x -> calls = calls + 1;"), Some(241));
     raw
 }
 
@@ -144,11 +145,110 @@ fn literal_list(function: &Function, list: EntityId, unit: &UnitSource) -> Optio
 }
 
 #[test]
-#[ignore = "RCB07 exact original two-layout actual source / private SSA witness"]
 fn non_last_callback_forward_uses_actual_incoming_suffix_and_hidden_capture_once() {
+    check(source(), BuiltinType::Int, &[true, false]);
+}
+
+// TM06a: keep the original function bodies, hidden capture, callback
+// parameter and List<Int> suffix; only change the Copyable result/accumulator.
+fn adapted(result: &str, zero: &str, convert: &str) -> String {
     let raw = source();
-    for analyze in [UnitSource::analyze_rooted, UnitSource::analyze] {
-        let unit = analyze("non-last.ko", raw).expect("original legal source");
+    assert_eq!(raw.matches("step: (Int) -> Int").count(), 2);
+    assert_eq!(raw.matches("): Int").count(), 2);
+    assert_eq!(raw.matches("var t = 0;").count(), 1);
+    assert_eq!(raw.matches("; x };").count(), 1);
+    raw.replace("step: (Int) -> Int", &format!("step: (Int) -> {result}"))
+        .replace("): Int", &format!("): {result}"))
+        .replace("var t = 0;", &format!("var t = {zero};"))
+        .replace("; x };", &format!("; x.{convert}() }};"))
+}
+
+fn result_kind(expected: BuiltinType) -> SsaTypeKind {
+    match expected {
+        BuiltinType::Int => SsaTypeKind::Integer {
+            bits: 32,
+            signed: true,
+        },
+        BuiltinType::Long => SsaTypeKind::Integer {
+            bits: 64,
+            signed: true,
+        },
+        BuiltinType::Float => SsaTypeKind::Float32,
+        _ => panic!("only the three Copyable numeric cases"),
+    }
+}
+
+#[test]
+fn tm06a_long_memory() {
+    check(
+        &adapted("Long", "0L", "toLong"),
+        BuiltinType::Long,
+        &[false],
+    );
+}
+
+#[test]
+fn tm06a_long_project() {
+    check(&adapted("Long", "0L", "toLong"), BuiltinType::Long, &[true]);
+}
+
+#[test]
+fn tm06a_float_memory() {
+    check(
+        &adapted("Float", "0.0f", "toFloat"),
+        BuiltinType::Float,
+        &[false],
+    );
+}
+
+#[test]
+fn tm06a_float_project() {
+    check(
+        &adapted("Float", "0.0f", "toFloat"),
+        BuiltinType::Float,
+        &[true],
+    );
+}
+
+fn check(raw: &str, expected: BuiltinType, layouts: &[bool]) {
+    check_with_names(raw, expected, layouts, false);
+}
+
+#[test]
+fn tm06a_renamed_numeric_forward_both_layouts() {
+    for (result, zero, convert, expected) in [
+        ("Long", "0L", "toLong", BuiltinType::Long),
+        ("Float", "0.0f", "toFloat", BuiltinType::Float),
+    ] {
+        let raw = adapted(result, zero, convert)
+            .replace("helper", "collectSum")
+            .replace("outer", "relaySum")
+            .replace("step", "convert")
+            .replace("xs", "items");
+        check_with_names(&raw, expected, &[false, true], true);
+    }
+}
+
+fn check_with_names(raw: &str, expected: BuiltinType, layouts: &[bool], renamed: bool) {
+    let (helper_name, outer_name, callback_name, list_name) = if renamed {
+        ("collectSum", "relaySum", "convert", "items")
+    } else {
+        ("helper", "outer", "step", "xs")
+    };
+    let relay_spelling = format!("{helper_name}({callback_name}, {list_name})");
+    let invoke_spelling = format!("{callback_name}(x)");
+    let loop_spelling = format!("for (x in {list_name})");
+    let lambda_marker = "{ x -> calls = calls + 1;";
+    assert_eq!(raw.matches(lambda_marker).count(), 1);
+    let lambda_start = raw.find(lambda_marker).unwrap();
+    for &project in layouts {
+        println!("RCB07/TM06a {expected:?} project={project}: actual frontend");
+        let unit = if project {
+            UnitSource::analyze_rooted("non-last.ko", raw)
+        } else {
+            UnitSource::analyze("non-last.ko", raw)
+        }
+        .expect("legal same-contract source");
         unit.assert_frontend_clean();
         let names = unit.names().names();
         let source = names.index().source_units()[0].id();
@@ -157,7 +257,7 @@ fn non_last_callback_forward_uses_actual_incoming_suffix_and_hidden_capture_once
             .expressions()
             .iter()
             .filter_map(|(id, node)| {
-                (unit.sources().slice(node.span()) == Ok("helper(step, xs)"))
+                (unit.sources().slice(node.span()) == Ok(relay_spelling.as_str()))
                     .then_some(UnitExpressionId::new(source, id))
             })
             .collect::<Vec<_>>()[..]
@@ -165,10 +265,12 @@ fn non_last_callback_forward_uses_actual_incoming_suffix_and_hidden_capture_once
             panic!("exact forwarding call");
         };
         let call = unit.types().call(site).unwrap();
-        let helper = unit.declaration("helper", SymbolKind::Function);
-        let outer = unit.declaration("outer", SymbolKind::Function);
+        let helper = unit.declaration(helper_name, SymbolKind::Function);
+        let outer = unit.declaration(outer_name, SymbolKind::Function);
         let main = unit.declaration("main", SymbolKind::Function);
         assert_eq!(call.target(), UnitCallTarget::Declaration(helper));
+        let expected_type = unit.types().types().builtin(expected).unwrap();
+        assert_eq!(call.return_type(), expected_type);
         let [a, b] = call.arguments() else {
             panic!("both exact arguments");
         };
@@ -194,6 +296,7 @@ fn non_last_callback_forward_uses_actual_incoming_suffix_and_hidden_capture_once
             .unwrap()
             .callable()
             .unwrap();
+        assert_eq!(sig.return_type(), expected_type);
         let roots = [
             sig.parameters()[1].symbol().unwrap(),
             sig.parameters()[0].symbol().unwrap(),
@@ -265,7 +368,8 @@ fn non_last_callback_forward_uses_actual_incoming_suffix_and_hidden_capture_once
             .expressions()
             .iter()
             .filter_map(|(id, node)| {
-                (matches!(node.payload(), Expression::Lambda { .. }) && node.span().start() == 241)
+                (matches!(node.payload(), Expression::Lambda { .. })
+                    && node.span().start() == lambda_start)
                     .then_some((UnitExpressionId::new(source, id), node.span()))
             })
             .collect::<Vec<_>>()[..]
@@ -296,8 +400,53 @@ fn non_last_callback_forward_uses_actual_incoming_suffix_and_hidden_capture_once
             unit.sources().slice(capture_fact.reference_span()),
             Ok("calls")
         );
-        let ((lowered, routes), generated) =
-            generated_routes::observe(|| observe(|| unit.lower_entry(main)));
+        let ((lowered, routes), generated) = if expected == BuiltinType::Int {
+            // Preserve the original Int control's exact lowering invocation.
+            generated_routes::observe(|| observe(|| unit.lower_entry(main)))
+        } else {
+            let outer_calls = unit
+                .types()
+                .calls()
+                .iter()
+                .filter(|call| call.target() == UnitCallTarget::Declaration(outer))
+                .collect::<Vec<_>>();
+            let [outer_call] = outer_calls.as_slice() else {
+                panic!("one actual outer call");
+            };
+            let outer_call = outer_call.expression();
+            assert_eq!(outer_call.source_unit(), source);
+            let outer_span = ast
+                .expressions()
+                .get(outer_call.expression())
+                .unwrap()
+                .span();
+            assert!(
+                outer_span.start() <= lambda_span.start() && lambda_span.end() <= outer_span.end()
+            );
+            let forward_span = ast.expressions().get(site.expression()).unwrap().span();
+            assert_eq!(forward_span.source_id(), outer_span.source_id());
+            let (((lowered, routes), generated), visited) =
+                crate::ssa::refine::route_gate_trace::observe_partial(
+                    &[unit.declaration_span(main), forward_span, outer_span],
+                    || {
+                        let result =
+                            generated_routes::observe(|| observe(|| unit.lower_entry(main)));
+                        crate::ssa::refine::route_gate_trace::assert_non_last_planner_sites(&[
+                            (forward_span, site),
+                            (outer_span, outer_call),
+                        ]);
+                        result
+                    },
+                );
+            // This observer's visited flag counts entry/callback rows, not the new
+            // planner stages. Log it alongside the original result; never let it
+            // stand in for the existing exact generated or route assertions.
+            println!(
+                "TM06a actual lowering {expected:?} project={project}: entry-or-callback-visited={visited} result={:?}",
+                lowered.as_ref().map(|(_, id)| *id)
+            );
+            ((lowered, routes), generated)
+        };
         let (mut program, entry) = lowered.expect("actual normal Unit private forwarding");
         crate::ssa::verify::verify_program(&program).expect("ordinary immutable verifier");
         crate::llvm::render_verified_program_with_entry(&program, entry)
@@ -353,7 +502,7 @@ fn non_last_callback_forward_uses_actual_incoming_suffix_and_hidden_capture_once
             actor
         });
         assert_eq!(ordinary[2].id(), entry);
-        let expected = ordinary
+        let expected_routes = ordinary
             .iter()
             .map(|actor| {
                 let span = actor.origin.span();
@@ -361,13 +510,13 @@ fn non_last_callback_forward_uses_actual_incoming_suffix_and_hidden_capture_once
                 (actor.name.clone(), span.start(), span.end())
             })
             .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(expected.len(), 3);
+        assert_eq!(expected_routes.len(), 3);
         assert_eq!(
             routes.len(),
             1,
             "no ordinary Compatibility or unknown route: {routes:?}"
         );
-        assert_eq!(routes.get("refine"), Some(&expected));
+        assert_eq!(routes.get("refine"), Some(&expected_routes));
         println!("RCB07 actual ordinary routes={routes:?} generated={generated:?}");
         let mut ids = ordinary
             .iter()
@@ -412,7 +561,7 @@ fn non_last_callback_forward_uses_actual_incoming_suffix_and_hidden_capture_once
         assert_eq!(
             unit.sources()
                 .slice(worker.instructions[call_index].origin.span()),
-            Ok("helper(step, xs)")
+            Ok(relay_spelling.as_str())
         );
         let [site]=physical_main.instructions.iter().filter(|row|
             matches!(&row.operation,Operation::DirectCall{callee,..} if *callee==worker_id)
@@ -525,13 +674,138 @@ fn non_last_callback_forward_uses_actual_incoming_suffix_and_hidden_capture_once
             unit.sources()
                 .slice(project.origin.span())
                 .unwrap()
-                .starts_with("for (x in xs)")
+                .starts_with(&loop_spelling)
         );
         assert_eq!(argument.block, invoke.block);
         assert!(argument.id.index() < invoke.id.index());
-        assert_eq!(unit.sources().slice(invoke.origin.span()), Ok("step(x)"));
+        assert_eq!(
+            unit.sources().slice(invoke.origin.span()),
+            Ok(invoke_spelling.as_str())
+        );
         assert!(helper.instructions.iter().all(|row| !matches!(row.operation,Operation::BorrowEnd{loan}
             if crate::ssa::refine_subset_tests::from_same_producer(helper,EntityId::Loan(loan),EntityId::Loan(*root)))));
+        let numeric_mismatch = if expected != BuiltinType::Int {
+            let [numeric_result] = worker.return_types.as_slice() else {
+                panic!("one actual numeric worker result");
+            };
+            assert_eq!(
+                module.type_kind(*numeric_result),
+                Some(&result_kind(expected))
+            );
+            let thunk = module.function(thunk_id).unwrap();
+            for actor in [ordinary[0], ordinary[1], helper, thunk] {
+                assert_eq!(actor.return_types, [*numeric_result]);
+            }
+            let [EntityId::Loan(worker_list), EntityId::Loan(worker_capture)] = worker
+                .block(worker.entry_block().unwrap())
+                .unwrap()
+                .parameters
+                .as_slice()
+            else {
+                panic!("original private suffix/capture slots");
+            };
+            let list_ty = worker
+                .entity(EntityId::Loan(*worker_list))
+                .unwrap()
+                .ty
+                .semantic_type();
+            let int_ty = worker
+                .entity(EntityId::Loan(*worker_capture))
+                .unwrap()
+                .ty
+                .semantic_type();
+            assert_eq!(
+                module.type_kind(int_ty),
+                Some(&result_kind(BuiltinType::Int))
+            );
+            assert_eq!(
+                module.type_kind(list_ty),
+                Some(&SsaTypeKind::SequentialContainer {
+                    kind: crate::ssa::model::SequentialContainerKind::List,
+                    element: int_ty,
+                })
+            );
+            let [
+                EntityId::Loan(thunk_capture),
+                EntityId::Loan(thunk_parameter),
+            ] = thunk
+                .block(thunk.entry_block().unwrap())
+                .unwrap()
+                .parameters
+                .as_slice()
+            else {
+                panic!("original private capture/input slots");
+            };
+            assert_eq!(
+                thunk.entity(EntityId::Loan(*thunk_capture)).unwrap().ty,
+                EntityType::Loan {
+                    kind: LoanKind::Exclusive,
+                    target: int_ty
+                }
+            );
+            assert_eq!(
+                thunk.entity(EntityId::Loan(*thunk_parameter)).unwrap().ty,
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: int_ty
+                }
+            );
+            for (actor, call) in [
+                (worker, &worker.instructions[call_index]),
+                (physical_main, site),
+                (helper, invoke),
+            ] {
+                let [value @ EntityId::Value(_)] = call.results.as_slice() else {
+                    panic!("actual numeric callback return");
+                };
+                let ty = actor.entity(*value).unwrap().ty.semantic_type();
+                assert_eq!(module.type_kind(ty), Some(&result_kind(expected)));
+            }
+            // The same temporary List owner must be cleaned after its
+            // actual short borrowed call. No type-only cleanup search.
+            let [EntityId::Value(list_owner)] =
+                physical_main.instructions[list_index].results.as_slice()
+            else {
+                panic!("actual literal List owner");
+            };
+            let EntityId::Loan(list_loan) = *list else {
+                unreachable!();
+            };
+            let [end] = physical_main
+                .instructions
+                .iter()
+                .filter(|row| row.operation == Operation::BorrowEnd { loan: list_loan })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual List loan end");
+            };
+            let [drop] = physical_main
+                .instructions
+                .iter()
+                .filter(|row| {
+                    matches!(row.operation, Operation::Drop { owner }
+                    if crate::ssa::refine_subset_tests::from_same_producer(
+                        physical_main, EntityId::Value(owner), EntityId::Value(*list_owner)))
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual List owner drop");
+            };
+            assert_eq!((end.block, drop.block), (site.block, site.block));
+            assert!(site.id.index() < end.id.index() && end.id.index() < drop.id.index());
+            let [EntityId::Value(result)] = worker.instructions[call_index].results.as_slice()
+            else {
+                panic!("actual numeric relay result");
+            };
+            Some((
+                worker.instructions[call_index].id,
+                *result,
+                *numeric_result,
+                int_ty,
+            ))
+        } else {
+            None
+        };
         let list = *list;
         // Mutate only the actual operand row in the original program, verify
         // the ordinary ABI, then restore it before the independent mutation.
@@ -608,5 +882,81 @@ fn non_last_callback_forward_uses_actual_incoming_suffix_and_hidden_capture_once
             assert_eq!(forward_witness(changed, hop_id), Some((call_index, wrong)));
         }
         crate::ssa::verify::verify_program(&program).expect("original suffix restored");
+        if let Some((call, result, result_ty, wrong_ty)) = numeric_mismatch {
+            // Wrong physical width at the actual relay result must be rejected
+            // by the ordinary DirectCall verifier; no special ABI is added.
+            assert_ne!(result_ty, wrong_ty);
+            {
+                let changed = program
+                    .module_mut(worker_id.module())
+                    .unwrap()
+                    .function_mut(worker_id)
+                    .unwrap();
+                assert_eq!(
+                    changed.values[result.index()].ty,
+                    EntityType::Value(result_ty)
+                );
+                changed.values[result.index()].ty = EntityType::Value(wrong_ty);
+            }
+            let errors = crate::ssa::verify::verify_program(&program)
+                .expect_err("different physical callback result must fail");
+            assert!(
+                errors.errors.iter().any(|error| {
+                    error.location == crate::ssa::verify::VerifyLocation::Instruction(call)
+                        && matches!(
+                            error.kind,
+                            crate::ssa::verify::VerifyErrorKind::OperationContract { .. }
+                        )
+                }),
+                "exact relay return ABI mismatch: {errors:?}"
+            );
+            {
+                let changed = program
+                    .module_mut(worker_id.module())
+                    .unwrap()
+                    .function_mut(worker_id)
+                    .unwrap();
+                changed.values[result.index()].ty = EntityType::Value(result_ty);
+            }
+            crate::ssa::verify::verify_program(&program).expect("original numeric result restored");
+        }
+    }
+}
+
+#[test]
+fn tm06a_mixed_results_do_not_publish_private_worker() {
+    // The callback returns Int, while the helper and outer return Long.
+    // Explicit conversion remains legal and must never grant the new
+    // same-result private receipt, even though every type is Copyable.
+    let raw = adapted("Long", "0L", "toLong")
+        .replace("step: (Int) -> Long", "step: (Int) -> Int")
+        .replace("t + step(x)", "t + step(x).toLong()")
+        .replace("; x.toLong() };", "; x };");
+    for project in [false, true] {
+        let unit = if project {
+            UnitSource::analyze_rooted("non-last-mismatch.ko", &raw)
+        } else {
+            UnitSource::analyze("non-last-mismatch.ko", &raw)
+        }
+        .expect("legal explicit conversion");
+        unit.assert_frontend_clean();
+        let main = unit.declaration("main", SymbolKind::Function);
+        let helper = unit.declaration("helper", SymbolKind::Function);
+        let outer = unit.declaration("outer", SymbolKind::Function);
+        let ((lowered, _), generated) =
+            generated_routes::observe(|| observe(|| unit.lower_entry(main)));
+        let (program, entry) = lowered.expect("ordinary fallback for legal mixed return");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        assert!(
+            generated.iter().all(
+                |row| row.kind != generated_routes::Kind::DirectBorrowedWorker
+                    || ![helper, outer]
+                        .iter()
+                        .any(|&decl| row.source_evidence.owner
+                            == UnitCallableTarget::Declaration(decl))
+            ),
+            "mixed result gained a private worker: {generated:?}"
+        );
     }
 }

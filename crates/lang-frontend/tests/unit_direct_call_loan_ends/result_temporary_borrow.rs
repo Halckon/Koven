@@ -202,3 +202,116 @@ fun run(): Unit {{ {consumer} }}"#
 
 #[path = "result_temporary_borrow/concat_prefix_receipt.rs"]
 mod concat_prefix_receipt;
+
+#[test]
+fn scalar_string_named_singleton_requires_actual_borrow_formal_and_bare_positive_int() {
+    for (formal, producer, consumer, admitted) in [
+        ("x", "make(x = 5)", "show(make(x = 5))", true),
+        ("number", "make(number = 5)", "show(make(number = 5))", true),
+        ("x", "make(x = 3 + 2)", "show(make(x = 3 + 2))", false),
+        ("x", "make(x = -5)", "show(make(x = -5))", false),
+        ("x", "make(x = 0)", "show(make(x = 0))", false),
+        ("x", "make(x = 5)", "show(outcome = make(x = 5))", false),
+        ("x", "make(x = effect())", "show(make(x = effect()))", false),
+    ] {
+        let text = format!(
+            r#"fun effect(): Int {{ return 5 }}
+fun make({formal}: Int): Result<Int, String> {{
+    if ({formal} < 0) {{ return Err("bad") }}
+    return Ok({formal})
+}}
+fun show(outcome: Result<Int, String>): Unit {{}}
+fun run(): Unit {{ {consumer} }}"#
+        );
+        for root in ["single", "src"] {
+            let (snapshot, unit) = observe_with_real_result(&text, root);
+            let sources = snapshot.sources();
+            let matching: Vec<_> = unit
+                .loans()
+                .iter()
+                .filter(|loan| {
+                    sources.slice(loan.end_span()) == Ok(consumer)
+                        && sources.slice(loan.begin_span()) == Ok(producer)
+                })
+                .collect();
+            let [loan] = matching.as_slice() else {
+                panic!("{root} {consumer}: one actual Shared temporary loan {matching:?}");
+            };
+            assert_eq!(loan.kind(), LoanKind::Shared);
+            assert_eq!(loan.target(), &UnitLoanTarget::Temporary(loan.argument()));
+            assert!(unit.call_argument_completed(loan.argument()));
+            assert_eq!(unit.call_may_dispatch(loan.argument()), Some(true));
+            let point = UnitDropPoint::CallReturn(loan.call());
+            let ends: Vec<_> = unit
+                .direct_call_loan_ends()
+                .iter()
+                .filter(|end| end.point() == point || end.loan() == *loan)
+                .collect();
+            let drops: Vec<_> = unit
+                .drops()
+                .iter()
+                .filter(|drop| drop.point() == point)
+                .collect();
+            let [drop] = drops.as_slice() else {
+                panic!("{root} {consumer}: one actual temporary drop {drops:?}");
+            };
+            assert_eq!(drop.target(), UnitDropTarget::Temporary(loan.argument()));
+            assert_eq!(drop.value_origin(), loan.begin_span());
+            assert!(!drop.is_conditional_temporary());
+            if admitted {
+                let [end] = ends.as_slice() else {
+                    panic!("{root} {consumer}: expected actual call end {ends:?}");
+                };
+                assert_eq!(end.loan(), *loan);
+                assert_eq!(end.point(), point);
+                assert_eq!(end.preceding_drops(), 0);
+                assert_eq!(end.preceding_call_loan_ends(), 0);
+            } else {
+                assert!(ends.is_empty(), "{root} {consumer}: {ends:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn scalar_string_wrong_named_singleton_remains_a_type_error() {
+    const TEXT: &str = r#"fun make(x: Int): Result<Int, String> { return Ok(x) }
+fun show(outcome: Result<Int, String>): Unit {}
+fun run(): Unit { show(make(wrong = 5)) }"#;
+    for root in ["single", "src"] {
+        let mut sources = SourceMap::new();
+        let source = sources.add_source("n08.ko", TEXT).unwrap();
+        let result = sources
+            .add_source(
+                "koven-std/koven/core/result.ko",
+                include_str!("../../../lang-std/koven/core/result.ko"),
+            )
+            .unwrap();
+        let (mut environment, types) = standard_environments();
+        environment
+            .authorize_builtin_source(&sources, result)
+            .unwrap();
+        let unit = analyze_unit_names(
+            sources,
+            vec![
+                UnitSourceDescriptor::new(root, "n08.ko", source),
+                UnitSourceDescriptor::new("koven-std", "koven/core/result.ko", result),
+            ],
+            environment,
+        )
+        .unwrap();
+        let names = unit
+            .validated_names()
+            .expect("valid names, wrong named actual is a type error");
+        let typed =
+            check_compilation_unit_types(unit.sources(), &unit.inputs(), names, &types).unwrap();
+        assert!(
+            !typed.diagnostics().is_empty(),
+            "{root} wrong named actual accepted"
+        );
+        assert!(
+            typed.validate().is_err(),
+            "{root} invalid type product escaped"
+        );
+    }
+}
