@@ -26,7 +26,7 @@ fn wait_readable_polls_an_aligned_pollfd_and_retries_interrupts() {
     );
     let helper = stdout_write::define(&context, &llvm, size, write, StandardStream::Descriptor)
         .expect("descriptor write helper");
-    let files = FileRuntime::define(&context, &llvm, size, helper).expect("file runtime");
+    let files = FileRuntime::define(&context, &llvm, size, helper, false).expect("file runtime");
     let ir = llvm.print_to_string().to_string();
     let alignment = std::mem::align_of::<libc::pollfd>();
     assert!(
