@@ -467,7 +467,13 @@ fn inspect(
             }
             if !explicit {
                 match case {
-                    Case::Float => assert_float_selection(&program, entry, pick_span, &routes),
+                    Case::Float => assert_float_selection(
+                        &program,
+                        entry,
+                        pick_span,
+                        &routes,
+                        variant == Variant::Reversed,
+                    ),
                     Case::String => assert_string_selection(
                         &program,
                         entry,
@@ -516,6 +522,7 @@ fn assert_float_selection(
     entry: crate::ssa::model::FunctionId,
     source: lang_frontend::source::Span,
     routes: &Counts,
+    reversed: bool,
 ) {
     use crate::ssa::model::{EntityId, EntityType, LoanKind, Origin, SsaTypeKind};
     let module = program.module(entry.module()).unwrap();
@@ -562,8 +569,9 @@ fn assert_float_selection(
         row.operation,
         Operation::Drop { .. } | Operation::NullableWrap { .. } | Operation::NullableNull { .. }
     )));
-    assert_eq!(selected_source(worker, true), Some(*a));
-    assert_eq!(selected_source(worker, false), Some(*b));
+    let (yes, no) = if reversed { (*b, *a) } else { (*a, *b) };
+    assert_eq!(selected_source(worker, true), Some(yes));
+    assert_eq!(selected_source(worker, false), Some(no));
     // Reject branch inversion even when both sources have the same type.
     let mut swapped = worker.clone();
     let mut count = 0;
@@ -580,8 +588,8 @@ fn assert_float_selection(
         }
     }
     assert_eq!(count, 1);
-    assert_ne!(selected_source(&swapped, true), Some(*a));
-    assert_ne!(selected_source(&swapped, false), Some(*b));
+    assert_eq!(selected_source(&swapped, true), Some(no));
+    assert_eq!(selected_source(&swapped, false), Some(yes));
 }
 
 fn selected_source(function: &Function, flag_value: bool) -> Option<crate::ssa::model::EntityId> {

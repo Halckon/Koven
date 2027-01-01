@@ -101,6 +101,17 @@ fn r08_string_reversed_worker_strict_project() {
     inspect(Case::String, false, true, false, true, Variant::Reversed);
 }
 
+#[test]
+#[ignore = "TM-X01 exact reversed Float worker; caller coverage remains separate"]
+fn tm_x01_float_reversed_worker_strict_single() {
+    inspect(Case::Float, false, false, false, false, Variant::Reversed);
+}
+#[test]
+#[ignore = "TM-X01 exact reversed Float worker; caller coverage remains separate"]
+fn tm_x01_float_reversed_worker_strict_project() {
+    inspect(Case::Float, false, true, false, false, Variant::Reversed);
+}
+
 /// The reversed source permutation moves b on the true edge, a on false.
 /// The sealed ordinary cleanup tape remains in reverse *formal* order b,a.
 pub(super) fn assert_reversed_custody(
