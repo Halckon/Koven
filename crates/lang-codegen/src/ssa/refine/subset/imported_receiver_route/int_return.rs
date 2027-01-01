@@ -168,24 +168,40 @@ impl Checker<'_, '_> {
         {
             return None;
         }
-        // Resolve the target directly via the nominal declaration and its
-        // sole authored member, not by scanning declarations or expressions.
+        // Resolve the selected target within the bounded authored nominal.
+        // The getter proof independently checks the whole approved shape.
         let (nominal, _) = self.class_signature(ty)?;
         let owner = nominal.declaration();
         let owner_record = names.index().declarations().get(owner.index())?;
         if owner_record.source_unit() != inputs.source_unit
             || member.source_unit() != inputs.source_unit
-            || nominal.fields().len() != 1
-            || nominal.members().len() != 1
+            || !matches!(
+                (nominal.fields().len(), nominal.members().len()),
+                (1 | 2, 1) | (1, 2)
+            )
         {
             return None;
         }
         let Item::Classifier(class) = ast.items().get(owner_record.root()).ok()?.payload() else {
             return None;
         };
-        let [member_root] = class.body.as_ref()?.members.as_slice() else {
+        let signature = nominal
+            .members()
+            .iter()
+            .find(|candidate| candidate.target() == UnitCallableTarget::Symbol(member))?;
+        let roots = &class.body.as_ref()?.members;
+        if roots.len() != nominal.members().len() {
             return None;
-        };
+        }
+        let mut matching = roots.iter().filter(|&&root| {
+            ast.items().get(root).is_ok_and(|node| {
+                matches!(node.payload(), Item::Function { name: NameMarker::Present(at), .. } if *at == signature.name_span())
+            })
+        });
+        let member_root = matching.next()?;
+        if matching.next().is_some() {
+            return None;
+        }
         let Item::Function {
             name: NameMarker::Present(method_name),
             form:
