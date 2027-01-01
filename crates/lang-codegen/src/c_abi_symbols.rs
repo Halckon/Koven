@@ -250,29 +250,49 @@ fn is_reserved_runtime_or_libc_symbol(name: &str) -> bool {
             // Common libc / POSIX symbols
             "abort"
                 | "atexit"
+                | "bsearch"
                 | "calloc"
                 | "close"
                 | "exit"
                 | "_exit"
+                | "fclose"
                 | "fflush"
+                | "fopen"
                 | "fprintf"
+                | "fread"
                 | "free"
+                | "fseek"
+                | "ftell"
                 | "fwrite"
+                | "getenv"
                 | "malloc"
+                | "memchr"
                 | "memcmp"
                 | "memcpy"
                 | "memmove"
                 | "memset"
                 | "open"
+                | "popen"
                 | "printf"
                 | "pthread_create"
                 | "pthread_join"
                 | "puts"
+                | "qsort"
+                | "raise"
                 | "read"
                 | "realloc"
+                | "remove"
+                | "rename"
+                | "signal"
                 | "snprintf"
+                | "strchr"
                 | "strcmp"
+                | "strdup"
+                | "strerror"
                 | "strlen"
+                | "strncmp"
+                | "strncpy"
+                | "system"
                 | "write"
         )
 }
@@ -407,6 +427,18 @@ mod tests {
                 validate_c_export_symbol_name(header_reserved),
                 Err(CAbiError::RuntimeOrExternalSymbolConflict(
                     header_reserved.to_owned()
+                ))
+            );
+        }
+        for libc_sym in [
+            "memchr", "strchr", "strncmp", "strncpy", "strdup", "strerror", "qsort", "bsearch",
+            "signal", "raise", "getenv", "system", "fopen", "fclose", "fread", "fseek", "ftell",
+            "remove", "rename",
+        ] {
+            assert_eq!(
+                validate_c_export_symbol_name(libc_sym),
+                Err(CAbiError::RuntimeOrExternalSymbolConflict(
+                    libc_sym.to_owned()
                 ))
             );
         }
