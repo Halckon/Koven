@@ -5,11 +5,11 @@ mod argument_storage;
 mod arguments;
 mod capture;
 mod conditional_target;
-#[cfg(test)]
 mod direct_field;
 mod direct_unwind;
 mod factory_callee;
 mod joins;
+mod mbc02_field;
 mod nullable_place;
 mod owned_string_print;
 mod owned_value_field;
@@ -72,7 +72,6 @@ impl Checker<'_, '_> {
         };
         let grouped = *callee;
         let callee = self.ungrouped(grouped);
-        #[cfg(test)]
         if let Some(supported) = self.direct_field_invoke(id, descriptor, callee, values) {
             return supported;
         }
@@ -341,6 +340,10 @@ impl Checker<'_, '_> {
         value: ExpressionId,
         parameter: UnitTypeId,
     ) -> bool {
+        if self.mbc02_field_print(call, value, parameter) {
+            self.migrated = true;
+            return true;
+        }
         let Ok(call_node) = self.inputs.parsed.ast().expressions().get(call) else {
             return false;
         };

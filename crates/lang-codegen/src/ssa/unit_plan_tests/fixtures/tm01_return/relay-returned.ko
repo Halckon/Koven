@@ -1,0 +1,9 @@
+class Returned(val n: Int) { deinit() { println("drop ${this.n}") } }
+fun callOnce(own callback: move () -> Returned): Returned = callback()
+fun relay(own relayBody: move () -> Returned): Returned = callOnce(relayBody)
+fun main(): Unit {
+    val value = 20
+    val result = relay(move { Returned(21) })
+    println("${result.n}")
+    println("${value}")
+}

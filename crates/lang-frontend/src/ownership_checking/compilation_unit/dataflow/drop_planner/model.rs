@@ -479,15 +479,15 @@ pub(super) fn merge_value_states(mut states: Vec<ValueState>) -> ValueState {
         merged.row03_generation = None;
     }
     #[cfg(feature = "loan-observation-test-support")]
-    if let Some(generation) = &mut merged.row03_generation {
-        if states.iter().any(|state| {
+    if let Some(generation) = &mut merged.row03_generation
+        && states.iter().any(|state| {
             state
                 .row03_generation
                 .as_ref()
                 .is_none_or(|other| other.removed_end != generation.removed_end)
-        }) {
-            generation.removed_end = None;
-        }
+        })
+    {
+        generation.removed_end = None;
     }
     // This bounded branch observation authorizes only the single surviving false edge.
     if !states.is_empty() {

@@ -3,6 +3,7 @@
 mod folding;
 mod heap_fields;
 pub(super) mod scoped_snapshot_origin;
+pub(super) mod vpl01;
 use super::body::{BlockRef, RAbort, ROp, RTerm, RefinedBody, Slot};
 use crate::ssa::{
     debug_locals::DebugLocalUpdate,
@@ -49,6 +50,7 @@ pub(in crate::ssa::refine) struct Emitter<'f> {
     // instruction in the continuation block.
     pub(in crate::ssa::refine) first_instructionless_alias_defs: BTreeSet<Slot>,
     pub(in crate::ssa::refine) scoped_snapshots: scoped_snapshot_origin::Emitted,
+    pub(in crate::ssa::refine) vpl_formations: vpl01::Emitted,
 }
 
 impl Emitter<'_> {
@@ -359,6 +361,12 @@ impl Emitter<'_> {
                 base: place(self.get(*base, span)?, span)?,
                 field: *field,
             },
+            ROp::VplInlineFieldLoan { base, field } => Operation::PrivateExclusiveInlineFieldLoan(
+                crate::ssa::model::definition::PrivateInlineProjection {
+                    base: loan(self.get(*base, span)?, span)?,
+                    field: *field,
+                },
+            ),
             ROp::SharedFieldLoan { base, field } => Operation::SharedFieldLoan {
                 base: loan(self.get(*base, span)?, span)?,
                 field: *field,
@@ -940,7 +948,12 @@ pub(super) fn emit(
     super::statements::inject_owner_final(body, emitter.function, &mut receipts);
     receipts.finish(body, emitter.function, span)?;
     emitter
+        .vpl_formations
+        .finish(body, emitter.function, span)?;
+    emitter
         .scoped_snapshots
+        .finish(emitter.function, &emitter.defined)?;
+    body.narrow_writer
         .finish(emitter.function, &emitter.defined)?;
     folding::emit_debug_locals(
         body,

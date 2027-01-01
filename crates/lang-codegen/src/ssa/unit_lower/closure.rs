@@ -7,7 +7,7 @@ mod capture_layout;
 mod declaration;
 pub(in crate::ssa) mod direct_borrowed;
 pub(in crate::ssa) mod mixed_owned_wrapper;
-pub(super) use declaration::refine_thunk;
+pub(super) use declaration::refine_map_thunk;
 pub(super) mod guarded_layout;
 pub(super) mod local_nullable;
 mod moved_callable;

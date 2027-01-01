@@ -87,8 +87,28 @@ pub(super) fn replay_deinit(
     request: Request,
     parsed: &[&ParsedFile],
 ) -> Option<(FunctionId, InstructionId)> {
+    replay_deinit_for_ctor(
+        module,
+        resource_type,
+        view,
+        request.resource_ctor,
+        parsed,
+        "drop ",
+    )
+}
+
+/// Reuse the actual authored deinit body and physical output tape for either
+/// returned or captured resource, including borrowed String fields.
+pub(super) fn replay_deinit_for_ctor(
+    module: &Module,
+    resource_type: SsaTypeId,
+    view: &OwnedCompilationUnitView<'_, '_>,
+    constructor: UnitExpressionId,
+    parsed: &[&ParsedFile],
+    prefix: &str,
+) -> Option<(FunctionId, InstructionId)> {
     let typed = view.types();
-    let construction = typed.construction(request.resource_ctor)?;
+    let construction = typed.construction(constructor)?;
     let UnitConstructionTarget::Nominal(owner) = construction.target() else {
         return None;
     };
@@ -163,7 +183,7 @@ pub(super) fn replay_deinit(
         || projection.field() != field.symbol()
         || projection.ty() != field.ty()
         || typed.expression_type(receiver) != Some(descriptor.receiver_type())
-        || view.sources().slice(*prefix_span).ok()? != "drop "
+        || view.sources().slice(*prefix_span).ok()? != prefix
         || view.sources().slice(read_node.span()).ok()? != "this.n"
         || !call.prints_line()
         || call.aborts()
@@ -205,6 +225,10 @@ pub(super) fn replay_deinit(
         *prefix_span,
         string.span(),
         print.span(),
+        (
+            prefix.as_bytes(),
+            typed.types().builtin(BuiltinType::String) == Some(field.ty()),
+        ),
     )
     .map(|prefix| (id, prefix))
 }
@@ -216,6 +240,7 @@ fn replay_output(
     prefix_span: Span,
     string_span: Span,
     print_span: Span,
+    (prefix_bytes, string_field): (&[u8], bool),
 ) -> Option<InstructionId> {
     let [block] = actor.blocks.as_slice() else {
         return None;
@@ -223,24 +248,41 @@ fn replay_output(
     let producer = |v| one(actor, |row| row.results.as_slice() == [EntityId::Value(v)]);
     let read = one(actor, |row| {
         row.origin == Origin::Source(read_span)
-            && row.operation
-                == Operation::HeapFieldRead {
-                    receiver: this,
-                    field: 0,
-                }
+            && if string_field {
+                row.operation
+                    == Operation::SharedHeapFieldLoan {
+                        base: this,
+                        field: 0,
+                    }
+            } else {
+                row.operation
+                    == Operation::HeapFieldRead {
+                        receiver: this,
+                        field: 0,
+                    }
+            }
     })?;
-    let scalar_value = value(read)?;
-    let scalar = one(actor, |row| {
-        row.origin == Origin::Source(read_span)
-            && row.operation
-                == Operation::StringFromScalar {
-                    scalar: scalar_value,
-                }
-    })?;
-    let scalar_fragment = value(scalar)?;
+    let mut middle = vec![read.id];
+    let fragment = if string_field {
+        let [EntityId::Loan(field)] = read.results.as_slice() else {
+            return None;
+        };
+        EntityId::Loan(*field)
+    } else {
+        let scalar_value = value(read)?;
+        let scalar = one(actor, |row| {
+            row.origin == Origin::Source(read_span)
+                && row.operation
+                    == Operation::StringFromScalar {
+                        scalar: scalar_value,
+                    }
+        })?;
+        middle.push(scalar.id);
+        EntityId::Value(value(scalar)?)
+    };
     let last = one(actor, |row| {
         row.origin == Origin::Source(read_span)
-            && matches!(row.operation,Operation::StringAppend{fragment:EntityId::Value(v),..} if v==scalar_fragment)
+            && matches!(row.operation,Operation::StringAppend{fragment:actual,..} if actual==fragment)
     })?;
     let Operation::StringAppend {
         owner: prefix_accumulator,
@@ -249,20 +291,19 @@ fn replay_output(
     else {
         return None;
     };
-    // Refine uses the first nonempty Text part directly as the
-    // accumulator. It appends only the later scalar fragment.
     let prefix = producer(prefix_accumulator)?;
     if prefix.origin != Origin::Source(prefix_span)
-        || !matches!(&prefix.operation,Operation::StringLiteral{bytes,..} if bytes.as_slice()==b"drop ")
+        || !matches!(&prefix.operation,Operation::StringLiteral{bytes,..} if bytes.as_slice()==prefix_bytes)
     {
         return None;
     }
-    let scalar_drop = one(actor, |row| {
-        row.operation
-            == Operation::Drop {
-                owner: scalar_fragment,
-            }
+    middle.push(last.id);
+    let fragment_retire = one(actor, |row| match fragment {
+        EntityId::Value(owner) => row.operation == Operation::Drop { owner },
+        EntityId::Loan(loan) => row.operation == Operation::BorrowEnd { loan },
+        EntityId::Place(_) => false,
     })?;
+    middle.push(fragment_retire.id);
     let result = value(last)?;
     let root = one(actor, |row| {
         row.origin == Origin::Source(string_span)
@@ -291,18 +332,10 @@ fn replay_output(
     let drop = one(actor, |row| {
         row.operation == Operation::Drop { owner: result }
     })?;
-    let expected = [
-        prefix.id,
-        read.id,
-        scalar.id,
-        last.id,
-        scalar_drop.id,
-        root.id,
-        begin.id,
-        print.id,
-        end.id,
-        drop.id,
-    ];
+    let expected = std::iter::once(prefix.id)
+        .chain(middle)
+        .chain([root.id, begin.id, print.id, end.id, drop.id])
+        .collect::<Vec<_>>();
     if block.instructions.as_slice() != expected {
         return None;
     }

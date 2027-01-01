@@ -44,6 +44,7 @@ use formed_publication::span_key;
 mod formed_tests;
 mod fresh_list_body;
 mod guarded_capture_incoming;
+mod imported_grouped_field_index;
 mod inline_range_custody;
 mod iteration;
 mod list_forms;
@@ -218,6 +219,7 @@ pub(super) fn analyze(
     let mut callback_prefixes = Vec::new();
     let mut named_callable_prefixes = Vec::new();
     let mut computed_callee_retirements = Vec::new();
+    let mut vpl01 = Vec::new();
     let mut guarded_capture_inputs = Vec::new();
     let mut drops = Vec::new();
     let mut iterations = Vec::new();
@@ -232,6 +234,8 @@ pub(super) fn analyze(
     let mut conditional_owners = super::UnitConditionalOwners::default();
     let mut deferred = Vec::new();
     let mut indexed_copy_reads = BTreeMap::new();
+    let mut indexed_lexical_borrows = BTreeMap::new();
+    let indexed_lexical_index = borrow_binding::indexed_lexical::Index::new(typed, names, inputs);
     let (mut when_observation, mut nullable_lexical_resource) = (None, None);
     let mut prepared_partial_resources = BTreeMap::new();
     let mut prepared_loop_resources = BTreeMap::new();
@@ -259,6 +263,7 @@ pub(super) fn analyze(
     }
     // Index once per Unit, not per source/callback; ambiguous rows never nominate a site.
     let mut map_sites = BTreeMap::new();
+    let mut map_actions = BTreeMap::new();
     for (index, descriptor) in typed.map_with_values().iter().enumerate() {
         let call = descriptor.expression();
         map_sites
@@ -267,8 +272,27 @@ pub(super) fn analyze(
             .entry(call)
             .and_modify(|prior| *prior = None)
             .or_insert(Some(index));
+        let action = descriptor.action();
+        map_actions
+            .entry(action.source_unit())
+            .or_insert_with(BTreeMap::new)
+            .entry(action)
+            .and_modify(|prior| *prior = None)
+            .or_insert(Some(index));
+    }
+    // Unit-wide descriptor index, built once even for a many-source Unit.
+    let mut map_receiver_requires = BTreeMap::new();
+    for row in typed.map_require_values() {
+        let call = row.expression();
+        map_receiver_requires
+            .entry(call.source_unit())
+            .or_insert_with(BTreeMap::new)
+            .entry(call)
+            .and_modify(|prior| *prior = None)
+            .or_insert(Some(*row));
     }
     let relay_roots = std::cell::OnceCell::new();
+    let imported_grouped_field_rows = std::cell::OnceCell::new();
     for source in names.index().source_units() {
         let parsed = parsed_sources.get(&source.source_id()).copied().ok_or(
             OwnershipCheckingError::InvalidUnitSource {
@@ -312,7 +336,12 @@ pub(super) fn analyze(
             &mut non_null_assertions,
             &mut callable_sources,
         )?;
+        checker.indexed_lexical_index = Some(&indexed_lexical_index);
         checker.callback_prefix.map_sites = map_sites.remove(&source.id()).unwrap_or_default();
+        checker.callback_prefix.map_actions = map_actions.remove(&source.id()).unwrap_or_default();
+        checker.map_receiver_requires = map_receiver_requires
+            .remove(&source.id())
+            .unwrap_or_default();
         checker.list_forms = Some(&list_forms);
         checker.parsed_sources = Some(&parsed_sources);
         if !constant_control {
@@ -324,6 +353,7 @@ pub(super) fn analyze(
             }
         }
         checker.unit_relay_roots = Some(&relay_roots);
+        checker.unit_imported_grouped_field_rows = Some(&imported_grouped_field_rows);
         checker.constant_control = constant_control;
         checker.conditional_slots = closure_inputs.conditional_slots;
         {
@@ -392,6 +422,12 @@ pub(super) fn analyze(
         finite = selected.or(finite);
         rotation.retain(&mut checker);
         named_direct.retain(&mut checker);
+        borrow_binding::indexed_lexical::seal_source(
+            &checker,
+            &drop_analysis,
+            &mut indexed_lexical_borrows,
+            &mut deferred,
+        );
         same_backing_ranges.extend(
             checker
                 .same_backing_ranges
@@ -488,6 +524,7 @@ pub(super) fn analyze(
         callback_prefixes.extend(drop_analysis.callback_prefixes);
         named_callable_prefixes.extend(drop_analysis.named_callable_prefixes);
         computed_callee_retirements.extend(drop_analysis.computed_callee_retirements);
+        vpl01.extend(drop_analysis.vpl01);
         guarded_capture_inputs.extend(drop_analysis.guarded_capture_inputs);
         conditional_receiver_drops.extend(drop_analysis.conditional_receiver_drops);
         conditional_owners.extend(drop_analysis.conditional_owners);
@@ -634,6 +671,9 @@ pub(super) fn analyze(
     if !ordinary_deferred.is_empty() || !diagnostics.is_empty() || !type_facts_valid {
         indexed_copy_reads.clear();
     }
+    if !deferred.is_empty() || !diagnostics.is_empty() || !type_facts_valid {
+        indexed_lexical_borrows.clear();
+    }
     field_replacements.sort_by_key(|plan| plan.descriptor().expression());
     field_replacements.dedup_by_key(|plan| plan.descriptor().expression());
     ownership_primitives.sort_by_key(|plan| plan.descriptor().expression());
@@ -733,6 +773,7 @@ pub(super) fn analyze(
         box_shared_arguments.clear();
         named_callable_prefixes.clear();
         computed_callee_retirements.clear();
+        vpl01.clear();
         guarded_capture_inputs.clear();
         no_carry = Default::default();
         for plan in &mut iterations {
@@ -788,6 +829,7 @@ pub(super) fn analyze(
     borrow_return_origins.sort_by_key(|fact| fact.expression());
     result::sort_borrow_results(&mut borrow_results);
     Ok(Analysis {
+        indexed_lexical_borrows,
         indexed_copy_reads,
         when_observation,
         nullable_lexical_resource,
@@ -816,6 +858,7 @@ pub(super) fn analyze(
         callback_prefixes,
         named_callable_prefixes,
         computed_callee_retirements,
+        vpl01,
         guarded_capture_inputs,
         no_carry,
         indexed_borrow_preparation,

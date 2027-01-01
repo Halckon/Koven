@@ -1,7 +1,6 @@
 //! The closure family in the refined CFG (SPEC-0364, SPEC-0365, SPEC-0370, ADR-0034):
 //! lambda thunk bodies, local callable bindings, calls through callable views or local
 //! callables, and Borrow String/field loans in closure bodies.
-#[cfg(test)]
 mod direct_owned_field;
 mod entry_narrowing;
 mod invoke;
@@ -727,10 +726,11 @@ impl Builder<'_, '_> {
         lambda: ExpressionId,
         span: Span,
     ) -> Result<Slot, LoweringError> {
+        let lambda_id = self.unit(lambda);
         let callable = self
             .inputs
             .callables
-            .get(&self.unit(lambda))
+            .get(&lambda_id)
             .cloned()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let ty = EntityType::Value(callable.callable);
@@ -754,14 +754,24 @@ impl Builder<'_, '_> {
                     let source = *self
                         .bindings
                         .get(&capture.symbol)
-                        .filter(|_| {
-                            // 经外层闭包延长的独占使用权没有不重叠的证明（ADR-0036 决策 3）。
-                            !crate::ssa::capture_slot::holds_exclusive_capture(
-                                self.types.ssa_types,
-                                capture.ty,
-                            )
-                        })
                         .ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
+                    // 经外层闭包延长的独占使用权没有不重叠的证明（ADR-0036 决策 3）。
+                    // The only exception is the separately nominated lexical host.
+                    // It must still carry a complete actual SSA certificate to the verifier.
+                    if crate::ssa::capture_slot::holds_exclusive_capture(
+                        self.types.ssa_types,
+                        capture.ty,
+                    ) && !self.body.narrow_writer.permit(
+                        self.inputs,
+                        lambda_id,
+                        span,
+                        capture,
+                        &callable,
+                        source,
+                        self.types.ssa_types,
+                    ) {
+                        return Err(error(LoweringErrorKind::UnsupportedNode, span));
+                    }
                     let (view, loan) =
                         self.lend_callable_owner(source, capture.ty, view, span, span)?;
                     parents.push(loan);
@@ -770,6 +780,28 @@ impl Builder<'_, '_> {
                     captures.push(self.capture_operand(capture, span)?);
                 }
             }
+            let observed = crate::ssa::refine::narrow_writer_wrapper::source(self.inputs)
+                .filter(|plan| lambda_id == plan.writer() || lambda_id == plan.wrapper())
+                .map(|_| {
+                    let root = callable
+                        .captures
+                        .first()
+                        .and_then(|capture| self.inout_loan(capture.symbol));
+                    let initializer = root.and_then(|root| {
+                        let mut opens = self
+                            .body
+                            .blocks
+                            .iter()
+                            .flat_map(|block| &block.statements)
+                            .filter_map(|row| match row.op {
+                                ROp::SlotOpen { value } if row.results == [root] => Some(value),
+                                _ => None,
+                            });
+                        let first = opens.next()?;
+                        opens.next().is_none().then_some(first)
+                    });
+                    (root, initializer, captures.clone(), parents.clone())
+                });
             let snapshot =
                 self.scoped_snapshots
                     .formation(self.unit(lambda), span, callable.thunk)?;
@@ -782,6 +814,19 @@ impl Builder<'_, '_> {
                 ty,
                 span,
             )?;
+            if let Some((root, initial, captures, parents)) = observed {
+                self.body.narrow_writer.formed(
+                    self.inputs,
+                    lambda_id,
+                    &callable,
+                    wrapper,
+                    root,
+                    initial,
+                    &captures,
+                    &parents,
+                    span,
+                )?;
+            }
             if let Some(snapshot) = snapshot {
                 self.body
                     .scoped_snapshot_formations

@@ -46,6 +46,7 @@ impl CallablePlanner<'_> {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(in crate::ssa::unit_plan) fn into_direct_field_partial_plan(self) -> UnitCallablePlan {
         self.plan
     }

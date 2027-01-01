@@ -113,14 +113,16 @@ impl Checker<'_, '_> {
             return false;
         };
         match node.payload() {
+            Expression::Index { .. } if exclusive_receiver => {
+                let owner = self.inputs.indexed_lexical_index_owner(id);
+                #[cfg(all(test, feature = "loan-observation-test-support"))]
+                let owner = owner
+                    .or_else(|| crate::ssa::refine::brx04_private::index_owner(self.inputs, id));
+                owner.is_some_and(|owner| self.known.contains(&owner))
+            }
             Expression::Name => self
                 .reference(root)
                 .is_some_and(|symbol| self.known.contains(&symbol)),
-            #[cfg(all(test, feature = "loan-observation-test-support"))]
-            Expression::Index { .. } if exclusive_receiver => {
-                crate::ssa::refine::brx04_private::index_owner(self.inputs, id)
-                    .is_some_and(|owner| self.known.contains(&owner))
-            }
             Expression::This => {
                 self.reference(root)
                     .is_some_and(|symbol| self.known.contains(&symbol))

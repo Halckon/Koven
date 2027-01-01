@@ -443,6 +443,9 @@ pub(super) fn loan_parameter_requirement(
     loan: LoanId,
     operation: &Operation,
 ) -> Option<&'static str> {
+    if vpl::selected_append(function, loan, operation) {
+        return None;
+    }
     match operation {
         Operation::LoanReplace { .. } if !is_owned_field_loan(function, dependencies, loan) => {
             Some("LoanReplace requires an Inout parameter loan or a direct owned heap field loan")

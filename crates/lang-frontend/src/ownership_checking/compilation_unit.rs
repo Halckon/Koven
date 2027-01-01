@@ -152,6 +152,7 @@ pub use paired_range_retirement::PairedRangeRetirement;
 mod same_backing_range_retirement;
 pub use same_backing_range_retirement::Receipt as SameBackingRangeRetirement;
 mod dataflow;
+pub use dataflow::borrow_binding::indexed_lexical::UnitIndexedLexicalBorrow;
 #[doc(hidden)]
 pub use dataflow::drop_planner::{
     nullable_lexical_resource::PreparedNullableLexicalResource, when_resource::PreparedWhenResource,
@@ -528,6 +529,8 @@ pub struct CompilationUnitOwnership {
         std::collections::BTreeMap<UnitExpressionId, PreparedPartialResource>,
     prepared_loop_resources: std::collections::BTreeMap<UnitExpressionId, PreparedLoopResource>,
     indexed_copy_reads: std::collections::BTreeMap<UnitExpressionId, UnitSymbolId>,
+    pub(super) indexed_lexical_borrows:
+        std::collections::BTreeMap<crate::type_checking::UnitItemId, UnitIndexedLexicalBorrow>,
     pub(super) nullable_owned_loop: Option<SealedNullableLoop>,
     pub(super) scoped_nested:
         Option<Arc<dataflow::drop_planner::nested_shared::ScopedNestedCallableReceipt>>,
@@ -575,6 +578,8 @@ pub struct CompilationUnitOwnership {
         std::collections::BTreeMap<UnitExpressionId, UnitNamedCallableCleanup>,
     pub(super) computed_callee_cleanups:
         std::collections::BTreeMap<UnitExpressionId, UnitComputedCalleeCleanup>,
+    pub(super) vpl01: std::collections::BTreeMap<UnitExpressionId, Option<UnitVpl01Receipt>>,
+    pub(super) vpl01_by_function: std::collections::BTreeMap<UnitItemId, Option<UnitExpressionId>>,
     pub(super) guarded_capture_layouts:
         std::collections::BTreeMap<UnitExpressionId, UnitGuardedCaptureLayout>,
     no_carry: loop_no_carry::CompletedNoCarry,
@@ -699,6 +704,18 @@ pub use dataflow::borrow_binding::indexed_lexical_probe::{
     Brx04PrivateProjection, with_brx04_private_lowering_facts, with_brx04_private_projection,
 };
 
+#[cfg(feature = "loan-observation-test-support")]
+#[doc(hidden)]
+pub use dataflow::drop_planner::receiver_loan_end::mbc02_private::{
+    Mbc02Observation, Mbc02Site, observe_mbc02_private,
+};
+#[doc(hidden)]
+pub use dataflow::drop_planner::receiver_loan_end::vpl01_private::{UnitVpl01Receipt, Vpl01Site};
+#[cfg(feature = "loan-observation-test-support")]
+#[doc(hidden)]
+pub use dataflow::drop_planner::receiver_loan_end::vpl01_private::{
+    Vpl01Observation, observe_vpl01_private,
+};
 #[cfg(feature = "loan-observation-test-support")]
 pub use dataflow::drop_planner::with_1498_private_lexical_facts;
 #[cfg(feature = "loan-observation-test-support")]

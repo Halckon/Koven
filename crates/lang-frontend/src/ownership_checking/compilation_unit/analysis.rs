@@ -552,6 +552,7 @@ fn suppress_failed_execution_facts(
         dataflow.conditional_receiver_deliveries.clear();
         dataflow.loans.clear();
         dataflow.loan_action_observations.clear();
+        dataflow.indexed_lexical_borrows.clear();
         dataflow.direct_call_loan_ends.clear();
         dataflow.temporary_argument_unwinds = Default::default();
         dataflow.string_clone_loan_ends.clear();

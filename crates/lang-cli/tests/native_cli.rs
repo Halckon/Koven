@@ -10,6 +10,8 @@ mod borrowed_class_field_argument;
 mod bound_mutating_closures;
 #[path = "support/numeric_iteration_run.rs"]
 mod bounded_iteration_run;
+#[path = "native_cli/build_entry_count.rs"]
+mod build_entry_count;
 #[path = "support/build_outputs.rs"]
 mod build_outputs;
 #[path = "native_cli/build_parity.rs"]
@@ -193,6 +195,8 @@ mod final_type_admission;
 #[path = "native_cli/function_reference.rs"]
 mod function_reference;
 
+#[path = "native_cli/rcb08_direct_field.rs"]
+mod rcb08_direct_field;
 #[path = "native_cli/runtime_constructor.rs"]
 mod runtime_constructor;
 
@@ -506,6 +510,7 @@ mod thread_native;
 #[path = "native_cli/time_and_math_props.rs"]
 mod time_and_math_props;
 
+use build_entry_count::assert_build_entry_count;
 use std::{
     ffi::OsStr,
     fs,
@@ -971,28 +976,20 @@ fun main(): Unit {
     assert_eq!(executed.stdout, launched.stdout);
 }
 
-fn assert_build_entry_count(
-    root: &std::path::Path,
-    executable: &std::path::Path,
-    without_bundle: usize,
-) {
-    build_outputs::assert_debug_bundle(executable);
-    assert_eq!(
-        fs::read_dir(root).expect("build output directory").count(),
-        without_bundle + usize::from(cfg!(target_os = "macos")),
-        "only expected final outputs may remain"
-    );
-}
+#[path = "native_cli/v1_indexed_shared_member_1498.rs"]
+mod v1_indexed_shared_member_1498;
+
+#[path = "native_cli/value_class_places.rs"]
+mod value_class_places;
+
+#[path = "native_cli/value_place_primitives.rs"]
+mod value_place_primitives;
+
+#[path = "native_cli/v1_lines_provider_1499.rs"]
+mod v1_lines_provider_1499;
+
+#[path = "native_cli/v1_join_terminal_regression.rs"]
+mod v1_join_terminal_regression;
 
 #[path = "native_cli/replace_sibling_element.rs"]
 mod replace_sibling_element;
-#[path = "native_cli/v1_indexed_shared_member_1498.rs"]
-mod v1_indexed_shared_member_1498;
-#[path = "native_cli/v1_join_terminal_regression.rs"]
-mod v1_join_terminal_regression;
-#[path = "native_cli/v1_lines_provider_1499.rs"]
-mod v1_lines_provider_1499;
-#[path = "native_cli/value_class_places.rs"]
-mod value_class_places;
-#[path = "native_cli/value_place_primitives.rs"]
-mod value_place_primitives;

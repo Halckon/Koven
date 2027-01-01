@@ -23,6 +23,7 @@ mod concat_prefix;
 mod held_loop_print;
 pub(super) use held_loop_print::HeldLiteralLocals;
 mod imported_boolean;
+mod imported_grouped_field;
 pub(super) use imported_boolean::ImportedBooleanSites;
 #[cfg(test)]
 pub(super) mod imported_selector_observation;
@@ -166,7 +167,8 @@ impl DropPlanner<'_, '_> {
             return false;
         };
         let typed = self.checker.typed;
-        let Some(projection) = typed.aggregate_projection(argument) else {
+        let ast = self.checker.parsed.ast();
+        let Some(projection) = self.imported_string_field_print_projection(loan, string) else {
             return false;
         };
         let crate::type_checking::UnitAggregateProjectionReceiver::Expression(receiver) =
@@ -175,7 +177,6 @@ impl DropPlanner<'_, '_> {
             return false;
         };
         let root = target.root();
-        let ast = self.checker.parsed.ast();
         if receiver.source_unit() != self.checker.source_unit
             || root.source_unit() != self.checker.source_unit
             || !ast

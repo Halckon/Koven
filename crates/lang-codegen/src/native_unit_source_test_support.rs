@@ -11,6 +11,7 @@ mod direct_call_prefix_tests;
 #[cfg(test)]
 #[path = "native_local_object_constant_qualifier_tests.rs"]
 mod local_object_constant_qualifier_tests;
+mod mbc02_observation;
 #[path = "native_nullable_rc_proof_tests.rs"]
 mod nullable_rc_proof_tests;
 #[path = "native_nullable_when_tests.rs"]

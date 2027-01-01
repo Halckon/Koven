@@ -36,13 +36,8 @@ fn rcb08_direct_owned_field_actual_complete_plan_and_declarations() {
         };
         direct_field_probe::observe(&view, request)
             .expect("actual private complete worklist and exact field/closure/deinit declaration");
-        let ordinary = plan_unit_instances(&sources, &inputs, &names, &te, &typed, &owned, caller)
-            .expect_err("private declarations never enable public plan");
-        assert_eq!(ordinary.kind, LoweringErrorKind::UnsupportedNode);
-        assert_eq!(
-            sources.slice(ordinary.span.expect("actual original source gate")),
-            Ok("d")
-        );
+        let ordinary = plan_unit_instances(&sources, &inputs, &names, &te, &typed, &owned, caller);
+        assert_ordinary_boundary(view, &te, request, ordinary.expect("fact-only plan"));
     }
 }
 
@@ -91,9 +86,7 @@ fn exercise_private_body(native: bool) {
         };
         direct_field_probe::exercise(&view, request, native)
             .expect("actual private Refine body, immutable ordinary/independent replay and LLVM");
-        let ordinary = plan_unit_instances(&sources, &inputs, &names, &te, &typed, &owned, caller)
-            .expect_err("private body never enables public plan");
-        assert_eq!(ordinary.kind, LoweringErrorKind::UnsupportedNode);
-        assert_eq!(sources.slice(ordinary.span.unwrap()), Ok("d"));
+        let ordinary = plan_unit_instances(&sources, &inputs, &names, &te, &typed, &owned, caller);
+        assert_ordinary_boundary(view, &te, request, ordinary.expect("fact-only plan"));
     }
 }

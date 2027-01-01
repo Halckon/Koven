@@ -644,7 +644,48 @@ fun main() { var c = 1; go(&c) }"#,
     ]);
 }
 
-/// 没有不重叠证明的独占调用保持拒绝：经外层闭包再捕获，以及接收函数值的可写闭包被借出（接收方能在它执行
+/// 同一词法入口中单个已形成 Int writer 的窄同步 wrapper；禁止重入或逃逸的原门禁不变。
+#[test]
+fn certified_lexical_int_writer_wrapper_runs_single_and_project() {
+    for (source, expected) in [
+        (
+            "fun main(): Unit { var n = 0; val w = { n = 1 }; val x = { w() }; x() }",
+            "",
+        ),
+        (
+            r#"fun main(): Unit { var n = 0; val w = { n += 1; println("${n}") }; val x = { w(); w() }; x() }"#,
+            "1\n2\n",
+        ),
+        (
+            "fun main() { var number = 7; val write = { number = 11 }; val run = { write(); write() }; run() }",
+            "",
+        ),
+        (
+            r#"fun main() { var number = 7; val write = { number += 3; println("${number}") }; val run = { write() }; run() }"#,
+            "10\n",
+        ),
+    ] {
+        assert_both_native_entries(source, expected.as_bytes());
+    }
+}
+
+/// Exact former limitation source; its execution, not build success alone,
+/// is the prerequisite to retiring the matching tutorial/manifest row.
+#[test]
+fn captured_mutating_closure_original_tutorial_runs_single_and_project() {
+    assert_both_native_entries(
+        r#"fun main(): Unit { var c = 0
+    val add = { c += 1
+        println("${c}") }
+    val twice = { add()
+        add() }
+    twice() }
+"#,
+        b"1\n2\n",
+    );
+}
+
+/// 没有不重叠证明的独占调用保持拒绝：超出窄词法合同的再捕获，以及接收函数值的可写闭包被借出（接收方能在它执行
 /// 期间经实参再次进入同一环境）。
 #[test]
 fn reentrant_uses_of_a_writer_are_rejected() {

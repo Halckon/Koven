@@ -50,6 +50,7 @@ pub(super) struct Scope {
 #[derive(Default)]
 pub(super) struct Observations {
     pub(super) map_sites: BTreeMap<UnitExpressionId, Option<usize>>,
+    pub(super) map_actions: BTreeMap<UnitExpressionId, Option<usize>>,
     current: Option<Box<Scope>>,
     pub(super) map: BTreeMap<UnitExpressionId, Option<Witness>>,
     pub(super) complete: BTreeMap<UnitExpressionId, Option<Witness>>,

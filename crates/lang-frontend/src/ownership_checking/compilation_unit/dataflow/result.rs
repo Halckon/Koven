@@ -10,6 +10,10 @@ pub(in crate::ownership_checking::compilation_unit) struct Analysis {
         BTreeMap<UnitExpressionId, super::super::PreparedLoopResource>,
     pub(in crate::ownership_checking::compilation_unit) prepared_partial_resources:
         BTreeMap<UnitExpressionId, super::super::PreparedPartialResource>,
+    pub(in crate::ownership_checking::compilation_unit) indexed_lexical_borrows: BTreeMap<
+        crate::type_checking::UnitItemId,
+        crate::ownership_checking::UnitIndexedLexicalBorrow,
+    >,
     pub(in crate::ownership_checking::compilation_unit) indexed_copy_reads:
         BTreeMap<UnitExpressionId, UnitSymbolId>,
     pub(in crate::ownership_checking::compilation_unit) thin_owned_deliveries:
@@ -59,6 +63,11 @@ pub(in crate::ownership_checking::compilation_unit) struct Analysis {
         Vec<super::drop_planner::named_callable_cleanup::Receipt>,
     pub(in crate::ownership_checking::compilation_unit) computed_callee_retirements:
         Vec<super::drop_planner::computed_callee_cleanup::Receipt>,
+    pub(in crate::ownership_checking::compilation_unit) vpl01: Vec<(
+        crate::type_checking::UnitItemId,
+        UnitExpressionId,
+        Option<crate::ownership_checking::UnitVpl01Receipt>,
+    )>,
     pub(in crate::ownership_checking::compilation_unit) guarded_capture_inputs:
         Vec<super::drop_planner::guarded_teardown::Receipt>,
     pub(in crate::ownership_checking::compilation_unit) no_carry:
@@ -198,6 +207,7 @@ impl Analysis {
             callback_prefixes: Default::default(),
             named_callable_prefixes: Default::default(),
             computed_callee_retirements: Default::default(),
+            vpl01: Default::default(),
             guarded_capture_inputs: Default::default(),
             no_carry: Default::default(),
             borrow_return_origins: Default::default(),
@@ -248,6 +258,7 @@ impl Analysis {
             ownership_primitives: Default::default(),
             drops: Default::default(),
             indexed_copy_reads: Default::default(),
+            indexed_lexical_borrows: Default::default(),
             when_observation: None,
             nullable_lexical_resource: None,
             prepared_partial_resources: Default::default(),

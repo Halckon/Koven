@@ -6,17 +6,17 @@ pub(super) mod mixed_loop;
 mod pr120_range_source_contract_tests;
 #[cfg(test)]
 mod pr120_verifier_diagnostics;
+#[cfg(test)]
+mod vpl01_selected;
 use super::*;
 use crate::ssa::{refine::CallableRoute, unit_plan::ResolvedUnitCallInstance};
 #[cfg(all(test, feature = "loan-observation-test-support"))]
 pub(in crate::ssa) use pr120_verifier_diagnostics::observe_final_verifier;
 #[cfg(test)]
 mod conditional_break_intake;
-#[cfg(test)]
 pub(super) mod direct_field;
 #[cfg(test)]
 mod finite_owned_route;
-
 #[cfg(test)]
 mod local_nullable_intake;
 mod ordinary_identity;
@@ -66,7 +66,6 @@ pub(crate) fn lower_prepared_resource_unit(
         #[cfg(test)]
         None,
         None,
-        #[cfg(test)]
         None,
     )?;
     let id = roots.get(&entry).copied().ok_or(LoweringError {
@@ -153,10 +152,8 @@ impl EitherCallerSet<'_, '_, '_> {
         }
     }
 }
-
 #[path = "c_library.rs"]
 pub(crate) mod c_library;
-
 // One assembly transaction for all roots; production still calls the singleton adapter.
 fn lower_unit_roots_impl(
     source_inputs: (&SourceMap, &[SourceUnitInput<'_>]),
@@ -182,7 +179,6 @@ fn lower_unit_roots_impl(
         capture,
     )
 }
-
 #[allow(clippy::too_many_arguments)]
 fn lower_unit_roots_with_partial(
     source_inputs: (&SourceMap, &[SourceUnitInput<'_>]),
@@ -218,7 +214,6 @@ fn lower_unit_roots_with_partial(
         #[cfg(test)]
         capture,
         None,
-        #[cfg(test)]
         None,
     )?;
     Ok((program, entries))
@@ -228,7 +223,6 @@ type LoweredRoots = (
     BTreeMap<DeclarationId, FunctionId>,
     Option<FunctionId>,
 );
-
 #[allow(clippy::too_many_arguments)]
 fn lower_unit_roots_with_display(
     source_inputs: (&SourceMap, &[SourceUnitInput<'_>]),
@@ -250,7 +244,7 @@ fn lower_unit_roots_with_display(
     )>,
     #[cfg(test)] capture: Option<&mut pr120_verifier_diagnostics::Capture>,
     identity: Option<crate::ssa::unit_plan::ordinary_identity_candidate::WorklistRequest>,
-    #[cfg(test)] direct_field: Option<crate::ssa::unit_plan::UnitInstancePlan>,
+    direct_field: Option<crate::ssa::unit_plan::UnitInstancePlan>,
 ) -> Result<LoweredRoots, LoweringError> {
     // The shared driver accepts a sealed query trait, which is implemented by
     // the raw ownership product as well as read-only adapters. Never route a
@@ -368,7 +362,6 @@ fn lower_unit_roots_with_display(
         )?)
     };
     let plan_ordinary = || {
-        #[cfg(test)]
         if let Some(plan) = direct_field {
             return direct_field::accept_plan(
                 plan,
@@ -417,7 +410,6 @@ fn lower_unit_roots_with_display(
                 display,
                 indexed_preparation,
                 None,
-                #[cfg(test)]
                 None,
             );
         }
@@ -849,7 +841,6 @@ fn lower_unit_roots_with_display(
         .transpose()?;
     Ok((program, entry_ids, formatter))
 }
-
 // A selected concrete plan keeps its source token, wrapper expression and thunk ID.
 pub(super) fn emit_thunk(
     context: &super::planned_body::PlannedBodyContext<'_>,
@@ -870,7 +861,6 @@ pub(super) fn emit_thunk(
         .parameters
         .clone();
     let inputs = crate::ssa::refine::RefineInputs {
-        #[cfg(test)]
         direct_field_view: None,
         indexed_borrow_preparation: None,
         direct_capture_worker: None,
@@ -899,7 +889,7 @@ pub(super) fn emit_thunk(
         references: &references,
         function_item: None,
         function_owner: None,
-        body: crate::ssa::refine::RefineBody::Lambda(closure::refine_thunk(plan)),
+        body: crate::ssa::refine::RefineBody::Lambda(closure::refine_map_thunk(context, plan)),
         return_type: plan.return_type,
         receiver: closure::receiver_capture::thunk_receiver(context.names, context.typed, plan),
         parameters: plan.parameter_symbols.clone(),
@@ -964,7 +954,6 @@ pub(super) fn emit_thunk(
     }
     result
 }
-
 // The production driver must supply a successful ordinary Unit validation.
 // A raw ownership result (including a staged diagnostic) is not admissible.
 pub(crate) fn lower_prepared_local_indexed_unit(

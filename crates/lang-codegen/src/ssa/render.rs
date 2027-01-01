@@ -894,6 +894,11 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             write_entity_id(output, EntityId::Loan(*base))?;
             write!(output, ", {field}")
         }
+        Operation::PrivateExclusiveInlineFieldLoan(projection) => {
+            output.write_str("private_exclusive_inline_field_loan ")?;
+            write_entity_id(output, EntityId::Loan(projection.base))?;
+            write!(output, ", {}", projection.field)
+        }
         Operation::SharedHeapFieldLoan { .. }
         | Operation::ExclusiveHeapFieldLoan { .. }
         | Operation::SharedLoanRebase { .. } => heap_fields::write(output, operation),
