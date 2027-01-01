@@ -399,10 +399,12 @@ pub(in crate::ssa) fn intern_formed_nullable_local_types(
         if symbol.id() != id.symbol()
             || symbol.kind() != SymbolKind::Variable
             || symbol.is_synthetic()
-            || symbol.name() == "_"
             || span.source_id() != parsed.source_id()
         {
             return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+        }
+        if symbol.name() == "_" {
+            continue;
         }
         if !formed_in_function(resolution, symbol.scope(), function_span)? {
             continue;
@@ -486,10 +488,12 @@ pub(in crate::ssa) fn intern_lambda_formed_nullable_map_types(
         if symbol.id() != id.symbol()
             || symbol.kind() != SymbolKind::Variable
             || symbol.is_synthetic()
-            || symbol.name() == "_"
             || span.source_id() != parsed.source_id()
         {
             return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+        }
+        if symbol.name() == "_" {
+            continue;
         }
         if !formed_in_lambda(resolution, symbol.scope(), plan.span)? {
             continue;
@@ -953,6 +957,20 @@ mod tests {
                 )),
                 "concrete callable ABI must come from sealed provenance, not this scalar planner"
             );
+        }
+    }
+
+    #[test]
+    fn copyable_discard_underscore_locals_lower_without_missing_fact() {
+        for source in [
+            "fun entry(): Unit { val _ = 42 }",
+            "fun entry(): Unit { val _: Int = 42 }",
+            "fun entry(): Unit { var _ = 1 / 0 }",
+        ] {
+            let lowered = crate::ssa::integer_range_value_tests::lower_unit_source(source, false)
+                .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+            crate::ssa::verify::verify_program(&lowered.program)
+                .unwrap_or_else(|error| panic!("{source}: {error:?}"));
         }
     }
 }
