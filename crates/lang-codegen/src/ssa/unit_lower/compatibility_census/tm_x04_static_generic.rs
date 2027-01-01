@@ -62,7 +62,8 @@ fn source(case: Case) -> (String, [String; 2]) {
         Case::Resource => (
             "map<Fresh>(Fresh(7))",
             "map<Fresh>(Fresh(9))",
-            "println(inherited.n)\nprintln(overridden.n)",
+            // println has only a Borrow String parameter (Guide 07).
+            "println(inherited.n.toString())\nprintln(overridden.n.toString())",
             "\nclass Fresh(val n: Int) { deinit() { println(\"fresh-drop\") } }",
         ),
     };
