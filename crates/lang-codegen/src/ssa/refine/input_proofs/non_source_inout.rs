@@ -24,6 +24,22 @@ impl RefineInputs<'_> {
         call: UnitExpressionId,
     ) -> Option<NonSourceInoutCallProof> {
         let i = self;
+        #[cfg(test)]
+        let trace = |stage| {
+            super::super::route_gate_trace::x03_stage(
+                i.span,
+                i.parsed
+                    .ast()
+                    .expressions()
+                    .get(call.expression())
+                    .ok()
+                    .map(|node| node.span()),
+                stage,
+                true,
+            )
+        };
+        #[cfg(test)]
+        trace("caller-proof-start");
         let index = i.drop_index?;
         if call.source_unit() != i.source_unit
             || i.function_item.is_none()
@@ -40,6 +56,8 @@ impl RefineInputs<'_> {
         {
             return None;
         }
+        #[cfg(test)]
+        trace("caller-entry-facts");
         let crate::ssa::refine::RefineBody::Block(body) = i.body else {
             return None;
         };
@@ -59,6 +77,8 @@ impl RefineInputs<'_> {
         else {
             return None;
         };
+        #[cfg(test)]
+        trace("caller-7-statement-shape");
         let names = i.names.names();
         let parsed_by_source = i.parsed_by_source?;
         let parsed_for = |unit: SourceUnitId| -> Option<&ParsedFile> {
@@ -132,6 +152,8 @@ impl RefineInputs<'_> {
                 block,
             ))
         };
+        #[cfg(test)]
+        trace("source-unit-lookup");
         let (
             caller_unit,
             caller_parsed,
@@ -149,6 +171,8 @@ impl RefineInputs<'_> {
         {
             return None;
         }
+        #[cfg(test)]
+        trace("caller-ordinary-identity");
         let descriptor = i.typed.call(call)?;
         let UnitCallTarget::Declaration(decl) = descriptor.target() else {
             return None;
@@ -180,6 +204,8 @@ impl RefineInputs<'_> {
         {
             return None;
         }
+        #[cfg(test)]
+        trace("provider-signature");
         let site = i.source_plan.call_site(i.source_token, call)?;
         let key = site.dispatch_key()?;
         let provider_token = i.source_plan.checked_registered_direct_source(
@@ -197,6 +223,8 @@ impl RefineInputs<'_> {
         {
             return None;
         }
+        #[cfg(test)]
+        trace("provider-dispatch");
         let node = ast.expressions().get(call.expression()).ok()?;
         let Expression::Call {
             callee,
@@ -234,6 +262,8 @@ impl RefineInputs<'_> {
         {
             return None;
         }
+        #[cfg(test)]
+        trace("call-operand-syntax");
         let qualified_root = |parsed: &ParsedFile, unit: SourceUnitId, id: ExpressionId| {
             let node = parsed.ast().expressions().get(id).ok()?;
             let [reference] = names.references_at(unit, node.span()) else {
@@ -253,6 +283,8 @@ impl RefineInputs<'_> {
         if source_root == aux_root {
             return None;
         }
+        #[cfg(test)]
+        trace("distinct-caller-roots");
         let local = |stmt: StatementId, symbol: UnitSymbolId| {
             let Statement::LocalVariable { declaration } =
                 ast.statements().get(stmt).ok()?.payload()
@@ -341,6 +373,8 @@ impl RefineInputs<'_> {
                 return None;
             }
         }
+        #[cfg(test)]
+        trace("owned-literal-clone-births");
         let (source_arg, aux_arg) = (at(a.value), at(b.value));
         let [first, second] = descriptor.arguments() else {
             return None;
@@ -430,6 +464,8 @@ impl RefineInputs<'_> {
                 return None;
             }
         }
+        #[cfg(test)]
+        trace("exact-argument-contracts-loans");
         let return_point = UnitDropPoint::CallReturn(call);
         if !index
             .emission_rows(return_point, i.owned.drops())
@@ -448,6 +484,8 @@ impl RefineInputs<'_> {
         {
             return None;
         }
+        #[cfg(test)]
+        trace("call-return-exclusions");
         let handoff = index.non_source_inout_handoff(call, i.owned.borrow_call_handoffs())?;
         if handoff.source_loan() != source_fact
             || handoff.auxiliary_loan_ends() != std::slice::from_ref(aux_fact)
@@ -455,6 +493,8 @@ impl RefineInputs<'_> {
         {
             return None;
         }
+        #[cfg(test)]
+        trace("auxiliary-handoff");
         let binding = handoff.binding();
         let fact =
             index.binding_initializer(i.owned.borrow_results().bindings(), call, Some(binding))?;
@@ -474,6 +514,8 @@ impl RefineInputs<'_> {
         {
             return None;
         }
+        #[cfg(test)]
+        trace("borrow-binding");
         let statement_expr = |stmt: StatementId| {
             let Statement::Expression { expression } = ast.statements().get(stmt).ok()?.payload()
             else {
@@ -499,6 +541,8 @@ impl RefineInputs<'_> {
         }
         // Exact tail: print the still-live result, then move the changed auxiliary
         // and the original source. Neither other loan nor result can escape.
+        #[cfg(test)]
+        trace("auxiliary-replacement");
         let mut consume_target = None;
         for (stmt, expected, mode) in [
             (*print, binding, ParameterMode::Borrow),
@@ -666,6 +710,8 @@ impl RefineInputs<'_> {
                 }
             }
         }
+        #[cfg(test)]
+        trace("exact-tail-consumers");
         let point = UnitDropPoint::AfterStatement(UnitStatementId::new(i.source_unit, *print));
         let ends = i.owned.borrow_results().ends();
         let [end] = index.binding_end_rows(point, ends) else {
@@ -674,6 +720,8 @@ impl RefineInputs<'_> {
         if ends.get(*end)?.binding() != binding {
             return None;
         }
+        #[cfg(test)]
+        trace("binding-end");
         Some(NonSourceInoutCallProof {
             source_arg,
             aux_arg,

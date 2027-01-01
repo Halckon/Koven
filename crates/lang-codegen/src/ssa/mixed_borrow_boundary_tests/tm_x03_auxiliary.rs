@@ -248,6 +248,7 @@ fn tm_x03_non_source_exclusive_handoff_ordinary_both_layouts() {
         // One actual ordinary lower; no second route, SSA or LLVM fabricated.
         let ((lowered, routes), visited) =
             route_gate_trace::observe_partial(&[view_span, entry_span], || {
+                route_gate_trace::enable_x03(entry_span);
                 observe(|| {
                     lower_scalar_unit_with_entry(
                         &sources,

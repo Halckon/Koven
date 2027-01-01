@@ -475,15 +475,38 @@ impl Checker<'_, '_> {
 
     pub(super) fn string_operation(&mut self, expression: ExpressionId) -> bool {
         let id = self.id(expression);
+        #[cfg(test)]
+        let (scope, point) = (
+            self.inputs.span,
+            self.inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(expression)
+                .ok()
+                .map(|node| node.span()),
+        );
+        #[cfg(test)]
+        let trace = |stage, accepted| {
+            super::super::route_gate_trace::x03_stage(scope, point, stage, accepted)
+        };
         if let Some(receiver) = self.inputs.non_completing_projection_receiver(id) {
             return self.expression(receiver);
         }
         let Some(descriptor) = self.inputs.typed.string_operation(id) else {
+            #[cfg(test)]
+            trace("clone-descriptor", false);
             return false;
         };
+        #[cfg(test)]
+        trace("clone-descriptor", true);
         let Some(effect) = self.inputs.owned.string_effect(id) else {
+            #[cfg(test)]
+            trace("clone-ownership-effect", false);
             return false;
         };
+        #[cfg(test)]
+        trace("clone-ownership-effect", true);
         if descriptor.kind() != StringOperationKind::Clone
             || descriptor.receiver_mode() != ParameterMode::Borrow
             || descriptor.result_mode() != ParameterMode::Value
@@ -493,8 +516,12 @@ impl Checker<'_, '_> {
             || effect.kind() != descriptor.kind()
             || descriptor.receiver().source_unit() != self.inputs.source_unit
         {
+            #[cfg(test)]
+            trace("clone-exact-mode-effect", false);
             return false;
         }
+        #[cfg(test)]
+        trace("clone-exact-mode-effect", true);
         let receiver = descriptor.receiver().expression();
         let receiver_ty = self.c(descriptor.receiver_type());
         let result_ty = self.c(descriptor.result_type());
@@ -502,9 +529,14 @@ impl Checker<'_, '_> {
             return self.safe_string_clone(expression, receiver, receiver_ty, result_ty);
         }
         if !self.string(receiver_ty) || !self.string(result_ty) {
+            #[cfg(test)]
+            trace("clone-type", false);
             return false;
         }
-        self.string_clone_receiver(expression, receiver, receiver_ty)
+        let accepted = self.string_clone_receiver(expression, receiver, receiver_ty);
+        #[cfg(test)]
+        trace("clone-receiver", accepted);
+        accepted
     }
 
     pub(super) fn operand(

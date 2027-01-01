@@ -18,6 +18,7 @@ struct Row {
     expression_field_output: Vec<bool>,
     tm03b_string_driver: Vec<bool>,
     l01_float_loop: Vec<bool>,
+    x03_stages: Vec<(Option<Span>, &'static str, bool)>,
     non_last_planner: Vec<(
         lang_frontend::type_checking::UnitExpressionId,
         &'static str,
@@ -29,6 +30,7 @@ struct Observation {
     rows: HashMap<Span, Row>,
     verified: bool,
     require_refine: bool,
+    x03_scope: Option<Span>,
 }
 thread_local! {
     static TRACE: RefCell<Option<Observation>> = const { RefCell::new(None) };
@@ -47,6 +49,7 @@ fn observe_mode<T>(expected: &[Key], require_refine: bool, lower: impl FnOnce() 
             rows: HashMap::new(),
             verified: false,
             require_refine,
+            x03_scope: None,
         }))
         .is_none()
     }));
@@ -76,6 +79,7 @@ pub(in crate::ssa) fn observe_partial<T>(spans: &[Span], lower: impl FnOnce() ->
             rows: HashMap::new(),
             verified: false,
             require_refine: false,
+            x03_scope: None,
         }))
         .is_none()
     }));
@@ -109,6 +113,41 @@ pub(in crate::ssa) fn observe_partial<T>(spans: &[Span], lower: impl FnOnce() ->
         relevant
     });
     (result, observed)
+}
+
+/// Only the exact X03 selector opts in, during its original actual lowering.
+pub(in crate::ssa) fn enable_x03(scope: Span) {
+    TRACE.with(|slot| {
+        let mut state = slot.borrow_mut();
+        assert!(
+            state
+                .as_mut()
+                .expect("active partial trace")
+                .x03_scope
+                .replace(scope)
+                .is_none()
+        );
+    });
+}
+
+pub(in crate::ssa) fn x03_stage(
+    scope: Span,
+    point: Option<Span>,
+    stage: &'static str,
+    accepted: bool,
+) {
+    TRACE.with(|slot| {
+        if let Some(trace) = slot.borrow_mut().as_mut()
+            && trace.x03_scope == Some(scope)
+        {
+            trace
+                .rows
+                .entry(scope)
+                .or_default()
+                .x03_stages
+                .push((point, stage, accepted));
+        }
+    });
 }
 
 pub(in crate::ssa) fn expression_field_output(scope: Span, accepted: bool) {
