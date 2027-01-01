@@ -15,7 +15,7 @@ mod pure_read;
 mod read_only;
 use super::{RefineBody, RefineInputs};
 use call_args::scalar_call_arguments;
-pub(super) use case_payload::case_payload_join;
+pub(super) use case_payload::{case_payload_exit, case_payload_join};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},

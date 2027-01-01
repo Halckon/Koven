@@ -508,7 +508,66 @@ impl Builder<'_, '_> {
         {
             return self.case_payload_elvis_join(expression, left, right, payload, span);
         }
+        if let Some((_, payload)) =
+            crate::ssa::refine::elvis::case_payload_exit(self.inputs, expression, left, right)
+        {
+            return self.case_payload_elvis_exit(expression, left, right, payload, span);
+        }
         self.returning_owned_elvis(expression, left, right, span)
+    }
+
+    fn case_payload_elvis_exit(
+        &mut self,
+        expression: ExpressionId,
+        left: ExpressionId,
+        right: ExpressionId,
+        payload: UnitTypeId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let Some(owner) = self.required(left)? else {
+            return Ok(Lowered::Diverged);
+        };
+        let inner = self.ssa_type(payload, span)?;
+        let null = self.body.block();
+        let present = self.body.block();
+        let proof = self.body.slot(EntityType::Loan {
+            kind: crate::ssa::model::LoanKind::Shared,
+            target: inner,
+        });
+        self.body.blocks[present.0].view = Some(proof);
+        self.terminate(
+            RTerm::NullBranch {
+                owner,
+                when_null: null,
+                when_non_null: present,
+            },
+            span,
+        )?;
+
+        let views = self.active_views.clone();
+        let call_loans = self.pending_call_loans.clone();
+        let ranges = self.short_ranges.clone();
+        let temporaries = self.temporaries.clone();
+        self.enter(null);
+        // 空边上已证明包装内无载荷，先释放空包装再执行发散分支。
+        self.push(ROp::Drop { owner }, Vec::new(), span)?;
+        self.lower_exiting_index_arm(span, |builder| builder.expression(right))?;
+
+        self.active_views = views;
+        self.pending_call_loans = call_loans;
+        self.short_ranges = ranges;
+        self.temporaries = temporaries;
+        self.enter(present);
+        let value = self.value(
+            ROp::NullableTake { owner, proof },
+            EntityType::Value(inner),
+            span,
+        )?;
+        self.drops(UnitDropPoint::BranchExit {
+            control: self.unit(expression),
+            branch: 0,
+        })?;
+        Ok(Lowered::Value(value))
     }
 
     /// 左侧是收窄 case 的 MoveOnly 载荷：求值左侧已整体消费 subject，载荷成为本 Elvis 独占的

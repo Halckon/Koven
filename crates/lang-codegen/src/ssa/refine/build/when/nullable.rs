@@ -186,6 +186,23 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
             .and_then(|ty| self.ssa_type(ty, span))?;
         let inner_ssa = self.ssa_type(inner, span)?;
+        let (tested, reborrow) = match self.body.slots.get(owner.0).copied() {
+            Some(EntityType::Loan {
+                kind: LoanKind::Exclusive,
+                target,
+            }) => {
+                let shared = self.value(
+                    ROp::SharedReborrow { source: owner },
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target,
+                    },
+                    span,
+                )?;
+                (shared, Some(shared))
+            }
+            _ => (owner, None),
+        };
         let tag = self.body.slot(EntityType::Value(integer));
         let when_null = self.body.block();
         let when_non_null = self.body.block();
@@ -197,13 +214,16 @@ impl Builder<'_, '_> {
         self.body.blocks[when_non_null.0].view = Some(proof);
         self.terminate(
             RTerm::NullBranch {
-                owner,
+                owner: tested,
                 when_null,
                 when_non_null,
             },
             span,
         )?;
         self.block = Some(when_null);
+        if let Some(loan) = reborrow {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
         let null_tag = self.value(
             ROp::Constant(crate::ssa::model::ScalarConstant::Integer(-1)),
             EntityType::Value(integer),
@@ -218,6 +238,9 @@ impl Builder<'_, '_> {
             span,
         )?;
         self.push(ROp::BorrowEnd { loan: proof }, Vec::new(), span)?;
+        if let Some(loan) = reborrow {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
         self.push(ROp::Alias { source: disc }, vec![tag], span)?;
         self.goto(done, span)?;
         self.block = Some(done);

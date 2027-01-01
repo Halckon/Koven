@@ -301,6 +301,19 @@ impl Builder<'_, '_> {
             return Ok(tested);
         }
         let root = self.expression_type(operand)?;
+        if let Some(inner) = self
+            .inputs
+            .typed
+            .types()
+            .get(root)
+            .and_then(|kind| match kind {
+                UnitTypeKind::Nullable(inner) => Some(self.c(*inner)),
+                _ => None,
+            })
+            && self.is_enum(inner)
+        {
+            return self.nullable_type_test_expression(operand, inner, type_ref, negated, span);
+        }
         let mut operands = vec![operand];
         let mut inner = operand;
         while let (Expression::Group { expression }, _) = self.node(inner)? {
@@ -376,7 +389,12 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         if let Some(field) = self.inputs.borrowed_case_field(self.unit(expression)) {
             if self.move_only(self.c(projection.ty())) {
-                return Err(error(LoweringErrorKind::UnsupportedNode, span));
+                let taken = self.take_owned_nullable_case_payload(field, span)?;
+                if let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()
+                {
+                    self.drops(UnitDropPoint::AfterExpression(receiver))?;
+                }
+                return Ok(Lowered::Value(taken));
             }
             let (base, proof) = self.borrowed_case_loan(field, span)?;
             let target = self.ssa_type(self.c(projection.ty()), span)?;
