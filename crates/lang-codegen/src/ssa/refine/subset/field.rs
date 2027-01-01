@@ -892,7 +892,7 @@ impl Checker<'_, '_> {
                     let Some(owner_type) = self.expression_type(inner) else {
                         return false;
                     };
-                    if inline_nullable || !self.value_class(owner_type) {
+                    if !self.value_class(owner_type) {
                         return false;
                     }
                     // `r.error.v` 与先绑定 `val e = r.error` 再读字段等价：构造端先按普通
