@@ -1,8 +1,6 @@
 //! Map result identities must be reserved before any reachable body storage.
 use super::*;
-use crate::ssa::lowering_support::{
-    flattened_heap_map_remove_source, flattened_heap_map_remove_ssa,
-};
+use crate::ssa::lowering_support::flattened_heap_map_remove_source;
 
 /// Freeze the exact reachable Map lookup/remove result layout before signatures.
 pub(in crate::ssa) fn intern_map_result_types(
@@ -107,7 +105,7 @@ pub(in crate::ssa) fn intern_map_result_types(
         if let Some(key) = flattened_key {
             let key = types.intern(module, typed, key, span)?;
             let slot = types.intern(module, typed, result, span)?;
-            if !flattened_heap_map_remove_ssa(module, key, slot, slot) {
+            if !module.flattened_heap_map_remove_ssa(key, slot, slot) {
                 return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
             }
         } else {

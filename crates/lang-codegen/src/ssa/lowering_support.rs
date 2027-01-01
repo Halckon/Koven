@@ -392,30 +392,6 @@ pub(in crate::ssa) fn flattened_heap_map_remove_source(
             })
 }
 
-/// The flattened result is the *same* canonical nullable slot, not an
-/// additional wrapper and not an arbitrary same-type result.
-pub(in crate::ssa) fn flattened_heap_map_remove_ssa(
-    module: &crate::ssa::model::Module,
-    key: crate::ssa::model::SsaTypeId,
-    value: crate::ssa::model::SsaTypeId,
-    result: crate::ssa::model::SsaTypeId,
-) -> bool {
-    use crate::ssa::model::{Ownership, SsaTypeKind};
-
-    value == result
-        && matches!(
-            module.type_kind(key),
-            Some(SsaTypeKind::Integer {
-                bits: 32,
-                signed: true
-            })
-        )
-        && module.type_ownership(value) == Some(Ownership::MoveOnly)
-        && matches!(module.type_kind(value), Some(SsaTypeKind::NullableHandle { inner })
-            if matches!(module.type_kind(*inner), Some(SsaTypeKind::HeapOwner { boxed: false, .. }))
-                && module.type_ownership(*inner) == Some(Ownership::MoveOnly))
-}
-
 pub(in crate::ssa) mod string_literal {
     //! 编译器封闭 effect 使用的静态 String literal 解码。
 
