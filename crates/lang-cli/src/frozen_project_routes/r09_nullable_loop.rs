@@ -1,7 +1,7 @@
 //! R09 same-object Project observation of the original local-nullable early emitter.
 //! No missing completion event is assigned a route from its source, name or output.
 use super::{Case, HEADER, Route, observe_actual_case, physical};
-use lang_codegen::project_route_observation::IncomingRole;
+use lang_codegen::project_route_observation::{IncomingRole, ProjectRoute, ProjectSourceRole};
 use lang_frontend::{
     source::{SourceId, Span},
     type_checking::UnitCallableTarget,
@@ -176,11 +176,46 @@ fn original_owned_nullable_recurrence_observes_actual_project_emitters() {
     assert_eq!(read_call.role, IncomingRole::DirectCall);
     assert!(exact(read_call.origin, source_id, text, "read(xs_local)"));
 
+    // The named recurrence must now report its own successful completion,
+    // not a route guessed from successful compilation or source identity.
+    assert_eq!(run.route, ProjectRoute::Refine);
+    assert_eq!(inventory.by_id[&physical(run)], Route::Refine);
+
+    // The separately preplanned false seed's thunk is emitted but has no
+    // incoming edge. Keep it in the denominator and explicitly unclassified.
+    let [dead_seed] = receipt
+        .codegen
+        .functions
+        .iter()
+        .filter(|row| !row.synthetic_origin && exact(row.origin, source_id, text, "move {}"))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one exact emitted dead seed thunk");
+    };
+    assert_ne!(dead_seed.id, thunk.id);
+    let dead_source = dead_seed.source.as_ref().expect("planned seed source");
+    let run_source = run.source.as_ref().expect("authenticated run source");
+    assert_eq!(dead_source.role, ProjectSourceRole::PlannedThunk);
+    assert_eq!(dead_source.source_unit, run_source.source_unit);
+    assert_eq!(dead_source.owner_root, run_source.owner_root);
+    assert_eq!(dead_source.source_item, run_source.source_item);
+    assert_eq!(dead_source.source_token, run_source.source_token);
+    assert_eq!(dead_source.owner_span, run_source.owner_span);
+    assert_eq!(dead_source.callable, run_source.callable);
+    assert_eq!(dead_source.lowering_span, dead_seed.origin);
+    let (_, lambda_span) = dead_source.lambda.expect("exact seed lambda source");
+    assert_eq!(lambda_span, dead_seed.origin);
+    assert!(dead_seed.incoming.is_empty());
+    assert_eq!(dead_seed.route, ProjectRoute::Unclassified);
+    assert_eq!(inventory.by_id[&physical(dead_seed)], Route::Unclassified);
+    assert_eq!(inventory.by_id.len(), 5);
+
     for (label, row) in [
         ("main", main),
         ("run", run),
         ("reader", read),
         ("thunk", thunk),
+        ("dead-seed-thunk", dead_seed),
     ] {
         let route = inventory.by_id[&physical(row)];
         // This is the actual recorded route, including Unclassified even with

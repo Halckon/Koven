@@ -215,11 +215,13 @@ pub(in crate::ssa::unit_lower) fn lower(
         ssa_types: &module.types,
         scoped_owner_type: None,
     };
-    emit(
-        &named,
-        &types,
-        template,
-        rec,
-        module.functions.get_mut(plan.id.index()).ok_or_else(bad)?,
-    )
+    let function = module.functions.get_mut(plan.id.index()).ok_or_else(bad)?;
+    emit(&named, &types, template, rec, function)?;
+    // This sealed named emitter returns before the ordinary completion hook.
+    // Record only successful Refine emission for this already planned identity.
+    #[cfg(test)]
+    super::super::compatibility_census::completed("refine", function);
+    #[cfg(feature = "project-route-observation-test-support")]
+    super::super::generated_source_identity::project::refined(function, None);
+    Ok(())
 }
