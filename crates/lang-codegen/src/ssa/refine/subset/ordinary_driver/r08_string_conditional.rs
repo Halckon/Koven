@@ -378,8 +378,9 @@ impl Checker<'_, '_> {
         })
     }
 
-    // Only the already supported expression-bodied generic worker; an explicit
-    // block return or different same-signature declaration cannot qualify.
+    // The two supported generic worker bodies require their independent exact
+    // source and ownership proofs; a different same-signature declaration alone
+    // cannot qualify.
     fn r08_worker(
         &self,
         target: DeclarationId,
@@ -443,11 +444,7 @@ impl Checker<'_, '_> {
             form:
                 FunctionForm::Explicit {
                     result_source: None,
-                    body:
-                        FunctionBody::Expression {
-                            expression: control,
-                            ..
-                        },
+                    body: source_body,
                     ..
                 },
             ..
@@ -455,13 +452,13 @@ impl Checker<'_, '_> {
         else {
             return None;
         };
-        if source_function_item(
-            inputs.parsed,
-            decl.root(),
-            decl.name_span(),
-            item,
-            &RefineBody::Expression(control),
-        )? || !matches!(type_parameters.as_slice(), [p] if p.bound.is_none())
+        let body = match source_body {
+            FunctionBody::Expression { expression, .. } => RefineBody::Expression(expression),
+            FunctionBody::Block(block) => RefineBody::Block(block),
+            _ => return None,
+        };
+        if source_function_item(inputs.parsed, decl.root(), decl.name_span(), item, &body)?
+            || !matches!(type_parameters.as_slice(), [p] if p.bound.is_none())
         {
             return None;
         }
@@ -520,6 +517,22 @@ impl Checker<'_, '_> {
                 return None;
             }
         }
+        let control = match body {
+            RefineBody::Expression(control) => control,
+            RefineBody::Block(block) => {
+                // Use precisely the source proof of the already admitted
+                // explicit worker; caller's own dispatch/instance and concrete
+                // delivery proof still follow in r08_pair.
+                for (root, template) in roots.into_iter().zip([boolean, generic, generic]) {
+                    if inputs.typed.symbol_type(root) != Some(template) {
+                        return None;
+                    }
+                }
+                self.tm_x01_explicit_worker_source((item, scope), block, roots, boolean, generic)?;
+                return Some([f.span(), a.span(), b.span()]);
+            }
+            _ => return None,
+        };
         let ast = inputs.parsed.ast();
         let Expression::If {
             condition,

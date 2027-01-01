@@ -3,7 +3,7 @@
 //! opposite one at that authored return point (Copyable needs no physical Drop).
 use super::*;
 use lang_frontend::{
-    ast::{ExpressionId, StatementId},
+    ast::{ExpressionId, ItemId, StatementId},
     source::Span,
     type_checking::UnitTypeId,
 };
@@ -14,15 +14,45 @@ impl Checker<'_, '_> {
     pub(super) fn tm_x01_explicit_worker(
         &self,
         body: StatementId,
-        [flag, left, right]: [UnitSymbolId; 3],
+        roots: [UnitSymbolId; 3],
         boolean: UnitTypeId,
         generic: UnitTypeId,
     ) -> Option<()> {
         let inputs = self.inputs;
+        let expressions = self.tm_x01_explicit_worker_source(
+            (inputs.function_item?, inputs.scope_span()?),
+            body,
+            roots,
+            boolean,
+            generic,
+        )?;
+        let unit = inputs.typed.types().builtin(BuiltinType::Unit)?;
+        let nothing = inputs.typed.types().builtin(BuiltinType::Nothing)?;
+        // Retain the specialization's concrete checks. The shared source proof
+        // does not read another function's expressions using caller bindings.
+        let concrete = inputs.return_type;
+        expressions
+            .into_iter()
+            .zip([unit, boolean, nothing, concrete, nothing, concrete])
+            .all(|(expr, ty)| self.expression_type(expr) == Some(ty))
+            .then_some(())
+    }
+
+    /// Shared template proof for the exact same-source worker, independent of
+    /// the active callable's scope or substitution map. Its consumer must
+    /// separately authenticate the declaration, roots and actual specialization
+    /// before granting admission.
+    pub(in crate::ssa::refine::subset) fn tm_x01_explicit_worker_source(
+        &self,
+        (item, scope): (ItemId, Span),
+        body: StatementId,
+        [flag, left, right]: [UnitSymbolId; 3],
+        boolean: UnitTypeId,
+        generic: UnitTypeId,
+    ) -> Option<[ExpressionId; 6]> {
+        let inputs = self.inputs;
         let typed = inputs.typed;
         let ast = inputs.parsed.ast();
-        let item = inputs.function_item?;
-        let scope = inputs.scope_span()?;
         let index = inputs.drop_index?;
         let drops = inputs.owned.drops();
         let conditional = inputs.owned.conditional_owners()?;
@@ -76,7 +106,6 @@ impl Checker<'_, '_> {
             let nothing = typed.types().builtin(BuiltinType::Nothing)?;
             (within(node.span())
                 && typed.expression_type(self.id(expr)) == Some(nothing)
-                && self.expression_type(expr) == Some(nothing)
                 && typed.expression_category(self.id(expr)) == Some(ExpressionCategory::Temporary))
             .then_some((*value, node.span()))
         };
@@ -90,14 +119,13 @@ impl Checker<'_, '_> {
             || early_span.end() > then_node.span().end()
             || control_node.span().end() > tail_span.start()
             || typed.expression_type(self.id(control)) != Some(unit)
-            || self.expression_type(control) != Some(unit)
             || typed.expression_category(self.id(control)) != Some(ExpressionCategory::Temporary)
             || typed.ordinary_boolean_outcomes(self.id(*condition)) != (true, true)
             || typed.syntactic_if_outcomes(self.id(control)) != (true, true)
         {
             return None;
         }
-        let check_root = |expr: ExpressionId, expected: UnitSymbolId, template, concrete| {
+        let check_root = |expr: ExpressionId, expected: UnitSymbolId, template| {
             let node = ast.expressions().get(expr).ok()?;
             let [reference] = self.references_at(node.span()) else {
                 return None;
@@ -107,13 +135,12 @@ impl Checker<'_, '_> {
                 && reference.source_unit() == inputs.source_unit
                 && matches!(reference.target(), UnitReferenceTarget::Symbol(actual) if *actual == expected)
                 && typed.expression_type(self.id(expr)) == Some(template)
-                && self.expression_type(expr) == Some(concrete)
                 && typed.expression_category(self.id(expr)) == Some(ExpressionCategory::Place))
                 .then_some(())
         };
-        check_root(*condition, flag, boolean, boolean)?;
-        check_root(yes, left, generic, inputs.return_type)?;
-        check_root(no, right, generic, inputs.return_type)?;
+        check_root(*condition, flag, boolean)?;
+        check_root(yes, left, generic)?;
+        check_root(no, right, generic)?;
 
         let expressions = [
             (control, true),
@@ -204,6 +231,7 @@ impl Checker<'_, '_> {
                 return None;
             }
         }
-        self.tm_x01_closed_points(scope, item, &statements, &expressions, &points)
+        self.tm_x01_closed_points(scope, item, &statements, &expressions, &points)?;
+        Some([control, *condition, early, yes, tail, no])
     }
 }
