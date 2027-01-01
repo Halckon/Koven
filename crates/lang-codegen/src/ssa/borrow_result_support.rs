@@ -19,6 +19,7 @@ pub(super) mod local_if;
 pub(super) use local_if::ordinary_local;
 pub(super) mod branch_no_carry;
 pub(super) mod no_carry;
+pub(in crate::ssa) mod non_source_inout;
 #[cfg(test)]
 pub(super) use local_if::stable_map;
 

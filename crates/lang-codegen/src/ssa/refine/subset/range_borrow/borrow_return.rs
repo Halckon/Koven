@@ -174,15 +174,21 @@ impl Checker<'_, '_> {
             .arguments()
             .iter()
             .any(|m| m.mode() == ParameterMode::Inout)
-            || !matches!(
-                descriptor.target(),
-                UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
-            )
-            || !self
+            && !self
                 .inputs
-                .source_plan
-                .call_site(self.inputs.source_token, id)
-                .is_some_and(|site| self.inputs.function_ids.contains_key(site.key()))
+                .exact_non_source_inout_borrow_call(id)
+                .is_some_and(|proof| proof.source_loan == source)
+        {
+            return false;
+        }
+        if !matches!(
+            descriptor.target(),
+            UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+        ) || !self
+            .inputs
+            .source_plan
+            .call_site(self.inputs.source_token, id)
+            .is_some_and(|site| self.inputs.function_ids.contains_key(site.key()))
         {
             return false;
         }

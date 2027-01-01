@@ -170,3 +170,23 @@ DAG1、PR reuse26、CI结果合同32；两遍DAG四产物逐字节一致，diff 
 代码输入过滤结果与真实实现head及synthetic merge逐字节相同，重算§8 fingerprint一致。
 本轮未调用Cargo、故障/校准/sanitizer或aggregate；0 active / 290 archive，draft仍为2份。
 该本地证明不代替最终归档head的远端复用/docs门禁，archive/merge/main验收仍pending。
+
+### TM-X03 窄追加合同（2027-01-01）
+
+原 §3 保留一般 Inout 结果限制；此次明确授权仅补普通非泛型双 String 参数
+`view(source: String, inout other: String): borrow String from source = source`
+及既有 `mixed_borrow/non_source_inout.ko` 直线 caller。唯一结果来源仍是第一
+Shared 形参，第二独立 Exclusive 辅助形参仅保留 ordinary writable representation，
+本次 callee 不使用或修改它。无 receiver、额外参数、投影、间接/嵌套调用、跨线程、泛型、
+Inout source、可逃逸结果或新 ABI。普通 caller 两个不同 owned 根（val 源、var 辅助）
+及真实 borrow val initializer：核对 actual declaration/FunctionId、参数映射、两个 loan、
+同一 `borrow_call_handoff` 的唯一辅助 CallReturn End（不得再消费普通 End），结果只
+延续原 Shared token；先结束辅助 loan、按现有 Inout writeback 恢复其拥有值，再继续
+独立辅助替换、观察并终止结果，最后交付两个原根。保留现有 verifier 身份/活性/唯一
+返回根检查；新增物理准入仅 Shared String source0 + Exclusive String aux1 与无操作的
+直接 source BorrowReturn，原所有 Borrow/Value ABI 不变。
+
+验收待实际执行：原两个 source 布局严格普通 Refine、SSA/LLVM、真实源/辅助 ID 与
+End/writeback/结果生命周期，双入口原生精确 `kept\nchanged\nkept\n`、exit0、stderr 空；
+既有非来源辅助实际修改 callee、source Inout、重叠来源、错身份及其他 wider 合同保留边界。
+静态代码不可冒充实际通过或更广泛 Inout 已实现。
