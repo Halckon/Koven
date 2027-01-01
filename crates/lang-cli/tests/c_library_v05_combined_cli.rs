@@ -542,7 +542,11 @@ fn multi_file_project_exports_combined_v05_c_library_for_c_cpp_and_python() {
         let mut exported: Vec<String> = stdout
             .lines()
             .filter_map(|line| {
-                let raw = line.split_whitespace().next()?;
+                let mut parts = line.split_whitespace();
+                let raw = parts.next()?;
+                if !cfg!(target_os = "macos") && parts.next() != Some("T") {
+                    return None;
+                }
                 let no_ver = raw.split('@').next().unwrap_or(raw);
                 let normalized = if cfg!(target_os = "macos") {
                     no_ver.strip_prefix('_').unwrap_or(no_ver)
