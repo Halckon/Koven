@@ -269,6 +269,8 @@ fn inspect(rooted: bool, negative: bool) {
     );
     assert_eq!(call.return_type(), int);
     let formal_span = formal.span();
+    let consume_root = formal.symbol().expect("actual owned consume formal");
+    assert_eq!(consume_root.source_unit(), unit);
     assert_eq!(formal.ty(), resource_ty);
     assert_eq!(formal.mode(), ParameterMode::Value);
     assert_eq!((mapped.argument_index(), mapped.parameter_index()), (0, 0));
@@ -383,6 +385,37 @@ fn inspect(rooted: bool, negative: bool) {
     assert_eq!(drop.value_origin(), root_span);
     assert!(conditional.drops_at(exit, resource) && !drop.is_conditional_temporary());
     println!("E2 Elvis actual FE conditional custody/lexical drop verified: {drop:?}");
+    // Retiring the caller's empty conditional slot says nothing about the
+    // moved resource's destruction. Authenticate the callee's own obligation.
+    assert_eq!(
+        product.binding_kind(consume_root),
+        Some(lang_frontend::ownership_checking::OwnershipBindingKind::Owned)
+    );
+    let consume_drop = one(
+        product
+            .drops()
+            .iter()
+            .filter(|row| row.target() == UnitDropTarget::Named(consume_root)),
+        "one actual consume formal cleanup fact",
+    );
+    let consume_marker = roster.resolution().symbols()[consume_root.symbol().index()].span();
+    assert_eq!(consume_drop.value_origin(), consume_marker);
+    assert!(inside(consume_span, consume_marker));
+    assert_eq!(sources.slice(consume_marker), Ok("r"));
+    let transfer = one(
+        ast.expressions().iter().filter_map(|(id, node)| {
+            (inside(consume_span, node.span())
+                && matches!(node.payload(), Expression::Return { .. }))
+            .then_some(UnitExpressionId::new(unit, id))
+        }),
+        "actual consume return",
+    );
+    assert_eq!(
+        consume_drop.point(),
+        UnitDropPoint::ControlTransfer(transfer)
+    );
+    assert!(!conditional.drops_at(consume_drop.point(), consume_root));
+    println!("actual consume owned formal drop={consume_drop:?}");
 
     let view = owned_compilation_unit_view(sources, &inputs, names, &env_types, &typed, &owned)
         .expect("actual sealed ordinary Unit");
@@ -438,8 +471,9 @@ fn inspect(rooted: bool, negative: bool) {
         }),
         "actual R deinit",
     );
-    physical(
-        program.module(probe_fn.id().module()).unwrap(),
+    let module = program.module(probe_fn.id().module()).unwrap();
+    let owner_ty = physical(
+        module,
         probe_fn,
         consume_fn.id(),
         control_span,
@@ -448,6 +482,25 @@ fn inspect(rooted: bool, negative: bool) {
         root_span,
         deinit_span,
         expression("println(\"leaving\")").1,
+    );
+    assert_eq!(consume_fn.id().module(), probe_fn.id().module());
+    let consume_expression = |spelling| {
+        one(
+            ast.expressions().iter().filter_map(|(_, node)| {
+                (inside(consume_span, node.span()) && sources.slice(node.span()) == Ok(spelling))
+                    .then_some(node.span())
+            }),
+            "exact consume expression",
+        )
+    };
+    physical_consume(
+        module,
+        consume_fn,
+        owner_ty,
+        deinit_span,
+        consume_marker,
+        consume_expression("println(\"consume\")"),
+        consume_expression("r.id"),
     );
     println!(
         "E2 Elvis actual SSA/LLVM and physical conditional ownership verified; native NOT RUN; diagnostic only"
@@ -504,7 +557,7 @@ fn physical(
     root: Span,
     deinit: Span,
     leaving: Span,
-) {
+) -> SsaTypeId {
     let allocation = one(
         f.instructions.iter().filter(|row| {
             matches!(row.operation, Operation::HeapAllocate { .. })
@@ -604,7 +657,194 @@ fn physical(
         absent, present,
         "both actual Elvis successors meet one lexical drop"
     );
+    owner_ty
 }
+
+fn physical_consume(
+    m: &Module,
+    f: &Function,
+    owner_ty: SsaTypeId,
+    deinit: Span,
+    marker: Span,
+    print_span: Span,
+    read_span: Span,
+) {
+    use crate::ssa::model::LoanKind;
+    let [formal @ EntityId::Value(owner)] = f
+        .block(f.entry_block().unwrap())
+        .unwrap()
+        .parameters
+        .as_slice()
+    else {
+        panic!("one actual exclusive owner formal, not a borrowed view");
+    };
+    assert_eq!(f.entity(*formal).unwrap().ty, EntityType::Value(owner_ty));
+    let destructor = m
+        .function(m.deinit(owner_ty).expect("actual resource destructor"))
+        .unwrap();
+    assert_eq!(destructor.origin, Origin::Source(deinit));
+
+    let root = one(
+        f.instructions.iter().filter(|row| {
+            matches!(row.operation, Operation::RootPlace { owner: actual }
+            if from_same_producer(f,EntityId::Value(actual),*formal))
+        }),
+        "one actual formal root place",
+    );
+    let [EntityId::Place(place)] = root.results.as_slice() else {
+        panic!("actual root place")
+    };
+    let begin = one(
+        f.instructions.iter().filter(|row| {
+            matches!(row.operation, Operation::BorrowBegin { place: actual, kind: LoanKind::Shared }
+            if from_same_producer(f,EntityId::Place(actual),EntityId::Place(*place)))
+        }),
+        "one actual formal field read loan",
+    );
+    let [EntityId::Loan(loan)] = begin.results.as_slice() else {
+        panic!("actual Shared field loan")
+    };
+    let read = one(
+        f.instructions.iter().filter(|row| {
+            matches!(row.operation, Operation::HeapFieldRead { receiver, field: 0 }
+            if from_same_producer(f,EntityId::Loan(receiver),EntityId::Loan(*loan)))
+        }),
+        "actual read of the original formal",
+    );
+    assert_eq!(read.origin, Origin::Source(read_span));
+    let value = row_value(read);
+    let int = f.entity(EntityId::Value(value)).unwrap().ty.semantic_type();
+    assert_eq!(
+        m.type_kind(int),
+        Some(&SsaTypeKind::Integer {
+            bits: 32,
+            signed: true
+        })
+    );
+    assert_eq!(f.return_types.as_slice(), [int]);
+    let end = one(
+        f.instructions.iter().filter(|row| {
+            matches!(row.operation, Operation::BorrowEnd { loan: actual }
+            if from_same_producer(f,EntityId::Loan(actual),EntityId::Loan(*loan)))
+        }),
+        "one actual formal field loan end",
+    );
+    let output = one(
+        f.instructions.iter().filter(|row| {
+            matches!(
+                row.operation,
+                Operation::PrintLiteral { .. } | Operation::PrintString { .. }
+            ) && row.origin == Origin::Source(print_span)
+        }),
+        "one actual consume output",
+    );
+    match &output.operation {
+        Operation::PrintLiteral { bytes } => assert_eq!(bytes, b"consume\n"),
+        Operation::PrintString { value } => {
+            let literal = one(
+                f.instructions.iter().filter(|row| {
+                    inside(print_span, row.origin.span())
+                        && matches!(&row.operation, Operation::StringLiteral { bytes, .. } if bytes == b"consume")
+                }),
+                "actual authored consume string",
+            );
+            let literal = row_value(literal);
+            let print_root = one(
+                f.instructions.iter().filter(|row| {
+                    matches!(row.operation, Operation::RootPlace { owner }
+                    if from_same_producer(f, EntityId::Value(owner), EntityId::Value(literal)))
+                }),
+                "actual output root",
+            );
+            let [EntityId::Place(print_place)] = print_root.results.as_slice() else {
+                panic!("actual output place");
+            };
+            let print_begin = one(
+                f.instructions.iter().filter(|row| {
+                    matches!(row.operation, Operation::BorrowBegin { place, kind: LoanKind::Shared }
+                    if from_same_producer(f,EntityId::Place(place),EntityId::Place(*print_place)))
+                }),
+                "actual output loan",
+            );
+            let [print_loan @ EntityId::Loan(_)] = print_begin.results.as_slice() else {
+                panic!("actual output Shared loan");
+            };
+            assert!(from_same_producer(f, EntityId::Loan(*value), *print_loan));
+        }
+        _ => unreachable!(),
+    }
+
+    // RootPlaceTake may restore the exact formal after its view closes;
+    // no other same-typed resource or sibling place can satisfy the drop.
+    let same_owner = |id: ValueId| {
+        from_same_producer(f, EntityId::Value(id), *formal)
+            || f.instructions.iter().any(|row| {
+                let [value @ EntityId::Value(_)] = row.results.as_slice() else {
+                    return false;
+                };
+                matches!(row.operation, Operation::RootPlaceTake { owner: actual, place: taken }
+                    if from_same_producer(f,EntityId::Value(actual),EntityId::Value(*owner))
+                        && from_same_producer(f,EntityId::Place(taken),EntityId::Place(*place)))
+                    && from_same_producer(f, EntityId::Value(id), *value)
+            })
+    };
+    let drop = one(
+        f.instructions
+            .iter()
+            .filter(|row| matches!(row.operation, Operation::Drop { owner } if same_owner(owner))),
+        "one actual resource Drop in consume",
+    );
+    assert_eq!(drop.origin, Origin::Source(marker));
+    assert!(
+        !f.instructions
+            .iter()
+            .any(|row| matches!(row.operation, Operation::Consume { owner } if same_owner(owner))),
+        "formal must run Drop, not a Consume/no-op"
+    );
+
+    // The authored consume function is straight-line. Follow its actual
+    // blocks, not instruction arena order, and require output/read/end/drop.
+    let mut path = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut block = f.entry_block().unwrap();
+    loop {
+        assert!(seen.insert(block));
+        let b = f.block(block).unwrap();
+        path.extend(b.instructions.iter().copied());
+        match &b.terminator.as_ref().unwrap().kind {
+            TerminatorKind::Branch(next) => block = next.target,
+            TerminatorKind::Return { values } => {
+                let [returned] = values.as_slice() else {
+                    panic!("actual one scalar return")
+                };
+                let same_read = from_same_producer(
+                    f,
+                    EntityId::Value(*returned),
+                    EntityId::Value(value),
+                ) || matches!(f.entity(EntityId::Value(*returned)).unwrap().definition, Definition::InstructionResult { instruction, .. }
+                        if matches!(f.instruction(instruction).unwrap().operation, Operation::Copy { source }
+                            if from_same_producer(f,EntityId::Value(source),EntityId::Value(value))));
+                assert!(same_read, "return the actual resource field read");
+                break;
+            }
+            other => panic!("unexpected consume branch: {other:?}"),
+        }
+    }
+    let pos = |id: InstructionId| path.iter().position(|actual| *actual == id).unwrap();
+    assert!(
+        pos(output.id) < pos(read.id)
+            && pos(begin.id) < pos(read.id)
+            && pos(read.id) < pos(end.id)
+            && pos(end.id) < pos(drop.id)
+    );
+    println!(
+        "actual consume FID={:?} owner={owner:?} Drop={:?} deinit={:?}",
+        f.id(),
+        drop.id,
+        destructor.id()
+    );
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "same bounded acyclic branch identity proof"
