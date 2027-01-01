@@ -177,7 +177,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 | CResultPlan::NullablePodStructOut { .. } => {
                     param_types.push(ptr_type.into());
                 }
-                CResultPlan::Direct { .. } if export.has_inout_string() => {
+                CResultPlan::Direct { .. } | CResultPlan::OpaqueHandleOut { .. }
+                    if export.has_inout_string() =>
+                {
                     param_types.push(ptr_type.into());
                 }
                 CResultPlan::Void
@@ -293,8 +295,10 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             };
             let out_pod_idx = if matches!(export.result, CResultPlan::PodStructOut { .. })
                 || (export.has_inout_string()
-                    && matches!(export.result, CResultPlan::Direct { .. }))
-            {
+                    && matches!(
+                        export.result,
+                        CResultPlan::Direct { .. } | CResultPlan::OpaqueHandleOut { .. }
+                    )) {
                 let idx = phys_idx;
                 if let Some(p) = wrapper.get_nth_param(idx) {
                     p.set_name("out_val");
@@ -802,7 +806,12 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         let arg = self.lower_callback_param(
                             &builder,
                             wrapper,
-                            (cb_idx, &export_plan.callbacks[cb_idx], export.target),
+                            (
+                                cb_idx,
+                                &export_plan.callbacks[cb_idx],
+                                export.target,
+                                &export_plan.pod_structs,
+                            ),
                             (c_fn_ptr, user_data, ctx_slot, param_slots[idx]),
                             &param.name,
                         )?;
@@ -971,16 +980,14 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     )?;
                 }
                 CResultPlan::OpaqueHandleOut { .. } => {
-                    let ret_val = match call_site.try_as_basic_value() {
-                        ValueKind::Basic(value) => value,
-                        ValueKind::Instruction(_) => {
-                            return Err(LlvmAdapterError::Build(format!(
-                                "C export `{}` expected opaque handle return value from internal function",
-                                export.export_name
-                            )));
-                        }
-                    };
-                    builder.build_return(Some(&ret_val))?;
+                    self.lower_opaque_handle_return(
+                        &builder,
+                        wrapper,
+                        export,
+                        call_site,
+                        out_pod_ptr,
+                        &inout_string_writebacks,
+                    )?;
                 }
             }
         }

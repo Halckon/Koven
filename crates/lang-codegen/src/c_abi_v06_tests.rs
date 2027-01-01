@@ -1,0 +1,257 @@
+//! Unit tests for C ABI v0.6 extensions:
+//! - `inout String` combined with opaque handle return (`Koven_T **out_val`, `int32_t` status)
+//! - Read-only POD struct parameters (`const S *`) inside synchronous callbacks
+//! - Read-only borrowed opaque handle parameters (`const Koven_T *`) inside synchronous callbacks
+
+use super::*;
+use crate::ssa::model::{
+    CallableSignature, EntityType, LoanKind, Origin, Ownership, Program, TerminatorKind,
+};
+use lang_frontend::source::SourceMap;
+
+fn dummy_origin() -> Origin {
+    let mut sources = SourceMap::default();
+    let source = sources
+        .add_source("c-abi-v06-test.ko", "fun demo() {}")
+        .expect("source");
+    Origin::Source(sources.span(source, 0, 3).expect("span"))
+}
+
+#[test]
+fn classifier_accepts_inout_string_with_opaque_handle_return() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v06_inout_string_handle");
+    let module = program.module_mut(module_id).expect("module");
+    let str_ty = module.add_string_owner_type();
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let session_ty = module
+        .declare_heap_owner("Session")
+        .expect("declare Session");
+    let payload_ty = module
+        .add_aggregate_type("Session.payload", vec![i32_ty])
+        .expect("payload");
+    module
+        .define_heap_owner(session_ty, payload_ty)
+        .expect("define Session");
+
+    let fn_id = module
+        .add_function("open_session", vec![session_ty], dummy_origin())
+        .expect("open_session");
+    {
+        let f = module.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Exclusive,
+                    target: str_ty,
+                }],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
+        let plan = plan_c_library_exports(
+            target,
+            module,
+            &[CExportSpec::renamed("open_session", "c_open_session")],
+        )
+        .expect("inout String + OpaqueHandleOut should be accepted");
+        assert!(plan.has_inout_string());
+        assert!(plan.has_opaque_handle());
+        assert!(plan.uses_stddef());
+
+        let export = &plan.exports[0];
+        assert_eq!(export.c_return_type_name(), "int32_t");
+        let site = export.call_site_plan(CCallDirection::ExportWrapper);
+        assert_eq!(site.physical_arguments.len(), 4);
+        assert_eq!(
+            site.physical_arguments[3].kind,
+            CSlotKind::MutableHandlePtr(0)
+        );
+
+        let header = plan.render_c_header("KOVEN_V06_INOUT_STR_HANDLE_H");
+        assert!(
+            header.contains(
+                "KOVEN_API int32_t c_open_session(uint8_t *arg0_ptr, size_t arg0_cap, size_t *arg0_len, Koven_Session **out_val);"
+            ),
+            "{header}"
+        );
+        assert!(
+            header.contains(
+                "writes non-null out_val; returns 0=ok/1=buffer_too_small; returns owned handle; release with Session_free"
+            ),
+            "{header}"
+        );
+    }
+}
+
+#[test]
+fn classifier_accepts_pod_and_opaque_handle_callback_params() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v06_cb_pod_handle");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+    let point_ty = module.intern_type(SsaTypeKind::Aggregate {
+        name: "Point".to_owned(),
+        fields: vec![i32_ty, bool_ty],
+        ownership: Ownership::Copyable,
+    });
+    let box_ty = module
+        .declare_heap_owner("Counter")
+        .expect("declare Counter");
+    let payload_ty = module
+        .add_aggregate_type("Counter.payload", vec![i32_ty])
+        .expect("payload");
+    module
+        .define_heap_owner(box_ty, payload_ty)
+        .expect("define Counter");
+
+    let cb_ty = module.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: point_ty,
+                },
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: box_ty,
+                },
+                EntityType::Value(i32_ty),
+            ],
+            returns: vec![bool_ty],
+            never_returns: false,
+        },
+    });
+    let fn_id = module
+        .add_function("visit", vec![bool_ty], dummy_origin())
+        .expect("visit");
+    {
+        let f = module.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: point_ty,
+                    },
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: box_ty,
+                    },
+                    EntityType::Value(cb_ty),
+                ],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[CExportSpec::renamed("visit", "c_visit")],
+    )
+    .expect("callback with POD + opaque handle params");
+    assert!(plan.has_callback());
+    assert!(plan.has_pod_struct());
+    assert!(plan.has_opaque_handle());
+    assert!(plan.uses_bool());
+    assert_eq!(
+        plan.callbacks[0].params[0].kind,
+        CCallbackParamKind::PodStruct(0)
+    );
+    assert_eq!(
+        plan.callbacks[0].params[1].kind,
+        CCallbackParamKind::OpaqueHandle(0)
+    );
+    assert_eq!(
+        plan.callbacks[0].params[2].kind,
+        CCallbackParamKind::Scalar(CScalarType::Int32)
+    );
+
+    let header = plan.render_c_header("KOVEN_V06_CB_POD_HANDLE_H");
+    assert!(
+        header.contains(
+            "KOVEN_API bool c_visit(const Point *arg0, const Koven_Counter *arg1, bool (*arg2_fn)(const Point *, const Koven_Counter *, int32_t, void *user_data), void *arg2_data);"
+        ),
+        "{header}"
+    );
+}
+
+#[test]
+fn by_value_opaque_handle_inside_callback_is_rejected() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v06_cb_handle_consume");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let h_ty = module.declare_heap_owner("Token").expect("declare Token");
+    let payload_ty = module
+        .add_aggregate_type("Token.payload", vec![i32_ty])
+        .expect("payload");
+    module
+        .define_heap_owner(h_ty, payload_ty)
+        .expect("define Token");
+
+    let cb_ty = module.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![EntityType::Value(h_ty)],
+            returns: vec![],
+            never_returns: false,
+        },
+    });
+    let fn_id = module
+        .add_function("bad_cb_consume", vec![], dummy_origin())
+        .expect("bad_cb_consume");
+    {
+        let f = module.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(cb_ty)], dummy_origin())
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let err = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::same_name("bad_cb_consume")],
+    )
+    .expect_err("by-value opaque handle inside callback must be rejected");
+    assert!(
+        matches!(
+            err,
+            CAbiError::UnsupportedParameter {
+                reason: "by-value consuming opaque handle parameters inside callback signatures are excluded from C ABI",
+                ..
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+}

@@ -185,3 +185,16 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - 组合与边界专项：`crates/lang-cli/tests/c_library_v05_callback_edge_cli.rs`（`Char` 回调返回 Unicode 校验与多回调 `user_data` 隔离）、`crates/lang-cli/tests/c_library_v05_callback_scalars_cli.rs`（窄整数/64 位整数/`Float`/`Double` 回调 `signext`/`zeroext` 端到端验证）、`crates/lang-cli/tests/c_library_v05_multi_handle_cli.rs`（双独立不透明句柄并发借用/独立释放与 `nm` 符号白名单）、`crates/lang-cli/tests/c_library_v05_inout_callback_cli.rs`（`inout String` + 只读回调 + 标量 `out_val`、`(Char) -> Int` 与 `(Boolean) -> Boolean` 回调）、`crates/lang-cli/tests/c_library_v05_inout_handle_pod_cli.rs`（`inout String` + 句柄借用 + 混合 `PodStructOut` 返回与空指针中止探针）、`crates/lang-cli/tests/c_library_v05_colink_cli.rs`（双独立 v0.5 静态库共链无内部符号冲突）、`crates/lang-cli/tests/c_library_v05_concurrency_cli.rs`（4 线程 × 500 次 `pthread` 并发压力测试，覆盖句柄分配/修改/释放、回调 `user_data` 与 `inout String` 无共享可变全局状态）、`crates/lang-cli/tests/c_library_v05_workspace_cli.rs`（workspace 成员声明式 `[c-library]` 导出句柄/回调/`inout String`/`.pc`）、`crates/lang-cli/tests/c_library_v05_alias_utf8_cli.rs`（多别名导出、空 `inout String` 与多字节 UTF-8 往返）、`crates/lang-cli/tests/c_library_v05_cpp_raii_cli.rs`（C++17 `std::unique_ptr` RAII、`std::string` 扩容重试与无捕获 lambda 回调）。
    - 独立负例矩阵 `crates/lang-cli/tests/c_library_v05_negative_cli.rs`（10 项）：每项使用独立最小源码并精确断言 C ABI 拒绝原因（`inout String` 非法返回、泛型 `class` 句柄、`Koven_T`/`T_free` 碰撞、回调 `String`/POD 参数与 `String` 返回值）及前端阶段拒绝（`inout` 回调 `UnsupportedNode`）。
    - 纯 SSA 层直测（`crates/lang-codegen/src/c_abi_v05_tests.rs`）：覆盖 `inout_callback_param_is_rejected_at_ssa_layer`、`exclusive_loan_callback_param_is_rejected` 与 `never_returning_and_multi_return_callbacks_are_rejected_at_ssa_layer`。
+
+---
+
+## C ABI v0.6 演进（进行中，零前端变更）
+
+在保持 v0.1–v0.5 兼容的前提下，v0.6 在 `lang-codegen` 分类、头文件渲染与 LLVM 导出包装器层继续扩展：
+
+1. **`inout String` 组合不透明句柄返回（`Koven_T **out_val`）**：
+   - C 侧签名：`int32_t fn(..., uint8_t *argN_ptr, size_t argN_cap, size_t *argN_len, Koven_T **out_val)`（`0=ok`、`1=buffer_too_small`）。
+   - 入口校验 `out_val != NULL`；无论返回 `0` 还是 `1`，内部函数返回的拥有所有权句柄均写入 `*out_val` 并交由调用方负责调用 `<T>_free` 释放。
+2. **只读回调参数扩展至 POD 结构体与借用不透明句柄**：
+   - 回调参数模型 `CCallbackParamKind` 扩展支持 `PodStruct(usize)`（映射为 `const S *`）与 `OpaqueHandle(usize)`（映射为 `const Koven_T *`），显式拒绝回调签名中的按值消费句柄参数。
+   - Trampoline 对含 `Boolean` 字段的 POD 结构体自动在入口栈槽完成 `i1 -> i8`（`0/1`）转换后再传递给 C 回调；对借用不透明句柄解引用 loan 槽位后直接透传 `const Koven_T *`。

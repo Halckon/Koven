@@ -515,6 +515,14 @@ impl CFnAbiPlan {
                     extension: CArgExtension::None,
                 });
             }
+            CResultPlan::OpaqueHandleOut { handle_index } if self.has_inout_string() => {
+                physical_arguments.push(CPhysicalSlot {
+                    logical_index: self.parameters.len(),
+                    physical_index: physical_arguments.len(),
+                    kind: CSlotKind::MutableHandlePtr(handle_index),
+                    extension: CArgExtension::None,
+                });
+            }
             CResultPlan::Void
             | CResultPlan::Direct { .. }
             | CResultPlan::OpaqueHandleOut { .. } => {}
@@ -954,7 +962,7 @@ mod render;
 #[path = "c_abi_symbols.rs"]
 mod symbols;
 
-pub use callback::{CCallbackParam, CCallbackSignature};
+pub use callback::{CCallbackParam, CCallbackParamKind, CCallbackSignature};
 pub(crate) use classify::plan_c_library_exports_by_id_with_meta;
 #[cfg(test)]
 pub(crate) use classify::{classify_c_fn_abi, plan_c_library_exports};
@@ -983,3 +991,7 @@ mod v04_tests;
 #[cfg(test)]
 #[path = "c_abi_v05_tests.rs"]
 mod v05_tests;
+
+#[cfg(test)]
+#[path = "c_abi_v06_tests.rs"]
+mod v06_tests;

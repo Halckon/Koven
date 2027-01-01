@@ -225,7 +225,9 @@ impl CFnAbiPlan {
         if self.has_inout_string() {
             if matches!(
                 self.result,
-                CResultPlan::Direct { .. } | CResultPlan::PodStructOut { .. }
+                CResultPlan::Direct { .. }
+                    | CResultPlan::PodStructOut { .. }
+                    | CResultPlan::OpaqueHandleOut { .. }
             ) {
                 notes.push("writes non-null out_val".to_owned());
             }
@@ -349,7 +351,7 @@ impl CFnAbiPlan {
                     );
                     format!(
                         "{}, void *{data_name}",
-                        callbacks[idx].render_c_fn_ptr_param(&fn_name)
+                        callbacks[idx].render_c_fn_ptr_param(&fn_name, pod_structs, opaque_handles)
                     )
                 }
             })
@@ -376,6 +378,13 @@ impl CFnAbiPlan {
                 let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
                 parts.push(format!("{} *{out_val}", ty.c_type_name()));
             }
+            CResultPlan::OpaqueHandleOut { handle_index } if self.has_inout_string() => {
+                let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
+                parts.push(format!(
+                    "{} **{out_val}",
+                    opaque_handles[handle_index].c_typedef
+                ));
+            }
             CResultPlan::Void
             | CResultPlan::Direct { .. }
             | CResultPlan::OpaqueHandleOut { .. } => {}
@@ -386,7 +395,7 @@ impl CFnAbiPlan {
             parts.join(", ")
         };
         let ret_ty = match self.result {
-            CResultPlan::OpaqueHandleOut { handle_index } => {
+            CResultPlan::OpaqueHandleOut { handle_index } if !self.has_inout_string() => {
                 format!("{} *", opaque_handles[handle_index].c_typedef)
             }
             _ => self.c_return_type_name().to_owned(),

@@ -191,6 +191,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         cb_idx: usize,
         cb_sig: &CCallbackSignature,
         target: CTarget,
+        pod_structs: &[CPodStructDef],
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
         let name = format!("koven.c_abi.cb_trampoline.{cb_idx}");
         if let Some(existing) = self.llvm.get_function(&name) {
@@ -201,13 +202,29 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         let mut c_params: Vec<BasicMetadataTypeEnum<'ctx>> =
             Vec::with_capacity(cb_sig.params.len() + 1);
         for p in &cb_sig.params {
-            let scalar_ty = c_scalar_basic_type(self.context, p.ty);
-            if p.is_loan {
-                tramp_params.push(ptr_type.into());
-            } else {
-                tramp_params.push(scalar_ty.into());
+            match p.kind {
+                crate::c_abi::CCallbackParamKind::Scalar(ty) => {
+                    let scalar_ty = c_scalar_basic_type(self.context, ty);
+                    if p.is_loan {
+                        tramp_params.push(ptr_type.into());
+                    } else {
+                        tramp_params.push(scalar_ty.into());
+                    }
+                    c_params.push(scalar_ty.into());
+                }
+                crate::c_abi::CCallbackParamKind::PodStruct(_) => {
+                    if p.is_loan {
+                        tramp_params.push(ptr_type.into());
+                    } else {
+                        tramp_params.push(self.type_map.basic_type(p.ssa_type)?.into());
+                    }
+                    c_params.push(ptr_type.into());
+                }
+                crate::c_abi::CCallbackParamKind::OpaqueHandle(_) => {
+                    tramp_params.push(ptr_type.into());
+                    c_params.push(ptr_type.into());
+                }
             }
-            c_params.push(scalar_ty.into());
         }
         c_params.push(ptr_type.into()); // void *user_data
 
@@ -236,6 +253,31 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         let entry_bb = self.context.append_basic_block(tramp, "entry");
         builder.position_at_end(entry_bb);
 
+        // Allocate any POD stack slots at the very start of entry block.
+        let mut pod_slots: Vec<Option<PointerValue<'ctx>>> =
+            Vec::with_capacity(cb_sig.params.len());
+        for (i, p) in cb_sig.params.iter().enumerate() {
+            match p.kind {
+                crate::c_abi::CCallbackParamKind::PodStruct(struct_idx) => {
+                    let needs_bool_conv = pod_structs[struct_idx].has_bool_field(pod_structs);
+                    if needs_bool_conv {
+                        let c_ty = self.pod_struct_c_llvm_type(pod_structs, struct_idx);
+                        pod_slots.push(Some(
+                            builder.build_alloca(c_ty, &format!("cb_pod_c_slot{i}"))?,
+                        ));
+                    } else if !p.is_loan {
+                        let agg_ty = self.type_map.basic_type(p.ssa_type)?;
+                        pod_slots.push(Some(
+                            builder.build_alloca(agg_ty, &format!("cb_pod_slot{i}"))?,
+                        ));
+                    } else {
+                        pod_slots.push(None);
+                    }
+                }
+                _ => pod_slots.push(None),
+            }
+        }
+
         let ctx_ty = self
             .context
             .struct_type(&[ptr_type.into(), ptr_type.into()], false);
@@ -255,15 +297,56 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             let arg_val = tramp
                 .get_nth_param((i + 1) as u32)
                 .expect("trampoline param");
-            let val = if p.is_loan {
-                let scalar_ty = c_scalar_basic_type(self.context, p.ty);
-                builder.build_load(
-                    scalar_ty,
+            let val: inkwell::values::BasicValueEnum<'ctx> = match p.kind {
+                crate::c_abi::CCallbackParamKind::Scalar(ty) => {
+                    if p.is_loan {
+                        let scalar_ty = c_scalar_basic_type(self.context, ty);
+                        builder.build_load(
+                            scalar_ty,
+                            arg_val.into_pointer_value(),
+                            &format!("cb_arg{i}"),
+                        )?
+                    } else {
+                        arg_val
+                    }
+                }
+                crate::c_abi::CCallbackParamKind::PodStruct(struct_idx) => {
+                    let needs_bool_conv = pod_structs[struct_idx].has_bool_field(pod_structs);
+                    if needs_bool_conv {
+                        let agg_ty = self.type_map.basic_type(p.ssa_type)?;
+                        let internal_val = if p.is_loan {
+                            builder.build_load(
+                                agg_ty,
+                                arg_val.into_pointer_value(),
+                                &format!("cb_pod_in{i}"),
+                            )?
+                        } else {
+                            arg_val
+                        };
+                        let c_ty = self.pod_struct_c_llvm_type(pod_structs, struct_idx);
+                        let c_val = self.pod_struct_to_c_value(
+                            &builder,
+                            (pod_structs, struct_idx),
+                            c_ty,
+                            internal_val,
+                            &format!("cb_pod{i}"),
+                        )?;
+                        let slot = pod_slots[i].expect("POD bool slot");
+                        builder.build_store(slot, c_val)?;
+                        slot.into()
+                    } else if p.is_loan {
+                        arg_val
+                    } else {
+                        let slot = pod_slots[i].expect("POD by-value slot");
+                        builder.build_store(slot, arg_val)?;
+                        slot.into()
+                    }
+                }
+                crate::c_abi::CCallbackParamKind::OpaqueHandle(_) => builder.build_load(
+                    ptr_type,
                     arg_val.into_pointer_value(),
-                    &format!("cb_arg{i}"),
-                )?
-            } else {
-                arg_val
+                    &format!("cb_handle{i}"),
+                )?,
             };
             call_args.push(val.into());
         }
@@ -271,14 +354,16 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
 
         let call = builder.build_indirect_call(c_fn_ty, c_fn_ptr, &call_args, "")?;
         for (i, p) in cb_sig.params.iter().enumerate() {
-            let ext = CArgExtension::for_scalar(target, p.ty);
-            if let Some(attr_name) = ext.llvm_attribute_name() {
-                let kind = Attribute::get_named_enum_kind_id(attr_name);
-                if kind != 0 {
-                    call.add_attribute(
-                        AttributeLoc::Param(i as u32),
-                        self.context.create_enum_attribute(kind, 0),
-                    );
+            if let crate::c_abi::CCallbackParamKind::Scalar(ty) = p.kind {
+                let ext = CArgExtension::for_scalar(target, ty);
+                if let Some(attr_name) = ext.llvm_attribute_name() {
+                    let kind = Attribute::get_named_enum_kind_id(attr_name);
+                    if kind != 0 {
+                        call.add_attribute(
+                            AttributeLoc::Param(i as u32),
+                            self.context.create_enum_attribute(kind, 0),
+                        );
+                    }
                 }
             }
         }
@@ -332,7 +417,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         &self,
         builder: &Builder<'ctx>,
         wrapper: FunctionValue<'ctx>,
-        spec: (usize, &CCallbackSignature, CTarget),
+        spec: (usize, &CCallbackSignature, CTarget, &[CPodStructDef]),
         ptrs: (
             PointerValue<'ctx>,
             PointerValue<'ctx>,
@@ -341,7 +426,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         ),
         name: &str,
     ) -> Result<BasicMetadataValueEnum<'ctx>, LlvmAdapterError> {
-        let (cb_idx, cb_sig, target) = spec;
+        let (cb_idx, cb_sig, target, pod_structs) = spec;
         let (c_fn_ptr, user_data, ctx_slot, view_slot) = ptrs;
         let is_null = builder.build_is_null(c_fn_ptr, &format!("{name}_is_null"))?;
         self.runtime.abort_if(
@@ -364,7 +449,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             .into_struct_value();
         builder.build_store(ctx_slot, ctx_val)?;
 
-        let tramp = self.define_callback_trampoline(cb_idx, cb_sig, target)?;
+        let tramp = self.define_callback_trampoline(cb_idx, cb_sig, target, pod_structs)?;
         let tramp_ptr = tramp.as_global_value().as_pointer_value();
         let view_ty = self
             .context
@@ -479,6 +564,42 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         if inout_string_writebacks.is_empty() {
             builder.build_return(None)?;
         } else {
+            let status =
+                self.lower_inout_string_writebacks(builder, wrapper, inout_string_writebacks)?;
+            builder.build_return(Some(&status))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn lower_opaque_handle_return(
+        &self,
+        builder: &Builder<'ctx>,
+        wrapper: FunctionValue<'ctx>,
+        export: &CFnAbiPlan,
+        call_site: CallSiteValue<'ctx>,
+        out_pod_ptr: Option<PointerValue<'ctx>>,
+        inout_string_writebacks: &[(
+            PointerValue<'ctx>,
+            IntValue<'ctx>,
+            PointerValue<'ctx>,
+            PointerValue<'ctx>,
+            crate::ssa::model::SsaTypeId,
+            &str,
+        )],
+    ) -> Result<(), LlvmAdapterError> {
+        let ret_val = match call_site.try_as_basic_value() {
+            ValueKind::Basic(value) => value,
+            ValueKind::Instruction(_) => {
+                return Err(LlvmAdapterError::Build(format!(
+                    "C export `{}` expected opaque handle return value from internal function",
+                    export.export_name
+                )));
+            }
+        };
+        if inout_string_writebacks.is_empty() {
+            builder.build_return(Some(&ret_val))?;
+        } else {
+            builder.build_store(out_pod_ptr.expect("out_val"), ret_val)?;
             let status =
                 self.lower_inout_string_writebacks(builder, wrapper, inout_string_writebacks)?;
             builder.build_return(Some(&status))?;
