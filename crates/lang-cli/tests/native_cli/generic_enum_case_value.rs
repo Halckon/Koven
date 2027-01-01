@@ -106,3 +106,45 @@ fun main(): Unit {
         b"2:2\n",
     );
 }
+
+#[test]
+fn generic_enum_unused_recursive_and_mutual_variants() {
+    assert_both_native_entries(
+        r#"enum class ListG<T> {
+    Nil,
+    Cons(h: T, t: Box<ListG<T>>)
+}
+enum class ListR<T> {
+    Nil,
+    Cons(h: T, t: Rc<ListR<T>>)
+}
+enum class Swap<A, B> {
+    End,
+    More(a: A, rest: Box<Swap<B, A>>)
+}
+enum class Even<T> {
+    Zero,
+    Next(v: T, rest: Box<Odd<T>>)
+}
+enum class Odd<T> {
+    One(v: T),
+    Next(v: T, rest: Box<Even<T>>)
+}
+fun main(): Unit {
+    val g: ListG<Int> = ListG.Nil
+    val r: ListR<Int> = ListR.Nil
+    val s: Swap<Int, String> = Swap.End
+    val e1: Even<Int> = Even.Next(1, Box(Odd.One(2)))
+    val e2: Even<Int> = Even.Next(1, Box(Odd.One(2)))
+    val e3: Even<Int> = Even.Next(1, Box(Odd.One(3)))
+    val z: Even<Int> = Even.Zero
+    val isNil = when (r) {
+        ListR.Nil -> true
+        is ListR.Cons -> false
+    }
+    println("${e1 == e2}:${e1 == e3}:${g == g}:${isNil}:${s == s}:${z == z}")
+}
+"#,
+        b"true:false:true:true:true:true\n",
+    );
+}
