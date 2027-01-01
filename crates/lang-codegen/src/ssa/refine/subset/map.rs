@@ -20,6 +20,7 @@ use super::Checker;
 
 mod iteration;
 mod remove;
+pub(super) use remove::FlattenedRemoveRoots;
 
 #[cfg(test)]
 mod field_presence_work;

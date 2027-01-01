@@ -1,5 +1,28 @@
 //! Ordinary Map.remove admission; nullable results are not by-value lookups.
 use super::*;
+use lang_frontend::name_resolution::UnitSymbolId;
+use std::collections::BTreeMap;
+
+/// Immutable inputs for the narrow flattened remove path. Build lazily once
+/// per Checker, and compare full source-qualified roots (not local ordinals).
+pub(in crate::ssa::refine::subset) struct FlattenedRemoveRoots {
+    captures: BTreeSet<UnitSymbolId>,
+    formals: BTreeMap<UnitSymbolId, usize>,
+}
+
+impl FlattenedRemoveRoots {
+    fn new(parameters: &[UnitSymbolId], captures: impl Iterator<Item = UnitSymbolId>) -> Self {
+        let mut formals = BTreeMap::new();
+        for (ordinal, &symbol) in parameters.iter().enumerate() {
+            // Preserve the first actual formal, matching the old position query.
+            formals.entry(symbol).or_insert(ordinal);
+        }
+        Self {
+            captures: captures.collect(),
+            formals,
+        }
+    }
+}
 
 impl Checker<'_, '_> {
     pub(super) fn map_remove(&mut self, expression: ExpressionId) -> bool {
@@ -63,7 +86,9 @@ impl Checker<'_, '_> {
                     ..
                 })
             )
-            || !self.mutable_container(descriptor.receiver().expression(), map_ty)
+            // The flattened branch has already authenticated an exact mutable
+            // named root. Only other shapes use the legacy container gate.
+            || (!flattened && !self.mutable_container(descriptor.receiver().expression(), map_ty))
         {
             return false;
         }
@@ -95,21 +120,27 @@ impl Checker<'_, '_> {
             || !inputs.substitutions.is_empty()
             || inputs.static_self.is_some()
             || matches!(&inputs.body, RefineBody::Lambda(_))
-            || inputs.callables.values().any(|callable| {
-                callable
-                    .captures
-                    .iter()
-                    .any(|capture| capture.symbol == symbol)
-            })
-            || inputs.lives_in_slot(symbol)
+            // `parameter_mode` previously checked this dynamic lexical set
+            // before inspecting captures or formals. Keep that exclusion.
+            || self.for_borrowed.contains(&symbol)
         {
             return false;
         }
-        if let Some(index) = inputs
-            .parameters
-            .iter()
-            .position(|formal| *formal == symbol)
-        {
+        let roots = self.flattened_remove_roots.get_or_init(|| {
+            FlattenedRemoveRoots::new(
+                &inputs.parameters,
+                inputs
+                    .callables
+                    .values()
+                    .flat_map(|callable| callable.captures.iter().map(|capture| capture.symbol)),
+            )
+        });
+        // Any capture disqualifies this root, including exclusive captures
+        // living in a persistent slot. No separate lives_in_slot scan needed.
+        if roots.captures.contains(&symbol) {
+            return false;
+        }
+        if let Some(&index) = roots.formals.get(&symbol) {
             return inputs.modes.get(index) == Some(&ParameterMode::Inout)
                 && inputs.binding_symbol_kind(symbol) == Some(SymbolKind::ValueParameter)
                 && inputs.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Exclusive);
@@ -121,5 +152,70 @@ impl Checker<'_, '_> {
                 .formed_owned_locals()
                 .binary_search(&symbol)
                 .is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FlattenedRemoveRoots;
+    use crate::ssa::unit_lower_test_support::{analyze, parsed};
+    use lang_frontend::{
+        name_resolution::{SourceUnitInput, UnitSymbolId},
+        source::SourceMap,
+        type_checking::standard_environments,
+    };
+    use std::cell::{Cell, OnceCell};
+
+    #[test]
+    fn flattened_remove_root_index_reuses_rows_and_preserves_source_identity() {
+        let mut sources = SourceMap::new();
+        let (a, first) = parsed(&mut sources, "first.ko", "fun first(x: Int): Unit {}");
+        let (b, second) = parsed(&mut sources, "second.ko", "fun second(x: Int): Unit {}");
+        let inputs = [
+            SourceUnitInput::new("root", "first.ko", a, &first),
+            SourceUnitInput::new("root", "second.ko", b, &second),
+        ];
+        let (env, types) = standard_environments();
+        let (names, typed, _) = analyze(&sources, &inputs, &env, &types);
+        let formal = |name: &str| {
+            let declaration = names
+                .names()
+                .index()
+                .declarations()
+                .iter()
+                .find(|row| row.name() == name)
+                .unwrap();
+            typed
+                .types()
+                .signatures()
+                .declaration(declaration.id())
+                .unwrap()
+                .callable()
+                .unwrap()
+                .parameters()[0]
+                .symbol()
+                .unwrap()
+        };
+        let root = formal("first");
+        let other = formal("second");
+        let foreign = UnitSymbolId::new(other.source_unit(), root.symbol());
+        assert_ne!(root, foreign);
+        let visits = Cell::new(0);
+        let cache = OnceCell::new();
+        for _ in 0..64 {
+            let rows = cache.get_or_init(|| {
+                FlattenedRemoveRoots::new(
+                    &[root, foreign, root],
+                    [foreign, foreign]
+                        .into_iter()
+                        .inspect(|_| visits.set(visits.get() + 1)),
+                )
+            });
+            assert!(!rows.captures.contains(&root));
+            assert!(rows.captures.contains(&foreign));
+            assert_eq!(rows.formals.get(&root), Some(&0));
+            assert_eq!(rows.formals.get(&foreign), Some(&1));
+        }
+        assert_eq!(visits.get(), 2, "capture rows traversed only once");
     }
 }
