@@ -41,11 +41,13 @@ fn l03_string_key_float_value_own_map_both_layouts() {
         source = source.replace(old, new);
     }
     let source = format!("package app\n{source}");
-    for (label, analyze) in [
-        ("memory", UnitSource::analyze),
-        ("rooted", UnitSource::analyze_rooted),
-    ] {
-        let unit = analyze("app/l03-map.ko", &source).expect("current legal same-contract FE");
+    for label in ["memory", "rooted"] {
+        let unit = match label {
+            "memory" => UnitSource::analyze("app/l03-map.ko", &source),
+            "rooted" => UnitSource::analyze_rooted("app/l03-map.ko", &source),
+            _ => unreachable!("fixed layout labels"),
+        }
+        .expect("current legal same-contract FE");
         unit.assert_frontend_clean();
         let source_id = unit.parsed().source_id();
         assert_eq!(unit.sources().source_text(source_id), Ok(source.as_str()));
