@@ -212,22 +212,14 @@ fn classifier_accepts_inout_string_on_unit_functions_and_renders_header() {
         )
         .expect("term");
     }
-    let err = plan_c_library_exports(
+    let str_ret_plan = plan_c_library_exports(
         CTarget::X86_64LinuxGnu,
         module,
         &[CExportSpec::same_name("bad_str_return")],
     )
-    .expect_err("inout String with StringBuffer return should be rejected");
-    assert!(
-        matches!(
-            err,
-            CAbiError::UnsupportedReturn {
-                reason: "inout String parameters are not supported on non-nullable String-returning functions",
-                ..
-            }
-        ),
-        "unexpected error: {err:?}"
-    );
+    .expect("inout String with StringBuffer return should be accepted");
+    assert_eq!(str_ret_plan.exports[0].result, CResultPlan::StringBuffer);
+    assert!(str_ret_plan.exports[0].has_inout_string());
 }
 
 #[test]

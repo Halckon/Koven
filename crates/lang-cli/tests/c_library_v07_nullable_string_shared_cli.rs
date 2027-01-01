@@ -225,28 +225,22 @@ fn cli_v07_nullable_string_shared_whitelist_and_inout_combo() {
         "c11_v07_inout_opt ok"
     );
 
-    let neg = run_kovenc(&[
+    let ok_io = run_kovenc(&[
         "build",
         ko.to_str().unwrap(),
         "--lib-kind",
         "static",
         "--lib-name",
-        "v07_optstr_bad",
+        "v07_optstr_ok_io",
         "--out-dir",
-        dist.join("bad").to_str().unwrap(),
+        dist.join("ok_io").to_str().unwrap(),
         "--export",
-        "badInoutStr:c_bad_inout_str",
+        "badInoutStr:c_inout_str",
     ]);
-    assert_ne!(
-        neg.status.code(),
+    assert_eq!(
+        ok_io.status.code(),
         Some(0),
-        "inout String -> String must be rejected"
-    );
-    let stderr = String::from_utf8_lossy(&neg.stderr);
-    assert!(
-        stderr.contains(
-            "inout String parameters are not supported on non-nullable String-returning functions"
-        ),
-        "unexpected stderr:\n{stderr}"
+        "inout String -> String should now be accepted:\n{}",
+        String::from_utf8_lossy(&ok_io.stderr)
     );
 }

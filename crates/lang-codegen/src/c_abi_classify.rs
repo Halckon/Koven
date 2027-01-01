@@ -612,25 +612,6 @@ fn classify_c_fn_abi_with_registries(
         }
     };
 
-    if !matches!(
-        result,
-        CResultPlan::Void
-            | CResultPlan::Direct { .. }
-            | CResultPlan::PodStructOut { .. }
-            | CResultPlan::OpaqueHandleOut { .. }
-            | CResultPlan::NullableStringBuffer
-            | CResultPlan::NullableScalarOut { .. }
-            | CResultPlan::NullablePodStructOut { .. }
-    ) && parameters
-        .iter()
-        .any(|param| param.passing == CParamPassing::InOutStringBuffer)
-    {
-        return Err(CAbiError::UnsupportedReturn {
-            export_name: export_name.to_owned(),
-            reason: "inout String parameters are not supported on non-nullable String-returning functions",
-        });
-    }
-
     Ok(CFnAbiPlan {
         family: AbiFamily::C,
         target,

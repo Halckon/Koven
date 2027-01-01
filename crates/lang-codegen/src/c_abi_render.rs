@@ -260,7 +260,9 @@ impl CFnAbiPlan {
             ) {
                 notes.push("writes non-null out_val".to_owned());
             }
-            if self.result == CResultPlan::NullableStringBuffer {
+            if self.result == CResultPlan::StringBuffer {
+                notes.push("returns 0=ok/1=buffer_too_small (out_len non-null)".to_owned());
+            } else if self.result == CResultPlan::NullableStringBuffer {
                 notes.push(
                     "returns 0=ok/1=buffer_too_small/2=null/3=buffer_too_small+null (out_len non-null; untouched on 2/3)"
                         .to_owned(),
@@ -278,9 +280,10 @@ impl CFnAbiPlan {
             }
         }
         match self.result {
-            CResultPlan::StringBuffer => {
+            CResultPlan::StringBuffer if !self.has_inout_string() => {
                 notes.push("returns 0=ok/1=buffer_too_small (out_len non-null)".to_owned());
             }
+            CResultPlan::StringBuffer => {}
             CResultPlan::NullableStringBuffer if !self.has_inout_string() => {
                 notes.push("returns 0=ok/1=buffer_too_small/2=null (out_len non-null)".to_owned());
             }
