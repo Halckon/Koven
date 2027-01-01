@@ -112,6 +112,32 @@ impl UnitExpressionLowerer<'_> {
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, origin))
     }
 
+    pub(super) fn expression_is_move_only(&self, expression: ExpressionId) -> bool {
+        let unit_expression = UnitExpressionId::new(self.source_unit, expression);
+        self.typed
+            .expression_type(unit_expression)
+            .is_some_and(|ty| {
+                let ty = self
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(expression)
+                    .ok()
+                    .and_then(|node| {
+                        super::resolve_concrete_type(
+                            self.typed,
+                            ty,
+                            self.substitutions,
+                            self.static_self,
+                            node.span(),
+                        )
+                        .ok()
+                    })
+                    .unwrap_or(ty);
+                self.typed.copyability(ty) == Copyability::MoveOnly
+            })
+    }
+
     pub(super) fn transfer_owned_expression(
         &mut self,
         expression: ExpressionId,
@@ -124,6 +150,13 @@ impl UnitExpressionLowerer<'_> {
             .typed
             .expression_type(expression)
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
+        let ty = super::resolve_concrete_type(
+            self.typed,
+            ty,
+            self.substitutions,
+            self.static_self,
+            span,
+        )?;
         if self.typed.copyability(ty) != Copyability::MoveOnly {
             return Ok(());
         }

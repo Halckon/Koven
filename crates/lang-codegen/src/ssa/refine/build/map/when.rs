@@ -41,8 +41,20 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
         self.reject_early_map_selector_drops(receiver, span)?;
-        let Some((owner, temporary)) = self.map_contains_owner(receiver, span)? else {
-            return Ok(());
+        let mut field_loans = Vec::new();
+        let mut field_reads = Vec::new();
+        let (owner, temporary) = if self.inputs.is_field_projection(receiver) {
+            let (loan, created, mut reads) =
+                self.field_projection_loan(receiver, self.span(receiver))?;
+            field_loans = created;
+            reads.push(receiver);
+            field_reads = reads;
+            (loan, false)
+        } else {
+            let Some(result) = self.map_contains_owner(receiver, span)? else {
+                return Ok(());
+            };
+            result
         };
         let point = UnitDropPoint::WhenComparisonCompleted {
             control: fact.control(),
@@ -87,11 +99,13 @@ impl Builder<'_, '_> {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
         } else if owner_type != Some(&EntityType::Value(map_ty))
-            && owner_type
-                != Some(&EntityType::Loan {
-                    kind: LoanKind::Shared,
-                    target: map_ty,
-                })
+            && !matches!(
+                owner_type,
+                Some(EntityType::Loan {
+                    kind: LoanKind::Shared | LoanKind::Exclusive,
+                    target,
+                }) if *target == map_ty
+            )
         {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
@@ -108,6 +122,12 @@ impl Builder<'_, '_> {
         )?;
         for loan in loans.into_iter().rev() {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
+        for loan in field_loans.into_iter().rev() {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
+        for read in field_reads {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
         }
         self.drops(point)?;
         let (when_true, when_false) = if fact.negated() {
