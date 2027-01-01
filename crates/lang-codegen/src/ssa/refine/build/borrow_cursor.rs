@@ -382,6 +382,7 @@ impl Builder<'_, '_> {
             for (_, node) in ast.expressions().iter() {
                 let at = node.span();
                 if matches!(node.payload(), Expression::Name)
+                    && within.source_id() == at.source_id()
                     && within.start() <= at.start()
                     && at.end() <= within.end()
                     && let Ok(symbol) = self.reference(at)
