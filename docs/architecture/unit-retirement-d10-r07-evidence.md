@@ -94,3 +94,66 @@ loop、temporary、drops 均 true，family=false；boundary 为 subset-and-fallb
 上述实际测试 stderr 均为空，SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`。
 未运行全量语料、全工作区 check/Clippy、正式双入口/双平台 CI；未推送、未合入。
 本记录仅为已测固定源码的文档后继，不能授权删除 Compatibility 或关闭 SPEC-0341。
+
+## 5. 2027-01-01 历史选择器补对账
+
+本节保留 §1–4 的原九例分母与当时未观察结论。只读补核本地 `b64e1a393` 当前
+[`v1_batch27.rs`](../../crates/lang-cli/src/frozen_project_routes/v1_batch27.rs) 的 14 个原样；未重跑测试、未改生产。
+另三 SPEC-1382 和后加两例已有独立历史回执，不再按未执行派工。
+
+- `f8218f103a78618deb6fe548c5043e22aa4519e1`（tree `8181c7cf11b7abf602f8d386c5e12f09092796f7`），
+  `e23-f8218f103a78-actual-20261228-175803`，identity SHA-256 `55618d7c1f481732f35fc79751bc9d877b82acf9214ebf4765d81bbd983236a3`，
+  results `4a1461b11f3c5aab7a89f8c5fadeb8ad0fac6dc5336620fa738980cf67362f0a`。
+  三 selector 均 PASS，19R/0C/0 legacy/0U；同一批其他不同合同的失败仍保留，不称整批通过。
+- `9ca76e6f3a8dda4d20c4edbc2ef91185ac003b25`（tree `c963152c73a3e23f25377223f3fdc9e3426c1e69`），
+  `e23-9ca76e6f3a8d-actual-20261228-195503`，identity SHA-256 `2684a2b5cba04d56a050e6d04f76869478cd03603347b146fc69206c9102f9c5`，
+  results `ae33a5c8bc17275cd3f5b87f760004a3d61731b574ff3f5db3a30c7f804ea6e4`。
+  两 selector 原账为 OBSERVED（rc0），9R/0C/0 legacy/0U，不改作严格门 PASS。
+
+两批均实际同对象、发布/链接并执行 exit0、stdout 字节精确，五个 stdout 日志和空 stderr SHA 与各自 results 重算一致：
+
+| 原 selector（`frozen_project_routes::v1_batch27`） | 原源 B | object/executable B | stdout B | 实际 R | 日志 SHA-256 |
+|---|---:|---:|---:|---:|---|
+| `handles_box_success_and_error_propagation` | 1102 | 24576/36088 | 88 | 7 | `5d0040ebf2de7425a7abfff2d1a4f493b84bd220bc3fb102169264d4788bf970` |
+| `handles_error_rc_shared_and_sole_retirement` | 781 | 22792/35784 | 47 | 5 | `b6549ea2ece496f0f4cb6500546f091c248758731dcee2223645560c3bd376c2` |
+| `handles_box_borrow_through_nested_owners` | 1052 | 33536/36184 | 43 | 7 | `df3ac70c92eeac5bfa9c5697c4c393617abc88dd6d5e070ac875c6ac6ac8d3d6` |
+| `closure_unused_returned_owner_stays_lexical` | 299 | 10536/35192 | 22 | 4 | `39ebf53f3605636f8d138cf120cbf8f27a2622cd662525d326a92eb4ed321b26` |
+| `stored_result_three_owned_captures_with_repeated_arguments` | 620 | 24368/35704 | 56 | 5 | `d63cf109f4165c012a554c74b027dc4fa13593de12345c499604c6fef41deed9` |
+
+五个原 raw（含既有 RESOURCE 前缀）经当前固定 b64 重新提取，SHA 均与既有观察器及实际日志一致：
+
+| 原 selector 类别 | 原 raw SHA-256 |
+|---|---|
+| Box success/error | `d3bf45f3f8bef57ddd13ebee4ddf10e5cbcc5bb8b74ba6f72511a5b378938558` |
+| Rc error | `5aacaf43492bbcba4ea74f6709d3ae76aefa61533949f03fa4bcef0cedd33598` |
+| Box nested borrow | `cbb808689b1c2f2c420744c352f7d0afaabc54642a81560422ed5597b51c4a25` |
+| Unused returned closure | `19d0604327702273b5e4e74da4534fdc264b58558d51d2583e6e111bee51a724` |
+| Stored Result repeated arguments | `4af647f977a0dda4264e4ebde3ba15b4eba78e669fb2ed197791a29bfaaee9ae` |
+
+现有 14/14 原样各有历史同对象实测，三组分别为 2b5f 九例57R、f821 三例19R、9ca 两例9R；
+不将跨树发射数相加为当前分母，也不声称在 b64/main 重跑或全量通过。当前八种 `ProjectSourceRole` 至少各有一个实际历史实例：
+2b5f 九例普通41、Deinit8、PlannedThunk8；69ea 两独立专项（`d10-69ea81d5bfcc-actual-20261228-120646`）
+实际 `OwnedNested` 1、`ScopedWorker` 1；ce22 的独立 [SPEC-1109 initializer](../../crates/lang-cli/src/frozen_project_routes/generated_initializer.rs)
+实测 8R，其中 `DirectBorrowedWorker`、`DirectBorrowedInitializer`、`DirectBorrowedThunk` 各 1（日志 SHA-256
+`ed9381a51c473190402458cbb7c328c5b2f53b491933a211c837421cb46b7e16`）。代表角色覆盖不等于所有实际发射调用边或全语言覆盖。
+R09 当前尚待观察的提前返回边界见下节及 [D10 当前清单](unit-retirement-d10-checklist.md)。
+
+## 6. R09 · 专用发射完成事件边界（只读定位，尚待实际观察）
+
+固定本地 `b64e1a3930fa83fc989cbcfe6a26edceca0f7bc9`（tree `ef7776bb7d16d22f116e1f31405ac4cb963d61d7`，official 基准 `b6ee3f146b6c0ccfdcf8b3ae2c9978d37271a358`）。
+[Project 观察器](../../crates/lang-codegen/src/project_route_observation.rs) 只从同一 verified Program 的实际发射完成事件、source/instance 与入边分类，没有事件即未分类；
+[planned_body.rs](../../crates/lang-codegen/src/ssa/unit_lower/planned_body.rs) 62 行登记计划，但下列五条实际专用发射边提前返回，绕过普通完成登记（761 行）及旧路径登记（973 行）：
+
+| 真实生产边（b64 固定行） | 发射者 | 尚待证明 |
+|---|---|---|
+| 112–114 | `closure::local_nullable::lower` → `refine::build::nullable_recurrence::emit` | named ordinary `run` 与实际 thunk 的同对象完成身份 |
+| 129–134 | `closure::nested_planned::lower` | named owner 与实际三个 thunk（`emit_preallocated_nested_body`） |
+| 135–142 | `closure::rotating_outer::checked_shared::conditional_break::lower` | checked break 的实际完成与入边 |
+| 143–151 | `closure::rotating_outer::checked_shared::lower` | selected rotating 的实际完成与入边 |
+| 152–169 | `closure::rotating_outer::checked_shared::direct::lower` | direct shared 的实际完成与入边 |
+
+这是源级观察缺口定位，不证明每个形态已实际落入未知或 Compatibility。最小待观察原件为
+[ordinary owned nullable recurrence](../../crates/lang-codegen/src/ssa/unit_lower/orchestrate/local_nullable_intake.rs) 的 `SOURCE`（原 raw 600B，SHA-256
+`9fc850bbedeca10ed2b0ad6657e9e52e4a5578fa260f5c6cf6c6f543063fc671`；`package app\n` 后 612B，SHA-256 `3fcefc6b654d18aff20910c65ace2688e85e8927f8ebe3150b1478b4252459be`）。
+其既有严格测试验证双 layout 与 SSA/LLVM/物理清理；Mac native hook 的第四行是 hook 自身输出，普通 Project 预期仅前三行 `zero returned\nread-old\ntwo returned\n`（36B，SHA-256 `27bef6d2368e82302a372a846a6bb77dd4b2859cc126913ec3db1b6073668684`），未在公开 Project 实测。
+应先用现有同对象观察桥记录整个已完成发射分母、实际 `run`/reader/entry/thunk 身份及入边；不预填 Refine、不更改生产准入、不重复既有负控或已证八种角色。

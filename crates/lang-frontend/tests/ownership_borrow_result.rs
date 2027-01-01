@@ -332,3 +332,240 @@ fn generic_receiver_borrow_from_this_rejects_invalid_origins_escape_conflict_and
         }
     }
 }
+
+/// Diagnostic only: a successful probe is not a support receipt. Record the
+/// first actual stage on each layout, independently of other representatives.
+#[test]
+#[ignore = "G-DS-009 receiver field element borrow: diagnostic-only stage observation"]
+fn gds009_receiver_field_element_borrow_observes_frontend_stage() {
+    use lang_frontend::ownership_checking::{ElementIndexIdentity, UnitLoanTarget};
+    use lang_frontend::type_checking::UnitAggregateProjectionKind;
+
+    for (container, category, declaration, actuals, read) in [
+        ("Array", "Int", "", "arrayOf(7, 9)", "q"),
+        ("List", "String", "", "listOf(\"first\", \"second\")", "q"),
+        (
+            "MutableList",
+            "Tracked",
+            "class Tracked(val id: Int) { deinit() { println(\"drop ${this.id}\") } }\n",
+            "mutableListOf(Tracked(7), Tracked(9))",
+            "q.id",
+        ),
+    ] {
+        let text = format!(
+            "{declaration}class Holder<T>(val data: {container}<T>) {{\n    fun peek(): borrow T from this = this.data[1]\n}}\nfun run(): Unit {{\n    val h = Holder<{category}>({actuals})\n    block {{ borrow val q = h.peek(); println({read}) }}\n    println(h.data.size)\n}}\n"
+        );
+        let mut sources = SourceMap::new();
+        let source = sources.add_source("gds009.ko", &text).unwrap();
+        let file = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
+        assert!(file.diagnostics().is_empty(), "valid representative syntax");
+        let (environment, types) = standard_environments();
+        for rooted in [false, true] {
+            let input = if rooted {
+                SourceUnitInput::new("root", "gds009.ko", source, &file)
+            } else {
+                SourceUnitInput::memory_document(source, &file)
+            };
+            let inputs = [input];
+            let index = index_compilation_unit(&sources, &inputs).unwrap();
+            let [indexed] = index.source_units() else {
+                panic!("one exact source")
+            };
+            assert_eq!(indexed.source_id(), source);
+            assert_eq!(
+                rooted,
+                matches!(
+                    indexed.key(),
+                    lang_frontend::name_resolution::SourceUnitKey::Rooted { .. }
+                )
+            );
+            let label = format!("GDS009 {container}<{category}> rooted={rooted}");
+            let names =
+                resolve_compilation_unit_names(&sources, &inputs, &index, &environment).unwrap();
+            if let Some(diagnostic) = names.diagnostics().first() {
+                assert_eq!(diagnostic.primary_span().source_id(), source);
+                eprintln!(
+                    "{label} first=name {} {:?}",
+                    diagnostic.code(),
+                    diagnostic.primary_span()
+                );
+                continue;
+            }
+            let names = names.validate().unwrap();
+            let typed = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+            if let Some(diagnostic) = typed.diagnostics().first() {
+                assert_eq!(diagnostic.primary_span().source_id(), source);
+                eprintln!(
+                    "{label} first=type {} {:?}",
+                    diagnostic.code(),
+                    diagnostic.primary_span()
+                );
+                continue;
+            }
+            let [element] = typed.element_places() else {
+                panic!("one actual source index")
+            };
+            for id in [element.expression(), element.receiver(), element.index()] {
+                assert_eq!(id.source_unit(), indexed.id());
+            }
+            let span = |id: lang_frontend::type_checking::UnitExpressionId| {
+                file.ast()
+                    .expressions()
+                    .get(id.expression())
+                    .unwrap()
+                    .span()
+            };
+            assert_eq!(
+                sources.slice(span(element.expression())),
+                Ok("this.data[1]")
+            );
+            assert_eq!(sources.slice(span(element.receiver())), Ok("this.data"));
+            assert_eq!(sources.slice(span(element.index())), Ok("1"));
+            assert_eq!(
+                typed.expression_type(element.expression()),
+                Some(element.element_type())
+            );
+            let field = typed
+                .aggregate_projection(element.receiver())
+                .expect("actual field container");
+            assert_eq!(field.kind(), UnitAggregateProjectionKind::Field);
+            assert_eq!(field.field().source_unit(), indexed.id());
+            let field = field.field();
+            let element_id = element.expression();
+            let element_span = span(element_id);
+            let typed = typed.validate().unwrap();
+            let unit = check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed)
+                .unwrap();
+            if let Some(diagnostic) = unit.diagnostics().first() {
+                assert_eq!(diagnostic.primary_span().source_id(), source);
+                eprintln!(
+                    "{label} first=ownership {} {:?} primary={:?} all={:?} origins={:?}",
+                    diagnostic.code(),
+                    diagnostic.primary_span(),
+                    sources.slice(diagnostic.primary_span()),
+                    unit.diagnostics(),
+                    unit.borrow_return_origins()
+                );
+                continue;
+            }
+            if !unit.deferred().is_empty() {
+                eprintln!("{label} first=deferred {:?}", unit.deferred());
+                continue;
+            }
+            let [origin] = unit.borrow_return_origins() else {
+                panic!("{label} admitted without unique return origin")
+            };
+            assert_eq!(origin.expression(), element_id);
+            assert_eq!(origin.declaration_span().source_id(), source);
+            let UnitLoanTarget::Place(place) = origin.origin() else {
+                panic!("{label} actual element origin must not collapse to the receiver root")
+            };
+            assert_eq!(place.root(), field);
+            assert_eq!(
+                place.as_terminal_element_path(),
+                Some((&[][..], &[ElementIndexIdentity::Known(1)][..]))
+            );
+            eprintln!(
+                "{label} observed FE origin {:?} at {:?}, bindings={:?}, ends={:?}; CG/native not run",
+                origin,
+                element_span,
+                unit.borrow_results().bindings(),
+                unit.borrow_results().ends()
+            );
+        }
+    }
+
+    // The trusted direct receiver contract already supports List<T>.first().
+    // Authenticate the actual standard-source test declaration separately; do
+    // not give the ordinary Holder sources any trusted-source capabilities.
+    let mut sources = SourceMap::new();
+    let standard = sources
+        .add_source(
+            "koven-std/koven/algorithms/ranges.ko",
+            "package koven.algorithms\nborrow fun <T> List<T>.first(): borrow T from this = this[0]",
+        )
+        .unwrap();
+    let parsed = parse_file(&sources, &lex(&sources, standard).unwrap()).unwrap();
+    assert!(parsed.diagnostics().is_empty());
+    let (environment, mut types) = standard_environments();
+    types.authorize_range_source(&sources, standard).unwrap();
+    types
+        .authorize_range_extension_source(&sources, standard)
+        .unwrap();
+    for rooted in [false, true] {
+        let inputs = [if rooted {
+            SourceUnitInput::new("std", "koven/algorithms/ranges.ko", standard, &parsed)
+        } else {
+            SourceUnitInput::memory_document(standard, &parsed)
+        }];
+        let index = index_compilation_unit(&sources, &inputs).unwrap();
+        let [indexed] = index.source_units() else {
+            panic!("one trusted source")
+        };
+        assert_eq!(indexed.source_id(), standard);
+        let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let typed = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        let [element] = typed.element_places() else {
+            panic!("direct receiver element")
+        };
+        let expression = element.expression();
+        assert_eq!(expression.source_unit(), indexed.id());
+        let typed = typed.validate().unwrap();
+        let unit =
+            check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed).unwrap();
+        assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+        assert!(unit.deferred().is_empty(), "{:?}", unit.deferred());
+        let [fact] = unit.borrow_return_origins() else {
+            panic!("direct receiver origin")
+        };
+        assert_eq!(fact.expression(), expression);
+        let UnitLoanTarget::Place(place) = fact.origin() else {
+            panic!("trusted receiver place")
+        };
+        let symbol = place.root();
+        assert_eq!(symbol.source_unit(), indexed.id());
+        let receiver = &names.names().source_units()[symbol.source_unit().index()]
+            .resolution()
+            .symbols()[symbol.symbol().index()];
+        assert_eq!(receiver.name(), "this");
+        assert!(receiver.is_synthetic());
+        assert_eq!(receiver.span().source_id(), standard);
+        eprintln!("GDS009 trusted direct root control rooted={rooted} observed FE {fact:?}");
+    }
+
+    // Existing field-return contract remains the independent positive control.
+    for unit in
+        checked("class Holder<T>(val item: T) { fun get(): borrow T from this = this.item }")
+    {
+        assert!(unit.diagnostics().is_empty());
+        assert!(unit.deferred().is_empty());
+        assert_eq!(unit.borrow_return_origins().len(), 1);
+    }
+    // The field-element change must not convert a foreign source into `this`,
+    // or turn an owned nullable return into permission to move a String element.
+    for (text, allowed_codes) in [
+        (
+            "class Holder(val data: List<String>) { fun bad(other: List<String>): borrow String from this = other[0] }",
+            &["L0162", "L0136"][..],
+        ),
+        (
+            "class Holder(val data: List<String>) { fun bad(): String? = this.data[0] }",
+            &["L0136"][..],
+        ),
+    ] {
+        for unit in checked(text) {
+            assert!(
+                unit.diagnostics()
+                    .iter()
+                    .any(|d| allowed_codes.contains(&d.code().to_string().as_str())),
+                "{text}: {:?}",
+                unit.diagnostics()
+            );
+            assert!(unit.borrow_return_origins().is_empty(), "{text}");
+        }
+    }
+}

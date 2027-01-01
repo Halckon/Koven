@@ -991,6 +991,7 @@ mod plain_lexical_cursor;
 mod prebound_map;
 mod r05_named_migration;
 mod r06_projection_factory;
+mod r09_nullable_loop;
 mod rcb_result;
 mod same_root_string_forward;
 mod unrelated_companion_factory;

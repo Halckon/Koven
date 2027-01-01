@@ -23,6 +23,7 @@ pub(crate) use dormant_prefix::assert_original_dormant_prefix_native;
 mod equatable_bound;
 mod factory_array_formal_return;
 mod first_class_range_when;
+mod gds010_field_receiver;
 pub(in crate::ssa::unit_lower) mod generated_routes;
 mod generic_inout_list;
 mod generic_nullable_container;

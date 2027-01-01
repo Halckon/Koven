@@ -78,6 +78,19 @@ P0-04 旧固定回执 `e23-p004-a89d9ed15bb0-prebuilt-20261231-170232`：identit
 | TM-02/03/04/05/06/07 · P1，原样局部实测与剩余 | TM-02 four Result、TM-03 four Array 旧9d6c原 16/16 native；7d5 TM02 严格 CG8/8、c52 最新 TM03 CG10/10（四类型 × 两布局及两邻控）实际普通 route/End/Drop/loop exit 通过，原件不再重复开发。TM04/05 与 BR/conditional 已归同 owner；TM06/07 返回类别/具名/consumer/receiver 借用合同：eb684 实际 Long/Float 具名 Shared lender 四布局清理事实完整而 protocol3 Unsupported、named receipt 0，普通 C；详见 [TM 专项](type-mode-family-coverage-checklist.md)，后继 7b3f 同一具名 Long/Float 窄事实与 Complete3/named receipt、严格 R/R 已实际通过（default9/9、feature2/2 含 observer-off），已随 #1036 合入 166add，不重复实施。TM-X03 b7e00a 原 non-source inout 双布局 FE clean，真实独立 Shared source 与 Exclusive auxiliary CallReturn handoff、结果 last-use 已认证；后端 pre-route UnsupportedNode 在实际 borrow marker（无 SSA/LLVM），窄合同已批准且源码合流、非测试 check 与 CG 编译通过（实际 selector 待跑），不重复造 FE 事实；其余精确合法同形先补验。 | 与 TM/E3 共享同一实际回执；E2 不新建 producer，真实 incoming loan/payload/root/provider/source/end、Continue 仅 element End、owner Drop 及错误负控；已验原样对应窄实现已随 #1032/#1036 合入，后续仅实际未核销材料，不扩大范围。 |
 | #1008-P0-01 · 历史原件恢复，最新 main 复验由 V1 负责，不重复开发 | 同时借 entries[i].name 和 entries[i].posts[j]；旧 [V1 缺口记录](../../bench/v1-repairs/compiler-gaps.md) 的 L0164 保留为历史拒绝。V1 独立真实程序仓 Koven-Benchmarks 本地提交 `c88fb56a6b586c41ed7bfa3abaf176a0cc6581ab` 的 `bench/v1/coverage.md`（编译器与文件接口复测，1318–1330 行）记录 macOS ARM64、release 编译器 `89e1a41450f4b8f1930df0631617004b4b1e56ea` 的原样双入口运行输出 `lot42`，真实流水排序已去掉中间函数。 | 原件历史已恢复，不列为待开发；最新 main `b6ee3f14` 未取得此原件复跑回执，仍由 V1 owner 复验。E2 只协作复核 origin/loan/权限，不推定更宽组合或普遍放开 L0164；Socket 严格 Linux FD、V1 其他缺陷、E5 独立分工。 |
 
+#### G-DS-009/010/011 · 真实数据结构缺口交接（2027-01-01，P1）
+
+已批准有限分工；基准 official main `9a5b44f487cc8d25597dd5f12f30bf0aede32fd4`，本地独立数据结构仓 `ds-audit-bench` 的 HEAD `830d5c16f86c2ffed86c9f4f3faea1e12baed50a` 下 `data-structures/gaps/` 新记录尚未跟踪。本节按实际读取的记录登记，不把该仓的 Fixed 标签当作当前 main 实测或已合入；E3 原项见 [Refine 核销索引](../refine-extended/coverage-checklist.md)。
+
+| ID / 当前状态 | 具体缺口与既有实现 | E2 核销门与分工 |
+|---|---|---|
+| G-DS-009 / P1 · 已批准窄合同，待开发及验证 | `G-DS-009-container-element-borrow-or-copy.md`（SHA-256 `233be66d6a8415bf74582bc3830255f726cfb3486c944b2b6d1194b9c7f9e5c1`）记录 MinHeap/MaxHeap、SlotMap、SparseTable 的泛型元素读取 L0136/L0162；DS 原文宽能力 Deferred-V2，本轮只处理非可空、单根、稳定内建顺序容器元素的 Shared 借用结果 `borrow T from this`。 | 实际 receiver/source、元素路径与索引身份、入参源权限、结果 continuation、最后使用/End、owner Drop 与借用冲突，错源/活借用写入或移动保持拒绝。不允许可选借用、隐式 MoveOnly move、mutation 或逃逸，不扩大其他投影/容器或 ABI；E3 消费同一事实。 |
+| G-DS-011 / P1 · 既有修复待独审复用、未交付 | `G-DS-011-loop-return-replace-deferred.md`（SHA-256 `3d2775b618014a9926cb8992caa7db1e514f20d55e4e6f0a0397be04c3deecf6`）TreeMap `while` 内 `return replace(&this.vals[i], value)`，diagnostics=[] 但 `ResourceLifetime` deferred，独立 build 可成功；完整标准源 formed publication 可清空 borrow_results。既有 `feature/ds-audit-next` 提交 `2b532354c617774d1967e629ae907df58d3cb4f5` 仅在 `resource.rs` 加 `returned_value.is_none()` 限定。 | 优先独审并复用既有修改，不另写一套；分别证明直接、条件、嵌套 return 的真实 owner 移交/析构，保留继续边/backedge 及非终止移动的 ResourceLifetime 正确拒绝/延迟，复验完整标准源 borrow_results、TreeMap/collections 与 E3 实际路由和清理。同一分支不是该 official main 祖先；未独立实测，不标核销。 |
+
+**当前 PR 对账（2027-01-01 22:03 SGT）**：official main 已进 `08b7565c0af6e9d5310e19cf9342d549b5771564`（#1042）；[#1046](https://github.com/Halckon/Koven/pull/1046) 最新 head `a5d5b85f448d5736ccecb03335beae87f3dde2e1` 仍 open、未合入，撤回了上述 `2b532354c` 宽判定修改（最终 PR 路径不含 `resource.rs`），因此 G-DS-011 当前为待独立诊断与窄修复判定，不复用被撤回的生产逻辑；前述分支记录仅属历史。G-DS-010 的旧 `receiver.rs` fallback 修改仍在该 PR 待交付，不代表 ordinary Refine 实际通过；G-DS-009 不变。三组诊断未实际执行。
+
+G-DS-010 已有 E3 专项分支，E2 只提供必要 loan/source 事实，不重复生产修改。G-DS-008 可选借用返回属 V2 L2；G-DS-012 干净 LRU 约束暂缓、G-DS-013 Fenwick 与 G-DS-006 函数值字段由数据结构 owner 走静态策略，不纳入本轮 E2/E3 实施或放宽语言边界。
+
 上述 P1 项只核对原有限切片消缺与新的实际缺口。不得把不同树历史 PASS 冒称最后 42f 同树全量重跑或 main 已交付；晚期已合入范围的源/oracle 存在不等于重新运行。核销门：固定输入及源身份、现行 Guide 合法、ordinary Unit 真凭据与分支/退出/cleanup、原正负控制保持，E3 对应真实默认 Refine/SSA/LLVM、适用双入口、原生与同对象 observer。若实际发现新缺口，记录真实首门与批准的窄合同，之后才能安排生产；全局 D10 终态由独立清单管理。文档整理不新增 Spec，不启用 Guide，不执行任何新构建测试。
 
 ### 2026-12-26 · 当前剩余清单（按真实缺口）
