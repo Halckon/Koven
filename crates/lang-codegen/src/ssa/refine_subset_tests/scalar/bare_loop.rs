@@ -142,7 +142,9 @@ fn check_copyable_loop(long: bool, bare: bool, rooted: bool) {
         // and distinguish an explicit fallback from a missing observer row.
         let ((result, completed), visited) =
             crate::ssa::refine::route_gate_trace::observe_partial(&[span], || {
-                crate::ssa::unit_lower::compatibility_census::observe(lower)
+                let result = crate::ssa::unit_lower::compatibility_census::observe(lower);
+                crate::ssa::refine::route_gate_trace::assert_l01_float_loop(span, true);
+                result
             });
         println!(
             "L01 {ty}/{head}/{layout}: actual gate entry visited={visited}; completed={completed:?}"
@@ -282,3 +284,129 @@ copyable_loop_probe!(l01_float_while_memory, false, false, false);
 copyable_loop_probe!(l01_float_while_rooted, false, false, true);
 copyable_loop_probe!(l01_float_bare_memory, false, true, false);
 copyable_loop_probe!(l01_float_bare_rooted, false, true, true);
+
+// Names and literal values are deliberately different from the original
+// witnesses. Check the new family's actual decision, not just route names.
+const RENAMED_FLOAT_LOOP: &str = r#"fun f(bound: Int, choice: Int): Float {
+    var cursor = 0
+    var sum = 0.0f
+    while (cursor < bound) {
+        cursor = cursor + 1
+        if (cursor == 3) { continue }
+        sum = sum + 2.5f
+        if (choice == 7) { return sum + 8.0f }
+        if (choice == 5) { break }
+    }
+    return sum
+}"#;
+
+fn l01_family_trial(source: &str, rooted: bool, expected: bool) {
+    use crate::ssa::{
+        LoweringErrorKind,
+        model::Origin,
+        refine::{observe_routing, route_gate_trace},
+        unit_lower::lower_scalar_unit_with_entry,
+        unit_lower_test_support::{analyze, parsed},
+    };
+    use lang_frontend::{
+        name_resolution::SourceUnitInput, source::SourceMap, type_checking::standard_environments,
+    };
+    let mut sources = SourceMap::new();
+    let (id, file) = parsed(&mut sources, "float-loop-neighbor.ko", source);
+    let input = if rooted {
+        SourceUnitInput::new("root", "float-loop-neighbor.ko", id, &file)
+    } else {
+        SourceUnitInput::memory_document(id, &file)
+    };
+    let inputs = [input];
+    let (environment, types) = standard_environments();
+    let (names, typed, owned) = analyze(&sources, &inputs, &environment, &types);
+    let [decl] = names
+        .names()
+        .index()
+        .declarations()
+        .iter()
+        .filter(|d| d.name() == "f")
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("exact one f");
+    };
+    assert_eq!(decl.name_span().source_id(), id);
+    let span = file.ast().items().get(decl.root()).unwrap().span();
+    let ((lowered, routes), _) = route_gate_trace::observe_partial(&[span], || {
+        let result = observe_routing(|| {
+            lower_scalar_unit_with_entry(
+                &sources,
+                &inputs,
+                &names,
+                &types,
+                &typed,
+                &owned,
+                decl.id(),
+            )
+        });
+        route_gate_trace::assert_l01_float_loop(span, expected);
+        result
+    });
+    match lowered {
+        Ok((program, entry)) => {
+            crate::ssa::verify::verify_program(&program).unwrap();
+            crate::llvm::render_verified_program(&program).unwrap();
+            let function = program
+                .module(entry.module())
+                .unwrap()
+                .function(entry)
+                .unwrap();
+            assert_eq!(function.origin, Origin::Source(span));
+            if expected {
+                assert!(routes.contains(&function.name));
+            }
+        }
+        Err(error) => assert!(
+            !expected && error.kind == LoweringErrorKind::UnsupportedNode,
+            "unexpected ordinary lowering: {error:?}"
+        ),
+    }
+}
+
+#[test]
+#[ignore = "L01 actual renamed-symbol narrow family verification"]
+fn l01_float_renamed_symbols_both_layouts() {
+    for rooted in [false, true] {
+        l01_family_trial(RENAMED_FLOAT_LOOP, rooted, true);
+    }
+}
+
+#[test]
+#[ignore = "L01 narrow family exclusions; other existing routes are not forbidden"]
+fn l01_float_adjacency_does_not_open_wider_families() {
+    let nonloop = "fun f(bound: Int, choice: Int): Float { return 1.5f }";
+    let double = RENAMED_FLOAT_LOOP
+        .replace("Float", "Double")
+        .replace("0.0f", "0.0")
+        .replace("2.5f", "2.5")
+        .replace("8.0f", "8.0");
+    let nested = RENAMED_FLOAT_LOOP.replace(
+        "cursor = cursor + 1",
+        "while (cursor < bound) { break }; cursor = cursor + 1",
+    );
+    let call = RENAMED_FLOAT_LOOP.replace("cursor = cursor + 1", "ping(); cursor = cursor + 1")
+        + "\nfun ping(): Unit {}";
+    let extra_owner = RENAMED_FLOAT_LOOP.replace(
+        "var sum =",
+        "val text = \"extra\"; println(text); var sum =",
+    );
+    let inout = RENAMED_FLOAT_LOOP.replace("bound: Int", "inout bound: Int");
+    for rooted in [false, true] {
+        for source in [
+            nonloop,
+            double.as_str(),
+            nested.as_str(),
+            call.as_str(),
+            extra_owner.as_str(),
+            inout.as_str(),
+        ] {
+            l01_family_trial(source, rooted, false);
+        }
+    }
+}

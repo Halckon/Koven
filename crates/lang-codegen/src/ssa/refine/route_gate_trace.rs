@@ -17,6 +17,7 @@ struct Row {
     callbacks: Vec<&'static str>,
     expression_field_output: Vec<bool>,
     tm03b_string_driver: Vec<bool>,
+    l01_float_loop: Vec<bool>,
     non_last_planner: Vec<(
         lang_frontend::type_checking::UnitExpressionId,
         &'static str,
@@ -191,6 +192,29 @@ pub(in crate::ssa) fn assert_non_last_planner_sites(
                     "duplicate actual planner stage {stage} at {span:?}"
                 );
             }
+        }
+    });
+}
+
+pub(in crate::ssa) fn l01_float_loop(span: Span, accepted: bool) {
+    record(span, |row| row.l01_float_loop.push(accepted));
+}
+
+pub(in crate::ssa) fn assert_l01_float_loop(span: Span, expected: bool) {
+    TRACE.with(|slot| {
+        let slot = slot.borrow();
+        let trace = slot.as_ref().expect("actual scoped route observation");
+        let visits = trace
+            .rows
+            .get(&span)
+            .map_or(&[][..], |row| row.l01_float_loop.as_slice());
+        if expected {
+            assert_eq!(visits, [true], "one actual narrow Float loop admission");
+        } else {
+            assert!(
+                !visits.contains(&true),
+                "adjacent source not admitted by Float loop family: {visits:?}"
+            );
         }
     });
 }

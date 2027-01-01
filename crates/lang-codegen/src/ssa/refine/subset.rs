@@ -439,6 +439,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                 || checker.bounded_result_temporary_borrows().is_some()
                 || checker.bounded_constructed_generic_borrow().is_some()
                 || checker.linear_scalar_body()
+                || checker.closed_float_scalar_loop()
                 || checker.literal_or_same_root_string_driver()
                 || checker.tm03b_owned_literal_string_driver()
                 || checker.r05_owner_driver()
