@@ -6,7 +6,7 @@ use lang_frontend::{
     name_resolution::{ScopeKind, SourceUnitId, SymbolKind, UnitReferenceTarget, UnitSymbolId},
     ownership_checking::{
         BorrowBindingStorage, LoanKind, OwnershipBindingKind, UnitCallArgumentOwnershipKind,
-        UnitDropPoint, UnitLoanTarget,
+        UnitDropPoint, UnitDropTarget, UnitLoanTarget,
     },
     parser::{
         AssignmentOperator, Expression, FunctionBody, FunctionForm, Item, NameMarker,
@@ -467,9 +467,28 @@ impl RefineInputs<'_> {
         #[cfg(test)]
         trace("exact-argument-contracts-loans");
         let return_point = UnitDropPoint::CallReturn(call);
-        if !index
-            .emission_rows(return_point, i.owned.drops())
-            .is_empty()
+        // The auxiliary's current String is dead after this call: the next
+        // statement replaces it. The validated local declaration identifies
+        // its original owner, and the builder takes the value back after
+        // ending the short Exclusive loan before consuming this exact drop.
+        let aux_origin = name_unit
+            .resolution()
+            .symbols()
+            .get(aux_root.symbol().index())?
+            .span();
+        let drops = i.owned.drops();
+        let auxiliary_retirement = matches!(
+            index.emission_rows(return_point, drops),
+            [row] if drops.get(*row).is_some_and(|fact|
+                fact.point() == return_point
+                    && fact.target() == UnitDropTarget::Named(aux_root)
+                    && fact.value_origin() == aux_origin
+                    && !fact.is_conditional_temporary())
+        ) && !i
+            .owned
+            .conditional_owners()
+            .is_some_and(|facts| facts.drops_at(return_point, aux_root));
+        if !auxiliary_retirement
             || index
                 .first_conditional_emission(return_point, i.owned.conditional_receiver_drops())
                 .is_some()
@@ -488,10 +507,8 @@ impl RefineInputs<'_> {
             if super::super::route_gate_trace::x03_enabled(i.span) {
                 for (stage, accepted) in [
                     (
-                        "call-return-no-drops",
-                        index
-                            .emission_rows(return_point, i.owned.drops())
-                            .is_empty(),
+                        "call-return-exact-auxiliary-retirement",
+                        auxiliary_retirement,
                     ),
                     (
                         "call-return-no-conditional-drops",
