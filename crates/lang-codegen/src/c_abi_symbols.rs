@@ -250,29 +250,49 @@ fn is_reserved_runtime_or_libc_symbol(name: &str) -> bool {
             // Common libc / POSIX symbols
             "abort"
                 | "atexit"
+                | "bsearch"
                 | "calloc"
                 | "close"
                 | "exit"
                 | "_exit"
+                | "fclose"
                 | "fflush"
+                | "fopen"
                 | "fprintf"
+                | "fread"
                 | "free"
+                | "fseek"
+                | "ftell"
                 | "fwrite"
+                | "getenv"
                 | "malloc"
+                | "memchr"
                 | "memcmp"
                 | "memcpy"
                 | "memmove"
                 | "memset"
                 | "open"
+                | "popen"
                 | "printf"
                 | "pthread_create"
                 | "pthread_join"
                 | "puts"
+                | "qsort"
+                | "raise"
                 | "read"
                 | "realloc"
+                | "remove"
+                | "rename"
+                | "signal"
                 | "snprintf"
+                | "strchr"
                 | "strcmp"
+                | "strdup"
+                | "strerror"
                 | "strlen"
+                | "strncmp"
+                | "strncpy"
+                | "system"
                 | "write"
         )
 }
@@ -410,6 +430,53 @@ mod tests {
                 ))
             );
         }
+        for libc_sym in [
+            "memchr", "popen", "strchr", "strncmp", "strncpy", "strdup", "strerror", "qsort",
+            "bsearch", "signal", "raise", "getenv", "system", "fopen", "fclose", "fread", "fseek",
+            "ftell", "remove", "rename",
+        ] {
+            assert_eq!(
+                validate_c_export_symbol_name(libc_sym),
+                Err(CAbiError::RuntimeOrExternalSymbolConflict(
+                    libc_sym.to_owned()
+                ))
+            );
+        }
+        assert_eq!(
+            validate_c_export_symbol_name("main"),
+            Err(CAbiError::ReservedEntrySymbol("main".to_owned()))
+        );
+        assert_eq!(
+            validate_c_export_symbol_name("koven_custom"),
+            Err(CAbiError::RuntimeOrExternalSymbolConflict(
+                "koven_custom".to_owned()
+            ))
+        );
         assert!(validate_c_export_symbol_name("_valid_leading_underscore").is_ok());
+    }
+
+    #[test]
+    fn validate_c_field_name_rejects_keywords_and_reserved_macros_but_allows_libc_names() {
+        use super::validate_c_field_name;
+
+        assert_eq!(
+            validate_c_field_name("class"),
+            Err(CAbiError::InvalidCIdentifier("class".to_owned()))
+        );
+        assert_eq!(
+            validate_c_field_name("KOVEN_API"),
+            Err(CAbiError::RuntimeOrExternalSymbolConflict(
+                "KOVEN_API".to_owned()
+            ))
+        );
+        assert_eq!(
+            validate_c_field_name("size_t"),
+            Err(CAbiError::RuntimeOrExternalSymbolConflict(
+                "size_t".to_owned()
+            ))
+        );
+        assert!(validate_c_field_name("read").is_ok());
+        assert!(validate_c_field_name("write").is_ok());
+        assert!(validate_c_field_name("value").is_ok());
     }
 }

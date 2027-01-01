@@ -61,7 +61,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     c_params.push(ptr_type.into());
                     c_params.push(self.runtime.size_type().into());
                 }
-                CCallbackParamKind::OpaqueHandle(_) => {
+                CCallbackParamKind::OpaqueHandle(_)
+                | CCallbackParamKind::NullableOpaqueHandle(_) => {
                     tramp_params.push(ptr_type.into());
                     c_params.push(ptr_type.into());
                 }
@@ -390,7 +391,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     };
                     call_args.push(val.into());
                 }
-                CCallbackParamKind::OpaqueHandle(_) => {
+                CCallbackParamKind::OpaqueHandle(_)
+                | CCallbackParamKind::NullableOpaqueHandle(_) => {
                     let val = builder.build_load(
                         ptr_type,
                         arg_val.into_pointer_value(),
@@ -411,6 +413,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 &scalar_ext_locs_copy,
                 target,
                 ret_ssa_ty,
+                cb_sig.ret_string_nullable,
                 len_slot,
             )?;
             return Ok(tramp);
@@ -620,6 +623,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         scalar_ext_locs: &[(u32, CScalarType)],
         target: CTarget,
         ret_ssa_ty: crate::ssa::model::SsaTypeId,
+        nullable: bool,
         len_slot: PointerValue<'ctx>,
     ) -> Result<(), LlvmAdapterError> {
         use crate::llvm::runtime::AbortMessage;
@@ -631,6 +635,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         let i32_type = self.context.i32_type();
         let ok_code = i32_type.const_zero();
         let small_code = i32_type.const_int(1, false);
+        let null_code = i32_type.const_int(2, false);
         let string_ty = self.type_map.basic_type(ret_ssa_ty)?.into_struct_type();
 
         let apply_param_exts = |call: inkwell::values::CallSiteValue<'ctx>| {
@@ -666,6 +671,17 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 ));
             }
         };
+        if nullable {
+            let is_null1 =
+                builder.build_int_compare(IntPredicate::EQ, status1, null_code, "cb_str_null1")?;
+            let null_bb = self.context.append_basic_block(tramp, "cb_str_null");
+            let present_bb = self.context.append_basic_block(tramp, "cb_str_present");
+            builder.build_conditional_branch(is_null1, null_bb, present_bb)?;
+            builder.position_at_end(null_bb);
+            let null_val = string_ty.const_zero();
+            builder.build_return(Some(&null_val))?;
+            builder.position_at_end(present_bb);
+        }
         let len1 = builder
             .build_load(size_type, len_slot, "cb_str_len1")?
             .into_int_value();

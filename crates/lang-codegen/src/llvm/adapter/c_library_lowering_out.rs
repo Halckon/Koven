@@ -344,6 +344,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_opaque_handle_return(
         &self,
         builder: &Builder<'ctx>,
@@ -359,6 +360,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             crate::ssa::model::SsaTypeId,
             &str,
         )],
+        nullable: bool,
     ) -> Result<(), LlvmAdapterError> {
         let ret_val = match call_site.try_as_basic_value() {
             ValueKind::Basic(value) => value,
@@ -372,10 +374,28 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         if inout_string_writebacks.is_empty() {
             builder.build_return(Some(&ret_val))?;
         } else {
-            builder.build_store(out_pod_ptr.expect("out_val"), ret_val)?;
+            let out_val = out_pod_ptr.expect("out_val");
             let status =
                 self.lower_inout_string_writebacks(builder, wrapper, inout_string_writebacks)?;
-            builder.build_return(Some(&status))?;
+            if nullable {
+                let is_null =
+                    builder.build_is_null(ret_val.into_pointer_value(), "ret_handle_null")?;
+                let some_bb = self.context.append_basic_block(wrapper, "ret_handle_some");
+                let none_bb = self.context.append_basic_block(wrapper, "ret_handle_none");
+                builder.build_conditional_branch(is_null, none_bb, some_bb)?;
+
+                builder.position_at_end(some_bb);
+                builder.build_store(out_val, ret_val)?;
+                builder.build_return(Some(&status))?;
+
+                builder.position_at_end(none_bb);
+                let null_bit = self.context.i32_type().const_int(2, false);
+                let combined = builder.build_or(status, null_bit, "ret_handle_status")?;
+                builder.build_return(Some(&combined))?;
+            } else {
+                builder.build_store(out_val, ret_val)?;
+                builder.build_return(Some(&status))?;
+            }
         }
         Ok(())
     }

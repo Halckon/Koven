@@ -206,3 +206,31 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - Trampoline 在入口块预分配栈槽并在 `void *user_data` 前传入 `out_val` / `(out_ptr, out_cap, out_len)`。
 4. **v0.6 端到端验证矩阵（20 项）**：
    - 覆盖 `c_library_v06_inout_string_handle_cli`、`c_library_v06_callback_pod_handle_cli`、`c_library_v06_callback_string_cli`、`c_library_v06_callback_string_ret_cli`、`c_library_v06_callback_multi_cli`、`c_library_v06_callback_bool_char_null_ret_cli`、`c_library_v06_callback_pod_bool_char_cli`、`c_library_v06_callback_nullable_cli`、`c_library_v06_callback_pod_ret_cli`、`c_library_v06_callback_nullable_ret_cli`、`c_library_v06_callback_slice_cli`、`c_library_v06_callback_pod_slice_cli`、`c_library_v06_callback_char_cli`、`c_library_v06_mixed_stress_cli`（单导出混合 `inout String` + 句柄 + POD 切片 + 两阶段 `String` 回调 300 轮及 `status == 1` 缓冲不足句柄返回校验）、`c_library_v06_dylib_symbols_cli`（动态库导出符号白名单卫生性）、`c_library_v06_cpp_raii_cli`（C++17 `unique_ptr` RAII + `std::string` 扩容重试 + 无捕获 lambda 多字节 UTF-8 回调）、`c_library_v06_header_c11_cpp17_cli`、`c_library_v06_negative_cli`、`c_library_v06_concurrency_cli`（4 线程 × 500 轮）与 `c_library_v06_combined_cli`（多文件 `[c-library]` + `.pc` + C11/C++17 RAII）。
+
+---
+
+## C ABI v0.7 演进（进行中，零前端变更）
+
+基于已合入 `main` 的 v0.6（PR #1039 / `389a4f91b`），v0.7 在零前端改动的前提下聚焦于符号保护增强、头文件契约消歧、模块拆分收敛与边界/宿主端到端回归：
+
+1. **扩展标准 C 库保留符号黑名单**：
+   - 在 `crates/lang-codegen/src/c_abi_symbols.rs` 新增 20 项常见 libc 保留符号校验（含 `popen` 等），并在单元测试中补齐 `main`、`koven_*` 与 POD 字段名非法值校验。
+2. **回调参数 `typedef` 防遮蔽修复**：
+   - `c_abi_render.rs` 将 `fresh_c_param_name` 调整为 `pub(super)`，`c_abi_callback.rs` 对回调指针中的 `out_ptr`、`out_cap`、`out_len`、`out_val` 与 `user_data` 统一执行防遮蔽重命名，确保存在同名 POD 结构体（如 `out_val`）时生成的头文件在 C11/C++17 `-Wall -Wextra -Werror -Wpedantic` 下零警告通过。
+3. **`inout String` + `OpaqueHandleOut` 所有权契约注释显式化**：
+   - 当导出函数同时包含 `inout String` 参数并返回拥有所有权的不透明句柄（`Koven_T **out_val`）时，即使状态码返回 `1`（`buffer_too_small`），包装器也已将新分配的句柄写入 `*out_val`；`c_abi_render.rs` 的 `/* Contract: ... */` 注释明确输出 `writes non-null out_val (even on 1=buffer_too_small; caller must release)`，防止调用方在重试分支遗漏 `<T>_free` 导致泄漏。
+4. **模块拆分（单文件 `<= 1000` 物理行）**：
+   - `crates/lang-codegen/src/c_abi.rs` 拆分出 `c_abi_error.rs`（`CAbiError`）与 `c_abi_plan.rs`（`CLibraryExportPlan`），`c_abi.rs` 收敛至 636 行。
+   - `crates/lang-codegen/src/llvm/adapter/c_library_lowering.rs` 拆分出 `c_library_lowering_sig.rs`（导出包装器签名声明），主文件收敛至 782 行。
+5. **v0.7 端到端与 CLI 回归矩阵（40 项）**：
+   - 覆盖头文件保护宏与 `.pc` 路径转义（空格、逗号、`#`、`$`）、shared `-Xlinker -rpath`、CLI 参数与 `=` 形式校验、漏传 `--lib-kind` 与保留符号前置拒绝、嵌套相对 `--out-dir` 创建、目标路径为目录（头文件与库产物）拒绝及已有产物保留、原子覆盖与并发 `flock`、全局 `--message-format=json`、workspace 成员 `[c-library]` 默认值与 CLI 覆盖、`--source-root` 逻辑包路径校验、C++17 关键字与 `<stdint.h>` 宏拒绝、回调 `out_val` 同名 POD 防遮蔽、混合句柄与回调动态库 `nm -gU` 导出白名单、C++17 `inout String` + `std::unique_ptr` RAII 重试、C11 多字节 UTF-8 `String` 回调两阶段重试、`c_library_v07_inout_string_contract_and_empty_cli`（空串 `NULL+0` 与 `buffer_too_small` 所有权契约断言）、`c_library_v07_callback_nullable_string_ret_cli`、`c_library_v07_callback_nullable_string_cpp17_cli`、`c_library_v07_nullable_string_ret_cli`、`c_library_v07_nullable_string_concurrency_cli`（4 线程 × 500 轮并发压力测试）、`c_library_v07_nullable_string_shared_cli`（`.dylib` `nm -gU` 白名单、`inout String -> String?` `0/1/2/3` 状态码端到端验证及 `inout String -> String` 导出放行）、`c_library_v07_inout_nullable_string_cpp17_cli`（C++17 `std::string` 重试与空串 `NULL+0`）、`c_library_v07_inout_string_nullable_scalar_pod_cli`（`inout String -> Int?`/`Boolean?`/`POD?` `0/1/2/3` 位掩码端到端验证）、`c_library_v07_inout_string_string_ret_cli`（`inout String -> String` 4 种缓冲容量组合）、`c_library_v07_inout_nullable_abort_cli`（`NULL out_val`/`out_len`/`arg0_len` 与 `*arg0_len > arg0_cap` 运行时中止探针）、`c_library_v07_inout_string_multi_and_pod_cli`（多 `inout String` 部分溢出与左到右回写）、`c_library_v07_inout_string_without_mutation_cli`（函数体不分配时 `malloc` 声明回归）、`c_library_v07_inout_string_all_returns_cpp17_cli`（C++17 全单返回值形态矩阵 + `nm -gU` 导出白名单）、`c_library_v07_inout_string_callback_nullable_cli`（`inout String` + 可空 `String` 回调 + 可空 `String` 返回闭环）、`c_library_v07_inout_string_all_concurrency_cli`（4 线程 × 500 轮 `inout String` 并发压力测试）、`c_library_v07_nullable_handle_cli`（`T?` C11 静态/动态/`nm -gU`/`inout String -> T?` `0/1/2/3` 与 `NULL out_val` 中止探针）、`c_library_v07_nullable_handle_cpp17_cli`（C++17 `std::unique_ptr` RAII 与 `std::vector` 缓冲重试）、`c_library_v07_callback_nullable_handle_cli`（回调接收 `const Koven_T *` 可空句柄）与 `c_library_v07_nullable_handle_concurrency_cli`（4 线程 × 500 轮 `T?` 并发压力测试）。
+6. **可空字符串 `String?` 与 `inout String` 全单返回值组合（`0/1/2/3` 位掩码）**：
+   - 复用 Koven SSA 既有 `InlineNullable { inner: StringOwner, niche: true }` 数据指针 niche 布局（与 `StringOwner` 同构，零额外字段）。
+   - **导出函数返回 `String?`**（`CResultPlan::NullableStringBuffer`）：C 侧保持 `(uint8_t *out_ptr, size_t out_cap, size_t *out_len)` 并返回 `int32_t`（`0=ok`、`1=buffer_too_small`、`2=null`；返回 `2` 时不修改 `*out_len` 且无需 `drop`）。
+   - **`inout String` 支持全部单返回值形态**：`Unit`、标量、POD 结构体、不透明句柄、`String`、`String?`、`T?`、`S?`。非空 `String` 组合返回 `0=ok/1=buffer_too_small`（`inout` 与返回值任一不足即返回 `1`，两者长度均准确写回）；可空返回（`String?`/`T?`/`S?`）统一使用 `int32_t` 位掩码状态码（bit 0 表示任意 `inout String` 或返回值缓冲不足，bit 1 表示返回值为 `null`：`0=ok`、`1=buffer_too_small`、`2=null`、`3=buffer_too_small+null`）；无论返回 `0/1/2/3` 均先回写（容量足够时）并释放全部 `inout String`；`String?` 返回 `2/3` 时不修改 `*out_len`；`T?`/`S?` 在 `0/1` 时写入非空 `*out_val`，在 `2/3` 时保持 `*out_val` 不变。
+   - **只读回调返回 `String?`**：沿用两阶段 UTF-8 输出缓冲协议（`0=ok`、`1=buffer_too_small`、`2=null`）；stage-1 返回 `2` 时立即返回空指针 niche `null`（跳过长度校验与堆分配），非法状态码（如 `3`）触发运行时中止。
+7. **可空不透明句柄 `T?`（参数、返回值与只读回调）**：
+   - 同时匹配 Koven SSA 真实发射的 `SsaTypeKind::NullableHandle { inner }` 与 `InlineNullable { inner, niche: true }`（要求 `inner` 为 `HeapOwner { boxed: false }`，继续拒绝 `Box<T>?`/`Rc<T>?` 与按值消费）。
+   - **共享借用参数 `h: T?`**（`CParamPassing::NullableOpaqueHandlePtr`）：映射为 `const Koven_T *argN`（允许 `NULL` 表示 `null`）。
+   - **返回值 `T?`**（`CResultPlan::NullableOpaqueHandleOut`）：单独导出时映射为 `Koven_T *fn(...)`（`NULL` 表示 `null`，非空由调用方调用 `<T>_free` 释放）；与 `inout String` 组合时追加 `Koven_T **out_val` 并沿用统一 `0/1/2/3` 位掩码（`0/1` 写入非空拥有所有权句柄且即使 `1=buffer_too_small` 也必须释放；`2/3` 保持 `*out_val` 不变）。
+   - **只读回调参数 `T?`**（`CCallbackParamKind::NullableOpaqueHandle`）：映射为 `const Koven_T *`（`NULL` 表示 `null`），拒绝按值消费。

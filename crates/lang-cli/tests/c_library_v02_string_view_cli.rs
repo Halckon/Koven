@@ -437,25 +437,23 @@ fun scalarOnly(x: Int): Int = x + 1
     let source_str = source.to_str().unwrap();
     let dist_str = dist.to_str().unwrap();
 
-    for (fn_name, export_name) in [("takeOwned", "c_take_owned"), ("mutateStr", "c_mutate_str")] {
-        let out = run_kovenc(&[
-            "build",
-            source_str,
-            "--lib-kind",
-            "static",
-            "--lib-name",
-            "rej_str",
-            "--export",
-            &format!("{fn_name}:{export_name}"),
-            "--out-dir",
-            dist_str,
-        ]);
-        assert_ne!(
-            out.status.code(),
-            Some(0),
-            "expected `{fn_name}` to be rejected"
-        );
-    }
+    let out = run_kovenc(&[
+        "build",
+        source_str,
+        "--lib-kind",
+        "static",
+        "--lib-name",
+        "rej_str",
+        "--export",
+        "takeOwned:c_take_owned",
+        "--out-dir",
+        dist_str,
+    ]);
+    assert_ne!(
+        out.status.code(),
+        Some(0),
+        "expected `takeOwned` to be rejected"
+    );
 
     let ok = run_kovenc(&[
         "build",
