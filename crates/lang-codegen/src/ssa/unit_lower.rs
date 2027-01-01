@@ -236,11 +236,7 @@ impl UnitExpressionLowerer<'_> {
     ) -> Result<LoweredValue, LoweringError> {
         let unit_expression = UnitExpressionId::new(self.source_unit, expression);
         if let LoweredValue::Value(value) = result
-            && self
-                .typed
-                .expression_type(unit_expression)
-                .map(|ty| self.typed.copyability(ty))
-                == Some(Copyability::MoveOnly)
+            && self.expression_is_move_only(expression)
             && (self.typed.expression_category(unit_expression)
                 == Some(ExpressionCategory::Temporary)
                 || self.typed.construction(unit_expression).is_some())
