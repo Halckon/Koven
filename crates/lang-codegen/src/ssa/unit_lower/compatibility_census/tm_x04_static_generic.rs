@@ -62,8 +62,9 @@ fn source(case: Case) -> (String, [String; 2]) {
         Case::Resource => (
             "map<Fresh>(Fresh(7))",
             "map<Fresh>(Fresh(9))",
-            // println has only a Borrow String parameter (Guide 07).
-            "println(inherited.n.toString())\nprintln(overridden.n.toString())",
+            // Guide 04 interpolation: println has only Borrow String;
+            // the built-in Display expression needs no explicit member lookup.
+            "println(\"${inherited.n}\")\nprintln(\"${overridden.n}\")",
             "\nclass Fresh(val n: Int) { deinit() { println(\"fresh-drop\") } }",
         ),
     };
