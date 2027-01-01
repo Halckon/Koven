@@ -1,6 +1,7 @@
 //! TM-X01: source-aware original CLI probes for actual ordinary Float and String
 //! specialization. First lowering errors retain their original source span.
 use super::super::*;
+mod r08_caller;
 use crate::ssa::{refine::route_gate_trace, unit_lower::lower_owned_unit_with_entry};
 use lang_frontend::{
     ownership_checking::{
@@ -87,8 +88,18 @@ fn inside(scope: lang_frontend::source::Span, span: lang_frontend::source::Span)
         && span.end() <= scope.end()
 }
 
-fn inspect(case: Case, explicit: bool, project: bool, caller_ledger: bool) {
-    let original = source(case, explicit);
+fn inspect(
+    case: Case,
+    explicit: bool,
+    project: bool,
+    caller_ledger: bool,
+    strict_r08: bool,
+    renamed: bool,
+) {
+    let mut original = source(case, explicit);
+    if renamed {
+        original = r08_caller::rename(&original);
+    }
     let project_text = format!("package app\n{original}");
     let (root, path, text) = if project {
         ("src", "app/Main.ko", project_text.as_str())
@@ -140,7 +151,7 @@ fn inspect(case: Case, explicit: bool, project: bool, caller_ledger: bool) {
         assert_eq!(span.source_id(), source);
         (actor, span)
     };
-    let (pick, pick_span) = actor("pick");
+    let (pick, pick_span) = actor(if renamed { "choose" } else { "pick" });
     let (main, main_span) = actor("main");
     let owner = pick.source_unit();
     assert_eq!(main.source_unit(), owner);
@@ -446,22 +457,11 @@ fn inspect(case: Case, explicit: bool, project: bool, caller_ledger: bool) {
                 .expect("actual ordinary LLVM");
             println!("actual SSA/LLVM verified; native not run (observation only)");
             if caller_ledger {
-                let caller = program
-                    .module(entry.module())
-                    .unwrap()
-                    .function(entry)
-                    .unwrap();
-                assert_eq!(caller.origin, crate::ssa::model::Origin::Source(main_span));
-                println!("R08 caller actual FID={entry:?}");
-                for block in &caller.blocks {
-                    println!("R08 caller actual block={block:?}");
-                    for id in &block.instructions {
-                        println!(
-                            "R08 caller actual instruction={:?}",
-                            caller.instruction(*id).unwrap()
-                        );
-                    }
-                }
+                r08_caller::log_tape(&program, entry, main_span);
+            }
+            if strict_r08 {
+                let checks = (&routes, explicit);
+                r08_caller::assert_caller(&program, entry, pick_span, main_span, checks);
             }
             if !explicit {
                 match case {
@@ -480,7 +480,7 @@ macro_rules! observation {
         #[test]
         #[ignore = "TM-X01 original ordinary strict route and physical cleanup; native acceptance separate"]
         fn $name() {
-            inspect($case, $explicit, $project, false);
+            inspect($case, $explicit, $project, false, false, false);
         }
     };
 }
@@ -494,13 +494,13 @@ observation!(string_explicit_control, Case::String, true, false);
 #[test]
 #[ignore = "D10 R08 caller ledger only; existing Compatibility route may remain"]
 fn r08_string_caller_ledger_single() {
-    inspect(Case::String, false, false, true);
+    inspect(Case::String, false, false, true, false, false);
 }
 
 #[test]
 #[ignore = "D10 R08 caller ledger only; existing Compatibility route may remain"]
 fn r08_string_caller_ledger_project() {
-    inspect(Case::String, false, true, true);
+    inspect(Case::String, false, true, true, false, false);
 }
 
 /// Walk each actual acyclic CFG edge with its own block-parameter transport.
