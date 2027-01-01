@@ -134,7 +134,7 @@ fn expected(view: &OwnedCompilationUnitView<'_, '_>, user: SourceId) -> Option<E
     if row.id() != unit || row.source_id() != user {
         return None;
     }
-    let owner = input.parsed().ast().items().get(decl.root())?;
+    let owner = input.parsed().ast().items().get(decl.root()).ok()?;
     let Item::Function {
         extension_receiver: None,
         type_parameters,
