@@ -210,13 +210,23 @@ impl CFnAbiPlan {
                 }
                 CParamPassing::CallbackFn(idx) => {
                     let cb = &callbacks[idx];
-                    let bool_note = if cb.has_bool_return() {
-                        ", bool-normalized"
+                    let mut flags = Vec::new();
+                    if cb.ret_pod_struct.is_some() || cb.ret_nullable.is_some() {
+                        flags.push("writes non-null out_val");
+                    }
+                    if cb.has_bool_return() {
+                        flags.push("bool-normalized");
+                    }
+                    if cb.needs_unicode_check() {
+                        flags.push("Unicode");
+                    }
+                    let extra = if flags.is_empty() {
+                        String::new()
                     } else {
-                        ""
+                        format!(", {}", flags.join(", "))
                     };
                     notes.push(format!(
-                        "{}: non-null synchronous borrowed callback (must not escape{bool_note})",
+                        "{}: non-null synchronous borrowed callback (must not escape{extra})",
                         param.name
                     ));
                 }

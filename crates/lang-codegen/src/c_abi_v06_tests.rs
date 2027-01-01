@@ -568,3 +568,69 @@ fn classifier_accepts_nullable_callback_return_and_scalar_slice_param() {
         "{header}"
     );
 }
+
+#[test]
+fn classifier_accepts_pod_slice_view_callback_param() {
+    let mut program = Program::default();
+    let module_id = program.add_module("v06_cb_pod_slice");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+    let item_ty = module.intern_type(SsaTypeKind::Aggregate {
+        name: "Row".to_owned(),
+        fields: vec![i32_ty, bool_ty],
+        ownership: Ownership::Copyable,
+    });
+    let list_item = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: crate::ssa::model::SequentialContainerKind::List,
+        element: item_ty,
+    });
+    let cb_ty = module.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: list_item,
+            }],
+            returns: vec![i32_ty],
+            never_returns: false,
+        },
+    });
+    let fn_id = module
+        .add_function("scan_rows", vec![i32_ty], dummy_origin())
+        .expect("scan_rows");
+    {
+        let f = module.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(cb_ty)], dummy_origin())
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[CExportSpec::renamed("scan_rows", "c_scan_rows")],
+    )
+    .expect("POD slice callback param should be accepted");
+    assert!(plan.uses_stddef());
+    assert!(plan.uses_bool());
+    assert_eq!(
+        plan.callbacks[0].params[0].kind,
+        CCallbackParamKind::PodStructSliceView(0)
+    );
+    let header = plan.render_c_header("KOVEN_V06_CB_POD_SLICE_H");
+    assert!(
+        header.contains(
+            "KOVEN_API int32_t c_scan_rows(int32_t (*arg0_fn)(const Row *, size_t, void *user_data), void *arg0_data);"
+        ),
+        "{header}"
+    );
+}

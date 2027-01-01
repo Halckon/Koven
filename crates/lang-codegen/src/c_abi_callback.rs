@@ -28,6 +28,8 @@ pub enum CCallbackParamKind {
     StringView,
     /// Read-only scalar sequence view (`List<T>` / `Array<T>`) expanded to `(const T *, size_t)`.
     ScalarSliceView(CScalarType),
+    /// Read-only POD value class sequence view (`List<S>` / `Array<S>`) expanded to `(const S *, size_t)`.
+    PodStructSliceView(usize),
     /// Read-only POD value class struct passed as `const S *`.
     PodStruct(usize),
     /// Nullable POD value class struct (`S?`) passed as `const S *` (`NULL` = `null`).
@@ -91,7 +93,9 @@ impl CCallbackSignature {
         self.params.iter().any(|p| {
             matches!(
                 p.kind,
-                CCallbackParamKind::StringView | CCallbackParamKind::ScalarSliceView(_)
+                CCallbackParamKind::StringView
+                    | CCallbackParamKind::ScalarSliceView(_)
+                    | CCallbackParamKind::PodStructSliceView(_)
             )
         })
     }
@@ -137,6 +141,9 @@ impl CCallbackSignature {
                 CCallbackParamKind::StringView => "const uint8_t *, size_t".to_owned(),
                 CCallbackParamKind::ScalarSliceView(ty) => {
                     format!("const {} *, size_t", ty.c_type_name())
+                }
+                CCallbackParamKind::PodStructSliceView(idx) => {
+                    format!("const {} *, size_t", pod_structs[idx].name)
                 }
                 CCallbackParamKind::PodStruct(idx) | CCallbackParamKind::NullablePodStruct(idx) => {
                     format!("const {} *", pod_structs[idx].name)
@@ -239,15 +246,24 @@ pub(crate) fn classify_callback_signature(
                     container_kind,
                     SequentialContainerKind::Array | SequentialContainerKind::List
                 )
-                && let Some(scalar) = module
-                    .type_kind(*element)
+            {
+                let elem_kind = module.type_kind(*element);
+                if let Some(scalar) = elem_kind
                     .and_then(CScalarType::from_ssa_kind)
                     .filter(|s| s.is_slice_view_element())
-            {
-                CCallbackParamKind::ScalarSliceView(scalar)
+                {
+                    CCallbackParamKind::ScalarSliceView(scalar)
+                } else if matches!(elem_kind, Some(SsaTypeKind::Aggregate { .. })) {
+                    let struct_idx = pods.register(module, *element)?;
+                    CCallbackParamKind::PodStructSliceView(struct_idx)
+                } else {
+                    return Err(Err(
+                        "callback sequence parameters currently support read-only List<T> / Array<T> of scalar types or POD value classes",
+                    ));
+                }
             } else {
                 return Err(Err(
-                    "callback sequence parameters currently support read-only List<T> / Array<T> of scalar types",
+                    "callback sequence parameters currently support read-only List<T> / Array<T> of scalar types or POD value classes",
                 ));
             }
         } else if matches!(kind, SsaTypeKind::StringOwner) {

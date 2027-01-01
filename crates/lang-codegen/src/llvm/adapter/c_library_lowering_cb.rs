@@ -54,7 +54,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     }
                     c_params.push(ptr_type.into());
                 }
-                CCallbackParamKind::StringView | CCallbackParamKind::ScalarSliceView(_) => {
+                CCallbackParamKind::StringView
+                | CCallbackParamKind::ScalarSliceView(_)
+                | CCallbackParamKind::PodStructSliceView(_) => {
                     tramp_params.push(ptr_type.into());
                     c_params.push(ptr_type.into());
                     c_params.push(self.runtime.size_type().into());
@@ -328,7 +330,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         .into_pointer_value();
                     call_args.push(out_ptr.into());
                 }
-                CCallbackParamKind::StringView | CCallbackParamKind::ScalarSliceView(_) => {
+                CCallbackParamKind::StringView
+                | CCallbackParamKind::ScalarSliceView(_)
+                | CCallbackParamKind::PodStructSliceView(_) => {
                     let agg_ty = self.type_map.basic_type(p.ssa_type)?;
                     let view = builder
                         .build_load(agg_ty, arg_val.into_pointer_value(), &format!("cb_view{i}"))?
