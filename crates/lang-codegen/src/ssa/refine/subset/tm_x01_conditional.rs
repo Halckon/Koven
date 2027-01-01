@@ -1,6 +1,7 @@
 //! Exact generic conditional owned return for the bounded Float and String
 //! specializations. The ordinary builder and ADR-0053 retirement rules are unchanged.
 use super::{Checker, RefineBody, source_function_identity::source_function_item};
+mod explicit_worker;
 use lang_frontend::{
     name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},
     ownership_checking::{
@@ -34,9 +35,12 @@ impl Checker<'_, '_> {
             return None;
         }
         let boolean = typed.types().builtin(BuiltinType::Boolean)?;
-        let RefineBody::Expression(control) = inputs.body else {
+        if !matches!(
+            inputs.body,
+            RefineBody::Expression(_) | RefineBody::Block(_)
+        ) {
             return None;
-        };
+        }
         let [flag, left, right] = inputs.parameters.as_slice() else {
             return None;
         };
@@ -129,7 +133,7 @@ impl Checker<'_, '_> {
             form:
                 FunctionForm::Explicit {
                     result_source: None,
-                    body: FunctionBody::Expression { expression, .. },
+                    body: source_body,
                     ..
                 },
             ..
@@ -137,8 +141,14 @@ impl Checker<'_, '_> {
         else {
             return None;
         };
-        if *expression != control || !matches!(type_parameters.as_slice(), [p] if p.bound.is_none())
-        {
+        let same_body = match (source_body, &inputs.body) {
+            (FunctionBody::Expression { expression, .. }, RefineBody::Expression(control)) => {
+                expression == control
+            }
+            (FunctionBody::Block(actual), RefineBody::Block(body)) => actual == body,
+            _ => false,
+        };
+        if !same_body || !matches!(type_parameters.as_slice(), [p] if p.bound.is_none()) {
             return None;
         }
         let [sf, sa, sb] = parameters.as_slice() else {
@@ -197,6 +207,13 @@ impl Checker<'_, '_> {
                 return None;
             }
         }
+        let control = match inputs.body {
+            RefineBody::Expression(control) => control,
+            RefineBody::Block(body) => {
+                return self.tm_x01_explicit_worker(body, [*flag, *left, *right], boolean, generic);
+            }
+            _ => return None,
+        };
         let node = ast.expressions().get(control).ok()?;
         let Expression::If {
             condition,
@@ -373,11 +390,29 @@ impl Checker<'_, '_> {
         branches: [lang_frontend::ast::StatementId; 2],
         expressions: [lang_frontend::ast::ExpressionId; 4],
     ) -> Option<()> {
+        self.tm_x01_closed_points(
+            scope,
+            item,
+            &branches,
+            &expressions.map(|expr| (expr, true)),
+            &[UnitDropPoint::ControlTransfer(self.id(expressions[0]))],
+        )
+    }
+
+    /// Prove the closed set of authored statement/expression cleanup points.
+    /// Expression selection has one transfer; explicit returns have two.
+    fn tm_x01_closed_points(
+        &self,
+        scope: lang_frontend::source::Span,
+        item: lang_frontend::ast::ItemId,
+        statements: &[lang_frontend::ast::StatementId],
+        expressions: &[(lang_frontend::ast::ExpressionId, bool)],
+        allowed: &[UnitDropPoint],
+    ) -> Option<()> {
         let inputs = self.inputs;
         let typed = inputs.typed;
         let index = inputs.drop_index?;
         let drops = inputs.owned.drops();
-        let point = UnitDropPoint::ControlTransfer(self.id(expressions[0]));
         let receiver_drops = inputs.owned.conditional_receiver_drops();
         if !index
             .conditional_candidates(inputs.names, inputs.source_unit, scope, receiver_drops)?
@@ -389,16 +424,16 @@ impl Checker<'_, '_> {
             inputs.source_unit,
             item,
         ))];
-        for stmt in branches {
+        for &stmt in statements {
             let id = UnitStatementId::new(inputs.source_unit, stmt);
             points.extend([
                 UnitDropPoint::AfterStatement(id),
                 UnitDropPoint::LoopExit(id),
             ]);
         }
-        for expr in expressions {
+        for &(expr, falls_through) in expressions {
             let id = self.id(expr);
-            if typed.expression_falls_through(id) != Some(true)
+            if typed.expression_falls_through(id) != Some(falls_through)
                 || typed.call(id).is_some()
                 || typed.result_propagation(id).is_some()
                 || index.r05_typed_effect_present(typed, id)
@@ -431,7 +466,7 @@ impl Checker<'_, '_> {
         points
             .into_iter()
             .all(|p| {
-                (p == point || index.emission_rows(p, drops).is_empty())
+                (allowed.contains(&p) || index.emission_rows(p, drops).is_empty())
                     && index
                         .first_conditional_emission(p, receiver_drops)
                         .is_none()
