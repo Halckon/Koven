@@ -532,9 +532,25 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        if self.inputs.borrowed_case_field(id).is_some() {
-            self.migrated |= !take;
-            return !take;
+        if let Some(field) = self.inputs.borrowed_case_field(id) {
+            if !take {
+                self.migrated = true;
+                return true;
+            }
+            let owned_nullable = self.known.contains(&field.case.symbol)
+                && self.box_enum_type(field.case.root)
+                && matches!(
+                    self.parameter_mode(field.case.symbol),
+                    None | Some(ParameterMode::Value)
+                )
+                && self.symbol_type(field.case.symbol).is_some_and(|declared| {
+                    matches!(
+                        self.kind(declared),
+                        Some(UnitTypeKind::Nullable(inner)) if self.c(*inner) == field.case.root
+                    )
+                });
+            self.migrated |= owned_nullable;
+            return owned_nullable;
         }
         let root = match projection.receiver() {
             UnitAggregateProjectionReceiver::This(owner) => {

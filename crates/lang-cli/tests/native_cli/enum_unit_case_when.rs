@@ -258,3 +258,69 @@ fun main(): Unit {
 "#;
     assert_both_native_entries(source, b"10:0:-1\n3:-1\n10:-1\ntrue:false:false\n10\n4\n");
 }
+
+#[test]
+fn nullable_move_only_enum_when_moves_payload_end_to_end() {
+    let source = r#"
+class Res(val id: Int) {
+    deinit() {
+        println("drop:${this.id}")
+    }
+}
+
+enum class E {
+    A(r1: Res, r2: Res, s: String),
+    B
+}
+
+fun takeFirst(own e: E?): Res? = when (e) {
+    null -> null
+    E.B -> null
+    is E.A -> e.r1
+}
+
+fun takeStr(own e: E?): String = when (e) {
+    null -> "none"
+    E.B -> "b"
+    is E.A -> e.s
+}
+
+fun nestedIfWhen(own e: E?): Res? {
+    if (e != null) {
+        return when (e) {
+            E.B -> null
+            is E.A -> e.r2
+        }
+    }
+    return null
+}
+
+fun localMove(): String {
+    val e: E? = E.A(Res(10), Res(11), "local")
+    return when (e) {
+        null -> "none"
+        E.B -> "b"
+        is E.A -> e.s
+    }
+}
+
+fun main(): Unit {
+    val n = takeFirst(null)
+    println(if (n == null) { "n:null" } else { "n:${n.id}" })
+    val b = takeFirst(E.B)
+    println(if (b == null) { "b:null" } else { "b:${b.id}" })
+    val a = takeFirst(E.A(Res(1), Res(2), "x"))
+    println(if (a == null) { "a:null" } else { "a:${a.id}" })
+    println(takeStr(null))
+    println(takeStr(E.B))
+    println(takeStr(E.A(Res(3), Res(4), "ok")))
+    println(localMove())
+    val r2 = nestedIfWhen(E.A(Res(5), Res(6), "z"))
+    println(if (r2 == null) { "r2:null" } else { "r2:${r2.id}" })
+}
+"#;
+    assert_both_native_entries(
+        source,
+        b"n:null\nb:null\ndrop:2\na:1\nnone\nb\ndrop:3\ndrop:4\nok\ndrop:10\ndrop:11\nlocal\ndrop:5\nr2:6\ndrop:6\ndrop:1\n",
+    );
+}

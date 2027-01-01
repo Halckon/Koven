@@ -143,4 +143,93 @@ impl Builder<'_, '_> {
         self.block = Some(when_non_null);
         Ok(Some((proof, extra)))
     }
+
+    /// 从 owned 可空 MoveOnly 枚举（`own e: E?` / `val e: E?`）取出已收窄分支的 MoveOnly payload：
+    /// 先结束该绑定上可能残留的非空视图，再经 `NullBranch` + `NullableTake` 消费 `E?`，
+    /// 最后交给 `take_case_payload` 消费 `E` 并释放同 case 的其余 MoveOnly payload。
+    pub(in crate::ssa::refine::build) fn take_owned_nullable_case_payload(
+        &mut self,
+        field: CaseField,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        use crate::ssa::model::{EntityType, LoanKind};
+        use crate::ssa::refine::body::ROp;
+        use lang_frontend::type_checking::UnitTypeKind;
+        let case = field.case;
+        let symbol = case.symbol;
+        if self.borrowed.contains_key(&symbol) || self.dead.contains(&symbol) {
+            return Err(crate::ssa::lowering_support::error(
+                crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode,
+                span,
+            ));
+        }
+        let Some(declared) = self.symbol_type(symbol) else {
+            return Err(crate::ssa::lowering_support::error(
+                crate::ssa::lowering_support::LoweringErrorKind::MissingFact,
+                span,
+            ));
+        };
+        let Some(UnitTypeKind::Nullable(inner)) = self.inputs.typed.types().get(declared) else {
+            return Err(crate::ssa::lowering_support::error(
+                crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode,
+                span,
+            ));
+        };
+        if self.c(*inner) != case.root {
+            return Err(crate::ssa::lowering_support::error(
+                crate::ssa::lowering_support::LoweringErrorKind::MissingFact,
+                span,
+            ));
+        }
+        let target = self.ssa_type(declared, span)?;
+        let inner_ssa = self.ssa_type(case.root, span)?;
+        let Some(&binding) = self.bindings.get(&symbol) else {
+            return Err(crate::ssa::lowering_support::error(
+                crate::ssa::lowering_support::LoweringErrorKind::MissingFact,
+                span,
+            ));
+        };
+        if self.body.slots.get(binding.0) != Some(&EntityType::Value(target)) {
+            return Err(crate::ssa::lowering_support::error(
+                crate::ssa::lowering_support::LoweringErrorKind::InvalidModel,
+                span,
+            ));
+        }
+        self.end_views_of(symbol, span)?;
+        let proof = self.body.slot(EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: inner_ssa,
+        });
+        let when_null = self.body.block();
+        let when_non_null = self.body.block();
+        self.body.blocks[when_non_null.0].view = Some(proof);
+        self.terminate(
+            RTerm::NullBranch {
+                owner: binding,
+                when_null,
+                when_non_null,
+            },
+            span,
+        )?;
+        self.block = Some(when_null);
+        self.terminate(RTerm::Abort(RAbort::UnmatchedWhen), span)?;
+        self.block = Some(when_non_null);
+        let non_null = self.value(
+            ROp::NullableTake {
+                owner: binding,
+                proof,
+            },
+            EntityType::Value(inner_ssa),
+            span,
+        )?;
+        self.consume_views_of(symbol);
+        let (_, variant, payload) = self.variant(case.root, case.case, span)?;
+        self.take_case_payload(
+            non_null,
+            (case.root, case.case),
+            (variant, payload),
+            field.index,
+            span,
+        )
+    }
 }
