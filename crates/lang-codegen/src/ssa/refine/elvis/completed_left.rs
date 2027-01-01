@@ -45,8 +45,8 @@ pub(super) fn completed_call(
             == Some(result)
 }
 
-/// `xs[i]`：可复制的可空元素按值读出，读完即归还容器借用。容器须是具名位置：临时容器要保留到
-/// 两条边汇合之后才析构，构造端没有这条路径。
+/// `xs[i]`：可复制的可空元素按值读出，读完即归还容器借用。临时容器与具名容器同样在
+/// `copyable_elvis_join` / `returning_scalar_elvis` 的后续清理点释放。
 pub(super) fn copied_element(
     inputs: &RefineInputs<'_>,
     source: ExpressionId,
@@ -56,8 +56,11 @@ pub(super) fn copied_element(
     inputs.typed.expression_falls_through(id) == Some(true)
         && inputs.typed.element_place(id).is_some_and(|place| {
             inputs.concrete(place.element_type()) == Some(result)
-                && inputs.typed.expression_category(place.receiver())
-                    == Some(ExpressionCategory::Place)
+                && matches!(
+                    inputs.typed.expression_category(place.receiver()),
+                    Some(ExpressionCategory::Place | ExpressionCategory::Temporary)
+                )
+                && inputs.typed.expression_falls_through(place.receiver()) == Some(true)
                 && inputs
                     .field_chain_temporary(place.receiver().expression())
                     .is_none()

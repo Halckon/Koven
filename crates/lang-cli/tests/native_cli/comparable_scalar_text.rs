@@ -115,3 +115,21 @@ fn nullable_string_ordering_is_rejected() {
         );
     }
 }
+
+#[test]
+fn generic_owned_copyable_selection_for_char_and_double() {
+    assert_both_native_entries(
+        r#"
+fun <T> pick(own a: T, own b: T, flag: Boolean): T = if (flag) a else b
+fun <T : Comparable> minOf2(own a: T, own b: T): T = if (a <= b) a else b
+fun main(): Unit {
+    val c1 = pick('a', 'z', true)
+    val c2 = minOf2('z', 'b')
+    val d1 = pick(1.5, 2.5, false)
+    val d2 = minOf2(3.5, 1.25)
+    println("${c1} ${c2} ${d1} ${d2}")
+}
+"#,
+        b"a b 2.5 1.25\n",
+    );
+}

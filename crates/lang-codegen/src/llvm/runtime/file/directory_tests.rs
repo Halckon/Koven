@@ -36,7 +36,7 @@ fn with_file_runtime(check: impl FnOnce(&str, &str)) {
         stdout_write::define(&context, &llvm, size, write, StandardStream::Descriptor)
             .expect("descriptor write helper");
     let runtime =
-        FileRuntime::define(&context, &llvm, size, descriptor_write).expect("file runtime");
+        FileRuntime::define(&context, &llvm, size, descriptor_write, false).expect("file runtime");
     llvm.verify().expect("helper module verifies");
     let module = llvm.print_to_string().to_string();
     let function = |name: &str| {

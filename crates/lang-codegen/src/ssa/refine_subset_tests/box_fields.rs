@@ -175,3 +175,53 @@ fun entry(): Unit {
         b"tok=7\ntok=8\ndrop 8\nstr=boxed\nstr=boxed\ntok=9\ntok=5\ndrop 5\ndrop 9\ndrop 7\n",
     );
 }
+
+#[test]
+fn rc_of_box_payload_reads_and_drops_once() {
+    use crate::native_tests::{boxed_enum_tests::assert_success, emit_link_and_run};
+    let source = r#"class Tok(val id: Int) { deinit() { println("d:${id}") } }
+value class Pair(val a: Int, val b: Int)
+value class Wrap(val t: Tok)
+
+fun readWrap(borrow w: Wrap): Int = w.t.id
+
+fun entry(): Unit {
+    val rcCopy = Rc(Box(Pair(1, 2)))
+    val p = rcCopy.value.value
+    println("c:${p.a + p.b}:${rcCopy.value.value.a}")
+
+    val rcMove = Rc(Box(Wrap(Tok(4))))
+    val shared = rcMove.share()
+    println("m:${shared.value.value.t.id}:${readWrap(rcMove.value.value)}")
+
+    val nested = Rc(Rc(Box(Wrap(Tok(7)))))
+    println("n:${nested.value.value.value.t.id}")
+}
+"#;
+    let run = emit_link_and_run("rc-of-box-value.ko", source, "entry");
+    assert_success(&run, b"c:3:1\nm:4:4\nn:7\nd:7\nd:4\n");
+}
+
+#[test]
+fn temporary_box_payload_fields_read_and_drop_once() {
+    use crate::native_tests::{boxed_enum_tests::assert_success, emit_link_and_run};
+    let source = r#"class Tok(val id: Int) { deinit() { println("d:${id}") } }
+value class Pair(val a: Int, val b: Int)
+value class Wrap(val t: Tok)
+
+fun makePair(): Box<Pair> = Box(Pair(5, 6))
+fun makeWrap(id: Int): Box<Wrap> = Box(Wrap(Tok(id)))
+fun readWrap(borrow w: Wrap): Int = w.t.id
+
+fun entry(): Unit {
+    val flag = true
+    println("c:${makePair().value.a}:${(if (flag) Box(Pair(7, 8)) else Box(Pair(9, 10))).value.b}")
+    println("m:${makeWrap(9).value.t.id}")
+    println("d:${Box(Wrap(Tok(3))).value.t.id}")
+    println("i:${(if (flag) Box(Wrap(Tok(5))) else Box(Wrap(Tok(6)))).value.t.id}")
+    println("b:${readWrap(makeWrap(12).value)}")
+}
+"#;
+    let run = emit_link_and_run("temp-box-fields.ko", source, "entry");
+    assert_success(&run, b"c:5:8\nd:9\nm:9\nd:3\nd:3\nd:5\ni:5\nd:12\nb:12\n");
+}

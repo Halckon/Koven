@@ -692,7 +692,7 @@ v0.108 继承 v0.107，不新增语法、关键字与诊断码，只在 `koven.i
 
 ## v0.109 启用边界
 
-v0.109 继承 v0.108，不新增语法、关键字、诊断码与 IoErrorKind case，只在 `koven.io` 增加[错误原因](13-program-runtime-standard-library.md#同步-io-与资源责任) `IoErrorReason`、`IoError` 的第五个公开字段 `reason`
-与[非阻塞标准输入的等待读取](13-program-runtime-standard-library.md#文件读取流-filesource-与标准输入原始字节) `stdin.awaitBytes`（[SPEC-1597](../archive/specs/1597-io-s4a-error-reasons-and-awaitable-stdin.md)）。`IoError` 的普通构造器由 4 参改为 5 参，既有分类、穷尽 `when`、错误优先顺序与 `toString()` 不变。
-Phase 2 按可信标准源定型；Phase 4/5 在文件与标准流 runtime 中为 ENOTDIR、ELOOP、ENAMETOOLONG、EAGAIN／EWOULDBLOCK、EBADF 分出独立内部码，并把标准输入的可读等待降低为一次 poll。
-FileSource 的等待读取、等待超时与取消、readLine 的等待版本、公开 errno 或描述符、删除、改名、排他创建与同句柄定位、sync、截断不在本版。
+v0.109 继承 v0.108，不新增语法、关键字、诊断码与 IoErrorKind case，包含两项合并启用内容：
+
+- **IO 错误原因与可等待标准输入**（[SPEC-1597](../archive/specs/1597-io-s4a-error-reasons-and-awaitable-stdin.md)）：在 `koven.io` 增加[错误原因](13-program-runtime-standard-library.md#同步-io-与资源责任) `IoErrorReason`、`IoError` 的第五个公开字段 `reason` 与[非阻塞标准输入的等待读取](13-program-runtime-standard-library.md#文件读取流-filesource-与标准输入原始字节) `stdin.awaitBytes`。`IoError` 的普通构造器由 4 参改为 5 参，既有分类、穷尽 `when`、错误优先顺序与 `toString()` 不变。Phase 2 按可信标准源定型；Phase 4/5 在文件与标准流 runtime 中为 ENOTDIR、ELOOP、ENAMETOOLONG、EAGAIN／EWOULDBLOCK、EBADF 分出独立内部码，并把标准输入的可读等待降低为一次 poll。FileSource 的等待读取、等待超时与取消、readLine 的等待版本、公开 errno 或描述符、删除、改名、排他创建与同句柄定位、sync、截断不在本版。
+- **进程调用名与工作目录**（[SPEC-1600](../archive/specs/1600-process-invocation-name-and-current-directory.md)）：在 `koven.system` 增加[进程调用名与工作目录](13-program-runtime-standard-library.md#进程调用名与工作目录)：`invocationName` 与 `currentDirectory`；`main(args)` 仍不含 argv[0]，入口前的 UTF-8 预检与 operational failure 不变。Phase 2 按可信标准源定型，两者与 `getenv` 同源按需加载并带上 `koven.io`；Phase 4/5 把查询降低为文件 runtime helper，只有调用 `invocationName` 的程序由 native wrapper 记录宿主 argc／argv，工作目录以增长缓冲调用 getcwd。可执行文件路径、修改工作目录或环境、pid 等其他进程信息、子进程与终端模式不在本版。

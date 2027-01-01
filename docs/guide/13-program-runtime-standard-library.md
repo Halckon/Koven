@@ -78,18 +78,14 @@ fun main(args: Array<String>): Result<Unit, E> { ... }
 - 显式 `--entry <name>` 使用 `() -> Unit` 或 `() -> Result<Unit, E>` 契约，并完全关闭
   conventional lookup；它只选择该文件声明、满足该形状的顶层函数，包括名为 `main` 的函数。
   文件内 `private` 候选保持可选；不复用 project 的 public/internal 筛选来缩窄单文件入口。
-- `main(args)` 收到不含可执行文件名的命令行参数，保持原顺序。native wrapper 拥有新建的
-  `Array<String>`，在 entry 调用期间建立 Borrow，并在返回后按逆序析构；源平台参数不能转换
-  为合法 UTF-8 时，在调用 Koven entry 前形成 operational failure，不以替换字符静默改写。
-- 退出码：返回 `Unit` 或 `Ok(Unit)` 时为 `0`。返回 `Err(e)` 时，先写出未写出的标准输出，再向
-  stderr 写 `error: ` 加 `e.toString()` 加换行，然后析构 `e`，退出码为 `1`；写 stderr 失败时忽略。
-  `error()`/abort 按 [Abort 输出合同](09-nullability-errors.md#abort-输出合同) 以 SIGABRT 终止。
+- `main(args)` 收到不含可执行文件名的命令行参数，保持原顺序。native wrapper 拥有新建的 `Array<String>`，在 entry 调用期间建立 Borrow，并在返回后按逆序析构；源平台参数不能转换为合法 UTF-8 时，在调用 Koven entry 前形成 operational failure，不以替换字符静默改写；该预检不检查 argv[0]，原始 argv[0] 与当前工作目录经[进程调用名与工作目录](#进程调用名与工作目录)查询。
+- 退出码：返回 `Unit` 或 `Ok(Unit)` 时为 `0`。返回 `Err(e)` 时，先写出未写出的标准输出，再向 stderr 写 `error: ` 加 `e.toString()` 加换行，然后析构 `e`，退出码为 `1`；写 stderr 失败时忽略。`error()`/abort 按 [Abort 输出合同](09-nullability-errors.md#abort-输出合同) 以 SIGABRT 终止。
   链接失败和启动失败沿用既有边界。v1 不允许 `main` 返回整数、`Nothing` 或异步结果，
   也不定义多个 package 的全局 main 搜索；主动结束进程用下面的 `exitProcess`。
 
 ### 进程退出 `koven.system.exitProcess`
 
-`koven.system` 提供 `fun exitProcess(status: Int): Nothing`（v0.90）与只读的 [`getenv`](#标准流信息与环境变量)（v0.107），均须显式 import（如 `import koven.system.exitProcess`），不自动进入内建环境。
+`koven.system` 提供 `fun exitProcess(status: Int): Nothing`（v0.90）、只读的 [`getenv`](#标准流信息与环境变量)（v0.107）与 [`invocationName`、`currentDirectory`](#进程调用名与工作目录)（v0.109），均须显式 import（如 `import koven.system.exitProcess`），不自动进入内建环境。
 
 - 调用立即结束整个进程，可在任意线程调用，结果类型 `Nothing`，不返回。
 - 不运行任何 Koven 析构或 `deinit`，不隐式 join 其他线程（与 abort 相同；线程一节“函数返回时线程都已结束”只约束正常返回），不关闭用户资源，也不额外刷新输出；本库标准输出无库缓冲，已写出的字节不受影响。这不等于句柄泄漏：  进程结束后描述符与内存由操作系统回收。
@@ -583,6 +579,9 @@ String，成功结果是新独立 String，整个操作只处理词法字节。�
 
 `koven.system.getenv(name: String): Result<String?, IoError>`（v0.107）以 Borrow 读取 name，只读取进程当前环境：变量不存在返回 null，空值返回空 String，值不是严格 UTF-8 时返回 InvalidEncoding，不替换字节；name 为空、含 `=` 或 NUL 时返回 InvalidInput，不访问宿主。错误的 `operation` 为 `"getenv"`，`path = null`。Koven 不提供修改环境的接口。
 
+#### 进程调用名与工作目录
+`koven.system.invocationName(): Result<String?, IoError>`（v0.109）返回进程启动时 native 入口收到的原始 argv[0]：调用者交给 exec 的写法原样保留（裸名、相对或绝对路径、符号链接别名或任意自定义名称），不取 basename、不按 PATH 查找、不解析链接，既不是可执行文件的真实路径，也不是工作目录。`main(args)` 的 args 仍不含它。argc 为 0、argv[0] 为空指针，或进程不是由 Koven native 入口启动（如 C 库导出被宿主程序调用）时返回 null；argv[0] 为空串时返回空 String。argv[0] 不是严格 UTF-8 时返回 InvalidEncoding，不替换字节，也不影响进入 entry；超出 String 长度上限时返回 LimitExceeded。每次调用返回新的独立 owner。`kovenc run` 下它是 kovenc 生成的临时可执行文件路径，形态不作承诺。`koven.system.currentDirectory(): Result<String, IoError>`（v0.109）返回宿主 getcwd 报告的当前工作目录绝对路径（符号链接通常已解析），不读取 `PWD` 环境变量，不做规范化，不预设路径长度上限。工作目录已被删除等宿主失败按[宿主原因表](#便利文件读写)分类（ENOENT 为 NotFound）；不是严格 UTF-8 时返回 InvalidEncoding；超出 String 长度上限时返回 LimitExceeded。Koven 不提供修改工作目录、查询可执行文件路径或其他进程信息的接口。两者错误的 `operation` 分别为 `"invocationName"` 与 `"currentDirectory"`，`path = null`。它们与 `getenv` 在同一份标准源：只在用户源引用其中任一名称（精确导入、别名导入或限定名）或通配导入 `koven.system` 时加载，并带上 `koven.io`。
+
 #### 文件元数据与目录创建
 
 `koven.io.FileMetadata(kind: DirectoryEntryKind, size: Long?, modifiedTimeNanos: Long?)`（v0.108）是普通 MoveOnly class，提供同名公开只读字段与普通构造器，不含权限与所有者，用户构造的值不受下述约束。`File.metadata(path)` 对路径做一次 stat，跟随末段链接（与便利文件读写一致）；`File.linkMetadata(path)` 不跟随末段链接，末段是链接时 kind 为 Symlink。`size` 只对 File 为宿主文件大小，其余种类为 null；`modifiedTimeNanos` 为自 Unix 纪元起的纳秒数，允许负值（1970 年以前），宿主不提供或 `秒 × 10⁹ + 纳秒` 的结果超出 Long 范围时为 null，不回绕；精度由文件系统决定，不承诺单调。路径含 NUL 时返回 InvalidInput 且不访问宿主，空路径交给宿主（NotFound），宿主失败按[宿主原因表](#便利文件读写)分类，EINTR 重试；`operation` 为 `"File.metadata"` 或 `"File.linkMetadata"`，`path` 独立持有原路径。`File.isSameFile(a, b): Result<Boolean, IoError>` 先检查 a、再检查 b 是否含 NUL，然后先 stat a、再 stat b（均跟随链接），比较设备与 inode 而不公开二者；失败返回所涉路径的错误（a 失败时不查询 b），`operation` 为 `"File.isSameFile"`。结果只表示两次查询各自看到的对象，不消除检查与使用之间的竞争。
@@ -780,8 +779,7 @@ kovenc [--message-format=human|json] test --workspace <project.toml> --member <n
 | `fun <T, E> assertOk(actual: Result<T, E>): Unit` | 为 Err 时调用 `fail("expected Ok")` |
 | `fun <T, E> assertErr(actual: Result<T, E>): Unit` | 为 Ok 时调用 `fail("expected Err")` |
 
-后四个断言只观察可空值是否为 null 或内建 Result 的分支，不抽取、比较或显示载荷。
-断言成功后调用方可继续使用原值。
+后四个断言只观察可空值是否为 null 或内建 Result 的分支，不抽取、比较或显示载荷。断言成功后调用方可继续使用原值。
 
 ### 测试进程与报告
 

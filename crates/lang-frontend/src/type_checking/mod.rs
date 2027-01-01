@@ -348,6 +348,8 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::HandleMetadata
                     | FileOperation::DirectoryCreate
                     | FileOperation::StreamWaitReadable
+                    | FileOperation::ProcessInvocationName
+                    | FileOperation::ProcessCurrentDirectory
             )
         })
         .map(|operation| {
@@ -450,6 +452,9 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         FileOperation::DirectoryCreate,
         // SPEC-1597：标准流可读就绪等待追加在末尾。
         FileOperation::StreamWaitReadable,
+        // SPEC-1600：进程调用名与当前工作目录原语追加在末尾。
+        FileOperation::ProcessInvocationName,
+        FileOperation::ProcessCurrentDirectory,
     ] {
         let symbol = names
             .declare_function(operation.primitive_name())

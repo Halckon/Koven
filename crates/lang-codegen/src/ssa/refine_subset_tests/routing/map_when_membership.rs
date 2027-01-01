@@ -457,3 +457,261 @@ fn selector_cfg_reaches(f: &crate::ssa::model::Function, start: BlockId, target:
     }
     false
 }
+
+fn assert_membership_polarity(
+    function: &crate::ssa::model::Function,
+    comparison: &crate::ssa::model::Instruction,
+    relation: &str,
+) {
+    let [EntityId::Value(predicate)] = comparison.results.as_slice() else {
+        panic!("MapContains produces one boolean predicate");
+    };
+    let TerminatorKind::Conditional {
+        condition,
+        when_true,
+        when_false,
+    } = &function.blocks[comparison.block.index()]
+        .terminator
+        .as_ref()
+        .expect("comparison block terminates in conditional")
+        .kind
+    else {
+        panic!("MapContains feeds conditional branch");
+    };
+    assert_eq!(condition, predicate);
+    assert_ne!(when_true.target, when_false.target);
+    let arm_value = |mut target: BlockId| {
+        for _ in &function.blocks {
+            let arm = &function.blocks[target.index()];
+            let mut constants = arm.instructions.iter().filter_map(|id| {
+                match function.instructions[id.index()].operation {
+                    Operation::Constant(ScalarConstant::Integer(value)) => Some(value),
+                    _ => None,
+                }
+            });
+            if let Some(value) = constants.next() {
+                assert!(constants.next().is_none());
+                return value;
+            }
+            let TerminatorKind::Branch(edge) = &arm.terminator.as_ref().expect("arm forwards").kind
+            else {
+                panic!("arm reaches constant without extra branch");
+            };
+            target = edge.target;
+        }
+        panic!("cyclic arm");
+    };
+    let (expected_true, expected_false) = if relation == "in" { (1, 0) } else { (0, 1) };
+    assert_eq!(
+        arm_value(when_true.target),
+        expected_true,
+        "true edge polarity for {relation}"
+    );
+    assert_eq!(
+        arm_value(when_false.target),
+        expected_false,
+        "false edge polarity for {relation}"
+    );
+}
+
+#[test]
+fn map_field_when_membership_borrows_field_without_moving_owner() {
+    for relation in ["in", "!in"] {
+        let source = format!(
+            r#"package p
+class H(val other: Map<String, Int>, val m: Map<String, Int>)
+class O(val h: H)
+fun f(h: H, k: String): Int = when (k) {{
+    {relation} h.m -> 1
+    else -> 0
+}}
+fun g(o: O, k: String): Int = when (k) {{
+    {relation} o.h.m -> 1
+    else -> 0
+}}
+"#
+        );
+        let mut sources = SourceMap::new();
+        let (source_id, file) = parsed(&mut sources, "p/main.ko", &source);
+        let inputs = [SourceUnitInput::new("root", "p/main.ko", source_id, &file)];
+        for name in ["f", "g"] {
+            let (program, routed) = lower(&sources, &inputs, name);
+            let program = program.expect("map field when membership lowers cleanly");
+            crate::ssa::verify::verify_program(&program).expect("map field when SSA verifies");
+            let function = program.modules[0]
+                .functions
+                .iter()
+                .find(|f| f.name.starts_with(&format!("koven.p.{name}.d")))
+                .unwrap();
+            assert!(routed.contains(&function.name));
+            assert!(
+                function
+                    .instructions
+                    .iter()
+                    .all(|i| !matches!(i.operation, Operation::Drop { .. })),
+                "field borrow must not move or drop owner in {name} ({relation})"
+            );
+            let entry = &function.blocks[function.entry_block().unwrap().index()];
+            let [owner_param, key_param] = entry.parameters.as_slice() else {
+                panic!("expected owner and key parameters in {name}");
+            };
+            assert!(
+                matches!(owner_param, EntityId::Loan(_)) && matches!(key_param, EntityId::Loan(_))
+            );
+            let comparisons: Vec<_> = function
+                .instructions
+                .iter()
+                .filter_map(|i| match i.operation {
+                    Operation::MapContains { owner, key } => Some((i, owner, key)),
+                    _ => None,
+                })
+                .collect();
+            let [(comparison, map_owner, compared_key)] = comparisons.as_slice() else {
+                panic!("expected one MapContains in {name} ({relation})");
+            };
+            assert!(from_same_producer(function, *compared_key, *key_param));
+            let EntityId::Loan(map_loan) = *map_owner else {
+                panic!("map field must be borrowed as a loan in {name}");
+            };
+            let crate::ssa::model::Definition::InstructionResult {
+                instruction: m_loan_inst,
+                ..
+            } = function.entity(*map_owner).unwrap().definition
+            else {
+                panic!("map loan comes from field projection");
+            };
+            let Operation::SharedHeapFieldLoan {
+                base: m_base,
+                field: m_field,
+            } = function.instructions[m_loan_inst.index()].operation
+            else {
+                panic!("expected SharedHeapFieldLoan for field m");
+            };
+            assert_eq!(
+                m_field, 1,
+                "must project field m (index 1), not sibling other (index 0)"
+            );
+            let mut expected_ends = vec![map_loan];
+            if name == "f" {
+                assert!(from_same_producer(
+                    function,
+                    EntityId::Loan(m_base),
+                    *owner_param
+                ));
+            } else {
+                let crate::ssa::model::Definition::InstructionResult {
+                    instruction: h_loan_inst,
+                    ..
+                } = function.entity(EntityId::Loan(m_base)).unwrap().definition
+                else {
+                    panic!("outer field h must be projected from o");
+                };
+                let Operation::SharedHeapFieldLoan {
+                    base: h_base,
+                    field: h_field,
+                } = function.instructions[h_loan_inst.index()].operation
+                else {
+                    panic!("expected SharedHeapFieldLoan for field h");
+                };
+                assert_eq!(h_field, 0);
+                assert!(from_same_producer(
+                    function,
+                    EntityId::Loan(h_base),
+                    *owner_param
+                ));
+                expected_ends.push(m_base);
+            }
+            let block = &function.blocks[comparison.block.index()];
+            let pos = |id| block.instructions.iter().position(|x| *x == id).unwrap();
+            let mut prev_pos = pos(comparison.id);
+            for loan in expected_ends {
+                let end = function
+                    .instructions
+                    .iter()
+                    .find(|i| i.operation == Operation::BorrowEnd { loan })
+                    .expect("field loan ends after comparison");
+                assert_eq!(end.block, comparison.block);
+                let end_pos = pos(end.id);
+                assert!(
+                    prev_pos < end_pos,
+                    "field BorrowEnd must follow MapContains in reverse order in {name}"
+                );
+                prev_pos = end_pos;
+            }
+            assert_membership_polarity(function, comparison, relation);
+        }
+    }
+}
+
+#[test]
+fn inout_mutable_map_when_membership_reuses_exclusive_loan() {
+    use crate::ssa::model::{EntityType, LoanKind};
+    for relation in ["in", "!in"] {
+        let source = format!(
+            r#"package p
+fun f(inout m: MutableMap<String, Int>, k: String): Int = when (k) {{
+    {relation} m -> 1
+    else -> 0
+}}
+fun g(inout m: MutableMap<Int, String>, k: Int): Int = when (k) {{
+    {relation} m -> 1
+    else -> 0
+}}
+"#
+        );
+        let mut sources = SourceMap::new();
+        let (source_id, file) = parsed(&mut sources, "p/main.ko", &source);
+        let inputs = [SourceUnitInput::new("root", "p/main.ko", source_id, &file)];
+        for name in ["f", "g"] {
+            let (program, routed) = lower(&sources, &inputs, name);
+            let program = program.expect("inout MutableMap when membership lowers cleanly");
+            crate::ssa::verify::verify_program(&program)
+                .expect("inout MutableMap when SSA verifies");
+            let function = program.modules[0]
+                .functions
+                .iter()
+                .find(|f| f.name.starts_with(&format!("koven.p.{name}.d")))
+                .unwrap();
+            assert!(routed.contains(&function.name));
+            assert!(
+                function
+                    .instructions
+                    .iter()
+                    .all(|i| !matches!(i.operation, Operation::Drop { .. })),
+                "inout membership must not drop map owner"
+            );
+            let entry = &function.blocks[function.entry_block().unwrap().index()];
+            let [map_param, key_param] = entry.parameters.as_slice() else {
+                panic!("expected map and key parameters in {name}");
+            };
+            assert!(matches!(
+                function.entity(*map_param).unwrap().ty,
+                EntityType::Loan {
+                    kind: LoanKind::Exclusive,
+                    ..
+                }
+            ));
+            let comparisons: Vec<_> = function
+                .instructions
+                .iter()
+                .filter_map(|i| match i.operation {
+                    Operation::MapContains { owner, key } => Some((i, owner, key)),
+                    _ => None,
+                })
+                .collect();
+            let [(comparison, map_owner, compared_key)] = comparisons.as_slice() else {
+                panic!("expected one MapContains in {name} ({relation})");
+            };
+            assert!(
+                from_same_producer(function, *map_owner, *map_param),
+                "MapContains must reuse incoming exclusive loan in {name}"
+            );
+            assert!(
+                from_same_producer(function, *compared_key, *key_param)
+                    || parameter_through_copy_and_edges(function, *compared_key, *key_param),
+                "MapContains must compare the incoming key parameter in {name}"
+            );
+            assert_membership_polarity(function, comparison, relation);
+        }
+    }
+}

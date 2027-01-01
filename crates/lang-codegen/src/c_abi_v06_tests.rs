@@ -88,7 +88,7 @@ fn classifier_accepts_inout_string_with_opaque_handle_return() {
         );
         assert!(
             header.contains(
-                "writes non-null out_val; returns 0=ok/1=buffer_too_small; returns owned handle; release with Session_free"
+                "writes non-null out_val (even on 1=buffer_too_small; caller must release); returns 0=ok/1=buffer_too_small; returns owned handle; release with Session_free"
             ),
             "{header}"
         );

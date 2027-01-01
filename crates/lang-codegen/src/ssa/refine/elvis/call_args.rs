@@ -62,6 +62,16 @@ fn branch_local_text(inputs: &RefineInputs<'_>, expression: ExpressionId) -> boo
         UnitInterpolationPart::Text(_) => true,
         UnitInterpolationPart::Exit(_) => false,
         UnitInterpolationPart::Format { operand, .. } => {
+            if operand.source_unit() != inputs.source_unit {
+                return false;
+            }
+            let Ok(root) = crate::ssa::borrow_result_support::ungroup(
+                inputs.parsed,
+                operand.expression(),
+                inputs.span,
+            ) else {
+                return false;
+            };
             let scalar = inputs
                 .typed
                 .expression_type(operand)
@@ -70,12 +80,10 @@ fn branch_local_text(inputs: &RefineInputs<'_>, expression: ExpressionId) -> boo
                     matches!(inputs.typed.types().get(ty), Some(UnitTypeKind::Builtin(_)))
                         && inputs.typed.copyability(ty) == Copyability::Copyable
                 })
-                && ast
-                    .expressions()
-                    .get(operand.expression())
-                    .is_ok_and(|node| matches!(node.payload(), Expression::Name));
-            operand.source_unit() == inputs.source_unit
-                && (scalar || borrowed_parameter_name(inputs, operand.expression()))
+                && ast.expressions().get(root).is_ok_and(|node| {
+                    matches!(node.payload(), Expression::Name | Expression::Literal(_))
+                });
+            scalar || borrowed_parameter_name(inputs, root)
         }
     })
 }
