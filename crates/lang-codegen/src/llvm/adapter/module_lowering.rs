@@ -5,6 +5,7 @@ use std::path::Path;
 use inkwell::{
     context::Context,
     module::Module as LlvmModule,
+    passes::PassBuilderOptions,
     targets::{FileType, TargetMachine, TargetTriple},
 };
 use lang_frontend::source::SourceMap;
@@ -12,7 +13,12 @@ use lang_frontend::source::SourceMap;
 use crate::ssa::{model::Program, verify::verify_program_for_lowering};
 
 use super::super::entry::NativeEntryPlan;
-use super::super::{LlvmAdapterError, configure_module, debug, entry, native_target_machine};
+#[cfg(test)]
+use super::super::native_target_machine;
+use super::super::{
+    LlvmAdapterError, OptimizationProfile, configure_module, debug, entry,
+    native_target_machine_for,
+};
 use super::ModuleLowerer;
 
 #[cfg(test)]
@@ -54,13 +60,14 @@ pub(crate) fn render_verified_program_with_debug(
     Ok(llvm_module.print_to_string().to_string())
 }
 
-pub(crate) fn emit_verified_object(
+pub(crate) fn emit_verified_object_with_profile(
     program: &Program,
     sources: &SourceMap,
     native_entry: NativeEntryPlan,
     path: &Path,
+    profile: OptimizationProfile,
 ) -> Result<(), LlvmAdapterError> {
-    let (triple, target_machine) = native_target_machine()?;
+    let (triple, target_machine) = native_target_machine_for(profile)?;
     let context = Context::create();
     let llvm_module = lower_verified_module(
         &context,
@@ -72,6 +79,17 @@ pub(crate) fn emit_verified_object(
         &target_machine,
     )?;
     forwarding_phis::fold(&llvm_module)?;
+    if profile == OptimizationProfile::Release {
+        let options = PassBuilderOptions::create();
+        llvm_module
+            .run_passes("default<O2>", &target_machine, options)
+            .map_err(|error| {
+                LlvmAdapterError::Verify(format!("optimization passes failed: {error}"))
+            })?;
+        llvm_module
+            .verify()
+            .map_err(|error| LlvmAdapterError::Verify(error.to_string()))?;
+    }
     #[cfg(test)]
     let object_path = crate::llvm::emission_failure::object_path(path);
     #[cfg(test)]

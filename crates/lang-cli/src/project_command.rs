@@ -9,13 +9,14 @@ use std::{
 };
 
 pub(crate) use lang_cli::project_preflight::parse_selector;
+use lang_codegen::OptimizationProfile;
 
 use crate::{
     MessageFormat,
     format::CommandOutput,
     linker::link_native_object,
-    native_command::RunOutput,
-    project_build::{ProjectBuildError, emit_project_object},
+    native_command::{RunOutput, extract_release_flag},
+    project_build::{ProjectBuildError, emit_project_object_with_profile},
     unit_build::UnitBuildError,
 };
 
@@ -58,18 +59,33 @@ fn run_args_valid(compiler_arguments: &[OsString]) -> bool {
 }
 
 /// 参数确实选择项目 build 时返回将要加载的 manifest。
-pub(super) fn build_manifest(arguments: &[OsString]) -> Option<&OsString> {
-    build_args_valid(arguments).then(|| &arguments[1])
+pub(super) fn build_manifest(arguments: &[OsString]) -> Option<OsString> {
+    let (_, remaining) = extract_release_flag(arguments).ok()?;
+    build_args_valid(&remaining).then(|| remaining[1].clone())
 }
 
 /// 参数确实选择项目 run 时返回将要加载的 manifest；`--` 之后的程序实参不参与。
-pub(super) fn run_manifest(arguments: &[OsString]) -> Option<&OsString> {
+pub(super) fn run_manifest(arguments: &[OsString]) -> Option<OsString> {
     let (compiler_arguments, _) = split_run_arguments(arguments);
-    run_args_valid(compiler_arguments).then(|| &compiler_arguments[1])
+    let (_, remaining) = extract_release_flag(compiler_arguments).ok()?;
+    run_args_valid(&remaining).then(|| remaining[1].clone())
 }
 
+#[cfg(test)]
 pub(super) fn execute_build(
     arguments: &[OsString],
+    message_format: MessageFormat,
+) -> CommandOutput {
+    let (profile, remaining) = match extract_release_flag(arguments) {
+        Ok(extracted) => extracted,
+        Err(message) => return usage(BUILD_USAGE, message),
+    };
+    execute_build_with_profile(&remaining, profile, message_format)
+}
+
+pub(super) fn execute_build_with_profile(
+    arguments: &[OsString],
+    profile: OptimizationProfile,
     message_format: MessageFormat,
 ) -> CommandOutput {
     let (manifest, selector, executable) = if build_args_valid(arguments) {
@@ -105,20 +121,22 @@ pub(super) fn execute_build(
         artifacts.object(),
         &executable,
         || {
-            emit_project_object(
+            emit_project_object_with_profile(
                 &manifest,
                 &selector,
                 artifacts.object(),
                 &[artifacts.object(), artifacts.executable(), &executable],
+                profile,
             )
         },
     );
     #[cfg(not(all(test, feature = "project-route-observation-test-support")))]
-    let emitted = emit_project_object(
+    let emitted = emit_project_object_with_profile(
         &manifest,
         &selector,
         artifacts.object(),
         &[artifacts.object(), artifacts.executable(), &executable],
+        profile,
     );
     if let Err(error) = emitted {
         return cleanup_build_output(render_project_error(error, message_format), &mut artifacts);
@@ -144,8 +162,27 @@ pub(super) fn execute_build(
     CommandOutput::success(Vec::new())
 }
 
+#[cfg(test)]
 pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat) -> RunOutput {
-    let (compiler_arguments, program_arguments) = split_run_arguments(arguments);
+    let (raw_compiler_arguments, program_arguments) = split_run_arguments(arguments);
+    let (profile, compiler_arguments) = match extract_release_flag(raw_compiler_arguments) {
+        Ok(extracted) => extracted,
+        Err(message) => return usage(RUN_USAGE, message).into(),
+    };
+    execute_run_with_profile(
+        &compiler_arguments,
+        program_arguments,
+        profile,
+        message_format,
+    )
+}
+
+pub(super) fn execute_run_with_profile(
+    compiler_arguments: &[OsString],
+    program_arguments: &[OsString],
+    profile: OptimizationProfile,
+    message_format: MessageFormat,
+) -> RunOutput {
     let (manifest, selector) = if run_args_valid(compiler_arguments) {
         let selector = match parse_selector(&compiler_arguments[3]) {
             Ok(selector) => selector,
@@ -173,9 +210,13 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
         };
         let object = directory.path().join("program.o");
         let executable = directory.path().join("program");
-        if let Err(error) =
-            emit_project_object(&manifest, &selector, &object, &[&object, &executable])
-        {
+        if let Err(error) = emit_project_object_with_profile(
+            &manifest,
+            &selector,
+            &object,
+            &[&object, &executable],
+            profile,
+        ) {
             return finish_run_cleanup(
                 render_project_error(error, message_format),
                 directory.cleanup(),

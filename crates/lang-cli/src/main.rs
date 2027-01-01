@@ -41,17 +41,17 @@ commands:
   kovenc check <source.ko> [--source-root <dir>]
   kovenc check --project <project.toml>
   kovenc check --workspace <project.toml> [--member <name>]
-  kovenc build <source.ko> [--source-root <dir>] [--entry <name>] -o <executable>
+  kovenc build <source.ko> [--source-root <dir>] [--entry <name>] [--release] -o <executable>
   kovenc build <source.ko> [--source-root <dir>] --lib-kind <static|shared> --lib-name <name> --export <fn[:c_name]>... [--header-name <name.h>] [--emit-pkg-config] --out-dir <dir>
-  kovenc build --project <project.toml> --entry <qualified-name> -o <executable>
+  kovenc build --project <project.toml> --entry <qualified-name> [--release] -o <executable>
   kovenc build --project <project.toml> --c-library [--lib-kind <static|shared>] [--lib-name <name>] [--export <qualified-name[:c_name]>...] [--header-name <name.h>] [--emit-pkg-config] [--out-dir <dir>]
   kovenc build --project <project.toml> --lib-kind <static|shared> --lib-name <name> --export <qualified-name[:c_name]>... [--header-name <name.h>] [--emit-pkg-config] --out-dir <dir>
-  kovenc build --workspace <project.toml> --member <name> --entry <qualified-name> -o <executable>
+  kovenc build --workspace <project.toml> --member <name> --entry <qualified-name> [--release] -o <executable>
   kovenc build --workspace <project.toml> --member <name> --c-library [--lib-kind <static|shared>] [--lib-name <name>] [--export <qualified-name[:c_name]>...] [--header-name <name.h>] [--emit-pkg-config] [--out-dir <dir>]
   kovenc build --workspace <project.toml> --member <name> --lib-kind <static|shared> --lib-name <name> --export <qualified-name[:c_name]>... [--header-name <name.h>] [--emit-pkg-config] --out-dir <dir>
-  kovenc run <source.ko> [--source-root <dir>] [--entry <name>] [-- <program-arg>...]
-  kovenc run --project <project.toml> --entry <qualified-name> [-- <program-arg>...]
-  kovenc run --workspace <project.toml> --member <name> --entry <qualified-name> [-- <program-arg>...]
+  kovenc run <source.ko> [--source-root <dir>] [--entry <name>] [--release] [-- <program-arg>...]
+  kovenc run --project <project.toml> --entry <qualified-name> [--release] [-- <program-arg>...]
+  kovenc run --workspace <project.toml> --member <name> --entry <qualified-name> [--release] [-- <program-arg>...]
   kovenc test --workspace <project.toml> --member <name> [--filter <text>] [--list] [--test-timeout <seconds>]
   kovenc test --project <project.toml> [--filter <text>] [--list] [--test-timeout <seconds>]
   kovenc doc <path>
@@ -230,7 +230,7 @@ fn warn_missing_language_version(
     // 与各命令的正式参数解析共用判定：只有确实加载项目时才读取 manifest，
     // `run` 中 `--` 之后的程序实参永不参与。
     let manifest = match route {
-        SubcommandRoute::Check => check_command::project_manifest(rest),
+        SubcommandRoute::Check => check_command::project_manifest(rest).cloned(),
         SubcommandRoute::Build => project_command::build_manifest(rest),
         SubcommandRoute::Run => project_command::run_manifest(rest),
         _ => None,
@@ -238,7 +238,8 @@ fn warn_missing_language_version(
     let Some(manifest) = manifest else {
         return;
     };
-    if let Some(warning) = project::missing_language_version_warning(std::path::Path::new(manifest))
+    if let Some(warning) =
+        project::missing_language_version_warning(std::path::Path::new(&manifest))
     {
         let _ = stderr.write_all(warning.as_bytes());
     }

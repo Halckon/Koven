@@ -93,7 +93,7 @@ fn local_value_type<'ctx>(
 pub(super) use c_library_lowering::emit_verified_library_object;
 #[cfg(test)]
 pub(super) use c_library_lowering::render_verified_library_program_with_debug;
-pub(super) use module_lowering::emit_verified_object;
+pub(super) use module_lowering::emit_verified_object_with_profile;
 #[cfg(test)]
 pub(super) use module_lowering::render_verified_program;
 #[cfg(test)]

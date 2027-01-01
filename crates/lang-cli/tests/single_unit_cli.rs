@@ -824,6 +824,78 @@ fn single_imports_use_only_the_selected_file_and_authorized_standard_sources() {
     directory.assert_no_temporaries();
 }
 
+#[test]
+fn release_profile_builds_and_runs_preserving_move_only_deinit_and_arg_boundary() {
+    let directory = Directory::new();
+    let source = format!(
+        "{PARTIAL_RESOURCE_BODY}\n\
+         fun main(args: Array<String>): Unit {{\n\
+             var acc = 0\n\
+             var i = 1\n\
+             while (i <= 100) {{\n\
+                 acc = acc + i\n\
+                 i = i + 1\n\
+             }}\n\
+             println(\"${{acc}}\")\n\
+             work(true)\n\
+             println(args[0])\n\
+         }}\n"
+    );
+    directory.write("release_probe.ko", &source);
+
+    let built = directory.invoke(
+        "human",
+        &[
+            "build",
+            "--release",
+            "release_probe.ko",
+            "-o",
+            "release_app",
+        ],
+    );
+    assert_output(&built, 0, "", "");
+    let exec_out = Command::new(directory.path().join("release_app"))
+        .arg("--release")
+        .output()
+        .unwrap();
+    assert_output(
+        &exec_out,
+        0,
+        "5050\nconsume\noriginal\njoin\nunrelated\n--release\n",
+        "",
+    );
+
+    let run_out = directory.invoke(
+        "human",
+        &["run", "--release", "release_probe.ko", "--", "--release"],
+    );
+    assert_output(
+        &run_out,
+        0,
+        "5050\nconsume\noriginal\njoin\nunrelated\n--release\n",
+        "",
+    );
+
+    let dup = directory.invoke(
+        "human",
+        &[
+            "build",
+            "--release",
+            "release_probe.ko",
+            "--release",
+            "-o",
+            "dup_app",
+        ],
+    );
+    assert_eq!(dup.status.code(), Some(2), "{dup:?}");
+    assert!(
+        String::from_utf8_lossy(&dup.stderr).contains("may only be specified once"),
+        "{dup:?}"
+    );
+    assert!(!directory.path().join("dup_app").exists());
+    directory.assert_no_temporaries();
+}
+
 fn source_arguments<'a>(
     operation: &'a str,
     source: &'a str,

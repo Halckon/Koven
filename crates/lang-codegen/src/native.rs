@@ -166,9 +166,35 @@ pub fn emit_native_unit_object(
     entry: impl Into<NativeUnitEntry>,
     output: &Path,
 ) -> Result<(), NativeObjectError> {
+    emit_native_unit_object_with_profile(
+        sources,
+        inputs,
+        names,
+        environment,
+        typed,
+        owned,
+        entry,
+        output,
+        llvm::OptimizationProfile::Debug,
+    )
+}
+
+/// 按指定优化配置将 validated compilation-unit 原子写为本机 object。
+#[allow(clippy::too_many_arguments)]
+pub fn emit_native_unit_object_with_profile(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &ValidatedCompilationUnitTypes,
+    owned: &ValidatedCompilationUnitOwnership,
+    entry: impl Into<NativeUnitEntry>,
+    output: &Path,
+    profile: llvm::OptimizationProfile,
+) -> Result<(), NativeObjectError> {
     let entry = entry.into();
     let unit = owned_compilation_unit_view(sources, inputs, names, environment, typed, owned)?;
-    emit_native_owned_unit_object(&unit, entry, output)
+    emit_native_owned_unit_object_with_profile(&unit, entry, output, profile)
 }
 
 /// A test entry can be independent of the authenticated production caller.
@@ -203,6 +229,32 @@ pub fn emit_native_prepared_resource_unit_object(
     entry: impl Into<ResourceEntry>,
     output: &Path,
 ) -> Result<(), NativeObjectError> {
+    emit_native_prepared_resource_unit_object_with_profile(
+        sources,
+        inputs,
+        names,
+        environment,
+        typed,
+        owned,
+        entry,
+        output,
+        llvm::OptimizationProfile::Debug,
+    )
+}
+
+/// 按指定优化配置执行 prepared-resource 单元的本机 object 发射。
+#[allow(clippy::too_many_arguments)]
+pub fn emit_native_prepared_resource_unit_object_with_profile(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &ValidatedCompilationUnitTypes,
+    owned: &lang_frontend::ownership_checking::CompilationUnitOwnership,
+    entry: impl Into<ResourceEntry>,
+    output: &Path,
+    profile: llvm::OptimizationProfile,
+) -> Result<(), NativeObjectError> {
     #[cfg(feature = "project-route-observation-test-support")]
     crate::project_route_observation::attempt();
     let entry = entry.into();
@@ -219,7 +271,7 @@ pub fn emit_native_prepared_resource_unit_object(
     let (program, plan) =
         prepared_resource_unit_program(sources, inputs, names, environment, typed, owned, entry)?;
     let temporary = SiblingObject::reserve(output)?;
-    llvm::emit_verified_object(&program, sources, plan, temporary.path())
+    llvm::emit_verified_object_with_profile(&program, sources, plan, temporary.path(), profile)
         .map_err(|error| map_backend_error(sources, &program, error))?;
     temporary.commit(output)
 }
@@ -301,6 +353,32 @@ pub fn emit_native_prepared_loop_resource_unit_object(
     entry: impl Into<NativeUnitEntry>,
     output: &Path,
 ) -> Result<(), NativeObjectError> {
+    emit_native_prepared_loop_resource_unit_object_with_profile(
+        sources,
+        inputs,
+        names,
+        environment,
+        typed,
+        owned,
+        entry,
+        output,
+        llvm::OptimizationProfile::Debug,
+    )
+}
+
+/// 按指定优化配置执行 prepared-loop-resource 单元的本机 object 发射。
+#[allow(clippy::too_many_arguments)]
+pub fn emit_native_prepared_loop_resource_unit_object_with_profile(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &ValidatedCompilationUnitTypes,
+    owned: &lang_frontend::ownership_checking::CompilationUnitOwnership,
+    entry: impl Into<NativeUnitEntry>,
+    output: &Path,
+    profile: llvm::OptimizationProfile,
+) -> Result<(), NativeObjectError> {
     #[cfg(feature = "project-route-observation-test-support")]
     crate::project_route_observation::attempt();
     lang_frontend::type_checking::complete_compilation_unit_types(
@@ -339,7 +417,7 @@ pub fn emit_native_prepared_loop_resource_unit_object(
             .map_err(map_lowering_error)?;
     let plan = native_unit_entry_plan(&program, entry, function)?;
     let temporary = SiblingObject::reserve(output)?;
-    llvm::emit_verified_object(&program, sources, plan, temporary.path())
+    llvm::emit_verified_object_with_profile(&program, sources, plan, temporary.path(), profile)
         .map_err(|error| map_backend_error(sources, &program, error))?;
     temporary.commit(output)
 }
@@ -359,6 +437,37 @@ pub fn emit_native_prepared_mixed_loop_unit_object(
     proof: &lang_frontend::ownership_checking::MixedLoopCleanupProof,
     entry: impl Into<NativeUnitEntry>,
     output: &Path,
+) -> Result<(), NativeObjectError> {
+    emit_native_prepared_mixed_loop_unit_object_with_profile(
+        sources,
+        inputs,
+        names,
+        environment,
+        typed,
+        owned,
+        final_types,
+        proof,
+        entry,
+        output,
+        llvm::OptimizationProfile::Debug,
+    )
+}
+
+/// 按指定优化配置执行 mixed-loop 单元的本机 object 发射。
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn emit_native_prepared_mixed_loop_unit_object_with_profile(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &ValidatedCompilationUnitTypes,
+    owned: &lang_frontend::ownership_checking::CompilationUnitOwnership,
+    final_types: &lang_frontend::type_checking::UnitFinalTypeReceipt,
+    proof: &lang_frontend::ownership_checking::MixedLoopCleanupProof,
+    entry: impl Into<NativeUnitEntry>,
+    output: &Path,
+    profile: llvm::OptimizationProfile,
 ) -> Result<(), NativeObjectError> {
     #[cfg(feature = "project-route-observation-test-support")]
     crate::project_route_observation::attempt();
@@ -387,7 +496,7 @@ pub fn emit_native_prepared_mixed_loop_unit_object(
     .map_err(map_lowering_error)?;
     let plan = native_unit_entry_plan(&program, entry, function)?;
     let temporary = SiblingObject::reserve(output)?;
-    llvm::emit_verified_object(&program, sources, plan, temporary.path())
+    llvm::emit_verified_object_with_profile(&program, sources, plan, temporary.path(), profile)
         .map_err(|error| map_backend_error(sources, &program, error))?;
     temporary.commit(output)
 }
@@ -400,6 +509,21 @@ pub fn emit_native_owned_unit_object(
     unit: &OwnedCompilationUnitView<'_, '_>,
     entry: impl Into<NativeUnitEntry>,
     output: &Path,
+) -> Result<(), NativeObjectError> {
+    emit_native_owned_unit_object_with_profile(
+        unit,
+        entry,
+        output,
+        llvm::OptimizationProfile::Debug,
+    )
+}
+
+/// 按指定优化配置从已封闭的普通 owned-unit 借用生成原子发布的 native object。
+pub fn emit_native_owned_unit_object_with_profile(
+    unit: &OwnedCompilationUnitView<'_, '_>,
+    entry: impl Into<NativeUnitEntry>,
+    output: &Path,
+    profile: llvm::OptimizationProfile,
 ) -> Result<(), NativeObjectError> {
     #[cfg(feature = "project-route-observation-test-support")]
     crate::project_route_observation::attempt();
@@ -415,7 +539,7 @@ pub fn emit_native_owned_unit_object(
     let (program, plan) = owned_unit_process_program(unit, entry)
         .map_err(|error| function_storage::explain(error, sources, unit.inputs(), unit.types()))?;
     let temporary = SiblingObject::reserve(output)?;
-    llvm::emit_verified_object(&program, sources, plan, temporary.path())
+    llvm::emit_verified_object_with_profile(&program, sources, plan, temporary.path(), profile)
         .map_err(|error| map_backend_error(sources, &program, error))?;
     temporary.commit(output)
 }
@@ -550,6 +674,21 @@ pub fn emit_native_const_owned_unit_object(
     entry: impl Into<NativeUnitEntry>,
     output: &Path,
 ) -> Result<(), NativeObjectError> {
+    emit_native_const_owned_unit_object_with_profile(
+        unit,
+        entry,
+        output,
+        llvm::OptimizationProfile::Debug,
+    )
+}
+
+/// 按指定优化配置从已封闭的常量专用 owned-unit 借用生成原子发布的 native object。
+pub fn emit_native_const_owned_unit_object_with_profile(
+    unit: &ConstOwnedCompilationUnitView<'_, '_>,
+    entry: impl Into<NativeUnitEntry>,
+    output: &Path,
+    profile: llvm::OptimizationProfile,
+) -> Result<(), NativeObjectError> {
     #[cfg(feature = "project-route-observation-test-support")]
     crate::project_route_observation::attempt();
     let sources = unit.sources();
@@ -564,7 +703,7 @@ pub fn emit_native_const_owned_unit_object(
     let (program, plan) = const_owned_unit_process_program(unit, entry)
         .map_err(|error| function_storage::explain(error, sources, unit.inputs(), unit.types()))?;
     let temporary = SiblingObject::reserve(output)?;
-    llvm::emit_verified_object(&program, sources, plan, temporary.path())
+    llvm::emit_verified_object_with_profile(&program, sources, plan, temporary.path(), profile)
         .map_err(|error| map_backend_error(sources, &program, error))?;
     temporary.commit(output)
 }

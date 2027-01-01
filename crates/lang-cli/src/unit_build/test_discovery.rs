@@ -172,6 +172,14 @@ pub(crate) fn emit_test_object(
     // Any formatter-specific re-elaboration belongs to this entry alone.
     let checked = replacement.as_ref().unwrap_or(&suite.checked);
     timings.measure("emit", || {
-        emit_resolved(snapshot, types, selection, checked, native, object)
+        emit_resolved(
+            snapshot,
+            types,
+            selection,
+            checked,
+            native,
+            object,
+            OptimizationProfile::Debug,
+        )
     })
 }

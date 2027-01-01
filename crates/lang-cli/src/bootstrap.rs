@@ -19,11 +19,13 @@ use lang_frontend::{
     type_checking::{TypeEnvironment, standard_environments},
 };
 
+use lang_codegen::OptimizationProfile;
+
 use crate::{
     diagnostic_renderer::render_diagnostics,
     linker::{LinkerError, link_native_object},
     machine_diagnostic_renderer::render_machine_diagnostics,
-    unit_build::{UnitBuildError, UnitEntrySelection, emit_unit_object},
+    unit_build::{UnitBuildError, UnitEntrySelection, emit_unit_object_with_profile},
 };
 
 pub(crate) use crate::unit_build::SingleEntrySelection as BootstrapEntry;
@@ -116,14 +118,24 @@ pub(crate) struct PreparedSingleSource {
     pub(crate) source: SourceId,
 }
 
-/// 从一份显式用户 source 和有限受信标准源构建并链接一个 native target。
+/// 从一份显式用户 source 和有限受信标准源构建并链接一个 native target（默认 Debug 配置）。
+#[cfg(test)]
 pub(crate) fn bootstrap_build(
     target: BootstrapTarget<'_>,
     control: Option<&crate::run_control::RunControl>,
 ) -> Result<(), BootstrapError> {
+    bootstrap_build_with_profile(target, control, OptimizationProfile::Debug)
+}
+
+/// 从一份显式用户 source 和有限受信标准源按指定优化配置构建并链接一个 native target。
+pub(crate) fn bootstrap_build_with_profile(
+    target: BootstrapTarget<'_>,
+    control: Option<&crate::run_control::RunControl>,
+    profile: OptimizationProfile,
+) -> Result<(), BootstrapError> {
     validate_paths(target)?;
     let prepared = prepare_single_source(target.source, target.source_root)?;
-    emit_unit_object(
+    emit_unit_object_with_profile(
         &prepared.snapshot,
         &prepared.types,
         UnitEntrySelection::Single {
@@ -131,6 +143,7 @@ pub(crate) fn bootstrap_build(
             selection: target.entry,
         },
         target.object,
+        profile,
     )?;
     link_native_object(target.object, target.executable, control)
         .map_err(BootstrapError::Linker)?;

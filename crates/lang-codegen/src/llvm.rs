@@ -612,13 +612,43 @@ pub(crate) fn render_verified_program_with_entry_plan(
     adapter::render_verified_program(program, Some(entry))
 }
 
+/// 本机代码生成优化配置。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OptimizationProfile {
+    /// 默认调试配置（`-O0`，不运行 LLVM 优化 pass，保持确定性 IR）。
+    #[default]
+    Debug,
+    /// 发布优化配置（运行 LLVM `default<O2>` pass 管线并启用 `OptimizationLevel::Default` 机器码生成）。
+    Release,
+}
+
+impl OptimizationProfile {
+    pub(crate) const fn llvm_opt_level(self) -> OptimizationLevel {
+        match self {
+            Self::Debug => OptimizationLevel::None,
+            Self::Release => OptimizationLevel::Default,
+        }
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn emit_verified_object(
     program: &Program,
     sources: &SourceMap,
     entry: impl Into<entry::NativeEntryPlan>,
     path: &std::path::Path,
 ) -> Result<(), LlvmAdapterError> {
-    adapter::emit_verified_object(program, sources, entry.into(), path)
+    emit_verified_object_with_profile(program, sources, entry, path, OptimizationProfile::Debug)
+}
+
+pub(crate) fn emit_verified_object_with_profile(
+    program: &Program,
+    sources: &SourceMap,
+    entry: impl Into<entry::NativeEntryPlan>,
+    path: &std::path::Path,
+    profile: OptimizationProfile,
+) -> Result<(), LlvmAdapterError> {
+    adapter::emit_verified_object_with_profile(program, sources, entry.into(), path, profile)
 }
 
 pub(crate) fn emit_verified_library_object(
@@ -705,11 +735,25 @@ fn target_for_host(
 }
 
 fn native_target_machine() -> Result<(TargetTriple, TargetMachine), LlvmAdapterError> {
-    target_machine_for_triple(native_target_triple()?)
+    native_target_machine_for(OptimizationProfile::Debug)
 }
 
+fn native_target_machine_for(
+    profile: OptimizationProfile,
+) -> Result<(TargetTriple, TargetMachine), LlvmAdapterError> {
+    target_machine_for_triple_with_opt(native_target_triple()?, profile.llvm_opt_level())
+}
+
+#[cfg(test)]
 fn target_machine_for_triple(
     target_triple: &str,
+) -> Result<(TargetTriple, TargetMachine), LlvmAdapterError> {
+    target_machine_for_triple_with_opt(target_triple, OptimizationLevel::None)
+}
+
+fn target_machine_for_triple_with_opt(
+    target_triple: &str,
+    opt_level: OptimizationLevel,
 ) -> Result<(TargetTriple, TargetMachine), LlvmAdapterError> {
     match target_triple {
         MACOS_TARGET => Target::initialize_aarch64(&InitializationConfig::default()),
@@ -728,7 +772,7 @@ fn target_machine_for_triple(
             &triple,
             "generic",
             "",
-            OptimizationLevel::None,
+            opt_level,
             RelocMode::PIC,
             CodeModel::Default,
         )

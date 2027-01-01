@@ -1,9 +1,11 @@
 //! 同轮 compilation-unit frontend 到单一 native object 的 CLI 内部编排。
 
 use lang_codegen::{
-    NativeObjectError, NativeUnitEntry, ResourceEntry, emit_native_const_owned_unit_object,
-    emit_native_owned_unit_object, emit_native_prepared_loop_resource_unit_object,
-    emit_native_prepared_mixed_loop_unit_object, emit_native_prepared_resource_unit_object,
+    NativeObjectError, NativeUnitEntry, OptimizationProfile, ResourceEntry,
+    emit_native_const_owned_unit_object_with_profile, emit_native_owned_unit_object_with_profile,
+    emit_native_prepared_loop_resource_unit_object_with_profile,
+    emit_native_prepared_mixed_loop_unit_object_with_profile,
+    emit_native_prepared_resource_unit_object_with_profile,
 };
 use lang_frontend::{
     analysis::{
@@ -606,12 +608,30 @@ fn finish_checked_unit<'a>(
     }))
 }
 
-/// 共同 frontend gate 成功后才执行入口选择与 object emission。
+/// 共同 frontend gate 成功后才执行入口选择与 object emission（默认 Debug 配置）。
+#[cfg(test)]
 pub(crate) fn emit_unit_object(
     snapshot: &UnitNameSnapshot,
     type_environment: &TypeEnvironment,
     selection: UnitEntrySelection<'_>,
     object: &Path,
+) -> Result<(), UnitBuildError> {
+    emit_unit_object_with_profile(
+        snapshot,
+        type_environment,
+        selection,
+        object,
+        OptimizationProfile::Debug,
+    )
+}
+
+/// 共同 frontend gate 成功后按指定优化配置执行入口选择与 object emission。
+pub(crate) fn emit_unit_object_with_profile(
+    snapshot: &UnitNameSnapshot,
+    type_environment: &TypeEnvironment,
+    selection: UnitEntrySelection<'_>,
+    object: &Path,
+    profile: OptimizationProfile,
 ) -> Result<(), UnitBuildError> {
     let checked = match selection {
         UnitEntrySelection::Single { source, .. } => {
@@ -636,6 +656,7 @@ pub(crate) fn emit_unit_object(
         &checked,
         entry,
         object,
+        profile,
     )
 }
 
@@ -646,6 +667,7 @@ fn emit_resolved(
     checked: &CheckedUnit<'_>,
     entry: NativeUnitEntry,
     object: &Path,
+    profile: OptimizationProfile,
 ) -> Result<(), UnitBuildError> {
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
@@ -662,7 +684,7 @@ fn emit_resolved(
                 owned,
             )
             .map_err(|error| codegen_error(sources, source_units, error.into()))?;
-            emit_native_const_owned_unit_object(&unit, entry, object)
+            emit_native_const_owned_unit_object_with_profile(&unit, entry, object, profile)
                 .map_err(|error| codegen_error(sources, source_units, error))
         }
         CheckedProducts::PreparedResource { typed, owned } => {
@@ -670,7 +692,7 @@ fn emit_resolved(
                 UnitEntrySelection::Test { .. } => ResourceEntry::Test(entry.declaration()),
                 _ => ResourceEntry::Process(entry),
             };
-            emit_native_prepared_resource_unit_object(
+            emit_native_prepared_resource_unit_object_with_profile(
                 sources,
                 &inputs,
                 names,
@@ -679,11 +701,12 @@ fn emit_resolved(
                 owned,
                 entry,
                 object,
+                profile,
             )
             .map_err(|error| codegen_error(sources, source_units, error))
         }
         CheckedProducts::PreparedLoopResource { typed, owned } => {
-            emit_native_prepared_loop_resource_unit_object(
+            emit_native_prepared_loop_resource_unit_object_with_profile(
                 sources,
                 &inputs,
                 names,
@@ -692,6 +715,7 @@ fn emit_resolved(
                 owned,
                 entry,
                 object,
+                profile,
             )
             .map_err(|error| codegen_error(sources, source_units, error))
         }
@@ -700,7 +724,7 @@ fn emit_resolved(
             typed,
             owned,
             proof,
-        } => emit_native_prepared_mixed_loop_unit_object(
+        } => emit_native_prepared_mixed_loop_unit_object_with_profile(
             sources,
             &inputs,
             names,
@@ -711,6 +735,7 @@ fn emit_resolved(
             proof,
             entry,
             object,
+            profile,
         )
         .map_err(|error| codegen_error(sources, source_units, error)),
         CheckedProducts::Basic {
@@ -735,7 +760,7 @@ fn emit_resolved(
             let unit = unit
                 .with_final_types(final_types)
                 .map_err(|error| codegen_error(sources, source_units, error.into()))?;
-            emit_native_owned_unit_object(&unit, entry, object)
+            emit_native_owned_unit_object_with_profile(&unit, entry, object, profile)
                 .map_err(|error| codegen_error(sources, source_units, error))
         }
     }

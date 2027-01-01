@@ -669,13 +669,19 @@ mod unit_type_origin_bridge_tests {
     }
 }
 
+pub use llvm::OptimizationProfile;
 pub use native::{
     CExportBinding, NativeObjectError, NativeObjectErrorKind, NativeUnitEntry, ResourceEntry,
     emit_native_c_library_object, emit_native_const_c_library_object,
-    emit_native_const_owned_unit_object, emit_native_constant_unit_object,
-    emit_native_owned_unit_object, emit_native_prepared_loop_resource_unit_object,
-    emit_native_prepared_mixed_loop_unit_object, emit_native_prepared_resource_unit_object,
-    emit_native_unit_object,
+    emit_native_const_owned_unit_object, emit_native_const_owned_unit_object_with_profile,
+    emit_native_constant_unit_object, emit_native_owned_unit_object,
+    emit_native_owned_unit_object_with_profile, emit_native_prepared_loop_resource_unit_object,
+    emit_native_prepared_loop_resource_unit_object_with_profile,
+    emit_native_prepared_mixed_loop_unit_object,
+    emit_native_prepared_mixed_loop_unit_object_with_profile,
+    emit_native_prepared_resource_unit_object,
+    emit_native_prepared_resource_unit_object_with_profile, emit_native_unit_object,
+    emit_native_unit_object_with_profile,
 };
 
 mod llvm;

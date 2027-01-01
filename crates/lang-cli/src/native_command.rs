@@ -2,9 +2,11 @@
 
 use std::{ffi::OsString, io, path::PathBuf};
 
+use lang_codegen::OptimizationProfile;
+
 use crate::{
     MessageFormat,
-    bootstrap::{BootstrapEntry, BootstrapError, BootstrapTarget, bootstrap_build},
+    bootstrap::{BootstrapEntry, BootstrapError, BootstrapTarget, bootstrap_build_with_profile},
     format::CommandOutput,
     project_command::TemporaryDirectory,
     unit_build::UnitBuildError,
@@ -15,6 +17,36 @@ usage: kovenc build <source.ko> [--source-root <dir>] [--entry <name>] -o <execu
        kovenc build <source.ko> [--source-root <dir>] --lib-kind <static|shared> --lib-name <name> --export <fn[:c_name]>... [--header-name <name.h>] --out-dir <dir>\n";
 const RUN_USAGE: &str =
     "usage: kovenc run <source.ko> [--source-root <dir>] [--entry <name>] [-- <program-arg>...]\n";
+
+/// 提取至多一个独立的 `--release` 开关（忽略紧跟带值选项后的参数值）。
+pub(crate) fn extract_release_flag(
+    arguments: &[OsString],
+) -> Result<(OptimizationProfile, Vec<OsString>), &'static str> {
+    let mut release = false;
+    let mut remaining = Vec::with_capacity(arguments.len());
+    let mut expect_value = false;
+    for argument in arguments {
+        if !expect_value && argument == "--release" {
+            if release {
+                return Err("`--release` may only be specified once");
+            }
+            release = true;
+            continue;
+        }
+        expect_value = !expect_value
+            && matches!(
+                argument.to_str(),
+                Some("-o" | "--entry" | "--source-root" | "--project" | "--member")
+            );
+        remaining.push(argument.clone());
+    }
+    let profile = if release {
+        OptimizationProfile::Release
+    } else {
+        OptimizationProfile::Debug
+    };
+    Ok((profile, remaining))
+}
 
 pub(super) struct RunOutput {
     pub(super) response: CommandOutput,
@@ -50,6 +82,10 @@ pub(super) fn execute_build(
     if arguments.iter().any(is_library_build_flag) {
         return crate::c_library_command::execute_library_build(arguments, message_format);
     }
+    let (profile, arguments) = match extract_release_flag(arguments) {
+        Ok(extracted) => extracted,
+        Err(message) => return usage(BUILD_USAGE, message),
+    };
     if lang_cli_kernel::build_plan_args::classify_native_build_args(
         arguments.len(),
         arguments
@@ -62,7 +98,11 @@ pub(super) fn execute_build(
         false,
     ) == lang_cli_kernel::build_plan_args::NativeBuildArgsKind::DelegateProject
     {
-        return crate::project_command::execute_build(arguments, message_format);
+        return crate::project_command::execute_build_with_profile(
+            &arguments,
+            profile,
+            message_format,
+        );
     }
     let (source, source_root, entry, executable) =
         match lang_cli_kernel::native_single_build_args::classify_native_single_build_shape(
@@ -134,7 +174,7 @@ pub(super) fn execute_build(
             ));
         }
     };
-    let result = bootstrap_build(
+    let result = bootstrap_build_with_profile(
         BootstrapTarget {
             source: &source,
             source_root: source_root.as_deref(),
@@ -146,6 +186,7 @@ pub(super) fn execute_build(
             executable: artifacts.executable(),
         },
         None,
+        profile,
     );
     if let Err(error) = result {
         return render_error_with_cleanup(error, message_format, artifacts.cleanup().err());
@@ -165,9 +206,18 @@ pub(super) fn execute_build(
 }
 
 pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat) -> RunOutput {
+    let separator = arguments.iter().position(|argument| argument == "--");
+    let (raw_compiler_arguments, program_arguments) = match separator {
+        Some(separator) => (&arguments[..separator], &arguments[separator + 1..]),
+        None => (arguments, &[][..]),
+    };
+    let (profile, compiler_arguments) = match extract_release_flag(raw_compiler_arguments) {
+        Ok(extracted) => extracted,
+        Err(message) => return usage(RUN_USAGE, message).into(),
+    };
     if lang_cli_kernel::build_plan_args::classify_native_run_args(
-        arguments.len(),
-        arguments
+        compiler_arguments.len(),
+        compiler_arguments
             .first()
             .is_some_and(|argument| argument == "--project"),
         false,
@@ -177,13 +227,13 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
         false,
     ) == lang_cli_kernel::build_plan_args::NativeRunArgsKind::DelegateProject
     {
-        return crate::project_command::execute_run(arguments, message_format);
+        return crate::project_command::execute_run_with_profile(
+            &compiler_arguments,
+            program_arguments,
+            profile,
+            message_format,
+        );
     }
-    let separator = arguments.iter().position(|argument| argument == "--");
-    let (compiler_arguments, program_arguments) = match separator {
-        Some(separator) => (&arguments[..separator], &arguments[separator + 1..]),
-        None => (arguments, &[][..]),
-    };
     let (source, source_root, entry) =
         match lang_cli_kernel::native_single_run_args::classify_native_single_run_shape(
             compiler_arguments.len(),
@@ -261,7 +311,7 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
         };
         let object = directory.path().join("program.o");
         let executable = directory.path().join("program");
-        if let Err(error) = bootstrap_build(
+        if let Err(error) = bootstrap_build_with_profile(
             BootstrapTarget {
                 source: &source,
                 source_root: source_root.as_deref(),
@@ -273,6 +323,7 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
                 executable: &executable,
             },
             Some(&control),
+            profile,
         ) {
             let output = match error {
                 BootstrapError::Linker(crate::linker::LinkerError::Cancelled { signal }) => {
@@ -478,5 +529,48 @@ mod run_cleanup_tests {
         );
         assert_eq!(output.status, 2);
         assert_eq!(output.stdout, b"result");
+    }
+
+    #[test]
+    fn extract_release_flag_handles_single_duplicate_and_option_values() {
+        let args = |items: &[&str]| items.iter().map(OsString::from).collect::<Vec<_>>();
+
+        let (profile, rest) = extract_release_flag(&args(&["main.ko", "-o", "app"])).unwrap();
+        assert_eq!(profile, OptimizationProfile::Debug);
+        assert_eq!(rest, args(&["main.ko", "-o", "app"]));
+
+        let (profile, rest) =
+            extract_release_flag(&args(&["main.ko", "--release", "-o", "app"])).unwrap();
+        assert_eq!(profile, OptimizationProfile::Release);
+        assert_eq!(rest, args(&["main.ko", "-o", "app"]));
+
+        let (profile, rest) = extract_release_flag(&args(&[
+            "--release",
+            "--project",
+            "project.toml",
+            "--entry",
+            "app.main",
+            "-o",
+            "app",
+        ]))
+        .unwrap();
+        assert_eq!(profile, OptimizationProfile::Release);
+        assert_eq!(
+            rest,
+            args(&[
+                "--project",
+                "project.toml",
+                "--entry",
+                "app.main",
+                "-o",
+                "app"
+            ])
+        );
+
+        let (profile, rest) = extract_release_flag(&args(&["main.ko", "-o", "--release"])).unwrap();
+        assert_eq!(profile, OptimizationProfile::Debug);
+        assert_eq!(rest, args(&["main.ko", "-o", "--release"]));
+
+        assert!(extract_release_flag(&args(&["--release", "main.ko", "--release"])).is_err());
     }
 }

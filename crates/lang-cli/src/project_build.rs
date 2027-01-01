@@ -13,9 +13,11 @@ use lang_frontend::{
     type_checking::{TypeEnvironment, standard_environments},
 };
 
+use lang_codegen::OptimizationProfile;
+
 use crate::{
     project::{ProjectLoadError, ProjectMode, ProjectSourceSet, load_project_sources},
-    unit_build::{UnitBuildError, UnitEntrySelection, emit_unit_object},
+    unit_build::{UnitBuildError, UnitEntrySelection, emit_unit_object_with_profile},
 };
 
 /// Project 专有的宿主失败；共同阶段只包装唯一 Unit 错误。
@@ -60,15 +62,16 @@ impl From<UnitBuildError> for ProjectBuildError {
     }
 }
 
-/// 加载显式 project、完成 validated unit frontend，并生成一个 project-owned object。
-pub(crate) fn emit_project_object(
+/// 加载显式 project、完成 validated unit frontend，并按指定优化配置生成一个 project-owned object。
+pub(crate) fn emit_project_object_with_profile(
     manifest: &Path,
     selector: &[String],
     object: &Path,
     protected_outputs: &[&Path],
+    profile: OptimizationProfile,
 ) -> Result<(), ProjectBuildError> {
     let prepared = prepare_project_unit(manifest, protected_outputs, false)?;
-    emit_unit_object(
+    emit_unit_object_with_profile(
         &prepared.snapshot,
         &prepared.types,
         UnitEntrySelection::Project {
@@ -77,6 +80,7 @@ pub(crate) fn emit_project_object(
             resource_sources: prepared.resource_sources.as_ref(),
         },
         object,
+        profile,
     )
     .map_err(ProjectBuildError::Unit)
 }
