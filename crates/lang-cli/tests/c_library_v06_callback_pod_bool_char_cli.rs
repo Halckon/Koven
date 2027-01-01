@@ -164,6 +164,10 @@ fn cli_builds_v06_callback_pod_bool_char_direct_and_nullable_ret() {
     let header = fs::read_to_string(dist.join("v06_cb_pod_bc.h")).expect("read header");
     assert!(header.contains("#include <stdbool.h>"), "{header}");
     assert!(
+        header.contains("/* Contract: arg1: non-null synchronous borrowed callback (must not escape, writes non-null out_val, bool-normalized, Unicode) */"),
+        "{header}"
+    );
+    assert!(
         header.contains("void (*arg1_fn)(int32_t, FlaggedChar *out_val, void *user_data)"),
         "{header}"
     );

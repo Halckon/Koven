@@ -211,15 +211,23 @@ impl CFnAbiPlan {
                 CParamPassing::CallbackFn(idx) => {
                     let cb = &callbacks[idx];
                     let mut flags = Vec::new();
+                    let ret_pod_idx = cb.ret_pod_struct.map(|(i, _)| i).or(match cb.ret_nullable {
+                        Some((super::CCallbackNullableRet::PodStruct(i), _)) => Some(i),
+                        _ => None,
+                    });
                     if cb.ret_string.is_some() {
                         flags.push("2-stage UTF-8 out buffer, 0=ok/1=buffer_too_small");
                     } else if cb.ret_pod_struct.is_some() || cb.ret_nullable.is_some() {
                         flags.push("writes non-null out_val");
                     }
-                    if cb.has_bool_return() {
+                    if cb.has_bool_return()
+                        || ret_pod_idx.is_some_and(|i| pod_structs[i].has_bool_field(pod_structs))
+                    {
                         flags.push("bool-normalized");
                     }
-                    if cb.needs_unicode_check() {
+                    if cb.needs_unicode_check()
+                        || ret_pod_idx.is_some_and(|i| pod_structs[i].has_char_field(pod_structs))
+                    {
                         flags.push("Unicode");
                     }
                     let extra = if flags.is_empty() {
