@@ -133,6 +133,8 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
         "fileMetadata",
         "fileHandleMetadata",
         "directoryCreate",
+        // SPEC-1597：标准流可读就绪等待。
+        "streamWaitReadable",
     ]);
     let actual = first_names
         .symbols()

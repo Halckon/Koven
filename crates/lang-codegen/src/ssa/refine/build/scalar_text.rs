@@ -709,6 +709,9 @@ impl Builder<'_, '_> {
             (FileOperation::StreamIsTerminal, [stream]) => FileCall::StreamIsTerminal {
                 stream: self.text_index_slot(*stream, span)?,
             },
+            (FileOperation::StreamWaitReadable, [stream]) => FileCall::StreamWaitReadable {
+                stream: self.text_index_slot(*stream, span)?,
+            },
             (FileOperation::EnvironmentRead, [name]) => FileCall::EnvironmentRead { name: *name },
             // SPEC-1595：路径与凭据以 shared loan 借用，follow／all 标志读出为值。
             (FileOperation::Metadata, [path, follow]) => FileCall::Metadata {

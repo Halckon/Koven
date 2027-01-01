@@ -106,6 +106,10 @@ pub(crate) enum FileCall<L, V> {
     StreamIsTerminal {
         stream: V,
     },
+    /// SPEC-1597：`streamWaitReadable(stream)`：poll(POLLIN) 直到可读、挂断或错误；返回 0 或负分类码。
+    StreamWaitReadable {
+        stream: V,
+    },
     /// SPEC-1594：`environmentRead(name)`：环境变量值到同布局句柄，不存在为 -7。
     EnvironmentRead {
         name: L,
@@ -210,6 +214,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::StreamIsTerminal { stream } => FileCall::StreamIsTerminal {
                 stream: value(stream)?,
             },
+            Self::StreamWaitReadable { stream } => FileCall::StreamWaitReadable {
+                stream: value(stream)?,
+            },
             Self::EnvironmentRead { name } => FileCall::EnvironmentRead { name: loan(name)? },
             Self::Metadata { path, follow } => FileCall::Metadata {
                 path: loan(path)?,
@@ -288,7 +295,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::DirectoryLoad { limit, .. }
             | Self::SourceRead { limit, .. }
             | Self::StdinReadBytes { limit } => vec![limit],
-            Self::StreamInfo { stream } | Self::StreamIsTerminal { stream } => vec![stream],
+            Self::StreamInfo { stream }
+            | Self::StreamIsTerminal { stream }
+            | Self::StreamWaitReadable { stream } => vec![stream],
             Self::LoadedSize { handle } | Self::Release { handle } => vec![handle],
             Self::ProcessExit { status } => vec![status],
             Self::TimeMonotonicNanos { unused } | Self::TimeWallNanos { unused } => vec![unused],
@@ -336,6 +345,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::StdinReadBytes { .. } => "file.stdin_read_bytes ",
             Self::StreamInfo { .. } => "file.stream_info ",
             Self::StreamIsTerminal { .. } => "file.stream_is_terminal ",
+            Self::StreamWaitReadable { .. } => "file.stream_wait_readable ",
             Self::EnvironmentRead { .. } => "system.environment_read ",
             Self::Metadata { .. } => "file.metadata ",
             Self::HandleMetadata { .. } => "file.handle_metadata ",

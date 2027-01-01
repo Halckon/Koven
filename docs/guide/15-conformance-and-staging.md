@@ -1,8 +1,8 @@
-# Koven v0.108：一致性、Phase 与实施边界
+# Koven v0.109：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.108） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.109） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.108 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.109 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -689,3 +689,10 @@ v0.108 继承 v0.107，不新增语法、关键字与诊断码，只在 `koven.i
 `File.isSameFile`、`FileSource.metadata()`、`FileSink.metadata()`、`FileMetadata` 与 `Directory.create`、`Directory.createAll`（[SPEC-1595](../archive/specs/1595-io-s3-file-metadata-and-directories.md)）。Phase 2 按可信标准源与成员签名定型，
 `koven.io` 不因修改时间依赖 `koven.time` 或 `koven.math`；Phase 3 按既有共享借用规则检查读写流的 `metadata()`；Phase 4/5 把 stat、lstat、fstat、mkdir 与逐级创建降低为文件 runtime helper，
 修改时间在 128 位整数上换算后检查 Long 范围。权限位、所有者、访问与创建时间、新的 IoErrorKind case、失败回滚、同句柄 sync、定位、截断、改名与删除不在本版。
+
+## v0.109 启用边界
+
+v0.109 继承 v0.108，不新增语法、关键字、诊断码与 IoErrorKind case，只在 `koven.io` 增加[错误原因](13-program-runtime-standard-library.md#同步-io-与资源责任) `IoErrorReason`、`IoError` 的第五个公开字段 `reason`
+与[非阻塞标准输入的等待读取](13-program-runtime-standard-library.md#文件读取流-filesource-与标准输入原始字节) `stdin.awaitBytes`（[SPEC-1597](../archive/specs/1597-io-s4a-error-reasons-and-awaitable-stdin.md)）。`IoError` 的普通构造器由 4 参改为 5 参，既有分类、穷尽 `when`、错误优先顺序与 `toString()` 不变。
+Phase 2 按可信标准源定型；Phase 4/5 在文件与标准流 runtime 中为 ENOTDIR、ELOOP、ENAMETOOLONG、EAGAIN／EWOULDBLOCK、EBADF 分出独立内部码，并把标准输入的可读等待降低为一次 poll。
+FileSource 的等待读取、等待超时与取消、readLine 的等待版本、公开 errno 或描述符、删除、改名、排他创建与同句柄定位、sync、截断不在本版。

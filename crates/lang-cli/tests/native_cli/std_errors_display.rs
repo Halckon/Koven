@@ -57,14 +57,15 @@ fn std_errors_implement_display_and_format_deterministically() {
         r#"
 import koven.io.IoError
 import koven.io.IoErrorKind
+import koven.io.IoErrorReason
 import koven.text.ParseError
 import koven.text.TextError
 
 fun <T : Display> render(value: T): String = value.toString()
 
 fun main(): Unit {
-    val ioNoPath = IoError(IoErrorKind.Other, "stdout.write", null, "broken pipe")
-    val ioWithPath = IoError(IoErrorKind.InvalidInput, "Path.join", "bad/child", "invalid child")
+    val ioNoPath = IoError(IoErrorKind.Other, "stdout.write", null, "broken pipe", IoErrorReason.Unspecified)
+    val ioWithPath = IoError(IoErrorKind.InvalidInput, "Path.join", "bad/child", "invalid child", IoErrorReason.Unspecified)
     println(render(ioNoPath))
     println(render(ioWithPath))
     println(render(TextError.InvalidUtf8(3)))

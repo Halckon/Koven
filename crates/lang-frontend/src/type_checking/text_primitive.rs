@@ -180,6 +180,9 @@ pub enum FileOperation {
     StreamInfo,
     /// SPEC-1594：`streamIsTerminal(stream)` 宿主 isatty，返回 1 或 0。
     StreamIsTerminal,
+    /// SPEC-1597：`streamWaitReadable(stream)` 对继承的标准流 poll(POLLIN) 直到可读、挂断或错误；
+    /// 返回 0，poll 失败返回负分类码。只授权给 file 源。
+    StreamWaitReadable,
     /// SPEC-1594：`environmentRead(name)` 读取环境变量值到同布局句柄；不存在返回 -7。只授权给 environment 源。
     EnvironmentRead,
     /// SPEC-1595：`fileMetadata(path, follow)` 对路径做一次 stat（follow 为 0 时不跟随末段链接），
@@ -193,7 +196,7 @@ pub enum FileOperation {
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -217,6 +220,7 @@ impl FileOperation {
         Self::StdinReadBytes,
         Self::StreamInfo,
         Self::StreamIsTerminal,
+        Self::StreamWaitReadable,
         Self::EnvironmentRead,
         Self::Metadata,
         Self::HandleMetadata,
@@ -249,6 +253,7 @@ impl FileOperation {
             Self::StdinReadBytes => "stdinReadBytes",
             Self::StreamInfo => "streamInfo",
             Self::StreamIsTerminal => "streamIsTerminal",
+            Self::StreamWaitReadable => "streamWaitReadable",
             Self::EnvironmentRead => "environmentRead",
             Self::Metadata => "fileMetadata",
             Self::HandleMetadata => "fileHandleMetadata",
@@ -372,7 +377,9 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::StdinReadBytes | FileOperation::StreamInfo) => {
                 (&[B(Int)], B(Long))
             }
-            Self::File(FileOperation::StreamIsTerminal) => (&[B(Int)], B(Int)),
+            Self::File(FileOperation::StreamIsTerminal | FileOperation::StreamWaitReadable) => {
+                (&[B(Int)], B(Int))
+            }
             Self::File(FileOperation::Metadata) => (&[B(String), B(Int)], B(Long)),
             Self::File(FileOperation::HandleMetadata) => (&[FileHandle], B(Long)),
             Self::File(FileOperation::DirectoryCreate) => (&[B(String), B(Int)], B(Int)),

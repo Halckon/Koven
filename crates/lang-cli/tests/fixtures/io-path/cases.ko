@@ -1,5 +1,6 @@
 import koven.io.IoError
 import koven.io.IoErrorKind
+import koven.io.IoErrorReason
 import koven.io.Path as Paths
 
 private fun showPath(path: String?): Unit {
@@ -76,6 +77,6 @@ fun main(): Unit {
         is Ok -> error("invalid path")
         is Err -> showError(rejected.error)
     }
-    val manual = IoError(IoErrorKind.Other, "manual", null, "message")
+    val manual = IoError(IoErrorKind.Other, "manual", null, "message", IoErrorReason.Unspecified)
     showError(manual)
 }

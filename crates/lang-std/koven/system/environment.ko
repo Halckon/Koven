@@ -2,6 +2,7 @@ package koven.system
 
 import koven.io.IoError
 import koven.io.IoErrorKind
+import koven.io.IoErrorReason
 
 // SPEC-1594：只读环境变量。只在用户源导入或限定引用 `koven.system.getenv`（或 `koven.system.*`）时
 // 追加，使只用 exitProcess 的程序不加载 koven.io。
@@ -23,17 +24,17 @@ private fun environmentNameIsValid(name: String): Boolean {
 // Koven 不提供修改环境的接口。
 public fun getenv(name: String): Result<String?, IoError> {
     if (!environmentNameIsValid(name)) {
-        return Err(IoError(IoErrorKind.InvalidInput, "getenv", null, "invalid environment variable name"))
+        return Err(IoError(IoErrorKind.InvalidInput, "getenv", null, "invalid environment variable name", IoErrorReason.Unspecified))
     }
     val handle = environmentRead(name)
     if (handle == -7L) { return Ok(null) }
     if (handle < 0L) {
-        return Err(IoError(IoErrorKind.Other, "getenv", null, "could not read the environment"))
+        return Err(IoError(IoErrorKind.Other, "getenv", null, "could not read the environment", IoErrorReason.Unspecified))
     }
     val bytes = Array<UByte>(fileLoadedSize(handle), { index -> fileLoadedByte(handle, index) })
     fileRelease(handle)
     if (textUtf8ErrorOffset(bytes) >= 0) {
-        return Err(IoError(IoErrorKind.InvalidEncoding, "getenv", null, "environment variable value is not valid UTF-8"))
+        return Err(IoError(IoErrorKind.InvalidEncoding, "getenv", null, "environment variable value is not valid UTF-8", IoErrorReason.Unspecified))
     }
     return Ok(textCopyBytes(bytes))
 }

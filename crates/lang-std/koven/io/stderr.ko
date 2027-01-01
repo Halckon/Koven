@@ -8,7 +8,13 @@ private fun stderrWriteError(status: Int, own operation: String): IoError {
         2 -> IoErrorKind.LimitExceeded
         else -> IoErrorKind.Other
     }
-    return IoError(kind, operation, null, "could not write standard error")
+    // SPEC-1597：4 为 EAGAIN／EWOULDBLOCK，5 为 EBADF；分类仍是 Other。
+    val reason = when (status) {
+        4 -> IoErrorReason.WouldBlock
+        5 -> IoErrorReason.BadHandle
+        else -> IoErrorReason.Unspecified
+    }
+    return IoError(kind, operation, null, "could not write standard error", reason)
 }
 
 // SPEC-1594：标准流信息；解码同 file 源的 stdin（私有声明不跨文件，故各持一份）。
@@ -36,7 +42,7 @@ private fun stderrStreamKind(code: Int): StreamKind {
 private fun stderrInfo(): Result<StreamInfo, IoError> {
     val handle = streamInfo(2)
     if (handle < 0L) {
-        return Err(IoError(IoErrorKind.Other, "stderr.info", null, "could not inspect standard error"))
+        return Err(IoError(IoErrorKind.Other, "stderr.info", null, "could not inspect standard error", if (handle == -18L) IoErrorReason.BadHandle else IoErrorReason.Unspecified))
     }
     val info = StreamInfo(
         stderrStreamKind(fileLoadedByte(handle, 0).toInt()),

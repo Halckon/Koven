@@ -10,6 +10,8 @@ package koven.io
 // SPEC-1432：-10 表示定位写越过文件末尾，对外映射到 InvalidInput。
 // SPEC-1594：-7 也表示分块读取遇到 EOF（本次没有字节）；-11 表示读流打开的是目录。
 // SPEC-1595：-12 表示单级创建遇到已存在的对象，-13 表示逐级创建遇到已存在但不是目录的对象。
+// SPEC-1597：宿主原因另有独立的码，粗分类不变：-14 ENOTDIR（仍归 NotFound）；-15 ELOOP、-16 ENAMETOOLONG、
+// -17 EAGAIN／EWOULDBLOCK、-18 EBADF（仍归 Other）。
 
 private fun completeFileOperation(): Unit {}
 
@@ -26,26 +28,49 @@ private fun fileHasNul(path: String): Boolean {
 
 private fun fileStatusError(status: Int, own operation: String, path: String): IoError {
     if (status == -1) {
-        return IoError(IoErrorKind.NotFound, operation, path.clone(), "file or parent directory not found")
+        return IoError(IoErrorKind.NotFound, operation, path.clone(), "file or parent directory not found", hostReason(status))
+    }
+    if (status == -14) {
+        return IoError(IoErrorKind.NotFound, operation, path.clone(), "a parent path component is not a directory", hostReason(status))
     }
     if (status == -2) {
-        return IoError(IoErrorKind.PermissionDenied, operation, path.clone(), "permission denied")
+        return IoError(IoErrorKind.PermissionDenied, operation, path.clone(), "permission denied", hostReason(status))
     }
     if (status == -3) {
-        return IoError(IoErrorKind.LimitExceeded, operation, path.clone(), "host file size or quota limit exceeded")
+        return IoError(IoErrorKind.LimitExceeded, operation, path.clone(), "host file size or quota limit exceeded", hostReason(status))
     }
     if (status == -4) {
-        return IoError(IoErrorKind.LimitExceeded, operation, path.clone(), "file is larger than maxBytes")
+        return IoError(IoErrorKind.LimitExceeded, operation, path.clone(), "file is larger than maxBytes", IoErrorReason.Unspecified)
     }
-    return IoError(IoErrorKind.Other, operation, path.clone(), "file operation failed")
+    return IoError(IoErrorKind.Other, operation, path.clone(), hostOtherDescription(status, "file operation failed"), hostReason(status))
+}
+
+// SPEC-1597：宿主负码到稳定原因；库自身产生的码（-4、-10、-12 等）与未单列的宿主原因为 Unspecified。
+private fun hostReason(status: Int): IoErrorReason {
+    if (status == -1) { return IoErrorReason.NotFound }
+    if (status == -14) { return IoErrorReason.NotADirectory }
+    if (status == -15) { return IoErrorReason.LinkLoop }
+    if (status == -16) { return IoErrorReason.NameTooLong }
+    if (status == -17) { return IoErrorReason.WouldBlock }
+    if (status == -18) { return IoErrorReason.BadHandle }
+    return IoErrorReason.Unspecified
+}
+
+// SPEC-1597：归 Other 的宿主原因各有固定描述；描述仍只供人阅读。
+private fun hostOtherDescription(status: Int, own fallback: String): String {
+    if (status == -15) { return "too many levels of symbolic links" }
+    if (status == -16) { return "file name too long" }
+    if (status == -17) { return "resource temporarily unavailable" }
+    if (status == -18) { return "handle cannot be used for this operation" }
+    return fallback
 }
 
 private fun fileReadAll(path: String, maxBytes: Int, own operation: String): Result<Array<UByte>, IoError> {
     if (fileHasNul(path)) {
-        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "path contains NUL"))
+        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "path contains NUL", IoErrorReason.Unspecified))
     }
     if (maxBytes < 0) {
-        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "maxBytes is negative"))
+        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "maxBytes is negative", IoErrorReason.Unspecified))
     }
     val handle = fileLoad(path, maxBytes)
     if (handle < 0) {
@@ -58,7 +83,7 @@ private fun fileReadAll(path: String, maxBytes: Int, own operation: String): Res
 
 private fun fileWriteAll(path: String, bytes: Array<UByte>, own operation: String): Result<Unit, IoError> {
     if (fileHasNul(path)) {
-        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "path contains NUL"))
+        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "path contains NUL", IoErrorReason.Unspecified))
     }
     val status = fileWrite(path, bytes)
     if (status == 0) {
@@ -70,7 +95,7 @@ private fun fileWriteAll(path: String, bytes: Array<UByte>, own operation: Strin
 private fun fileMutationResult(status: Int, own operation: String, path: String): Result<Unit, IoError> {
     if (status == 0) { return Ok(completeFileOperation()) }
     if (status == -10) {
-        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "write outside file bounds"))
+        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "write outside file bounds", IoErrorReason.Unspecified))
     }
     return Err(fileStatusError(status, operation, path))
 }
@@ -78,7 +103,7 @@ private fun fileMutationResult(status: Int, own operation: String, path: String)
 public object File {
     public fun writeBytesAt(path: String, offset: Long, bytes: Array<UByte>): Result<Unit, IoError> {
         if (fileHasNul(path) || offset < 0L || offset > 9223372036854775807L - bytes.size.toLong()) {
-            return Err(IoError(IoErrorKind.InvalidInput, "File.writeBytesAt", path.clone(), "invalid path or byte range"))
+            return Err(IoError(IoErrorKind.InvalidInput, "File.writeBytesAt", path.clone(), "invalid path or byte range", IoErrorReason.Unspecified))
         }
         val status = fileWriteAt(path, offset, bytes)
         return fileMutationResult(status, "File.writeBytesAt", path)
@@ -86,7 +111,7 @@ public object File {
 
     public fun sync(path: String): Result<Unit, IoError> {
         if (fileHasNul(path)) {
-            return Err(IoError(IoErrorKind.InvalidInput, "File.sync", path.clone(), "path contains NUL"))
+            return Err(IoError(IoErrorKind.InvalidInput, "File.sync", path.clone(), "path contains NUL", IoErrorReason.Unspecified))
         }
         return fileMutationResult(fileSync(path), "File.sync", path)
     }
@@ -97,7 +122,7 @@ public object File {
     public fun readText(path: String, maxBytes: Int): Result<String, IoError> {
         val bytes = fileReadAll(path, maxBytes, "File.readText")?
         if (textUtf8ErrorOffset(bytes) >= 0) {
-            return Err(IoError(IoErrorKind.InvalidEncoding, "File.readText", path.clone(), "file is not valid UTF-8"))
+            return Err(IoError(IoErrorKind.InvalidEncoding, "File.readText", path.clone(), "file is not valid UTF-8", IoErrorReason.Unspecified))
         }
         return Ok(textCopyBytes(bytes))
     }
@@ -113,7 +138,7 @@ public object File {
     // SPEC-1593：返回 Ok 之前已真实打开；append = false 创建或截断，true 创建或追加。
     public fun sink(path: String, append: Boolean): Result<FileSink, IoError> {
         if (fileHasNul(path)) {
-            return Err(IoError(IoErrorKind.InvalidInput, "File.sink", path.clone(), "path contains NUL"))
+            return Err(IoError(IoErrorKind.InvalidInput, "File.sink", path.clone(), "path contains NUL", IoErrorReason.Unspecified))
         }
         val mode = if (append) 1 else 0
         val fd = fileSinkOpen(path, mode)
@@ -126,11 +151,11 @@ public object File {
     // SPEC-1594：返回 Ok 之前已真实只读打开；目录在返回前拒绝。
     public fun source(path: String): Result<FileSource, IoError> {
         if (fileHasNul(path)) {
-            return Err(IoError(IoErrorKind.InvalidInput, "File.source", path.clone(), "path contains NUL"))
+            return Err(IoError(IoErrorKind.InvalidInput, "File.source", path.clone(), "path contains NUL", IoErrorReason.Unspecified))
         }
         val fd = fileSourceOpen(path)
         if (fd == -11L) {
-            return Err(IoError(IoErrorKind.Other, "File.source", path.clone(), "path is a directory"))
+            return Err(IoError(IoErrorKind.Other, "File.source", path.clone(), "path is a directory", IoErrorReason.Unspecified))
         }
         if (fd < 0L) {
             return Err(fileStatusError(fd.toInt(), "File.source", path))
@@ -149,10 +174,10 @@ public object File {
     // SPEC-1595：先查 a 再查 b；任一失败即返回该路径的错误。只比较两次查询各自看到的对象。
     public fun isSameFile(a: String, b: String): Result<Boolean, IoError> {
         if (fileHasNul(a)) {
-            return Err(IoError(IoErrorKind.InvalidInput, "File.isSameFile", a.clone(), "path contains NUL"))
+            return Err(IoError(IoErrorKind.InvalidInput, "File.isSameFile", a.clone(), "path contains NUL", IoErrorReason.Unspecified))
         }
         if (fileHasNul(b)) {
-            return Err(IoError(IoErrorKind.InvalidInput, "File.isSameFile", b.clone(), "path contains NUL"))
+            return Err(IoError(IoErrorKind.InvalidInput, "File.isSameFile", b.clone(), "path contains NUL", IoErrorReason.Unspecified))
         }
         val first = fileMetadata(a, 1)
         if (first < 0L) {
@@ -191,7 +216,7 @@ public value class FileSource(private val handle: FileHandle, private val path: 
     // 返回 1..maxBytes 字节（短读不表示 EOF），EOF 返回 null。
     public fun read(maxBytes: Int): Result<Array<UByte>?, IoError> {
         if (maxBytes < 0) {
-            return Err(IoError(IoErrorKind.InvalidInput, "FileSource.read", this.path.clone(), "maxBytes is negative"))
+            return Err(IoError(IoErrorKind.InvalidInput, "FileSource.read", this.path.clone(), "maxBytes is negative", IoErrorReason.Unspecified))
         }
         if (maxBytes == 0) { return Ok(emptyChunk()) }
         val chunk = fileSourceRead(this.handle, maxBytes)
@@ -255,23 +280,23 @@ public value class FileSink(private val handle: FileHandle, private val path: St
 
 private fun stdinStatusError(status: Int): IoError {
     if (status == -4) {
-        return IoError(IoErrorKind.LimitExceeded, "stdin.readLine", null, "line is longer than maxBytes")
+        return IoError(IoErrorKind.LimitExceeded, "stdin.readLine", null, "line is longer than maxBytes", IoErrorReason.Unspecified)
     }
-    if (status == -1) {
-        return IoError(IoErrorKind.NotFound, "stdin.readLine", null, "standard input not found")
+    if (status == -1 || status == -14) {
+        return IoError(IoErrorKind.NotFound, "stdin.readLine", null, "standard input not found", hostReason(status))
     }
     if (status == -2) {
-        return IoError(IoErrorKind.PermissionDenied, "stdin.readLine", null, "permission denied")
+        return IoError(IoErrorKind.PermissionDenied, "stdin.readLine", null, "permission denied", hostReason(status))
     }
     if (status == -3) {
-        return IoError(IoErrorKind.LimitExceeded, "stdin.readLine", null, "host size or quota limit exceeded")
+        return IoError(IoErrorKind.LimitExceeded, "stdin.readLine", null, "host size or quota limit exceeded", hostReason(status))
     }
-    return IoError(IoErrorKind.Other, "stdin.readLine", null, "could not read standard input")
+    return IoError(IoErrorKind.Other, "stdin.readLine", null, hostOtherDescription(status, "could not read standard input"), hostReason(status))
 }
 
 private fun stdinLine(maxBytes: Int): Result<String?, IoError> {
     if (maxBytes < 0) {
-        return Err(IoError(IoErrorKind.InvalidInput, "stdin.readLine", null, "maxBytes is negative"))
+        return Err(IoError(IoErrorKind.InvalidInput, "stdin.readLine", null, "maxBytes is negative", IoErrorReason.Unspecified))
     }
     val handle = stdinReadLine(maxBytes)
     if (handle < 0) {
@@ -284,33 +309,51 @@ private fun stdinLine(maxBytes: Int): Result<String?, IoError> {
     val bytes = Array<UByte>(fileLoadedSize(handle), { index -> fileLoadedByte(handle, index) })
     fileRelease(handle)
     if (textUtf8ErrorOffset(bytes) >= 0) {
-        return Err(IoError(IoErrorKind.InvalidEncoding, "stdin.readLine", null, "line is not valid UTF-8"))
+        return Err(IoError(IoErrorKind.InvalidEncoding, "stdin.readLine", null, "line is not valid UTF-8", IoErrorReason.Unspecified))
     }
     return Ok(textCopyBytes(bytes))
 }
 
-private fun stdinBytesError(status: Int): IoError {
-    if (status == -1) {
-        return IoError(IoErrorKind.NotFound, "stdin.readBytes", null, "standard input not found")
+private fun stdinBytesError(status: Int, own operation: String): IoError {
+    if (status == -1 || status == -14) {
+        return IoError(IoErrorKind.NotFound, operation, null, "standard input not found", hostReason(status))
     }
     if (status == -2) {
-        return IoError(IoErrorKind.PermissionDenied, "stdin.readBytes", null, "permission denied")
+        return IoError(IoErrorKind.PermissionDenied, operation, null, "permission denied", hostReason(status))
     }
     if (status == -3) {
-        return IoError(IoErrorKind.LimitExceeded, "stdin.readBytes", null, "host size or quota limit exceeded")
+        return IoError(IoErrorKind.LimitExceeded, operation, null, "host size or quota limit exceeded", hostReason(status))
     }
-    return IoError(IoErrorKind.Other, "stdin.readBytes", null, "could not read standard input")
+    return IoError(IoErrorKind.Other, operation, null, hostOtherDescription(status, "could not read standard input"), hostReason(status))
 }
 
 // SPEC-1594：语义同 FileSource.read；无库缓冲，可与 readLine 按调用顺序混用。
 private fun stdinBytes(maxBytes: Int): Result<Array<UByte>?, IoError> {
     if (maxBytes < 0) {
-        return Err(IoError(IoErrorKind.InvalidInput, "stdin.readBytes", null, "maxBytes is negative"))
+        return Err(IoError(IoErrorKind.InvalidInput, "stdin.readBytes", null, "maxBytes is negative", IoErrorReason.Unspecified))
     }
     if (maxBytes == 0) { return Ok(emptyChunk()) }
     val chunk = stdinReadBytes(maxBytes)
     if (chunk == -7L) { return Ok(null) }
-    if (chunk < 0L) { return Err(stdinBytesError(chunk.toInt())) }
+    if (chunk < 0L) { return Err(stdinBytesError(chunk.toInt(), "stdin.readBytes")) }
+    return Ok(loadedChunk(chunk))
+}
+
+// SPEC-1597：同 readBytes，但宿主报告暂时无数据（EAGAIN）时以 poll 等到可读、挂断或错误后再读一次；
+// 不改描述符的阻塞标志，永久错误照常返回，不空转。
+private fun stdinAwaitBytes(maxBytes: Int): Result<Array<UByte>?, IoError> {
+    if (maxBytes < 0) {
+        return Err(IoError(IoErrorKind.InvalidInput, "stdin.awaitBytes", null, "maxBytes is negative", IoErrorReason.Unspecified))
+    }
+    if (maxBytes == 0) { return Ok(emptyChunk()) }
+    var chunk = stdinReadBytes(maxBytes)
+    while (chunk == -17L) {
+        val waited = streamWaitReadable(0)
+        if (waited < 0) { return Err(stdinBytesError(waited, "stdin.awaitBytes")) }
+        chunk = stdinReadBytes(maxBytes)
+    }
+    if (chunk == -7L) { return Ok(null) }
+    if (chunk < 0L) { return Err(stdinBytesError(chunk.toInt(), "stdin.awaitBytes")) }
     return Ok(loadedChunk(chunk))
 }
 
@@ -361,7 +404,7 @@ private fun stdinStreamKind(code: Int): StreamKind {
 private fun stdinInfo(): Result<StreamInfo, IoError> {
     val handle = streamInfo(0)
     if (handle < 0L) {
-        return Err(IoError(IoErrorKind.Other, "stdin.info", null, "could not inspect standard input"))
+        return Err(IoError(IoErrorKind.Other, "stdin.info", null, "could not inspect standard input", if (handle == -18L) IoErrorReason.BadHandle else IoErrorReason.Unspecified))
     }
     val info = StreamInfo(
         stdinStreamKind(fileLoadedByte(handle, 0).toInt()),
@@ -379,6 +422,9 @@ public object stdin {
 
     // SPEC-1594：原始字节分块读取；EOF 为 null。
     public fun readBytes(maxBytes: Int): Result<Array<UByte>?, IoError> = stdinBytes(maxBytes)
+
+    // SPEC-1597：非阻塞标准输入暂时无数据时等待可读后再读；阻塞标准输入上与 readBytes 相同。
+    public fun awaitBytes(maxBytes: Int): Result<Array<UByte>?, IoError> = stdinAwaitBytes(maxBytes)
 
     public fun info(): Result<StreamInfo, IoError> = stdinInfo()
 
@@ -440,7 +486,7 @@ private fun handleMetadata(handle: Long, own operation: String, path: String): R
 
 private fun pathMetadata(path: String, follow: Int, own operation: String): Result<FileMetadata, IoError> {
     if (fileHasNul(path)) {
-        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "path contains NUL"))
+        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "path contains NUL", IoErrorReason.Unspecified))
     }
     return handleMetadata(fileMetadata(path, follow), operation, path)
 }
@@ -448,39 +494,39 @@ private fun pathMetadata(path: String, follow: Int, own operation: String): Resu
 // SPEC-1595：已存在归 Other，description 写明已存在；description 不是可编程判断的合同。
 private fun directoryCreated(path: String, all: Int, own operation: String): Result<Unit, IoError> {
     if (fileHasNul(path)) {
-        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "path contains NUL"))
+        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "path contains NUL", IoErrorReason.Unspecified))
     }
     val status = directoryCreate(path, all)
     if (status == 0) { return Ok(completeFileOperation()) }
     if (status == -12) {
-        return Err(IoError(IoErrorKind.Other, operation, path.clone(), "already exists"))
+        return Err(IoError(IoErrorKind.Other, operation, path.clone(), "already exists", IoErrorReason.Unspecified))
     }
     if (status == -13) {
-        return Err(IoError(IoErrorKind.Other, operation, path.clone(), "already exists and is not a directory"))
+        return Err(IoError(IoErrorKind.Other, operation, path.clone(), "already exists and is not a directory", IoErrorReason.Unspecified))
     }
     return Err(fileStatusError(status, operation, path))
 }
 
 private fun directoryStatusError(status: Int, path: String): IoError {
-    if (status == -1) {
-        return IoError(IoErrorKind.NotFound, "Directory.list", path.clone(), "directory or entry not found")
+    if (status == -1 || status == -14) {
+        return IoError(IoErrorKind.NotFound, "Directory.list", path.clone(), "directory or entry not found", hostReason(status))
     }
     if (status == -2) {
-        return IoError(IoErrorKind.PermissionDenied, "Directory.list", path.clone(), "permission denied")
+        return IoError(IoErrorKind.PermissionDenied, "Directory.list", path.clone(), "permission denied", hostReason(status))
     }
     if (status == -3) {
-        return IoError(IoErrorKind.LimitExceeded, "Directory.list", path.clone(), "host size or quota limit exceeded")
+        return IoError(IoErrorKind.LimitExceeded, "Directory.list", path.clone(), "host size or quota limit exceeded", hostReason(status))
     }
     if (status == -4) {
-        return IoError(IoErrorKind.LimitExceeded, "Directory.list", path.clone(), "directory has more than maxEntries entries")
+        return IoError(IoErrorKind.LimitExceeded, "Directory.list", path.clone(), "directory has more than maxEntries entries", IoErrorReason.Unspecified)
     }
     if (status == -9) {
-        return IoError(IoErrorKind.LimitExceeded, "Directory.list", path.clone(), "directory listing is too large")
+        return IoError(IoErrorKind.LimitExceeded, "Directory.list", path.clone(), "directory listing is too large", IoErrorReason.Unspecified)
     }
     if (status == -8) {
-        return IoError(IoErrorKind.Other, "Directory.list", path.clone(), "host reported a negative file size")
+        return IoError(IoErrorKind.Other, "Directory.list", path.clone(), "host reported a negative file size", IoErrorReason.Unspecified)
     }
-    return IoError(IoErrorKind.Other, "Directory.list", path.clone(), "directory operation failed")
+    return IoError(IoErrorKind.Other, "Directory.list", path.clone(), hostOtherDescription(status, "directory operation failed"), hostReason(status))
 }
 
 // 打包句柄：记录 | 每条记录起点（u32 LE）| 条目数（u32 LE）。
@@ -561,10 +607,10 @@ private fun directoryNamesAreUtf8(handle: Long): Boolean {
 
 private fun directoryEntries(path: String, maxEntries: Int): Result<Array<DirectoryEntry>, IoError> {
     if (fileHasNul(path)) {
-        return Err(IoError(IoErrorKind.InvalidInput, "Directory.list", path.clone(), "path contains NUL"))
+        return Err(IoError(IoErrorKind.InvalidInput, "Directory.list", path.clone(), "path contains NUL", IoErrorReason.Unspecified))
     }
     if (maxEntries < 0) {
-        return Err(IoError(IoErrorKind.InvalidInput, "Directory.list", path.clone(), "maxEntries is negative"))
+        return Err(IoError(IoErrorKind.InvalidInput, "Directory.list", path.clone(), "maxEntries is negative", IoErrorReason.Unspecified))
     }
     val handle = directoryLoad(path, maxEntries)
     if (handle < 0) {
@@ -573,7 +619,7 @@ private fun directoryEntries(path: String, maxEntries: Int): Result<Array<Direct
     // 先检验全部名字，任一非法时尚未创建任何 entry owner。
     if (!directoryNamesAreUtf8(handle)) {
         fileRelease(handle)
-        return Err(IoError(IoErrorKind.InvalidEncoding, "Directory.list", path.clone(), "entry name is not valid UTF-8"))
+        return Err(IoError(IoErrorKind.InvalidEncoding, "Directory.list", path.clone(), "entry name is not valid UTF-8", IoErrorReason.Unspecified))
     }
     val entries = Array<DirectoryEntry>(directoryCount(handle), { index -> directoryEntryAt(handle, index) })
     fileRelease(handle)
@@ -583,7 +629,7 @@ private fun directoryEntries(path: String, maxEntries: Int): Result<Array<Direct
 public object Directory {
     public fun sync(path: String): Result<Unit, IoError> {
         if (fileHasNul(path)) {
-            return Err(IoError(IoErrorKind.InvalidInput, "Directory.sync", path.clone(), "path contains NUL"))
+            return Err(IoError(IoErrorKind.InvalidInput, "Directory.sync", path.clone(), "path contains NUL", IoErrorReason.Unspecified))
         }
         // Strip redundant separators so O_NOFOLLOW still checks the final directory.
         val length = textByteLength(path)
