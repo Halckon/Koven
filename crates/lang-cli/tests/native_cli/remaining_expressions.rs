@@ -737,3 +737,66 @@ fun main() { val k = 4; println("${ap(move { k + 1 })}") }
         }
     }
 }
+
+/// 无捕获 `own f: move () -> Int` 在线性表达式（插值、二元运算、表达式体、调用实参、赋值与 `return`）中可端到端运行。
+#[test]
+fn thin_owned_linear_call_nesting_runs_end_to_end() {
+    both(&[
+        (
+            r#"fun apply(own f: move () -> Int): Int = f()
+fun main(): Unit {
+    println("${apply(move { 42 })}")
+}
+"#,
+            "42\n",
+        ),
+        (
+            r#"fun apply(own f: move () -> Int): Int = f()
+fun main(): Unit {
+    val x = 1 + apply(move { 41 })
+    println("${x}")
+}
+"#,
+            "42\n",
+        ),
+        (
+            r#"fun apply(own f: move () -> Int): Int = f()
+fun wrapExpr(): Int = 10 + apply(move { 32 })
+fun main(): Unit {
+    println("${wrapExpr()}")
+}
+"#,
+            "42\n",
+        ),
+        (
+            r#"fun apply(own f: move () -> Int): Int = f()
+fun dbl(x: Int): Int = x * 2
+fun main(): Unit {
+    println("${dbl(apply(move { 21 }))}")
+}
+"#,
+            "42\n",
+        ),
+        (
+            r#"fun apply(own f: move () -> Int): Int = f()
+fun wrapReturn(): Int {
+    return apply(move { 99 })
+}
+fun main(): Unit {
+    println("${wrapReturn()}")
+}
+"#,
+            "99\n",
+        ),
+        (
+            r#"fun apply(own f: move () -> Int): Int = f()
+fun main(): Unit {
+    var y = 0
+    y = apply(move { 77 })
+    println("${y}")
+}
+"#,
+            "77\n",
+        ),
+    ]);
+}

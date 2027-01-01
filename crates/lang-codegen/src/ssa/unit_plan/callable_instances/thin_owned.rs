@@ -364,7 +364,7 @@ fn linear_caller_site(
         FunctionForm::Explicit {
             body: FunctionBody::Expression { expression, .. },
             ..
-        } => return *expression == call,
+        } => return expr_contains_linear_call(parsed, *expression, call),
         FunctionForm::Explicit {
             body: FunctionBody::Block(block),
             ..
@@ -379,13 +379,88 @@ fn linear_caller_site(
         return false;
     };
     elements.iter().any(|&statement| {
-        let Ok(stmt) = ast.statements().get(statement) else { return false; };
+        let Ok(stmt) = ast.statements().get(statement) else {
+            return false;
+        };
         match stmt.payload() {
-            Statement::Expression { expression } => *expression == call,
-            Statement::LocalVariable { declaration } => ast.items().get(*declaration).is_ok_and(|item| {
-                matches!(item.payload(), Item::Variable { initializer, .. } if *initializer == call)
-            }),
+            Statement::Expression { expression } => {
+                expr_contains_linear_call(parsed, *expression, call)
+            }
+            Statement::LocalVariable { declaration } => {
+                ast.items().get(*declaration).is_ok_and(|item| {
+                    matches!(item.payload(), Item::Variable { initializer, .. }
+                        if expr_contains_linear_call(parsed, *initializer, call))
+                })
+            }
             _ => false,
         }
     })
+}
+
+fn expr_contains_linear_call(
+    parsed: &ParsedFile,
+    current: lang_frontend::ast::ExpressionId,
+    target: lang_frontend::ast::ExpressionId,
+) -> bool {
+    if current == target {
+        return true;
+    }
+    let Ok(node) = parsed.ast().expressions().get(current) else {
+        return false;
+    };
+    use lang_frontend::parser::{BinaryOperator, StringPart};
+    match node.payload() {
+        Expression::Group { expression }
+        | Expression::Prefix {
+            operand: expression,
+            ..
+        }
+        | Expression::Cast { expression, .. }
+        | Expression::TypeTest { expression, .. }
+        | Expression::NonNullAssert {
+            operand: expression,
+            ..
+        }
+        | Expression::Return {
+            value: Some(expression),
+            ..
+        } => expr_contains_linear_call(parsed, *expression, target),
+        Expression::Member {
+            receiver,
+            safe: false,
+            ..
+        } => expr_contains_linear_call(parsed, *receiver, target),
+        Expression::Index { receiver, index } => {
+            expr_contains_linear_call(parsed, *receiver, target)
+                || expr_contains_linear_call(parsed, *index, target)
+        }
+        Expression::Binary {
+            left,
+            operator,
+            right,
+            ..
+        } => {
+            expr_contains_linear_call(parsed, *left, target)
+                || (!matches!(
+                    operator,
+                    BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr | BinaryOperator::Elvis
+                ) && expr_contains_linear_call(parsed, *right, target))
+        }
+        Expression::String { parts } => parts.iter().any(|part| match part {
+            StringPart::Interpolation { expression, .. } => {
+                expr_contains_linear_call(parsed, *expression, target)
+            }
+            StringPart::Text(_) | StringPart::Error(_) => false,
+        }),
+        Expression::Call {
+            callee, arguments, ..
+        } => {
+            expr_contains_linear_call(parsed, *callee, target)
+                || arguments
+                    .iter()
+                    .any(|arg| expr_contains_linear_call(parsed, arg.value, target))
+        }
+        Expression::Assignment { value, .. } => expr_contains_linear_call(parsed, *value, target),
+        _ => false,
+    }
 }
