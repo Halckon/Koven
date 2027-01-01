@@ -435,7 +435,7 @@ fn check(raw: &str, expected: BuiltinType, layouts: &[bool]) {
             actor
         });
         assert_eq!(ordinary[2].id(), entry);
-        let expected = ordinary
+        let expected_routes = ordinary
             .iter()
             .map(|actor| {
                 let span = actor.origin.span();
@@ -443,13 +443,13 @@ fn check(raw: &str, expected: BuiltinType, layouts: &[bool]) {
                 (actor.name.clone(), span.start(), span.end())
             })
             .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(expected.len(), 3);
+        assert_eq!(expected_routes.len(), 3);
         assert_eq!(
             routes.len(),
             1,
             "no ordinary Compatibility or unknown route: {routes:?}"
         );
-        assert_eq!(routes.get("refine"), Some(&expected));
+        assert_eq!(routes.get("refine"), Some(&expected_routes));
         println!("RCB07 actual ordinary routes={routes:?} generated={generated:?}");
         let mut ids = ordinary
             .iter()
