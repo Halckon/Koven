@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use super::{
-    CFnAbiPlan, CLibraryExportPlan, CParamPassing, CPodFieldType, CPodStructDef, CResultPlan,
-    symbols,
+    CCallbackSignature, CFnAbiPlan, CLibraryExportPlan, COpaqueHandleDef, CParamPassing,
+    CPodFieldType, CPodStructDef, CResultPlan, symbols,
 };
 
 fn fresh_c_param_name(
@@ -57,6 +57,42 @@ fn fresh_c_slice_names(
     }
 }
 
+fn fresh_c_inout_string_names(
+    stem: &str,
+    typedef_names: &BTreeSet<&str>,
+    used: &mut BTreeSet<String>,
+) -> (String, String, String) {
+    let mut suffix = 0usize;
+    loop {
+        let (ptr_name, cap_name, len_name) = if suffix == 0 {
+            (
+                format!("{stem}_ptr"),
+                format!("{stem}_cap"),
+                format!("{stem}_len"),
+            )
+        } else {
+            (
+                format!("{stem}_p{suffix}_ptr"),
+                format!("{stem}_p{suffix}_cap"),
+                format!("{stem}_p{suffix}_len"),
+            )
+        };
+        if !typedef_names.contains(ptr_name.as_str())
+            && !typedef_names.contains(cap_name.as_str())
+            && !typedef_names.contains(len_name.as_str())
+            && !used.contains(&ptr_name)
+            && !used.contains(&cap_name)
+            && !used.contains(&len_name)
+        {
+            used.insert(ptr_name.clone());
+            used.insert(cap_name.clone());
+            used.insert(len_name.clone());
+            return (ptr_name, cap_name, len_name);
+        }
+        suffix += 1;
+    }
+}
+
 fn pod_contract_tag(pod_structs: &[CPodStructDef], idx: usize) -> &'static str {
     let s = &pod_structs[idx];
     match (s.has_char_field(pod_structs), s.has_bool_field(pod_structs)) {
@@ -72,7 +108,12 @@ impl CFnAbiPlan {
     /// (nullability, alignment, UTF-8/Unicode validation, and out-parameter status codes),
     /// or `None` when the function has only plain non-`Char` value parameters and return.
     #[must_use]
-    pub fn render_c_contract_comment(&self, pod_structs: &[CPodStructDef]) -> Option<String> {
+    pub fn render_c_contract_comment(
+        &self,
+        pod_structs: &[CPodStructDef],
+        opaque_handles: &[COpaqueHandleDef],
+        callbacks: &[CCallbackSignature],
+    ) -> Option<String> {
         let mut notes: Vec<String> = Vec::new();
         for param in &self.parameters {
             match param.passing {
@@ -97,6 +138,12 @@ impl CFnAbiPlan {
                 }
                 CParamPassing::StringView => {
                     notes.push(format!("{} UTF-8 view (NULL+0 allowed)", param.name));
+                }
+                CParamPassing::InOutStringBuffer => {
+                    notes.push(format!(
+                        "{} caller-buffered inout UTF-8 string (len non-null, *len<=cap, NULL+0 allowed)",
+                        param.name
+                    ));
                 }
                 CParamPassing::ScalarSliceView => {
                     if param.ty == Some(super::CScalarType::Char) {
@@ -149,7 +196,40 @@ impl CFnAbiPlan {
                         )),
                     }
                 }
+                CParamPassing::OpaqueHandlePtr(idx) => {
+                    notes.push(format!(
+                        "{} non-null const {}*",
+                        param.name, opaque_handles[idx].c_typedef
+                    ));
+                }
+                CParamPassing::OpaqueHandleInOutPtr(idx) => {
+                    notes.push(format!(
+                        "{} non-null inout {}** (*arg non-null)",
+                        param.name, opaque_handles[idx].c_typedef
+                    ));
+                }
+                CParamPassing::CallbackFn(idx) => {
+                    let cb = &callbacks[idx];
+                    let bool_note = if cb.has_bool_return() {
+                        ", bool-normalized"
+                    } else {
+                        ""
+                    };
+                    notes.push(format!(
+                        "{}: non-null synchronous borrowed callback (must not escape{bool_note})",
+                        param.name
+                    ));
+                }
             }
+        }
+        if self.has_inout_string() {
+            if matches!(
+                self.result,
+                CResultPlan::Direct { .. } | CResultPlan::PodStructOut { .. }
+            ) {
+                notes.push("writes non-null out_val".to_owned());
+            }
+            notes.push("returns 0=ok/1=buffer_too_small".to_owned());
         }
         match self.result {
             CResultPlan::StringBuffer => {
@@ -158,10 +238,16 @@ impl CFnAbiPlan {
             CResultPlan::NullableScalarOut { .. } | CResultPlan::NullablePodStructOut { .. } => {
                 notes.push("returns true if written to non-null out_val".to_owned());
             }
-            CResultPlan::PodStructOut { .. } => {
+            CResultPlan::PodStructOut { .. } if !self.has_inout_string() => {
                 notes.push("writes non-null out_val".to_owned());
             }
-            CResultPlan::Void | CResultPlan::Direct { .. } => {}
+            CResultPlan::OpaqueHandleOut { handle_index } => {
+                notes.push(format!(
+                    "returns owned handle; release with {}",
+                    opaque_handles[handle_index].free_symbol
+                ));
+            }
+            CResultPlan::PodStructOut { .. } | CResultPlan::Void | CResultPlan::Direct { .. } => {}
         }
         if notes.is_empty() {
             None
@@ -173,8 +259,17 @@ impl CFnAbiPlan {
     /// Renders a single C11 prototype declaration, resolving POD struct names from `pod_structs`
     /// and disambiguating parameter names so they never shadow any emitted POD `typedef`.
     #[must_use]
-    pub fn render_c_prototype(&self, pod_structs: &[CPodStructDef]) -> String {
-        let typedef_names: BTreeSet<&str> = pod_structs.iter().map(|s| s.name.as_str()).collect();
+    pub fn render_c_prototype(
+        &self,
+        pod_structs: &[CPodStructDef],
+        opaque_handles: &[COpaqueHandleDef],
+        callbacks: &[CCallbackSignature],
+    ) -> String {
+        let mut typedef_names: BTreeSet<&str> =
+            pod_structs.iter().map(|s| s.name.as_str()).collect();
+        for h in opaque_handles {
+            typedef_names.insert(h.c_typedef.as_str());
+        }
         let mut used_names = BTreeSet::new();
         let mut parts: Vec<String> = self
             .parameters
@@ -203,6 +298,11 @@ impl CFnAbiPlan {
                         fresh_c_slice_names(&param.name, &typedef_names, &mut used_names);
                     format!("const uint8_t *{ptr_name}, size_t {len_name}")
                 }
+                CParamPassing::InOutStringBuffer => {
+                    let (ptr_name, cap_name, len_name) =
+                        fresh_c_inout_string_names(&param.name, &typedef_names, &mut used_names);
+                    format!("uint8_t *{ptr_name}, size_t {cap_name}, size_t *{len_name}")
+                }
                 CParamPassing::ScalarSliceView => {
                     let (ptr_name, len_name) =
                         fresh_c_slice_names(&param.name, &typedef_names, &mut used_names);
@@ -228,6 +328,30 @@ impl CFnAbiPlan {
                         pod_structs[idx].name
                     )
                 }
+                CParamPassing::OpaqueHandlePtr(idx) => {
+                    let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
+                    format!("const {} *{name}", opaque_handles[idx].c_typedef)
+                }
+                CParamPassing::OpaqueHandleInOutPtr(idx) => {
+                    let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
+                    format!("{} **{name}", opaque_handles[idx].c_typedef)
+                }
+                CParamPassing::CallbackFn(idx) => {
+                    let fn_name = fresh_c_param_name(
+                        &format!("{}_fn", param.name),
+                        &typedef_names,
+                        &mut used_names,
+                    );
+                    let data_name = fresh_c_param_name(
+                        &format!("{}_data", param.name),
+                        &typedef_names,
+                        &mut used_names,
+                    );
+                    format!(
+                        "{}, void *{data_name}",
+                        callbacks[idx].render_c_fn_ptr_param(&fn_name)
+                    )
+                }
             })
             .collect();
         match self.result {
@@ -248,19 +372,27 @@ impl CFnAbiPlan {
                 let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
                 parts.push(format!("{} *{out_val}", pod_structs[struct_index].name));
             }
-            CResultPlan::Void | CResultPlan::Direct { .. } => {}
+            CResultPlan::Direct { ty, .. } if self.has_inout_string() => {
+                let out_val = fresh_c_param_name("out_val", &typedef_names, &mut used_names);
+                parts.push(format!("{} *{out_val}", ty.c_type_name()));
+            }
+            CResultPlan::Void
+            | CResultPlan::Direct { .. }
+            | CResultPlan::OpaqueHandleOut { .. } => {}
         }
         let params = if parts.is_empty() {
             "void".to_owned()
         } else {
             parts.join(", ")
         };
-        format!(
-            "KOVEN_API {} {}({});",
-            self.result.c_type_name(),
-            self.export_name,
-            params
-        )
+        let ret_ty = match self.result {
+            CResultPlan::OpaqueHandleOut { handle_index } => {
+                format!("{} *", opaque_handles[handle_index].c_typedef)
+            }
+            _ => self.c_return_type_name().to_owned(),
+        };
+        let sep = if ret_ty.ends_with('*') { "" } else { " " };
+        format!("KOVEN_API {ret_ty}{sep}{}({params});", self.export_name)
     }
 }
 
@@ -310,12 +442,34 @@ impl CLibraryExportPlan {
             ));
             out.push_str("#endif\n\n");
         }
+        for handle in &self.opaque_handles {
+            out.push_str(&format!(
+                "typedef struct {} {};\n",
+                handle.c_typedef, handle.c_typedef
+            ));
+            out.push_str(&format!(
+                "/* Contract: NULL-safe no-op; releases owned {} handle */\n",
+                handle.c_typedef
+            ));
+            out.push_str(&format!(
+                "KOVEN_API void {}({} *handle);\n\n",
+                handle.free_symbol, handle.c_typedef
+            ));
+        }
         for export in &self.exports {
-            if let Some(comment) = export.render_c_contract_comment(&self.pod_structs) {
+            if let Some(comment) = export.render_c_contract_comment(
+                &self.pod_structs,
+                &self.opaque_handles,
+                &self.callbacks,
+            ) {
                 out.push_str(&comment);
                 out.push('\n');
             }
-            out.push_str(&export.render_c_prototype(&self.pod_structs));
+            out.push_str(&export.render_c_prototype(
+                &self.pod_structs,
+                &self.opaque_handles,
+                &self.callbacks,
+            ));
             out.push('\n');
         }
         out.push_str("\n#ifdef __cplusplus\n}\n#endif\n\n");
@@ -328,6 +482,9 @@ impl CLibraryExportPlan {
     pub fn render_elf_version_script(&self, version_tag: &str) -> String {
         let mut out = String::new();
         out.push_str(&format!("{version_tag} {{\n    global:\n"));
+        for handle in &self.opaque_handles {
+            out.push_str(&format!("        {};\n", handle.free_symbol));
+        }
         for export in &self.exports {
             out.push_str(&format!("        {};\n", export.export_name));
         }
@@ -339,6 +496,9 @@ impl CLibraryExportPlan {
     #[must_use]
     pub fn render_macho_exported_symbols_list(&self) -> String {
         let mut out = String::new();
+        for handle in &self.opaque_handles {
+            out.push_str(&format!("_{}\n", handle.free_symbol));
+        }
         for export in &self.exports {
             out.push_str(&format!("_{}\n", export.export_name));
         }

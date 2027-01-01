@@ -132,7 +132,7 @@ fn classifier_accepts_string_buffer_return_appends_out_slots_and_emits_stddef() 
             CSlotKind::MutableSizeTPtr
         );
         assert_eq!(
-            mixed_fn.render_c_prototype(&[]),
+            mixed_fn.render_c_prototype(&[], &[], &[]),
             "KOVEN_API int32_t c_format_tag(const uint8_t *arg0_ptr, size_t arg0_len, int32_t *arg1, uint8_t *out_ptr, size_t out_cap, size_t *out_len);"
         );
     }

@@ -279,6 +279,8 @@ pub enum CParamPassing {
     NullableScalarPtr,
     /// Read-only UTF-8 byte slice (`const uint8_t *argN_ptr, size_t argN_len`) for `s: String`.
     StringView,
+    /// Caller-buffered mutable UTF-8 string (`uint8_t *argN_ptr, size_t argN_cap, size_t *argN_len`) for `inout s: String`.
+    InOutStringBuffer,
     /// Read-only numeric scalar sequence view (`const T *argN_ptr, size_t argN_len`) for `List<T>` / `Array<T>`.
     ScalarSliceView,
     /// Read-only non-null pointer to POD struct (`const S *argN`) indexed into `pod_structs`.
@@ -289,6 +291,12 @@ pub enum CParamPassing {
     NullablePodStructPtr(usize),
     /// Read-only POD struct sequence view (`const S *argN_ptr, size_t argN_len`) for `List<S>` / `Array<S>`.
     PodStructSliceView(usize),
+    /// Borrowed non-null opaque handle (`const Koven_T *argN`) for `h: T`.
+    OpaqueHandlePtr(usize),
+    /// Exclusive non-null opaque handle (`Koven_T *argN`) for `inout h: T`.
+    OpaqueHandleInOutPtr(usize),
+    /// Read-only synchronous borrowed callback (`ret (*argN_fn)(..., void *user_data), void *argN_data`).
+    CallbackFn(usize),
 }
 
 /// Physical C ABI representation of one argument slot.
@@ -304,6 +312,10 @@ pub enum CSlotKind {
     ConstStructPtr(usize),
     /// Non-null mutable pointer to POD struct (`S *`).
     MutableStructPtr(usize),
+    /// Non-null read-only opaque handle (`const Koven_T *`).
+    ConstHandlePtr(usize),
+    /// Non-null mutable opaque handle (`Koven_T *`).
+    MutableHandlePtr(usize),
     /// Read-only byte pointer (`const uint8_t *`).
     ConstBytePtr,
     /// Writable output byte pointer (`uint8_t *`).
@@ -312,6 +324,10 @@ pub enum CSlotKind {
     SizeT,
     /// Non-null pointer to output byte length (`size_t *`).
     MutableSizeTPtr,
+    /// Non-null synchronous callback function pointer indexed into `callbacks`.
+    CallbackFnPtr(usize),
+    /// Opaque caller context pointer (`void *`) forwarded to a callback.
+    UserDataPtr,
 }
 
 /// One physical argument slot mapped from a logical parameter.
@@ -378,6 +394,11 @@ pub enum CResultPlan {
         /// Index into `CLibraryExportPlan::pod_structs`.
         struct_index: usize,
     },
+    /// Owned opaque heap-class handle returned directly (`Koven_T *`); release with `<T>_free`.
+    OpaqueHandleOut {
+        /// Index into `CLibraryExportPlan::opaque_handles`.
+        handle_index: usize,
+    },
 }
 
 impl CResultPlan {
@@ -389,6 +410,7 @@ impl CResultPlan {
             Self::Direct { ty, .. } => ty.c_type_name(),
             Self::StringBuffer => "int32_t",
             Self::NullableScalarOut { .. } | Self::NullablePodStructOut { .. } => "bool",
+            Self::OpaqueHandleOut { .. } => "void *",
         }
     }
 }
@@ -422,6 +444,24 @@ pub struct CFnAbiPlan {
 }
 
 impl CFnAbiPlan {
+    /// Returns true if any parameter is a caller-buffered `inout String`.
+    #[must_use]
+    pub fn has_inout_string(&self) -> bool {
+        self.parameters
+            .iter()
+            .any(|param| param.passing == CParamPassing::InOutStringBuffer)
+    }
+
+    /// Standard C return type spelling for the exported wrapper.
+    #[must_use]
+    pub fn c_return_type_name(&self) -> &'static str {
+        if self.has_inout_string() {
+            "int32_t"
+        } else {
+            self.result.c_type_name()
+        }
+    }
+
     /// Builds a symmetric call-site binding plan for either export wrapping or reverse import.
     #[must_use]
     pub fn call_site_plan(&self, direction: CCallDirection) -> CCallSitePlan {
@@ -467,7 +507,17 @@ impl CFnAbiPlan {
                     extension: CArgExtension::None,
                 });
             }
-            CResultPlan::Void | CResultPlan::Direct { .. } => {}
+            CResultPlan::Direct { ty, .. } if self.has_inout_string() => {
+                physical_arguments.push(CPhysicalSlot {
+                    logical_index: self.parameters.len(),
+                    physical_index: physical_arguments.len(),
+                    kind: CSlotKind::MutableScalarPtr(ty),
+                    extension: CArgExtension::None,
+                });
+            }
+            CResultPlan::Void
+            | CResultPlan::Direct { .. }
+            | CResultPlan::OpaqueHandleOut { .. } => {}
         }
         CCallSitePlan {
             family: self.family,
@@ -534,6 +584,10 @@ pub struct CLibraryExportPlan {
     pub target: CTarget,
     /// Topologically ordered C11/C++17 POD struct definitions referenced by `exports`.
     pub pod_structs: Vec<CPodStructDef>,
+    /// Opaque heap-class handle definitions referenced by `exports`.
+    pub opaque_handles: Vec<COpaqueHandleDef>,
+    /// Read-only synchronous callback signatures referenced by `exports`.
+    pub callbacks: Vec<CCallbackSignature>,
     /// Ordered, validated C export plans.
     pub exports: Vec<CFnAbiPlan>,
 }
@@ -589,6 +643,8 @@ impl CLibraryExportPlan {
         Ok(Self {
             target,
             pod_structs: Vec::new(),
+            opaque_handles: Vec::new(),
+            callbacks: Vec::new(),
             exports,
         })
     }
@@ -622,6 +678,12 @@ impl CLibraryExportPlan {
         })
     }
 
+    /// Returns true if any exported signature contains a caller-buffered `inout String` parameter.
+    #[must_use]
+    pub fn has_inout_string(&self) -> bool {
+        self.exports.iter().any(CFnAbiPlan::has_inout_string)
+    }
+
     /// Returns true if any exported signature returns a `String` via fixed-buffer output.
     #[must_use]
     pub fn has_string_buffer_return(&self) -> bool {
@@ -632,11 +694,22 @@ impl CLibraryExportPlan {
 
     /// Returns SSA `StringOwner` type ids that C export wrappers must drop after copying.
     pub(crate) fn string_buffer_return_types(&self) -> BTreeSet<SsaTypeId> {
-        self.exports
+        let mut types: BTreeSet<SsaTypeId> = self
+            .exports
             .iter()
             .filter(|export| export.result == CResultPlan::StringBuffer)
             .filter_map(|export| export.result_ssa_type)
-            .collect()
+            .collect();
+        for export in &self.exports {
+            for param in &export.parameters {
+                if param.passing == CParamPassing::InOutStringBuffer
+                    && let Some(ty) = param.ssa_type
+                {
+                    types.insert(ty);
+                }
+            }
+        }
+        types
     }
 
     /// Returns true if any exported signature accepts a `Char` input (value, `inout`, nullable, slice, or POD field).
@@ -715,28 +788,52 @@ impl CLibraryExportPlan {
         !self.pod_structs.is_empty()
     }
 
+    /// Returns true if any exported signature uses an opaque resource handle.
+    #[must_use]
+    pub fn has_opaque_handle(&self) -> bool {
+        !self.opaque_handles.is_empty()
+    }
+
+    /// Returns true if any exported signature uses a read-only synchronous callback.
+    #[must_use]
+    pub fn has_callback(&self) -> bool {
+        !self.callbacks.is_empty()
+    }
+
+    /// Returns SSA `HeapOwner` type ids that require `koven.drop.t*` for `<T>_free`.
+    pub(crate) fn opaque_handle_drop_types(&self) -> BTreeSet<SsaTypeId> {
+        self.opaque_handles.iter().map(|h| h.ssa_type).collect()
+    }
+
     /// Returns true if any C export wrapper emits a runtime safety abort check.
     #[must_use]
     pub fn needs_runtime_abort(&self) -> bool {
         self.has_inout_pointer()
             || self.has_string_view()
+            || self.has_inout_string()
             || self.has_string_buffer_return()
             || self.has_char_input()
             || self.has_nullable_scalar_return()
             || self.has_scalar_slice_view()
             || self.has_pod_struct()
+            || self.has_opaque_handle()
+            || self.has_callback()
     }
 
     /// Returns true if any C export wrapper needs the non-null empty-view sentinel.
     #[must_use]
     pub fn needs_empty_string_sentinel(&self) -> bool {
-        self.has_string_view() || self.has_scalar_slice_view() || self.has_pod_slice_view()
+        self.has_string_view()
+            || self.has_inout_string()
+            || self.has_scalar_slice_view()
+            || self.has_pod_slice_view()
     }
 
     /// Returns true if any exported signature uses `size_t` (requiring `<stddef.h>`).
     #[must_use]
     pub fn uses_stddef(&self) -> bool {
         self.has_string_view()
+            || self.has_inout_string()
             || self.has_string_buffer_return()
             || self.has_scalar_slice_view()
             || self.has_pod_slice_view()
@@ -748,6 +845,7 @@ impl CLibraryExportPlan {
         self.pod_structs
             .iter()
             .any(|pod| pod.has_bool_field(&self.pod_structs))
+            || self.callbacks.iter().any(CCallbackSignature::needs_stdbool)
             || self.exports.iter().any(|export| {
                 export
                     .parameters
@@ -843,8 +941,12 @@ impl fmt::Display for CAbiError {
 
 impl std::error::Error for CAbiError {}
 
+#[path = "c_abi_callback.rs"]
+mod callback;
 #[path = "c_abi_classify.rs"]
 mod classify;
+#[path = "c_abi_handle.rs"]
+mod handle;
 #[path = "c_abi_pod.rs"]
 mod pod;
 #[path = "c_abi_render.rs"]
@@ -852,9 +954,12 @@ mod render;
 #[path = "c_abi_symbols.rs"]
 mod symbols;
 
+pub use callback::{CCallbackParam, CCallbackSignature};
 pub(crate) use classify::plan_c_library_exports_by_id_with_meta;
 #[cfg(test)]
 pub(crate) use classify::{classify_c_fn_abi, plan_c_library_exports};
+pub use handle::COpaqueHandleDef;
+pub(crate) use handle::extract_opaque_handle_metadata;
 pub(crate) use pod::extract_pod_struct_metadata;
 pub use pod::{CPodField, CPodFieldType, CPodStructDef};
 pub use symbols::{sanitize_library_header_guard, validate_c_export_symbol_name};
@@ -874,3 +979,7 @@ mod v03_tests;
 #[cfg(test)]
 #[path = "c_abi_v04_tests.rs"]
 mod v04_tests;
+
+#[cfg(test)]
+#[path = "c_abi_v05_tests.rs"]
+mod v05_tests;
