@@ -751,3 +751,5 @@ fun main(): Unit { f() }"#;
         crate::native_tests::emit_link_and_run("literal-int-array-continue.ko", SOURCE, "main");
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"second\n");
 }
+
+mod l02;
