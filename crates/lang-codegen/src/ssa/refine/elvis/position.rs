@@ -557,8 +557,23 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
                 && inputs.stable_field_place(receiver.expression())))
             && read(key);
     }
+    let map_get_read = |target: UnitExpressionId| {
+        inputs.typed.map_get(target).is_some_and(|lookup| {
+            let (receiver, key) = (lookup.receiver(), lookup.key());
+            let is_named_receiver = receiver.source_unit() == inputs.source_unit
+                && ungroup(receiver.expression()).is_ok_and(|r| {
+                    ast.expressions()
+                        .get(r)
+                        .is_ok_and(|n| matches!(n.payload(), Expression::Name))
+                });
+            ((is_named_receiver && read(receiver))
+                || (receiver.source_unit() == inputs.source_unit
+                    && inputs.stable_field_place(receiver.expression())))
+                && read(key)
+        })
+    };
     if let Some(safe) = inputs.typed.safe_member(id) {
-        return read(safe.receiver());
+        return read(safe.receiver()) || map_get_read(safe.receiver());
     }
     if let Some(safe) = inputs.typed.safe_size(id) {
         return read(safe.receiver());

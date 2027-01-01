@@ -227,3 +227,25 @@ fun f(n: Int?, own a: R?): Int {
             .expect("copyable Elvis with diverging RHS Elvis LLVM verifies");
     }
 }
+
+#[test]
+fn nested_map_get_safe_member_elvis_routes_through_refine() {
+    for source in [
+        r#"
+value class Entry(val n: Int?)
+fun f(m: Map<String, Entry>, k1: String, k2: String): Int =
+    m.get(k1)?.n ?: m.get(k2)?.n ?: -1
+"#,
+        r#"
+value class Entry(val n: Int)
+fun f(m: Map<Int, Entry>, k1: Int, k2: Int): Int =
+    m[k1]?.n ?: m[k2]?.n ?: -1
+"#,
+    ] {
+        let (program, refined) = route(source);
+        assert!(refined, "expected Refine route for:\n{source}");
+        let program = program.expect("nested Map.get safe member Elvis lowers to SSA");
+        crate::llvm::render_verified_program(&program)
+            .expect("nested Map.get safe member Elvis LLVM verifies");
+    }
+}
