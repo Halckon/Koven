@@ -560,7 +560,8 @@ fn multi_file_project_exports_combined_v05_c_library_for_c_cpp_and_python() {
             "ledger_total".to_owned(),
         ];
         assert_eq!(
-            exported, expected,
+            exported,
+            expected,
             "unexpected exported symbol set from {}:\nraw nm:\n{stdout}",
             shared_lib.display()
         );

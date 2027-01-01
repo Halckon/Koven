@@ -229,7 +229,9 @@ fn cli_v05_callback_narrow_int_and_float_extensions() {
         "C11 static link failed:\n{}",
         String::from_utf8_lossy(&cc_static.stderr)
     );
-    let run_static = Command::new(&c_static_exe).output().expect("run C11 static");
+    let run_static = Command::new(&c_static_exe)
+        .output()
+        .expect("run C11 static");
     assert_eq!(run_static.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&run_static.stdout).trim(),
@@ -260,7 +262,9 @@ fn cli_v05_callback_narrow_int_and_float_extensions() {
         .output()
         .expect("compile C11 shared");
     assert!(cc_shared.status.success());
-    let run_shared = Command::new(&c_shared_exe).output().expect("run C11 shared");
+    let run_shared = Command::new(&c_shared_exe)
+        .output()
+        .expect("run C11 shared");
     assert_eq!(run_shared.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&run_shared.stdout).trim(),

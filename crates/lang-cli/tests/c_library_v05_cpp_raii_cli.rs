@@ -179,7 +179,9 @@ fn cpp17_raii_unique_ptr_and_std_string_interop() {
         "C++17 static failed:\n{}",
         String::from_utf8_lossy(&cxx_static.stderr)
     );
-    let run_static = Command::new(&cpp_static).output().expect("run C++17 static");
+    let run_static = Command::new(&cpp_static)
+        .output()
+        .expect("run C++17 static");
     assert_eq!(run_static.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&run_static.stdout).trim(),
@@ -213,7 +215,9 @@ fn cpp17_raii_unique_ptr_and_std_string_interop() {
         "C++17 shared failed:\n{}",
         String::from_utf8_lossy(&cxx_shared.stderr)
     );
-    let run_shared = Command::new(&cpp_shared).output().expect("run C++17 shared");
+    let run_shared = Command::new(&cpp_shared)
+        .output()
+        .expect("run C++17 shared");
     assert_eq!(run_shared.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&run_shared.stdout).trim(),

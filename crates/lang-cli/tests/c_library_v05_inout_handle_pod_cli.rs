@@ -191,7 +191,9 @@ fn cli_v05_inout_string_handle_and_mixed_pod_out() {
         "C11 static link failed:\n{}",
         String::from_utf8_lossy(&cc_static.stderr)
     );
-    let run_ok = Command::new(&c_static_exe).output().expect("run C11 static");
+    let run_ok = Command::new(&c_static_exe)
+        .output()
+        .expect("run C11 static");
     assert_eq!(run_ok.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&run_ok.stdout).trim(),
@@ -238,7 +240,9 @@ fn cli_v05_inout_string_handle_and_mixed_pod_out() {
         .output()
         .expect("compile C11 shared");
     assert!(cc_shared.status.success());
-    let run_shared = Command::new(&c_shared_exe).output().expect("run C11 shared");
+    let run_shared = Command::new(&c_shared_exe)
+        .output()
+        .expect("run C11 shared");
     assert_eq!(run_shared.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&run_shared.stdout).trim(),

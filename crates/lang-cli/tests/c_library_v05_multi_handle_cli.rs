@@ -200,7 +200,9 @@ fn cli_v05_multiple_opaque_handles_and_symbol_whitelist() {
         .output()
         .expect("compile C11 static");
     assert!(cc_static.status.success());
-    let run_static = Command::new(&c_static_exe).output().expect("run C11 static");
+    let run_static = Command::new(&c_static_exe)
+        .output()
+        .expect("run C11 static");
     assert_eq!(run_static.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&run_static.stdout).trim(),
