@@ -1,8 +1,16 @@
 package koven.collections
 
-// 纯 Koven 通用集合试点：UnionFind、Deque<T>、IntMinHeap、IntMaxHeap、
-// BitSet、IntRingBuffer、Stack<T>、Queue<T>、IntFenwickTree、
-// IntLruCache 与 IntSegmentTree。
+// 纯 Koven 通用集合：
+// - 已通用化：Deque<T>、Stack<T>、Queue<T>、RingBuffer<T>、MinHeap<T: Comparable>、MaxHeap<T: Comparable>
+// - 天然非泛型：UnionFind（0..n-1 节点编号）、BitSet（Long 位图）
+// - 当前保持具体类型（V1 边界/缺陷登记）：
+//   * IntLruCache：V1 已有 `K: Hashable`，但不蕴含 `Copyable`；`put` 同时存入 Map 与淘汰 List 触发 L0133，
+//     且 `MoveOnly` 的 V 无法由 `get` 拷贝返回拥有值。
+//   * IntSegmentTree：泛型 `SegmentTree<T>` 若在字段中存储 `combine: (T, T) -> T` 会触发 L0145
+//     （ADR-0034/ADR-0054 明确延后字段/容器函数值存储），且无约束 `T` 索引读出触发 L0136。
+//   * IntFenwickTree：需要 `0` / `+` / `-` 算术/群上界，V1 暂无对应约束。
+//   * MinHeap/MaxHeap 暂不提供 `peek(): T?`：因 `String` 为 `MoveOnly`，`this.data[0]` 读出触发 L0136，
+//     需 borrow-return 或 `Copyable` 双上界后补齐。
 // 不申请任何 runtime intrinsic 授权，仅在用户源引用 `koven.collections` 时按需加载。
 
 class UnionFind(
@@ -134,19 +142,12 @@ class Deque<T>(
 
 fun <T> deque(): Deque<T> = Deque(mutableListOf(), 0, 0)
 
-class IntMinHeap(var data: MutableList<Int>) {
+class MinHeap<T: Comparable>(var data: MutableList<T>) {
     fun size(): Int = this.data.size
 
     fun isEmpty(): Boolean = this.data.size == 0
 
-    fun peek(): Int? {
-        if (this.data.size == 0) {
-            return null
-        }
-        return this.data[0]
-    }
-
-    inout fun push(value: Int): Unit {
+    inout fun push(own value: T): Unit {
         this.data.add(value)
         var i = this.data.size - 1
         while (i > 0) {
@@ -160,7 +161,7 @@ class IntMinHeap(var data: MutableList<Int>) {
         }
     }
 
-    inout fun pop(): Int? {
+    inout fun pop(): T? {
         val n = this.data.size
         if (n == 0) {
             return null
@@ -192,21 +193,14 @@ class IntMinHeap(var data: MutableList<Int>) {
     }
 }
 
-fun intMinHeap(): IntMinHeap = IntMinHeap(mutableListOf())
+fun <T: Comparable> minHeap(): MinHeap<T> = MinHeap(mutableListOf())
 
-class IntMaxHeap(var data: MutableList<Int>) {
+class MaxHeap<T: Comparable>(var data: MutableList<T>) {
     fun size(): Int = this.data.size
 
     fun isEmpty(): Boolean = this.data.size == 0
 
-    fun peek(): Int? {
-        if (this.data.size == 0) {
-            return null
-        }
-        return this.data[0]
-    }
-
-    inout fun push(value: Int): Unit {
+    inout fun push(own value: T): Unit {
         this.data.add(value)
         var i = this.data.size - 1
         while (i > 0) {
@@ -220,7 +214,7 @@ class IntMaxHeap(var data: MutableList<Int>) {
         }
     }
 
-    inout fun pop(): Int? {
+    inout fun pop(): T? {
         val n = this.data.size
         if (n == 0) {
             return null
@@ -252,7 +246,7 @@ class IntMaxHeap(var data: MutableList<Int>) {
     }
 }
 
-fun intMaxHeap(): IntMaxHeap = IntMaxHeap(mutableListOf())
+fun <T: Comparable> maxHeap(): MaxHeap<T> = MaxHeap(mutableListOf())
 
 class BitSet(
     var words: MutableList<Long>,
@@ -343,8 +337,8 @@ fun bitSet(numBits: Int): BitSet {
     return BitSet(words, safeBits)
 }
 
-class IntRingBuffer(
-    var buf: MutableList<Int>,
+class RingBuffer<T>(
+    var buf: MutableList<T?>,
     var head: Int,
     var len: Int
 ) {
@@ -356,49 +350,49 @@ class IntRingBuffer(
 
     fun isFull(): Boolean = this.len == this.buf.size
 
-    fun peek(): Int? {
-        if (this.len == 0) {
-            return null
-        }
-        return this.buf[this.head]
-    }
-
-    inout fun push(value: Int): Boolean {
+    inout fun push(own value: T): Boolean {
         val cap = this.buf.size
         if (this.len == cap) {
             return false
         }
         val idx = (this.head + this.len) % cap
-        this.buf[idx] = value
+        val _ = replace(&this.buf[idx], value)
         this.len = this.len + 1
         return true
     }
 
-    inout fun pop(): Int? {
+    inout fun pop(): T? {
         if (this.len == 0) {
             return null
         }
-        val v = this.buf[this.head]
+        val v = replace(&this.buf[this.head], null)
         this.head = (this.head + 1) % this.buf.size
         this.len = this.len - 1
         return v
     }
 
     inout fun clear(): Unit {
+        val cap = this.buf.size
+        var i = 0
+        while (i < this.len) {
+            val idx = (this.head + i) % cap
+            val _ = replace(&this.buf[idx], null)
+            i = i + 1
+        }
         this.head = 0
         this.len = 0
     }
 }
 
-fun intRingBuffer(capacity: Int): IntRingBuffer {
+fun <T> ringBuffer(capacity: Int): RingBuffer<T> {
     val safeCap = if (capacity < 0) 0 else capacity
-    var buf: MutableList<Int> = mutableListOf()
+    var buf: MutableList<T?> = mutableListOf()
     var i = 0
     while (i < safeCap) {
-        buf.add(0)
+        buf.add(null)
         i = i + 1
     }
-    return IntRingBuffer(buf, 0, 0)
+    return RingBuffer(buf, 0, 0)
 }
 
 class Stack<T>(var data: MutableList<T>) {

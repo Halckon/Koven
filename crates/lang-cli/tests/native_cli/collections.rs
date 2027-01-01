@@ -51,13 +51,14 @@ fun main(): Unit {
 }
 
 #[test]
-fn int_min_and_max_heaps_pop_in_order_and_handle_empty() {
+fn min_and_max_heaps_support_int_and_string_comparable_types() {
     assert_both_native_entries(
-        r#"import koven.collections.intMinHeap
-import koven.collections.intMaxHeap
+        r#"import koven.collections.MinHeap
+import koven.collections.minHeap
+import koven.collections.MaxHeap
+import koven.collections.maxHeap
 fun main(): Unit {
-    var minH = intMinHeap()
-    val emptyPeek = minH.peek() ?: -1
+    var minH: MinHeap<Int> = minHeap<Int>()
     val emptyPop = minH.pop() ?: -1
     minH.push(5)
     minH.push(2)
@@ -65,21 +66,31 @@ fun main(): Unit {
     minH.push(1)
     minH.push(2)
     minH.push(3)
-    val minTop = minH.peek() ?: -1
-    println("${emptyPeek} ${emptyPop} ${minTop} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.isEmpty()}")
+    println("${emptyPop} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.pop() ?: -1} ${minH.isEmpty()}")
 
-    var maxH = intMaxHeap()
+    var minS: MinHeap<String> = minHeap<String>()
+    minS.push("pear")
+    minS.push("apple")
+    minS.push("banana")
+    println("${minS.pop() ?: "-"} ${minS.pop() ?: "-"} ${minS.pop() ?: "-"}")
+
+    var maxH: MaxHeap<Int> = maxHeap<Int>()
     maxH.push(5)
     maxH.push(2)
     maxH.push(8)
     maxH.push(1)
     maxH.push(8)
     maxH.push(3)
-    val maxTop = maxH.peek() ?: -1
-    println("${maxTop} ${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.isEmpty()}")
+    println("${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.pop() ?: -1} ${maxH.isEmpty()}")
+
+    var maxS: MaxHeap<String> = maxHeap<String>()
+    maxS.push("pear")
+    maxS.push("apple")
+    maxS.push("banana")
+    println("${maxS.pop() ?: "-"} ${maxS.pop() ?: "-"} ${maxS.pop() ?: "-"}")
 }
 "#,
-        b"-1 -1 1 1 2 2 3 5 8 -1 true\n8 8 8 5 3 2 1 -1 true\n",
+        b"-1 1 2 2 3 5 8 -1 true\napple banana pear\n8 8 5 3 2 1 -1 true\npear banana apple\n",
     );
 }
 
@@ -110,24 +121,32 @@ fun main(): Unit {
 }
 
 #[test]
-fn int_ring_buffer_wraps_rejects_full_and_clears() {
+fn ring_buffer_wraps_rejects_full_clears_and_drops_move_only() {
     assert_both_native_entries(
-        r#"import koven.collections.intRingBuffer
+        r#"import koven.collections.RingBuffer
+import koven.collections.ringBuffer
+class Token(val id: Int) {
+    deinit() { println("D${this.id}") }
+}
 fun main(): Unit {
-    var rb = intRingBuffer(3)
+    var rb: RingBuffer<Int> = ringBuffer<Int>(3)
     val p1 = rb.push(10)
     val p2 = rb.push(20)
     val p3 = rb.push(30)
     val p4 = rb.push(40)
     val a = rb.pop() ?: -1
     val p5 = rb.push(50)
-    println("${p1} ${p2} ${p3} ${p4} ${p5} ${a} ${rb.isFull()} ${rb.peek() ?: -1} ${rb.pop() ?: -1} ${rb.pop() ?: -1} ${rb.pop() ?: -1} ${rb.pop() ?: -1} ${rb.isEmpty()}")
-    val _ = rb.push(99)
-    rb.clear()
-    println("${rb.size()} ${rb.isEmpty()} ${rb.capacity()}")
+    println("${p1} ${p2} ${p3} ${p4} ${p5} ${a} ${rb.isFull()} ${rb.pop() ?: -1} ${rb.pop() ?: -1} ${rb.pop() ?: -1} ${rb.pop() ?: -1} ${rb.isEmpty()}")
+
+    var rbt: RingBuffer<Token> = ringBuffer<Token>(2)
+    val ok1 = rbt.push(Token(1))
+    val ok2 = rbt.push(Token(2))
+    val ok3 = rbt.push(Token(3))
+    rbt.clear()
+    println("${ok1} ${ok2} ${ok3} ${rbt.size()} ${rbt.isEmpty()} ${rbt.capacity()}")
 }
 "#,
-        b"true true true false true 10 true 20 20 30 50 -1 true\n0 true 3\n",
+        b"true true true false true 10 true 20 30 50 -1 true\nD3\nD1\nD2\ntrue true false 0 true 2\n",
     );
 }
 
