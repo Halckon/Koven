@@ -11,6 +11,7 @@ pub(super) enum Variant {
     Original,
     Renamed,
     Reversed,
+    ExplicitLedger,
 }
 impl Variant {
     pub(super) fn worker_name(self) -> &'static str {
@@ -23,7 +24,7 @@ impl Variant {
 
     pub(super) fn prepare(self, source: &str) -> String {
         match self {
-            Self::Original => source.to_owned(),
+            Self::Original | Self::ExplicitLedger => source.to_owned(),
             Self::Renamed => source
                 .replace("pick", "choose")
                 .replace("val l =", "val first =")

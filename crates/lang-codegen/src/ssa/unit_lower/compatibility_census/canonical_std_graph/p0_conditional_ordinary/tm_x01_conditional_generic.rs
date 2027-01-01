@@ -1,6 +1,7 @@
 //! TM-X01: source-aware original CLI probes for actual ordinary Float and String
 //! specialization. First lowering errors retain their original source span.
 use super::super::*;
+mod explicit_ledger;
 mod r08_caller;
 use crate::ssa::{refine::route_gate_trace, unit_lower::lower_owned_unit_with_entry};
 use lang_frontend::{
@@ -232,6 +233,7 @@ fn inspect(
         ordinary.deferred()
     );
     assert!(ordinary.diagnostics().is_empty());
+    assert!(variant != Variant::ExplicitLedger || ordinary.deferred().is_empty());
     let owned = if ordinary.deferred().is_empty() {
         ordinary.validate().expect("ordinary ownership product")
     } else {
@@ -251,6 +253,18 @@ fn inspect(
     };
     let product = owned.ownership();
     assert!(product.diagnostics().is_empty() && product.deferred().is_empty());
+    if variant == Variant::ExplicitLedger {
+        assert!(explicit);
+        explicit_ledger::assert_facts(
+            input.parsed(),
+            names.names(),
+            typed.types(),
+            product,
+            pick_span,
+            control,
+            pick.id(),
+        );
+    }
     let conditional = product.conditional_owners();
     if variant == Variant::Reversed {
         r08_caller::assert_reversed_custody(conditional, product.drops(), control, roots);
@@ -458,6 +472,9 @@ fn inspect(
             crate::llvm::render_verified_program_with_entry(&program, entry)
                 .expect("actual ordinary LLVM");
             println!("actual SSA/LLVM verified; native not run (observation only)");
+            if variant == Variant::ExplicitLedger {
+                explicit_ledger::log_physical(&program, entry, pick_span, main_span, &routes);
+            }
             if caller_ledger {
                 r08_caller::log_tape(&program, entry, main_span);
             }
