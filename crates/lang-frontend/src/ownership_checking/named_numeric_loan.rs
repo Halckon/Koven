@@ -29,14 +29,14 @@ pub fn named_numeric_loan_result(
     typed: &CompilationUnitTypes,
     ty: UnitTypeId,
 ) -> Option<NamedNumericLoanResult> {
-    if typed.copyability(ty) != Copyability::Copyable {
-        return None;
-    }
-    match typed.types().get(ty)? {
-        UnitTypeKind::Builtin(BuiltinType::Long) => Some(NamedNumericLoanResult::Long),
-        UnitTypeKind::Builtin(BuiltinType::Float) => Some(NamedNumericLoanResult::Float),
-        _ => None,
-    }
+    // Only intrinsic scalar candidates are relevant. Do not recursively
+    // query the capability of unrelated nominal/nullable return types.
+    let result = match typed.types().get(ty)? {
+        UnitTypeKind::Builtin(BuiltinType::Long) => NamedNumericLoanResult::Long,
+        UnitTypeKind::Builtin(BuiltinType::Float) => NamedNumericLoanResult::Float,
+        _ => return None,
+    };
+    (typed.copyability(ty) == Copyability::Copyable).then_some(result)
 }
 
 /// Actual authored callee identity and bounded syntax, not a receipt.
