@@ -981,3 +981,17 @@ fun main(): Unit {
         b"true true true 3 true 1 3 hi\n",
     );
 }
+
+#[test]
+fn unit_elvis_println_interpolation_allows_literals_and_grouped_names() {
+    assert_both_native_entries(
+        r#"
+fun f(u: Unit?, x: Int): Unit = u ?: println("${1} ${(x)}")
+fun main(): Unit {
+    f(null, 7)
+    f(Unit, 9)
+}
+"#,
+        b"1 7\n",
+    );
+}
