@@ -672,7 +672,6 @@ fn certified_lexical_int_writer_wrapper_runs_single_and_project() {
 /// Exact former limitation source; its execution, not build success alone,
 /// is the prerequisite to retiring the matching tutorial/manifest row.
 #[test]
-#[ignore = "explicit raw known-limitation closure native acceptance"]
 fn captured_mutating_closure_original_tutorial_runs_single_and_project() {
     assert_both_native_entries(
         r#"fun main(): Unit { var c = 0
