@@ -200,3 +200,30 @@ fun f(flag: Boolean): Int {
             .expect("temporary container element Elvis LLVM verifies");
     }
 }
+
+#[test]
+fn copyable_elvis_allows_diverging_elvis_field_read_rhs() {
+    for source in [
+        r#"
+class R(val id: Int)
+fun f(n: Int?, own a: R?): Int = n ?: (a ?: return -1).id
+"#,
+        r#"
+value class V(val id: Int)
+fun f(n: Int?, a: V?): Int = n ?: (a ?: return -1).id
+"#,
+        r#"
+class R(val id: Int)
+fun f(n: Int?, own a: R?): Int {
+    val x = n ?: (a ?: return -1).id
+    return x + 1
+}
+"#,
+    ] {
+        let (program, refined) = route(source);
+        assert!(refined, "expected Refine route for:\n{source}");
+        let program = program.expect("copyable Elvis with diverging RHS Elvis lowers to SSA");
+        crate::llvm::render_verified_program(&program)
+            .expect("copyable Elvis with diverging RHS Elvis LLVM verifies");
+    }
+}

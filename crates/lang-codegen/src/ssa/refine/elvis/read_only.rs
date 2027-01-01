@@ -65,6 +65,18 @@ fn reads(
         } => next(*operand, false),
         Expression::Binary {
             left,
+            operator: BinaryOperator::Elvis,
+            right,
+            ..
+        } if inputs
+            .typed
+            .expression_falls_through(UnitExpressionId::new(inputs.source_unit, *right))
+            == Some(false) =>
+        {
+            next(*left, borrowed)
+        }
+        Expression::Binary {
+            left,
             operator,
             right,
             ..
