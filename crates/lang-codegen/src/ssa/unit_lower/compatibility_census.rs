@@ -51,6 +51,7 @@ mod r06_projection_factory;
 mod rcb_result_lexical;
 mod read_then_clear_nested;
 mod receiver_prefix_exit;
+mod result_read_elvis;
 mod result_temporary_borrow;
 mod shadowed_debug;
 mod spec1424_nested_key;
