@@ -380,7 +380,15 @@ fn inspect(rooted: bool) {
         if from_same_producer(caller, EntityId::Value(v), EntityId::Value(*actual)) {
             return true;
         }
-        caller.instructions.iter().any(|row| row.results == [EntityId::Value(v)] && matches!(row.operation, Operation::RootPlaceTake{owner,place:actual_place} if actual_place==*place && from_same_producer(caller,EntityId::Value(owner),EntityId::Value(*actual))))
+        caller.instructions.iter().any(|row| {
+            let [result @ EntityId::Value(_)] = row.results.as_slice() else {
+                return false;
+            };
+            matches!(row.operation, Operation::RootPlaceTake { owner, place: actual_place }
+                if from_same_producer(caller,EntityId::Place(actual_place),EntityId::Place(*place))
+                    && from_same_producer(caller,EntityId::Value(owner),EntityId::Value(*actual)))
+                && from_same_producer(caller, EntityId::Value(v), *result)
+        })
     };
     assert_owner_retirement(caller, end, same_owner);
     println!(
