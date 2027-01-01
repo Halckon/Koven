@@ -18,6 +18,7 @@ mod file;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(in crate::llvm) use file::ALLOCATION_FAILED as FILE_ALLOCATION_FAILED;
 pub(crate) use file::EXIT_MARKER_VARIABLE;
+pub(in crate::llvm) use file::{PROCESS_ARGC, PROCESS_ARGV};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod net;
 pub(crate) mod string;
@@ -176,7 +177,13 @@ impl<'ctx> RuntimeAbi<'ctx> {
                     write,
                     StandardStream::Descriptor,
                 )?;
-                file::FileRuntime::define(context, llvm, size_type, descriptor_write)
+                file::FileRuntime::define(
+                    context,
+                    llvm,
+                    size_type,
+                    descriptor_write,
+                    requirements.needs_process_arguments,
+                )
             })
             .transpose()?;
         #[cfg(any(target_os = "macos", target_os = "linux"))]

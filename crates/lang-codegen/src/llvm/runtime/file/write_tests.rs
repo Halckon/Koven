@@ -25,8 +25,14 @@ fn file_write_classifies_write_errno_before_closing() {
         None,
     );
     let helper = |stream| stdout_write::define(&context, &llvm, size, write, stream).unwrap();
-    let files = FileRuntime::define(&context, &llvm, size, helper(StandardStream::Descriptor))
-        .expect("file runtime");
+    let files = FileRuntime::define(
+        &context,
+        &llvm,
+        size,
+        helper(StandardStream::Descriptor),
+        false,
+    )
+    .expect("file runtime");
     llvm.get_function("fstat")
         .unwrap()
         .as_global_value()

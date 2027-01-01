@@ -1,8 +1,8 @@
-# Koven v0.108：程序入口、Runtime 与标准库
+# Koven v0.109：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.108） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.109） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.108 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.109 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -80,7 +80,7 @@ fun main(args: Array<String>): Result<Unit, E> { ... }
   文件内 `private` 候选保持可选；不复用 project 的 public/internal 筛选来缩窄单文件入口。
 - `main(args)` 收到不含可执行文件名的命令行参数，保持原顺序。native wrapper 拥有新建的
   `Array<String>`，在 entry 调用期间建立 Borrow，并在返回后按逆序析构；源平台参数不能转换
-  为合法 UTF-8 时，在调用 Koven entry 前形成 operational failure，不以替换字符静默改写。
+  为合法 UTF-8 时，在调用 Koven entry 前形成 operational failure，不以替换字符静默改写；该预检不检查 argv[0]，原始 argv[0] 与当前工作目录经[进程调用名与工作目录](#进程调用名与工作目录)查询。
 - 退出码：返回 `Unit` 或 `Ok(Unit)` 时为 `0`。返回 `Err(e)` 时，先写出未写出的标准输出，再向
   stderr 写 `error: ` 加 `e.toString()` 加换行，然后析构 `e`，退出码为 `1`；写 stderr 失败时忽略。
   `error()`/abort 按 [Abort 输出合同](09-nullability-errors.md#abort-输出合同) 以 SIGABRT 终止。
@@ -89,7 +89,7 @@ fun main(args: Array<String>): Result<Unit, E> { ... }
 
 ### 进程退出 `koven.system.exitProcess`
 
-`koven.system` 提供 `fun exitProcess(status: Int): Nothing`（v0.90）与只读的 [`getenv`](#标准流信息与环境变量)（v0.107），均须显式 import（如 `import koven.system.exitProcess`），不自动进入内建环境。
+`koven.system` 提供 `fun exitProcess(status: Int): Nothing`（v0.90）、只读的 [`getenv`](#标准流信息与环境变量)（v0.107）与 [`invocationName`、`currentDirectory`](#进程调用名与工作目录)（v0.109），均须显式 import（如 `import koven.system.exitProcess`），不自动进入内建环境。
 
 - 调用立即结束整个进程，可在任意线程调用，结果类型 `Nothing`，不返回。
 - 不运行任何 Koven 析构或 `deinit`，不隐式 join 其他线程（与 abort 相同；线程一节“函数返回时线程都已结束”只约束正常返回），不关闭用户资源，也不额外刷新输出；本库标准输出无库缓冲，已写出的字节不受影响。这不等于句柄泄漏：  进程结束后描述符与内存由操作系统回收。
@@ -579,6 +579,9 @@ EINTR 自动重试，File 不产生 Interrupted。`writeBytes` 和 `writeText` �
 `stdin`、`stdout`、`stderr` 各提供（v0.107）`info(): Result<StreamInfo, IoError>` 与 `isTerminal(): Boolean`，只读查询继承的描述符，不公开描述符数字，不关闭或改变标准流。`info` 对描述符读取一次元信息，失败（如该流已关闭）返回 Other，`operation` 为 `"stdin.info"`、`"stdout.info"` 或 `"stderr.info"`，`path = null`。`koven.io.StreamKind` 公开 File、Directory、Pipe、Terminal、CharacterDevice、Socket、Other 七个 case，Terminal 是宿主 isatty 认可的字符设备。普通 MoveOnly class `StreamInfo(kind: StreamKind, size: Long?, position: Long?, blockSize: Long?)` 提供同名公开只读字段与普通构造器：`size` 只对 File 为宿主文件大小（总大小，不扣除继承的读取位置），`position` 只对 File 为查询时的当前偏移（宿主拒绝定位时为 null），`blockSize` 为宿主报告的正块大小，没有时为 null，不伪造固定值；其余字段为 null，用户构造的值不受这些约束。字段是查询时的快照。`isTerminal()` 只看宿主 isatty，不读环境变量，任何失败都为 false。
 
 `koven.system.getenv(name: String): Result<String?, IoError>`（v0.107）以 Borrow 读取 name，只读取进程当前环境：变量不存在返回 null，空值返回空 String，值不是严格 UTF-8 时返回 InvalidEncoding，不替换字节；name 为空、含 `=` 或 NUL 时返回 InvalidInput，不访问宿主。错误的 `operation` 为 `"getenv"`，`path = null`。Koven 不提供修改环境的接口。
+
+#### 进程调用名与工作目录
+`koven.system.invocationName(): Result<String?, IoError>`（v0.109）返回进程启动时 native 入口收到的原始 argv[0]：调用者交给 exec 的写法原样保留（裸名、相对或绝对路径、符号链接别名或任意自定义名称），不取 basename、不按 PATH 查找、不解析链接，既不是可执行文件的真实路径，也不是工作目录。`main(args)` 的 args 仍不含它。argc 为 0、argv[0] 为空指针，或进程不是由 Koven native 入口启动（如 C 库导出被宿主程序调用）时返回 null；argv[0] 为空串时返回空 String。argv[0] 不是严格 UTF-8 时返回 InvalidEncoding，不替换字节，也不影响进入 entry；超出 String 长度上限时返回 LimitExceeded。每次调用返回新的独立 owner。`kovenc run` 下它是 kovenc 生成的临时可执行文件路径，形态不作承诺。`koven.system.currentDirectory(): Result<String, IoError>`（v0.109）返回宿主 getcwd 报告的当前工作目录绝对路径（符号链接通常已解析），不读取 `PWD` 环境变量，不做规范化，不预设路径长度上限。工作目录已被删除等宿主失败按[宿主原因表](#便利文件读写)分类（ENOENT 为 NotFound）；不是严格 UTF-8 时返回 InvalidEncoding；超出 String 长度上限时返回 LimitExceeded。Koven 不提供修改工作目录、查询可执行文件路径或其他进程信息的接口。两者错误的 `operation` 分别为 `"invocationName"` 与 `"currentDirectory"`，`path = null`。它们与 `getenv` 在同一份标准源：只在用户源引用其中任一名称（精确导入、别名导入或限定名）或通配导入 `koven.system` 时加载，并带上 `koven.io`。
 
 #### 文件元数据与目录创建
 

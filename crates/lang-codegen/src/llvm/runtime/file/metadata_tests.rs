@@ -26,7 +26,7 @@ fn metadata_and_directory_create_follow_the_host_contract() {
     );
     let helper = stdout_write::define(&context, &llvm, size, write, StandardStream::Descriptor)
         .expect("descriptor write helper");
-    let files = FileRuntime::define(&context, &llvm, size, helper).expect("file runtime");
+    let files = FileRuntime::define(&context, &llvm, size, helper, false).expect("file runtime");
     for native in ["fstatat", "fstat", "mkdir"] {
         llvm.get_function(native)
             .unwrap_or_else(|| panic!("missing {native}"))
