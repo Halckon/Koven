@@ -142,6 +142,7 @@ mod generic_return_census {
         )
         .unwrap();
 
+        let mut failures = Vec::new();
         for label in ["single", "project"] {
             let checked = if label == "single" {
                 run([OsStr::new("check"), single.as_os_str()])
@@ -152,9 +153,12 @@ mod generic_return_census {
                     manifest.as_os_str(),
                 ])
             };
-            assert_eq!(checked.status.code(), Some(0), "{label} FE: {checked:?}");
-            assert!(checked.stderr.is_empty(), "{label} FE: {checked:?}");
-            println!("{label} FE passed");
+            println!("{label} FE: {checked:?}");
+            if checked.status.code() != Some(0) || !checked.stderr.is_empty() {
+                failures.push(format!("{label} FE: {checked:?}"));
+                println!("{label} build/CG and native not run: FE failed");
+                continue;
+            }
 
             let executable = directory.join(format!("{label}-exe").as_str());
             let built = if label == "single" {
@@ -175,20 +179,35 @@ mod generic_return_census {
                     executable.as_os_str(),
                 ])
             };
-            assert_eq!(built.status.code(), Some(0), "{label} build/CG: {built:?}");
-            assert!(
-                built.stdout.is_empty() && built.stderr.is_empty(),
-                "{label} build/CG: {built:?}"
-            );
-            assert!(executable.is_file(), "{label} build produced no executable");
-            println!("{label} build/CG passed");
+            println!("{label} build/CG: {built:?}");
+            if built.status.code() != Some(0)
+                || !built.stdout.is_empty()
+                || !built.stderr.is_empty()
+                || !executable.is_file()
+            {
+                failures.push(format!(
+                    "{label} build/CG: {built:?}; executable exists: {}",
+                    executable.is_file()
+                ));
+                println!("{label} native not run: build/CG failed");
+                continue;
+            }
 
             let native = bounded_iteration_run::run(&executable);
-            assert_eq!(native.status.code(), Some(0), "{label} native: {native:?}");
-            assert_eq!(native.stdout, expected, "{label} native: {native:?}");
-            assert!(native.stderr.is_empty(), "{label} native: {native:?}");
-            println!("{label} native passed");
+            println!("{label} native: {native:?}");
+            if native.status.code() != Some(0)
+                || native.stdout != expected
+                || !native.stderr.is_empty()
+            {
+                failures.push(format!(
+                    "{label} native: {native:?}; expected stdout {expected:?}"
+                ));
+            }
         }
+        assert!(
+            failures.is_empty(),
+            "TM05a delivery failures: {failures:#?}"
+        );
     }
 
     fn scalar(definition: &str, ty: &str, left: &str, right: &str) {
@@ -274,13 +293,20 @@ fun <T> pick(flag: Boolean, own a: T, own b: T): T {
 }
 fun main(): Unit { val r = pick<String>(false, "left", "right"); println(r) }
 "#;
+        let mut failures = Vec::new();
         for (label, checked) in ["single", "project"]
             .into_iter()
             .zip(run_single_and_project("check", program))
         {
+            println!("{label} FE negative: {checked:?}");
             let stderr = String::from_utf8_lossy(&checked.stderr);
-            assert_eq!(checked.status.code(), Some(1), "{label}: {checked:?}");
-            assert!(stderr.contains("error[L0131]"), "{label}: {stderr}");
+            if checked.status.code() != Some(1) || !stderr.contains("error[L0131]") {
+                failures.push(format!("{label}: {checked:?}"));
+            }
         }
+        assert!(
+            failures.is_empty(),
+            "TM05a L0131 negative failures: {failures:#?}"
+        );
     }
 }
