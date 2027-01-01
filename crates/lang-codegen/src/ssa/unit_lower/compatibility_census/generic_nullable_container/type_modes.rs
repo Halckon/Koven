@@ -92,6 +92,85 @@ fn check(
     };
     let p_span = span(nullable, &provider);
     let q_span = span(entry, consumer);
+    // The original source oracle is unchanged. Only the alpha-rename case
+    // derives the terminal token from its actual authored formal and verifies
+    // the initializer reference before using the same exact source-slice test.
+    let present_spelling = if renamed {
+        use lang_frontend::{
+            name_resolution::{SymbolKind, UnitReferenceTarget},
+            parser::{Expression, Item, NameMarker, ParameterModeMarker},
+            type_checking::ParameterMode,
+        };
+        let declaration_row = &names.names().index().declarations()[nullable.index()];
+        let signature = typed
+            .types()
+            .signatures()
+            .declaration(nullable)
+            .unwrap()
+            .callable()
+            .unwrap();
+        let [checked_formal] = signature.parameters() else {
+            panic!("one actual formal");
+        };
+        let formal_symbol = checked_formal.symbol().unwrap();
+        let provider_unit = declaration_row.source_unit();
+        assert_eq!(formal_symbol.source_unit(), provider_unit);
+        assert_eq!(checked_formal.mode(), ParameterMode::Value);
+        let source_names = &names.names().source_units()[provider_unit.index()];
+        assert_eq!(source_names.source_unit(), provider_unit);
+        let symbol = &source_names.resolution().symbols()[formal_symbol.symbol().index()];
+        assert_eq!(symbol.id(), formal_symbol.symbol());
+        assert_eq!(symbol.kind(), SymbolKind::ValueParameter);
+        assert!(!symbol.is_synthetic());
+        let ast = provider.ast();
+        let Item::Function { parameters, .. } =
+            ast.items().get(declaration_row.root()).unwrap().payload()
+        else {
+            panic!("actual provider declaration");
+        };
+        let [authored_formal] = parameters.as_slice() else {
+            panic!("sole authored formal");
+        };
+        let NameMarker::Present(marker) = authored_formal.name else {
+            panic!("actual formal marker");
+        };
+        assert!(matches!(
+            authored_formal.mode_marker,
+            Some(ParameterModeMarker::Own(_))
+        ));
+        assert_eq!(checked_formal.span(), authored_formal.span);
+        assert_eq!(symbol.span(), marker);
+        assert_eq!(marker.source_id(), p_src);
+        let formal_name = sources.slice(marker).unwrap();
+        assert_eq!(formal_name, "seed");
+        let present_prefix = "val present: T? = ";
+        let present_spelling = format!("{present_prefix}{formal_name}");
+        let provider_text = sources.slice(p_span).unwrap();
+        assert_eq!(provider_text.matches(&present_spelling).count(), 1);
+        let start =
+            p_span.start() + provider_text.find(&present_spelling).unwrap() + present_prefix.len();
+        let initializer = one(
+            ast.expressions().iter().filter_map(|(_, node)| {
+                (matches!(node.payload(), Expression::Name)
+                    && node.span().source_id() == p_src
+                    && node.span().start() == start
+                    && node.span().end() == start + formal_name.len())
+                .then_some(node.span())
+            }),
+            "one actual initializer name",
+        );
+        let [reference] = names.names().references_at(provider_unit, initializer) else {
+            panic!("one actual initializer reference");
+        };
+        assert_eq!(
+            reference.target(),
+            &UnitReferenceTarget::Symbol(formal_symbol)
+        );
+        present_spelling
+    } else {
+        "val present: T? = x".to_owned()
+    };
+
     let arena = typed.types().types();
     let inner = if let Some(builtin) = builtin {
         arena.builtin(builtin).unwrap()
@@ -290,7 +369,7 @@ fn check(
     let wrap = one(
         worker.instructions.iter().filter(|row| {
             matches!(row.operation, Operation::NullableWrap { .. })
-                && within(&sources, p_span, "val present: T? = x", &row.origin)
+                && within(&sources, p_span, &present_spelling, &row.origin)
         }),
         "actual present initializer",
     );
