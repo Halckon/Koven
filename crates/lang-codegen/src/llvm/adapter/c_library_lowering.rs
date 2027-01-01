@@ -150,7 +150,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     }
                     CParamPassing::StringView
                     | CParamPassing::ScalarSliceView
-                    | CParamPassing::PodStructSliceView(_) => {
+                    | CParamPassing::PodStructSliceView(_)
+                    | CParamPassing::CallbackFn(_) => {
                         param_types.push(ptr_type.into());
                         param_types.push(size_type.into());
                     }
@@ -232,7 +233,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     }
                     CParamPassing::StringView
                     | CParamPassing::ScalarSliceView
-                    | CParamPassing::PodStructSliceView(_) => {
+                    | CParamPassing::PodStructSliceView(_)
+                    | CParamPassing::CallbackFn(_) => {
                         if let Some(ptr_param) = wrapper.get_nth_param(phys_idx) {
                             ptr_param.set_name(&format!("{}_ptr", param.name));
                         }
@@ -315,6 +317,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
 
             // Emit all entry allocas before any runtime-check branches so every `alloca`
             // remains strictly in the entry block (`stack_slot::require_entry_slots`).
+            let mut cb_ctx_slots: Vec<Option<PointerValue<'ctx>>> =
+                Vec::with_capacity(export.parameters.len());
             let mut param_slots: Vec<Option<PointerValue<'ctx>>> =
                 Vec::with_capacity(export.parameters.len());
             for param in &export.parameters {
@@ -371,6 +375,18 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             builder.build_alloca(slot_ty, &format!("{}_slot", param.name))?;
                         param_slots.push(Some(slot));
                     }
+                    CParamPassing::CallbackFn(_) => {
+                        let ctx_ty = self.context.struct_type(&[ptr_type.into(), ptr_type.into()], false);
+                        cb_ctx_slots.resize(param_slots.len(), None);
+                        cb_ctx_slots.push(Some(builder.build_alloca(ctx_ty, &format!("{}_cb_ctx", param.name))?));
+                        param_slots.push(if param.internal_shared_slot {
+                            let ssa_ty = param.ssa_type.ok_or_else(|| LlvmAdapterError::Build("missing SSA callback type".into()))?;
+                            Some(builder.build_alloca(self.type_map.basic_type(ssa_ty)?, &format!("{}_slot", param.name))?)
+                        } else {
+                            None
+                        });
+                        continue;
+                    }
                     CParamPassing::PodStructConstPtr(_) => {
                         if !param.internal_shared_slot {
                             param_slots.push(None);
@@ -387,6 +403,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 }
             }
 
+            cb_ctx_slots.resize(export.parameters.len(), None);
             let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> =
                 Vec::with_capacity(export.parameters.len());
             let mut inout_writebacks: Vec<(
@@ -751,67 +768,32 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             &param.name,
                         ));
                     }
-                    CParamPassing::OpaqueHandlePtr(_) => {
-                        let raw_ptr = wrapper
-                            .get_nth_param(phys_arg_idx)
-                            .expect("wrapper OpaqueHandlePtr parameter")
-                            .into_pointer_value();
-                        phys_arg_idx += 1;
-                        let is_null =
-                            builder.build_is_null(raw_ptr, &format!("{}_is_null", param.name))?;
-                        self.runtime.abort_if(
+                    CParamPassing::CallbackFn(cb_idx) => {
+                        let c_fn_ptr = wrapper.get_nth_param(phys_arg_idx).expect("cb fn").into_pointer_value();
+                        let user_data = wrapper.get_nth_param(phys_arg_idx + 1).expect("cb data").into_pointer_value();
+                        phys_arg_idx += 2;
+                        let ctx_slot = cb_ctx_slots[idx].expect("CallbackFn always has ctx_slot");
+                        let arg = self.lower_callback_param(
                             &builder,
                             wrapper,
-                            is_null,
+                            (cb_idx, &export_plan.callbacks[cb_idx], export.target),
+                            (c_fn_ptr, user_data, ctx_slot, param_slots[idx]),
                             &param.name,
-                            AbortMessage::Text("null handle passed to C ABI parameter"),
                         )?;
-                        let slot = param_slots[idx]
-                            .expect("OpaqueHandlePtr always has an entry stack slot");
-                        builder.build_store(slot, raw_ptr)?;
-                        call_args.push(slot.into());
+                        call_args.push(arg);
+                    }
+                    CParamPassing::OpaqueHandlePtr(_) => {
+                        let raw_ptr = wrapper.get_nth_param(phys_arg_idx).expect("handle").into_pointer_value();
+                        phys_arg_idx += 1;
+                        let slot = param_slots[idx].expect("OpaqueHandlePtr slot");
+                        call_args.push(self.lower_opaque_handle_param(&builder, wrapper, raw_ptr, slot, &param.name)?);
                     }
                     CParamPassing::OpaqueHandleInOutPtr(_) => {
-                        let handle_ptr_ptr = wrapper
-                            .get_nth_param(phys_arg_idx)
-                            .expect("wrapper OpaqueHandleInOutPtr parameter")
-                            .into_pointer_value();
+                        let pp = wrapper.get_nth_param(phys_arg_idx).expect("inout handle").into_pointer_value();
                         phys_arg_idx += 1;
-                        let pp_is_null = builder
-                            .build_is_null(handle_ptr_ptr, &format!("{}_pp_is_null", param.name))?;
-                        self.runtime.abort_if(
-                            &builder,
-                            wrapper,
-                            pp_is_null,
-                            &format!("{}_pp", param.name),
-                            AbortMessage::Text("null inout handle pointer passed to C ABI parameter"),
-                        )?;
-                        let loaded_handle = builder
-                            .build_load(
-                                ptr_type,
-                                handle_ptr_ptr,
-                                &format!("{}_in_handle", param.name),
-                            )?
-                            .into_pointer_value();
-                        let h_is_null = builder
-                            .build_is_null(loaded_handle, &format!("{}_is_null", param.name))?;
-                        self.runtime.abort_if(
-                            &builder,
-                            wrapper,
-                            h_is_null,
-                            &param.name,
-                            AbortMessage::Text("null inout handle passed to C ABI parameter"),
-                        )?;
-                        let slot = param_slots[idx]
-                            .expect("OpaqueHandleInOutPtr always has an entry stack slot");
-                        builder.build_store(slot, loaded_handle)?;
-                        call_args.push(slot.into());
-                        inout_writebacks.push((
-                            handle_ptr_ptr,
-                            slot,
-                            InOutWritebackKind::OpaqueHandle,
-                            &param.name,
-                        ));
+                        let slot = param_slots[idx].expect("OpaqueHandleInOutPtr slot");
+                        call_args.push(self.lower_opaque_handle_inout_param(&builder, wrapper, pp, slot, &param.name)?);
+                        inout_writebacks.push((pp, slot, InOutWritebackKind::OpaqueHandle, &param.name));
                     }
                 }
             }

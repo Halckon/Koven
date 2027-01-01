@@ -295,6 +295,8 @@ pub enum CParamPassing {
     OpaqueHandlePtr(usize),
     /// Exclusive non-null opaque handle (`Koven_T *argN`) for `inout h: T`.
     OpaqueHandleInOutPtr(usize),
+    /// Read-only synchronous borrowed callback (`ret (*argN_fn)(..., void *user_data), void *argN_data`).
+    CallbackFn(usize),
 }
 
 /// Physical C ABI representation of one argument slot.
@@ -322,6 +324,10 @@ pub enum CSlotKind {
     SizeT,
     /// Non-null pointer to output byte length (`size_t *`).
     MutableSizeTPtr,
+    /// Non-null synchronous callback function pointer indexed into `callbacks`.
+    CallbackFnPtr(usize),
+    /// Opaque caller context pointer (`void *`) forwarded to a callback.
+    UserDataPtr,
 }
 
 /// One physical argument slot mapped from a logical parameter.
@@ -578,6 +584,8 @@ pub struct CLibraryExportPlan {
     pub pod_structs: Vec<CPodStructDef>,
     /// Opaque heap-class handle definitions referenced by `exports`.
     pub opaque_handles: Vec<COpaqueHandleDef>,
+    /// Read-only synchronous callback signatures referenced by `exports`.
+    pub callbacks: Vec<CCallbackSignature>,
     /// Ordered, validated C export plans.
     pub exports: Vec<CFnAbiPlan>,
 }
@@ -634,6 +642,7 @@ impl CLibraryExportPlan {
             target,
             pod_structs: Vec::new(),
             opaque_handles: Vec::new(),
+            callbacks: Vec::new(),
             exports,
         })
     }
@@ -783,6 +792,12 @@ impl CLibraryExportPlan {
         !self.opaque_handles.is_empty()
     }
 
+    /// Returns true if any exported signature uses a read-only synchronous callback.
+    #[must_use]
+    pub fn has_callback(&self) -> bool {
+        !self.callbacks.is_empty()
+    }
+
     /// Returns SSA `HeapOwner` type ids that require `koven.drop.t*` for `<T>_free`.
     pub(crate) fn opaque_handle_drop_types(&self) -> BTreeSet<SsaTypeId> {
         self.opaque_handles.iter().map(|h| h.ssa_type).collect()
@@ -800,6 +815,7 @@ impl CLibraryExportPlan {
             || self.has_scalar_slice_view()
             || self.has_pod_struct()
             || self.has_opaque_handle()
+            || self.has_callback()
     }
 
     /// Returns true if any C export wrapper needs the non-null empty-view sentinel.
@@ -827,6 +843,7 @@ impl CLibraryExportPlan {
         self.pod_structs
             .iter()
             .any(|pod| pod.has_bool_field(&self.pod_structs))
+            || self.callbacks.iter().any(CCallbackSignature::needs_stdbool)
             || self.exports.iter().any(|export| {
                 export
                     .parameters
@@ -922,6 +939,8 @@ impl fmt::Display for CAbiError {
 
 impl std::error::Error for CAbiError {}
 
+#[path = "c_abi_callback.rs"]
+mod callback;
 #[path = "c_abi_classify.rs"]
 mod classify;
 #[path = "c_abi_handle.rs"]
@@ -936,6 +955,7 @@ mod symbols;
 pub(crate) use classify::plan_c_library_exports_by_id_with_meta;
 #[cfg(test)]
 pub(crate) use classify::{classify_c_fn_abi, plan_c_library_exports};
+pub use callback::{CCallbackParam, CCallbackSignature};
 pub use handle::COpaqueHandleDef;
 pub(crate) use handle::extract_opaque_handle_metadata;
 pub(crate) use pod::extract_pod_struct_metadata;

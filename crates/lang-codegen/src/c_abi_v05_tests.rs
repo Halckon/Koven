@@ -442,3 +442,65 @@ fn classifier_accepts_opaque_handle_and_renders_typedef_and_free() {
         "unexpected error: {err:?}"
     );
 }
+
+#[test]
+fn classifier_accepts_readonly_callback_and_renders_trampoline_contract() {
+    use crate::ssa::model::CallableSignature;
+    let mut program = Program::default();
+    let module_id = program.add_module("v05_cb");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+    let cb_ty = module.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![EntityType::Value(i32_ty)],
+            returns: vec![bool_ty],
+            never_returns: false,
+        },
+    });
+    let fn_id = module
+        .add_function("filter_int", vec![bool_ty], dummy_origin())
+        .expect("filter_int");
+    {
+        let f = module.function_mut(fn_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Value(i32_ty), EntityType::Value(cb_ty)],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[CExportSpec::renamed("filter_int", "c_filter_int")],
+    )
+    .expect("callback plan");
+    assert!(plan.has_callback());
+    assert!(plan.uses_bool());
+    assert!(plan.needs_runtime_abort());
+    let header = plan.render_c_header("KOVEN_V05_CB_H");
+    assert!(header.contains("#include <stdbool.h>"), "{header}");
+    assert!(
+        header.contains(
+            "KOVEN_API bool c_filter_int(int32_t arg0, bool (*arg1_fn)(int32_t, void *user_data), void *arg1_data);"
+        ),
+        "{header}"
+    );
+    assert!(
+        header.contains(
+            "non-null synchronous borrowed callback (must not escape, bool-normalized)"
+        ),
+        "{header}"
+    );
+}

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::{
-    CFnAbiPlan, CLibraryExportPlan, COpaqueHandleDef, CParamPassing, CPodFieldType, CPodStructDef,
+    CCallbackSignature, CFnAbiPlan, CLibraryExportPlan, COpaqueHandleDef, CParamPassing, CPodFieldType, CPodStructDef,
     CResultPlan, symbols,
 };
 
@@ -112,6 +112,7 @@ impl CFnAbiPlan {
         &self,
         pod_structs: &[CPodStructDef],
         opaque_handles: &[COpaqueHandleDef],
+        callbacks: &[CCallbackSignature],
     ) -> Option<String> {
         let mut notes: Vec<String> = Vec::new();
         for param in &self.parameters {
@@ -207,6 +208,18 @@ impl CFnAbiPlan {
                         param.name, opaque_handles[idx].c_typedef
                     ));
                 }
+                CParamPassing::CallbackFn(idx) => {
+                    let cb = &callbacks[idx];
+                    let bool_note = if cb.has_bool_return() {
+                        ", bool-normalized"
+                    } else {
+                        ""
+                    };
+                    notes.push(format!(
+                        "{}: non-null synchronous borrowed callback (must not escape{bool_note})",
+                        param.name
+                    ));
+                }
             }
         }
         if self.has_inout_string() {
@@ -250,6 +263,7 @@ impl CFnAbiPlan {
         &self,
         pod_structs: &[CPodStructDef],
         opaque_handles: &[COpaqueHandleDef],
+        callbacks: &[CCallbackSignature],
     ) -> String {
         let mut typedef_names: BTreeSet<&str> =
             pod_structs.iter().map(|s| s.name.as_str()).collect();
@@ -321,6 +335,22 @@ impl CFnAbiPlan {
                 CParamPassing::OpaqueHandleInOutPtr(idx) => {
                     let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
                     format!("{} **{name}", opaque_handles[idx].c_typedef)
+                }
+                CParamPassing::CallbackFn(idx) => {
+                    let fn_name = fresh_c_param_name(
+                        &format!("{}_fn", param.name),
+                        &typedef_names,
+                        &mut used_names,
+                    );
+                    let data_name = fresh_c_param_name(
+                        &format!("{}_data", param.name),
+                        &typedef_names,
+                        &mut used_names,
+                    );
+                    format!(
+                        "{}, void *{data_name}",
+                        callbacks[idx].render_c_fn_ptr_param(&fn_name)
+                    )
                 }
             })
             .collect();
@@ -426,12 +456,12 @@ impl CLibraryExportPlan {
         }
         for export in &self.exports {
             if let Some(comment) =
-                export.render_c_contract_comment(&self.pod_structs, &self.opaque_handles)
+                export.render_c_contract_comment(&self.pod_structs, &self.opaque_handles, &self.callbacks)
             {
                 out.push_str(&comment);
                 out.push('\n');
             }
-            out.push_str(&export.render_c_prototype(&self.pod_structs, &self.opaque_handles));
+            out.push_str(&export.render_c_prototype(&self.pod_structs, &self.opaque_handles, &self.callbacks));
             out.push('\n');
         }
         out.push_str("\n#ifdef __cplusplus\n}\n#endif\n\n");

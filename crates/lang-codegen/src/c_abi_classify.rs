@@ -12,6 +12,7 @@ use super::CExportSpec;
 use super::{
     AbiFamily, CAbiError, CArgExtension, CFnAbiPlan, CLibraryExportPlan, CParamPassing, CParamPlan,
     CPhysicalSlot, CResultPlan, CScalarType, CSlotKind, CTarget,
+    callback::{CCallbackSignature, classify_callback_signature},
     handle::{COpaqueHandleMeta, COpaqueHandleRegistry},
     pod::{CPodStructMeta, CPodStructRegistry},
     validate_c_export_symbol_name,
@@ -60,7 +61,16 @@ pub(crate) fn classify_c_fn_abi(
 ) -> Result<CFnAbiPlan, CAbiError> {
     let mut pods = CPodStructRegistry::new(None);
     let mut handles = COpaqueHandleRegistry::new(None);
-    classify_c_fn_abi_with_registries(target, module, function, export_name, &mut pods, &mut handles)
+    let mut callbacks = Vec::new();
+    classify_c_fn_abi_with_registries(
+        target,
+        module,
+        function,
+        export_name,
+        &mut pods,
+        &mut handles,
+        &mut callbacks,
+    )
 }
 
 /// Classifies a single SSA function under the C ABI contract, registering POD structs and opaque handles.
@@ -71,6 +81,7 @@ fn classify_c_fn_abi_with_registries(
     export_name: &str,
     pods: &mut CPodStructRegistry<'_>,
     handles: &mut COpaqueHandleRegistry<'_>,
+    callbacks: &mut Vec<CCallbackSignature>,
 ) -> Result<CFnAbiPlan, CAbiError> {
     validate_c_export_symbol_name(export_name)?;
 
@@ -336,6 +347,51 @@ fn classify_c_fn_abi_with_registries(
             });
             continue;
         }
+        if let SsaTypeKind::CallableView { signature } = kind {
+            if is_exclusive_loan {
+                return Err(CAbiError::UnsupportedParameter {
+                    export_name: export_name.to_owned(),
+                    index,
+                    reason: "inout callback parameters are excluded from C ABI; pass as read-only borrowed callback",
+                });
+            }
+            let cb_sig = match classify_callback_signature(module, signature, true) {
+                Ok(sig) => sig,
+                Err(reason) => {
+                    return Err(CAbiError::UnsupportedParameter {
+                        export_name: export_name.to_owned(),
+                        index,
+                        reason,
+                    });
+                }
+            };
+            let cb_index = callbacks.len();
+            callbacks.push(cb_sig);
+            let fn_slot = CPhysicalSlot {
+                logical_index: index,
+                physical_index: next_physical_index,
+                kind: CSlotKind::CallbackFnPtr(cb_index),
+                extension: CArgExtension::None,
+            };
+            let data_slot = CPhysicalSlot {
+                logical_index: index,
+                physical_index: next_physical_index + 1,
+                kind: CSlotKind::UserDataPtr,
+                extension: CArgExtension::None,
+            };
+            next_physical_index += 2;
+            parameters.push(CParamPlan {
+                logical_index: index,
+                name: format!("arg{index}"),
+                ty: None,
+                passing: CParamPassing::CallbackFn(cb_index),
+                extension: CArgExtension::None,
+                physical_slots: vec![fn_slot, data_slot],
+                internal_shared_slot: is_shared_loan,
+                ssa_type: Some(ty_id),
+            });
+            continue;
+        }
         if matches!(kind, SsaTypeKind::HeapOwner { boxed: false, .. }) {
             if !is_shared_loan && !is_exclusive_loan {
                 return Err(CAbiError::UnsupportedParameter {
@@ -591,6 +647,7 @@ pub(crate) fn plan_c_library_exports_by_id_with_meta(
     let mut exports = Vec::with_capacity(bindings.len());
     let mut pods = CPodStructRegistry::new(pod_meta);
     let mut handles = COpaqueHandleRegistry::new(handle_meta);
+    let mut callbacks = Vec::new();
 
     for &(function_id, export_name) in bindings {
         if !seen_exports.insert(export_name) {
@@ -606,6 +663,7 @@ pub(crate) fn plan_c_library_exports_by_id_with_meta(
             export_name,
             &mut pods,
             &mut handles,
+            &mut callbacks,
         )?;
         exports.push(plan);
     }
@@ -630,6 +688,7 @@ pub(crate) fn plan_c_library_exports_by_id_with_meta(
         target,
         pod_structs,
         opaque_handles,
+        callbacks,
         exports,
     })
 }
@@ -649,6 +708,7 @@ pub(crate) fn plan_c_library_exports(
     let mut exports = Vec::with_capacity(specs.len());
     let mut pods = CPodStructRegistry::new(None);
     let mut handles = COpaqueHandleRegistry::new(None);
+    let mut callbacks = Vec::new();
 
     for spec in specs {
         if !seen_exports.insert(spec.export_name.as_str()) {
@@ -666,6 +726,7 @@ pub(crate) fn plan_c_library_exports(
             &spec.export_name,
             &mut pods,
             &mut handles,
+            &mut callbacks,
         )?;
         exports.push(plan);
     }
@@ -690,6 +751,7 @@ pub(crate) fn plan_c_library_exports(
         target,
         pod_structs,
         opaque_handles,
+        callbacks,
         exports,
     })
 }
