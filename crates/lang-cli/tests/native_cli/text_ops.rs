@@ -77,3 +77,53 @@ fun main(): Unit {
         b"parseInt ok\n",
     );
 }
+
+#[test]
+fn text_parse_long_handles_bounds_signs_and_errors_in_both_entries() {
+    assert_both_native_entries(
+        r#"import koven.text.ParseError
+import koven.text.parseLong
+
+fun expectLong(text: String, expected: Long): Unit {
+    val r = parseLong(text)
+    when (r) {
+        is Ok -> if (r.success != expected) { error("wrong long value") }
+        is Err -> error("expected long ok")
+    }
+}
+
+fun expectLongErr(text: String, code: Int): Unit {
+    val r = parseLong(text)
+    when (r) {
+        is Ok -> error("expected long err")
+        is Err -> {
+            val problem = r.error
+            when (problem) {
+                is ParseError.InvalidDigit -> if (problem.offset != code) { error("wrong offset") }
+                ParseError.MissingDigits -> if (code != -1) { error("wrong missing") }
+                ParseError.OutOfRange -> if (code != -2) { error("wrong range") }
+            }
+        }
+    }
+}
+
+fun main(): Unit {
+    expectLong("0", 0L)
+    expectLong("+007", 7L)
+    expectLong("-0", 0L)
+    expectLong("9223372036854775807", 9223372036854775807L)
+    expectLong("-9223372036854775808", -9223372036854775807L - 1L)
+    expectLongErr("", -1)
+    expectLongErr("+", -1)
+    expectLongErr("-", -1)
+    expectLongErr(" 1", 0)
+    expectLongErr("1 ", 1)
+    expectLongErr("+-1", 1)
+    expectLongErr("9223372036854775808", -2)
+    expectLongErr("-9223372036854775809", -2)
+    println("parseLong ok")
+}
+"#,
+        b"parseLong ok\n",
+    );
+}
