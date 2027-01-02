@@ -87,7 +87,11 @@ impl<'ctx> Natives<'ctx> {
             ),
         )?;
         #[cfg(target_os = "linux")]
-        let syscall_fn = declare(llvm, "syscall", int.fn_type(&[self.long.into()], true))?;
+        let syscall_fn = declare(
+            llvm,
+            "syscall",
+            self.long.fn_type(&[self.long.into()], true),
+        )?;
 
         let function = self.function(
             llvm,
@@ -161,21 +165,24 @@ impl<'ctx> Natives<'ctx> {
             )?
             .into_int_value();
         #[cfg(target_os = "linux")]
-        let status_excl = self
-            .call(
-                b,
-                syscall_fn,
-                &[
-                    self.long.const_int(libc::SYS_renameat2 as u64, true).into(),
-                    self.constant(AT_FDCWD).into(),
-                    c_from.into(),
-                    self.constant(AT_FDCWD).into(),
-                    c_to.into(),
-                    self.int.const_int(RENAME_NOREPLACE as u64, false).into(),
-                ],
-                "status_excl",
-            )?
-            .into_int_value();
+        let status_excl = {
+            let raw = self
+                .call(
+                    b,
+                    syscall_fn,
+                    &[
+                        self.long.const_int(libc::SYS_renameat2 as u64, true).into(),
+                        self.constant(AT_FDCWD).into(),
+                        c_from.into(),
+                        self.constant(AT_FDCWD).into(),
+                        c_to.into(),
+                        self.int.const_int(RENAME_NOREPLACE as u64, false).into(),
+                    ],
+                    "status_excl_raw",
+                )?
+                .into_int_value();
+            b.build_int_truncate(raw, int, "status_excl")?
+        };
         b.build_unconditional_branch(check)?;
 
         b.position_at_end(check);
