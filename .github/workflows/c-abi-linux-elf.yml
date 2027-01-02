@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'crates/lang-codegen/src/c_abi*.rs'
+      - 'crates/lang-codegen/src/llvm/adapter/c_import_i1*.rs'
       - 'crates/lang-codegen/src/llvm/adapter/c_library_*.rs'
       - 'crates/lang-codegen/src/llvm/adapter/module_lowering.rs'
       - 'crates/lang-codegen/src/llvm/runtime.rs'
@@ -22,6 +23,7 @@ on:
       - main
     paths:
       - 'crates/lang-codegen/src/c_abi*.rs'
+      - 'crates/lang-codegen/src/llvm/adapter/c_import_i1*.rs'
       - 'crates/lang-codegen/src/llvm/adapter/c_library_*.rs'
       - 'crates/lang-codegen/src/llvm/adapter/module_lowering.rs'
       - 'crates/lang-codegen/src/llvm/runtime.rs'
@@ -73,6 +75,8 @@ jobs:
           shared-key: ubuntu-26.04-x86_64-rust-1.96.0-llvm-21.1.8-${{ hashFiles('Cargo.lock', 'scripts/verify_ci_toolchain_image.sh') }}
       - name: Run lang-codegen C ABI unit tests
         run: cargo test --locked -p lang-codegen --lib c_abi
+      - name: Run lang-codegen I1 scalar C-import prototype tests on Linux ELF
+        run: cargo test --locked -p lang-codegen --lib c_import_i1
       - name: Run all C library CLI integration tests on Linux ELF
         run: |
           set -euo pipefail
@@ -116,7 +120,7 @@ jobs:
           test -f "$so"
           nm -D --defined-only "$so"
           exports="$(nm -D --defined-only "$so" \
-            | awk '$2 !~ /^[Uuw]$/ { print $3 }' \
+            | awk '$2 !~ /^[Uuw]$/ && !($2 == "A" && $3 == "KOVEN_ABI_0_1") { print $3 }' \
             | sed 's/@@.*$//' \
             | grep -Ev '^(__bss_start|_edata|_end|_init|_fini)$' \
             | sort -u)"
