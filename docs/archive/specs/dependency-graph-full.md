@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1319 份）"]
+subgraph Garchive["已完成（archive，1320 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1327,6 +1327,7 @@ subgraph Garchive["已完成（archive，1319 份）"]
   S1594["S1594<br/>文件读取流 FileSource 与宿主信息"]
   S1595["S1595<br/>IO-S3 文件元数据与目录创建"]
   S1597["S1597<br/>IO-S4A 稳定错误原因与可等待的标准输入"]
+  S1598["S1598<br/>IO-S4B 文件路径操作、同一句柄读写与 #1052 File 部分的审查修复"]
   S1600["S1600<br/>进程调用名与当前工作目录（SYS-02）"]
 end
 subgraph Gactive["现行 active"]
@@ -3151,9 +3152,13 @@ S1549 --> S1550
 S1590 --> S1591
 S1593 --> S1595
 S1593 --> S1597
+S1593 --> S1598
 S1594 --> S1595
 S1594 --> S1597
+S1594 --> S1598
 S1595 --> S1597
+S1595 --> S1598
+S1597 --> S1598
 ```
 
 ## 节点链接
@@ -4478,6 +4483,7 @@ S1595 --> S1597
 | SPEC-1594 | archive | [1594-file-source-and-host-info.md](1594-file-source-and-host-info.md) |
 | SPEC-1595 | archive | [1595-io-s3-file-metadata-and-directories.md](1595-io-s3-file-metadata-and-directories.md) |
 | SPEC-1597 | archive | [1597-io-s4a-error-reasons-and-awaitable-stdin.md](1597-io-s4a-error-reasons-and-awaitable-stdin.md) |
+| SPEC-1598 | archive | [1598-io-s4b-path-mutation-and-handle-io.md](1598-io-s4b-path-mutation-and-handle-io.md) |
 | SPEC-1600 | archive | [1600-process-invocation-name-and-current-directory.md](1600-process-invocation-name-and-current-directory.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

@@ -347,23 +347,20 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     vec![view.bytes().into(), view.length().into()],
                 )
             }
-            FileCall::MappingSize { slot } => {
-                (files.mapping_size, vec![self.int_value(slot)?.into()])
-            }
             FileCall::MappingReadSlice {
-                slot,
+                handle,
                 offset,
                 count,
-            } => (
-                files.mapping_read_slice,
-                vec![
-                    self.int_value(slot)?.into(),
-                    self.int_value(offset)?.into(),
-                    self.int_value(count)?.into(),
-                ],
-            ),
-            FileCall::MappingClose { slot } => {
-                (files.mapping_close, vec![self.int_value(slot)?.into()])
+            } => {
+                let descriptor = self.loaned_descriptor(handle, &name)?;
+                (
+                    files.mapping_read_slice,
+                    vec![
+                        descriptor.into(),
+                        self.int_value(offset)?.into(),
+                        self.int_value(count)?.into(),
+                    ],
+                )
             }
             FileCall::Adopt { .. } => {
                 return Err(LlvmAdapterError::Build("file.adopt lowered twice".into()));

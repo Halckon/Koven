@@ -313,6 +313,18 @@ impl<'ctx> Natives<'ctx> {
                 "capacity",
             )?
             .into_int_value();
+        // offset + 读取长度不越过 Long 上限（否则宿主报 EINVAL）；offset 为上限时以 0 字节询问宿主，
+        // 可定位对象得到 EOF，不可定位对象仍得到 ESPIPE。
+        let room = b.build_int_sub(long.const_int(i64::MAX as u64, false), offset, "room")?;
+        let room = b.build_int_truncate_or_bit_cast(room, size, "room_size")?;
+        let request = b
+            .build_select(
+                b.build_int_compare(IntPredicate::ULT, room, capacity, "near_limit")?,
+                room,
+                capacity,
+                "request",
+            )?
+            .into_int_value();
         let buffer = self
             .call(b, self.malloc, &[capacity.into()], "buffer")?
             .into_pointer_value();
@@ -332,7 +344,7 @@ impl<'ctx> Natives<'ctx> {
                 &[
                     descriptor.into(),
                     buffer.into(),
-                    capacity.into(),
+                    request.into(),
                     offset.into(),
                 ],
                 "count",

@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1598：IO-S4B 删除、改名、排他创建与同一句柄的定位读和 sync](1598-io-s4b-path-mutation-and-handle-io.md)。
 - [SPEC-1597：IO-S4A 稳定错误原因与可等待的标准输入](1597-io-s4a-error-reasons-and-awaitable-stdin.md)。
 - [SPEC-1600：进程调用名与当前工作目录（SYS-02）](1600-process-invocation-name-and-current-directory.md)。
 - [SPEC-1595：IO-S3 文件元数据与目录创建](1595-io-s3-file-metadata-and-directories.md)。

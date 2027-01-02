@@ -189,9 +189,9 @@ fun main() {
          Directory.list Other LinkLoop\n\
          long-link: File.readText Other NameTooLong | File.metadata Other NameTooLong | ok | \
          File.source Other NameTooLong | Directory.list Other NameTooLong\n\
-         dir: File.readText Other IsDirectory | ok | ok | File.source Other Unspecified | ok\n\
+         dir: File.readText Other IsDirectory | ok | ok | File.source Other IsDirectory | ok\n\
          File.writeText NotFound NotADirectory\n\
-         Directory.createAll Other Unspecified\n\
+         Directory.createAll Other AlreadyExists\n\
          Directory.create NotFound NotADirectory\n\
          File.sync Other LinkLoop\n",
         "",
@@ -219,7 +219,7 @@ fun main() {
         plain,
         0,
         "File.writeText InvalidInput Unspecified\nFile.readBytes LimitExceeded Unspecified\n\
-         Directory.create Other Unspecified\nmanual Other WouldBlock manual: message\n",
+         Directory.create Other AlreadyExists\nmanual Other WouldBlock manual: message\n",
         "",
     );
 }

@@ -161,19 +161,13 @@ impl Builder<'_, '_> {
             }
             // STD-MAP：只读 FileMapping 原语。
             (FileOperation::MappingOpen, [path]) => FileCall::MappingOpen { path: *path },
-            (FileOperation::MappingSize, [slot]) => FileCall::MappingSize {
-                slot: self.text_index_slot(*slot, span)?,
-            },
-            (FileOperation::MappingReadSlice, [slot, offset, count]) => {
+            (FileOperation::MappingReadSlice, [handle, offset, count]) => {
                 FileCall::MappingReadSlice {
-                    slot: self.text_index_slot(*slot, span)?,
+                    handle: *handle,
                     offset: self.text_index_slot(*offset, span)?,
                     count: self.text_index_slot(*count, span)?,
                 }
             }
-            (FileOperation::MappingClose, [slot]) => FileCall::MappingClose {
-                slot: self.text_index_slot(*slot, span)?,
-            },
             _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
         })
     }
