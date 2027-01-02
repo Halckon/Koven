@@ -267,6 +267,128 @@ impl<'ctx> Natives<'ctx> {
         Ok(function)
     }
 
+    /// STD-B2：`i64 koven.file.read_chunk_at(i64 fd, i64 offset, i32 limit)`：使用 POSIX `pread`
+    /// 在指定偏移读取一次，不改变顺序读偏移；EINTR 重试，EOF 返回 [`END_OF_INPUT`]，
+    /// 失败返回负分类码（含 `ESPIPE` -> `NOT_SEEKABLE`）。调用方保证 `offset >= 0 && limit > 0`。
+    pub(super) fn define_read_chunk_at(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        let (int, long, size, pointer) = (self.int, self.long, self.size, self.pointer);
+        let pread = declare(
+            llvm,
+            "pread",
+            size.fn_type(
+                &[int.into(), pointer.into(), size.into(), long.into()],
+                false,
+            ),
+        )?;
+        let function = self.function(
+            llvm,
+            "koven.file.read_chunk_at",
+            long.fn_type(&[long.into(), long.into(), int.into()], false),
+        );
+        let descriptor = function.get_nth_param(0).expect("fd").into_int_value();
+        let offset = function.get_nth_param(1).expect("offset").into_int_value();
+        let limit = function.get_nth_param(2).expect("limit").into_int_value();
+        let b = &self.context.create_builder();
+        let block = |name| self.context.append_basic_block(function, name);
+        let entry = block("entry");
+        let no_buffer = block("no_buffer");
+        let attempt = block("pread_attempt");
+        let got = block("pread_some");
+        let no_progress = block("pread_no_progress");
+        let read_errno = block("pread_errno");
+        let read_failed = block("pread_failed");
+        let eof = block("eof");
+        b.position_at_end(entry);
+        let descriptor = b.build_int_truncate(descriptor, int, "fd")?;
+        let limit = b.build_int_z_extend(limit, size, "limit")?;
+        let cap = size.const_int(CHUNK_LIMIT, false);
+        let capacity = b
+            .build_select(
+                b.build_int_compare(IntPredicate::ULT, limit, cap, "small")?,
+                limit,
+                cap,
+                "capacity",
+            )?
+            .into_int_value();
+        let buffer = self
+            .call(b, self.malloc, &[capacity.into()], "buffer")?
+            .into_pointer_value();
+        b.build_conditional_branch(
+            b.build_is_null(buffer, "buffer_failed")?,
+            no_buffer,
+            attempt,
+        )?;
+        b.position_at_end(no_buffer);
+        self.return_status(b, self.constant(ALLOCATION_FAILED))?;
+
+        b.position_at_end(attempt);
+        let count = self
+            .call(
+                b,
+                pread,
+                &[
+                    descriptor.into(),
+                    buffer.into(),
+                    capacity.into(),
+                    offset.into(),
+                ],
+                "count",
+            )?
+            .into_int_value();
+        let positive =
+            b.build_int_compare(IntPredicate::SGT, count, size.const_zero(), "positive")?;
+        b.build_conditional_branch(positive, got, no_progress)?;
+
+        b.position_at_end(no_progress);
+        let failed = b.build_int_compare(IntPredicate::SLT, count, size.const_zero(), "failed")?;
+        b.build_conditional_branch(failed, read_errno, eof)?;
+        b.position_at_end(read_errno);
+        let errno = self.errno_value(b)?;
+        let interrupted =
+            b.build_int_compare(IntPredicate::EQ, errno, self.constant(libc::EINTR), "eintr")?;
+        b.build_conditional_branch(interrupted, attempt, read_failed)?;
+        b.position_at_end(read_failed);
+        let status = self.classify(b, errno)?;
+        self.call_void(b, self.free, &[buffer.into()])?;
+        self.return_status(b, status)?;
+
+        b.position_at_end(eof);
+        self.call_void(b, self.free, &[buffer.into()])?;
+        self.return_status(b, self.constant(END_OF_INPUT))?;
+
+        b.position_at_end(got);
+        let short = b.build_int_compare(IntPredicate::ULT, count, capacity, "short")?;
+        let shrink = block("shrink");
+        let deliver = block("deliver");
+        b.build_conditional_branch(short, shrink, deliver)?;
+        b.position_at_end(shrink);
+        let shrunk = self
+            .call(b, self.realloc, &[buffer.into(), count.into()], "shrunk")?
+            .into_pointer_value();
+        let kept = b
+            .build_select(
+                b.build_is_null(shrunk, "shrink_failed")?,
+                buffer,
+                shrunk,
+                "kept",
+            )?
+            .into_pointer_value();
+        b.build_unconditional_branch(deliver)?;
+        b.position_at_end(deliver);
+        let data = b.build_phi(self.pointer, "data")?;
+        data.add_incoming(&[(&buffer, got), (&kept, shrink)]);
+        self.return_buffer_handle(
+            b,
+            function,
+            data.as_basic_value().into_pointer_value(),
+            count,
+        )?;
+        Ok(function)
+    }
+
     pub(super) fn define_stream_info(
         &self,
         llvm: &LlvmModule<'ctx>,

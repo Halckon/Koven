@@ -47,6 +47,7 @@ private fun stderrInfoReason(status: Long): IoErrorReason {
     if (status == -16L) { return IoErrorReason.NameTooLong }
     if (status == -17L) { return IoErrorReason.WouldBlock }
     if (status == -18L) { return IoErrorReason.BadHandle }
+    if (status == -19L) { return IoErrorReason.NotSeekable }
     return IoErrorReason.Unspecified
 }
 

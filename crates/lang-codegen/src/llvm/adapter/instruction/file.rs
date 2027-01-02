@@ -148,6 +148,25 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     vec![descriptor.into(), self.int_value(limit)?.into()],
                 )
             }
+            FileCall::SourceReadAt {
+                handle,
+                offset,
+                limit,
+            } => {
+                let descriptor = self.loaned_descriptor(handle, &name)?;
+                (
+                    files.read_chunk_at,
+                    vec![
+                        descriptor.into(),
+                        self.int_value(offset)?.into(),
+                        self.int_value(limit)?.into(),
+                    ],
+                )
+            }
+            FileCall::SinkSync { handle } => {
+                let descriptor = self.loaned_descriptor(handle, &name)?;
+                (files.sink_sync, vec![descriptor.into()])
+            }
             FileCall::StdinReadBytes { limit } => (
                 files.read_chunk,
                 vec![
@@ -220,6 +239,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 | FileCall::SinkOpen { .. }
                 | FileCall::SourceOpen { .. }
                 | FileCall::SourceRead { .. }
+                | FileCall::SourceReadAt { .. }
                 | FileCall::StdinReadBytes { .. }
                 | FileCall::StreamInfo { .. }
                 | FileCall::EnvironmentRead { .. }

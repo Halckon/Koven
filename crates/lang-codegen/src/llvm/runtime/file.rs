@@ -52,6 +52,8 @@ const NAME_TOO_LONG: i32 = -16;
 pub(in crate::llvm) const WOULD_BLOCK: i32 = -17;
 /// EBADF：句柄本身不可用于该操作（已关闭、或方向不符，如读只写端）。
 const BAD_HANDLE: i32 = -18;
+/// ESPIPE：句柄不支持定位读（如管道、FIFO、套接字）。
+const NOT_SEEKABLE: i32 = -19;
 /// 分配失败；调用点据此 Abort（见 `adapter/instruction/file.rs`）。
 pub(in crate::llvm) const ALLOCATION_FAILED: i32 = -6;
 /// 读取缓冲的初始容量；随后按需倍增，不按上限一次性分配。
@@ -87,6 +89,8 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     /// 环境变量（见 [`source`]）。
     pub(in crate::llvm) source_open: FunctionValue<'ctx>,
     pub(in crate::llvm) read_chunk: FunctionValue<'ctx>,
+    pub(in crate::llvm) read_chunk_at: FunctionValue<'ctx>,
+    pub(in crate::llvm) sink_sync: FunctionValue<'ctx>,
     pub(in crate::llvm) stream_info: FunctionValue<'ctx>,
     pub(in crate::llvm) stream_is_terminal: FunctionValue<'ctx>,
     /// SPEC-1597：标准流的可读就绪等待（见 [`ready`]）。
@@ -188,6 +192,8 @@ impl<'ctx> FileRuntime<'ctx> {
             close: natives.define_close(llvm)?,
             source_open: natives.define_source_open(llvm)?,
             read_chunk: natives.define_read_chunk(llvm)?,
+            read_chunk_at: natives.define_read_chunk_at(llvm)?,
+            sink_sync: natives.define_sink_sync(llvm)?,
             stream_info: natives.define_stream_info(llvm, stream_is_terminal)?,
             stream_is_terminal,
             stream_wait_readable: natives.define_stream_wait_readable(llvm)?,
@@ -281,6 +287,11 @@ impl<'ctx> Natives<'ctx> {
             (denied, PERMISSION_DENIED, "denied_status"),
             (blocked, WOULD_BLOCK, "blocked_status"),
             (is(libc::EBADF, "ebadf")?, BAD_HANDLE, "bad_handle_status"),
+            (
+                is(libc::ESPIPE, "espipe")?,
+                NOT_SEEKABLE,
+                "not_seekable_status",
+            ),
             (is(libc::ELOOP, "eloop")?, LINK_LOOP, "loop_status"),
             (
                 is(libc::ENAMETOOLONG, "enametoolong")?,

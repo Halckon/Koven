@@ -85,6 +85,49 @@ impl<'ctx> Natives<'ctx> {
         Ok(function)
     }
 
+    /// STD-B2：`i32 koven.file.sink_sync(i64 fd)`：对已打开写描述符调用 `fsync`，EINTR 重试；
+    /// 返回 0 或负分类码，不关闭描述符。
+    pub(super) fn define_sink_sync(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        let (int, long) = (self.int, self.long);
+        let fsync = declare(llvm, "fsync", int.fn_type(&[int.into()], false))?;
+        let function = self.function(
+            llvm,
+            "koven.file.sink_sync",
+            int.fn_type(&[long.into()], false),
+        );
+        let descriptor = function.get_nth_param(0).expect("fd").into_int_value();
+        let b = &self.context.create_builder();
+        let block = |name| self.context.append_basic_block(function, name);
+        let entry = block("entry");
+        let attempt = block("fsync_attempt");
+        let check = block("fsync_errno");
+        let failed = block("fsync_failed");
+        let done = block("fsync_done");
+        b.position_at_end(entry);
+        let descriptor = b.build_int_truncate(descriptor, int, "fd")?;
+        b.build_unconditional_branch(attempt)?;
+        b.position_at_end(attempt);
+        let synced = self
+            .call(b, fsync, &[descriptor.into()], "synced")?
+            .into_int_value();
+        let error = b.build_int_compare(IntPredicate::NE, synced, self.constant(0), "error")?;
+        b.build_conditional_branch(error, check, done)?;
+        b.position_at_end(check);
+        let errno = self.errno_value(b)?;
+        let interrupted =
+            b.build_int_compare(IntPredicate::EQ, errno, self.constant(libc::EINTR), "eintr")?;
+        b.build_conditional_branch(interrupted, attempt, failed)?;
+        b.position_at_end(failed);
+        let status = self.classify(b, errno)?;
+        b.build_return(Some(&status))?;
+        b.position_at_end(done);
+        b.build_return(Some(&self.constant(0)))?;
+        Ok(function)
+    }
+
     pub(super) fn define_close(
         &self,
         llvm: &LlvmModule<'ctx>,

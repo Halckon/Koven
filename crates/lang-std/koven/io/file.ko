@@ -53,6 +53,7 @@ private fun hostReason(status: Int): IoErrorReason {
     if (status == -16) { return IoErrorReason.NameTooLong }
     if (status == -17) { return IoErrorReason.WouldBlock }
     if (status == -18) { return IoErrorReason.BadHandle }
+    if (status == -19) { return IoErrorReason.NotSeekable }
     return IoErrorReason.Unspecified
 }
 
@@ -62,6 +63,7 @@ private fun hostOtherDescription(status: Int, own fallback: String): String {
     if (status == -16) { return "file name too long" }
     if (status == -17) { return "resource temporarily unavailable" }
     if (status == -18) { return "handle cannot be used for this operation" }
+    if (status == -19) { return "handle is not seekable" }
     return fallback
 }
 
@@ -227,6 +229,22 @@ public value class FileSource(private val handle: FileHandle, private val path: 
         return Ok(loadedChunk(chunk))
     }
 
+    // STD-B2：在同一打开描述符上按偏移定位读取（pread），不改变顺序 read 的偏移。
+    // offset 或 maxBytes 为负返回 InvalidInput；maxBytes == 0 直接返回空数组；越过 EOF 返回 null；
+    // 非可定位句柄返回 Other + IoErrorReason.NotSeekable。单次读取上限与 read 一致（1 MiB），允许短读。
+    public fun readAt(offset: Long, maxBytes: Int): Result<Array<UByte>?, IoError> {
+        if (offset < 0L || maxBytes < 0) {
+            return Err(IoError(IoErrorKind.InvalidInput, "FileSource.readAt", this.path.clone(), "offset or maxBytes is negative", IoErrorReason.Unspecified))
+        }
+        if (maxBytes == 0) { return Ok(emptyChunk()) }
+        val chunk = fileSourceReadAt(this.handle, offset, maxBytes)
+        if (chunk == -7L) { return Ok(null) }
+        if (chunk < 0L) {
+            return Err(fileStatusError(chunk.toInt(), "FileSource.readAt", this.path))
+        }
+        return Ok(loadedChunk(chunk))
+    }
+
     // SPEC-1595：fstat 打开时的同一描述符；只读借用，不移动读取位置，不按路径重新查找。
     public fun metadata(): Result<FileMetadata, IoError> =
         handleMetadata(fileHandleMetadata(this.handle), "FileSource.metadata", this.path)
@@ -263,6 +281,13 @@ public value class FileSink(private val handle: FileHandle, private val path: St
 
     // 没有库缓冲：直接成功，不调用宿主，不承诺持久化。
     public fun flush(): Result<Unit, IoError> = Ok(completeFileOperation())
+
+    // STD-B2：对实际打开的写描述符调用宿主 fsync；区别于 flush() 与 File.sync(path)。
+    public fun sync(): Result<Unit, IoError> {
+        val status = fileSinkSync(this.handle)
+        if (status == 0) { return Ok(completeFileOperation()) }
+        return Err(fileStatusError(status, "FileSink.sync", this.path))
+    }
 
     // SPEC-1595：fstat 打开时的同一描述符；大小是宿主已看到的状态。
     public fun metadata(): Result<FileMetadata, IoError> =

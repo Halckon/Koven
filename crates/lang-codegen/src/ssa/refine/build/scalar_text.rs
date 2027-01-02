@@ -700,6 +700,12 @@ impl Builder<'_, '_> {
                 handle: *handle,
                 limit: self.text_index_slot(*limit, span)?,
             },
+            (FileOperation::SourceReadAt, [handle, offset, limit]) => FileCall::SourceReadAt {
+                handle: *handle,
+                offset: self.text_index_slot(*offset, span)?,
+                limit: self.text_index_slot(*limit, span)?,
+            },
+            (FileOperation::SinkSync, [handle]) => FileCall::SinkSync { handle: *handle },
             (FileOperation::StdinReadBytes, [limit]) => FileCall::StdinReadBytes {
                 limit: self.text_index_slot(*limit, span)?,
             },

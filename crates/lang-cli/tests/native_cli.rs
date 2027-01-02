@@ -343,6 +343,9 @@ mod io_file_source;
 mod io_metadata;
 #[path = "native_cli/io_path.rs"]
 mod io_path;
+#[cfg(unix)]
+#[path = "native_cli/io_read_at_sync.rs"]
+mod io_read_at_sync;
 #[path = "native_cli/io_stderr.rs"]
 mod io_stderr;
 #[path = "native_cli/io_stdin.rs"]
