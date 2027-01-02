@@ -463,3 +463,104 @@ fn classifier_accepts_nullable_slice_view_callback_params_and_rejects_by_value()
         "{err}"
     );
 }
+
+#[test]
+fn nullable_slice_contract_notes_cover_char_and_bool_constraints() {
+    use crate::ssa::model::{Ownership, SequentialContainerKind};
+
+    let mut program = Program::default();
+    let module_id = program.add_module("v08_opt_slice_contracts");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let bool_ty = module.intern_type(SsaTypeKind::Boolean);
+    let char_ty = module.intern_type(SsaTypeKind::Char);
+    let flag_char_ty = module.intern_type(SsaTypeKind::Aggregate {
+        name: "FlagChar".to_owned(),
+        fields: vec![bool_ty, char_ty],
+        ownership: Ownership::Copyable,
+    });
+    let bools_ty = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: bool_ty,
+    });
+    let opt_bools = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: bools_ty,
+        niche: true,
+    });
+    let chars_ty = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: char_ty,
+    });
+    let opt_chars = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: chars_ty,
+        niche: true,
+    });
+    let flag_chars_ty = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: flag_char_ty,
+    });
+    let opt_flag_chars = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: flag_chars_ty,
+        niche: true,
+    });
+
+    for (name, ty) in [
+        ("f_bools", opt_bools),
+        ("f_chars", opt_chars),
+        ("f_flag_chars", opt_flag_chars),
+    ] {
+        let f_id = module
+            .add_function(name, vec![i32_ty], dummy_origin())
+            .expect("fn");
+        let f = module.function_mut(f_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: ty,
+                }],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[
+            CExportSpec::same_name("f_bools"),
+            CExportSpec::same_name("f_chars"),
+            CExportSpec::same_name("f_flag_chars"),
+        ],
+    )
+    .expect("plan");
+    assert!(plan.has_char_input());
+    let header = plan.render_c_header("KOVEN_V08_OPT_SLICE_CONTRACTS_H");
+    assert!(
+        header.contains(
+            "arg0 nullable aligned bool slice (present=false => null; present=true allows NULL+0; bytes must be 0/1)"
+        ),
+        "{header}"
+    );
+    assert!(
+        header.contains(
+            "arg0 nullable aligned Unicode scalar slice (present=false => null; present=true allows NULL+0)"
+        ),
+        "{header}"
+    );
+    assert!(
+        header.contains(
+            "arg0 nullable aligned FlagChar slice (present=false => null; present=true allows NULL+0, Unicode, bool bytes must be 0/1)"
+        ),
+        "{header}"
+    );
+}

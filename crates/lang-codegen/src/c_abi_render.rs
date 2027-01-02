@@ -167,10 +167,22 @@ impl CFnAbiPlan {
                     }
                 }
                 CParamPassing::NullableScalarSliceView => {
-                    notes.push(format!(
-                        "{} nullable aligned slice (present=false => null; present=true allows NULL+0)",
-                        param.name
-                    ));
+                    if param.ty == Some(super::CScalarType::Char) {
+                        notes.push(format!(
+                            "{} nullable aligned Unicode scalar slice (present=false => null; present=true allows NULL+0)",
+                            param.name
+                        ));
+                    } else if param.ty == Some(super::CScalarType::Bool) {
+                        notes.push(format!(
+                            "{} nullable aligned bool slice (present=false => null; present=true allows NULL+0; bytes must be 0/1)",
+                            param.name
+                        ));
+                    } else {
+                        notes.push(format!(
+                            "{} nullable aligned slice (present=false => null; present=true allows NULL+0)",
+                            param.name
+                        ));
+                    }
                 }
                 CParamPassing::PodStructConstPtr(idx) => {
                     let s = &pod_structs[idx];
@@ -210,10 +222,24 @@ impl CFnAbiPlan {
                 }
                 CParamPassing::NullablePodStructSliceView(idx) => {
                     let s = &pod_structs[idx];
-                    notes.push(format!(
-                        "{} nullable aligned {} slice (present=false => null; present=true allows NULL+0)",
-                        param.name, s.name
-                    ));
+                    match (s.has_char_field(pod_structs), s.has_bool_field(pod_structs)) {
+                        (true, true) => notes.push(format!(
+                            "{} nullable aligned {} slice (present=false => null; present=true allows NULL+0, Unicode, bool bytes must be 0/1)",
+                            param.name, s.name
+                        )),
+                        (true, false) => notes.push(format!(
+                            "{} nullable aligned {} slice (present=false => null; present=true allows NULL+0, Unicode)",
+                            param.name, s.name
+                        )),
+                        (false, true) => notes.push(format!(
+                            "{} nullable aligned {} slice (present=false => null; present=true allows NULL+0, bool bytes must be 0/1)",
+                            param.name, s.name
+                        )),
+                        (false, false) => notes.push(format!(
+                            "{} nullable aligned {} slice (present=false => null; present=true allows NULL+0)",
+                            param.name, s.name
+                        )),
+                    }
                 }
                 CParamPassing::OpaqueHandlePtr(idx) => {
                     notes.push(format!(
