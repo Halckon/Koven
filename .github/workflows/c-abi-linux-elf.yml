@@ -115,8 +115,12 @@ jobs:
           so="$work/dist/libkoven_elf_smoke.so"
           test -f "$so"
           nm -D --defined-only "$so"
-          exports="$(nm -D --defined-only "$so" | awk '{print $3}' | sed 's/@@.*$//' | grep -E '^(demo_public_add|internalHelper)$' | sort -u)"
-          printf 'Matched dynamic exports:\n%s\n' "$exports"
+          exports="$(nm -D --defined-only "$so" \
+            | awk '$2 !~ /^[Uuw]$/ { print $3 }' \
+            | sed 's/@@.*$//' \
+            | grep -Ev '^(__bss_start|_edata|_end|_init|_fini)$' \
+            | sort -u)"
+          printf 'All non-CRT dynamic exports:\n%s\n' "$exports"
           test "$exports" = "demo_public_add"
       - name: Run C11 ASan/UBSan host harness against ELF .so (host & libc boundary)
         run: |

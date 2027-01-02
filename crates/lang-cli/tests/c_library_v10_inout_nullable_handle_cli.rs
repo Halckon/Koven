@@ -1,14 +1,17 @@
 //! End-to-end CLI tests for C ABI v1.0 `inout h: T?` (nullable opaque handle inout):
 //! - Maps `inout h: T?` -> `Koven_T **argN` (`argN` non-null, `*argN` may be `NULL`)
-//! - Verifies `NULL -> NULL`, `NULL -> live`, `live -> live (mutated)`, `live -> NULL`
+//! - Verifies `NULL -> NULL`, `NULL -> live`, `live -> live (mutated)`,
+//!   `live -> new live (replacement)`, `live -> NULL`, and explicit `Counter_free`
+//! - Uses observable `deinit()` prints (`drop:<id>`) to prove each replaced, cleared,
+//!   and freed handle is destroyed **exactly once** in exact order
 //! - Verifies runtime abort on outer `argN == NULL` (`null inout handle pointer passed to C ABI parameter`)
-//! - Verifies exact shared-library exported symbol whitelist via `support/c_library.rs`
+//! - Verifies exact shared-library dynamic exported symbol whitelist via `support/c_library.rs`
 //! - Compiles and runs under strict C11 and C++17 (`-Wall -Wextra -Werror -Wpedantic`).
 
 #[path = "support/c_library.rs"]
 mod c_library_support;
 
-use c_library_support::{assert_aborted_with, exported_global_symbols};
+use c_library_support::{assert_aborted_with, exported_dynamic_symbols};
 use std::{
     collections::BTreeSet,
     fs,
@@ -58,10 +61,14 @@ fn run_kovenc(args: &[&str]) -> Output {
 }
 
 const SOURCE_KO: &str = r#"
-class Counter(var count: Int)
+class Counter(val id: Int, var count: Int) {
+    deinit() {
+        println("drop:${this.id}")
+    }
+}
 
-fun makeCounter(init: Int): Counter {
-    return Counter(init)
+fun makeCounter(id: Int, init: Int): Counter {
+    return Counter(id, init)
 }
 
 fun readCounter(c: Counter?): Int {
@@ -71,17 +78,22 @@ fun readCounter(c: Counter?): Int {
     return c.count
 }
 
-fun ensureAndBump(inout c: Counter?, delta: Int, clear: Boolean): Int {
+fun ensureAndBump(inout c: Counter?, id: Int, delta: Int, clear: Boolean): Int {
     if (clear) {
         c = null
         return -1
     }
     if (c == null) {
-        c = Counter(delta)
+        c = Counter(id, delta)
         return delta
     }
     c.count = c.count + delta
     return c.count
+}
+
+fun replaceCounter(inout c: Counter?, newId: Int, init: Int): Int {
+    c = Counter(newId, init)
+    return init
 }
 "#;
 
@@ -92,32 +104,36 @@ const C11_HOST: &str = r#"
 
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "null_pp") == 0) {
-        (void)c_ensure_and_bump(NULL, 1, false);
+        (void)c_ensure_and_bump(NULL, 0, 1, false);
         return 0;
     }
 
     Koven_Counter *h = NULL;
-    // NULL -> NULL (clear=true)
-    if (c_ensure_and_bump(&h, 10, true) != -1 || h != NULL) return 1;
+    // NULL -> NULL (clear=true): no drop
+    if (c_ensure_and_bump(&h, 0, 10, true) != -1 || h != NULL) return 1;
     if (c_read_counter(h) != -1) return 2;
 
-    // NULL -> live handle
-    if (c_ensure_and_bump(&h, 10, false) != 10 || h == NULL) return 3;
+    // NULL -> live handle id=1: no drop
+    if (c_ensure_and_bump(&h, 1, 10, false) != 10 || h == NULL) return 3;
     if (c_read_counter(h) != 10) return 4;
 
-    // live -> live (mutated)
-    if (c_ensure_and_bump(&h, 5, false) != 15 || h == NULL) return 5;
+    // live(id=1) -> live(id=1) (mutated in place): no drop
+    if (c_ensure_and_bump(&h, 1, 5, false) != 15 || h == NULL) return 5;
     if (c_read_counter(h) != 15) return 6;
 
-    // live -> NULL (old handle dropped cleanly by Koven)
-    if (c_ensure_and_bump(&h, 0, true) != -1 || h != NULL) return 7;
-    if (c_read_counter(h) != -1) return 8;
+    // live(id=1) -> new live(id=2) replacement: must drop id=1 once
+    if (c_replace_counter(&h, 2, 42) != 42 || h == NULL) return 7;
+    if (c_read_counter(h) != 42) return 8;
 
-    // Owned handle created directly, mutated via inout, then freed by C
-    Koven_Counter *owned = c_make_counter(100);
-    if (owned == NULL) return 9;
-    if (c_ensure_and_bump(&owned, 23, false) != 123 || owned == NULL) return 10;
-    if (c_read_counter(owned) != 123) return 11;
+    // live(id=2) -> NULL: must drop id=2 once
+    if (c_ensure_and_bump(&h, 0, 0, true) != -1 || h != NULL) return 9;
+    if (c_read_counter(h) != -1) return 10;
+
+    // Owned handle id=3 created directly, mutated via inout, then freed by C: must drop id=3 once
+    Koven_Counter *owned = c_make_counter(3, 100);
+    if (owned == NULL) return 11;
+    if (c_ensure_and_bump(&owned, 3, 23, false) != 123 || owned == NULL) return 12;
+    if (c_read_counter(owned) != 123) return 13;
     Counter_free(owned);
     Counter_free(NULL);
 
@@ -132,9 +148,10 @@ const CPP17_HOST: &str = r#"
 
 int main() {
     Koven_Counter *h = nullptr;
-    if (c_ensure_and_bump(&h, 7, false) != 7 || h == nullptr) return 1;
-    if (c_ensure_and_bump(&h, 3, false) != 10 || h == nullptr) return 2;
-    if (c_ensure_and_bump(&h, 0, true) != -1 || h != nullptr) return 3;
+    if (c_ensure_and_bump(&h, 10, 7, false) != 7 || h == nullptr) return 1;
+    if (c_ensure_and_bump(&h, 10, 3, false) != 10 || h == nullptr) return 2;
+    if (c_replace_counter(&h, 11, 50) != 50 || h == nullptr) return 3;
+    if (c_ensure_and_bump(&h, 0, 0, true) != -1 || h != nullptr) return 4;
     std::cout << "cpp17_v10_inout_opt_handle ok\n";
     return 0;
 }
@@ -164,6 +181,8 @@ fn cli_v10_inout_nullable_opaque_handle() {
             "readCounter:c_read_counter",
             "--export",
             "ensureAndBump:c_ensure_and_bump",
+            "--export",
+            "replaceCounter:c_replace_counter",
         ]);
         assert_eq!(
             out.status.code(),
@@ -176,7 +195,8 @@ fn cli_v10_inout_nullable_opaque_handle() {
     let header = fs::read_to_string(dist.join("v10_inout_opt_handle.h")).expect("read header");
     for expected in [
         "#include <stdbool.h>",
-        "KOVEN_API int32_t c_ensure_and_bump(Koven_Counter **arg0, int32_t arg1, bool arg2);",
+        "KOVEN_API int32_t c_ensure_and_bump(Koven_Counter **arg0, int32_t arg1, int32_t arg2, bool arg3);",
+        "KOVEN_API int32_t c_replace_counter(Koven_Counter **arg0, int32_t arg1, int32_t arg2);",
         "arg0 non-null inout nullable Koven_Counter** (*arg may be NULL)",
     ] {
         assert!(
@@ -191,17 +211,18 @@ fn cli_v10_inout_nullable_opaque_handle() {
         "so"
     };
     let shared_lib = dist.join(format!("libv10_inout_opt_handle.{shared_ext}"));
-    let syms = exported_global_symbols(&shared_lib);
+    let syms = exported_dynamic_symbols(&shared_lib);
     let expected_syms: BTreeSet<String> = [
         "Counter_free",
         "c_ensure_and_bump",
         "c_make_counter",
         "c_read_counter",
+        "c_replace_counter",
     ]
     .into_iter()
     .map(str::to_owned)
     .collect();
-    assert_eq!(syms, expected_syms, "unexpected exports: {syms:?}");
+    assert_eq!(syms, expected_syms, "unexpected dynamic exports: {syms:?}");
 
     let host_c = dir.path().join("host.c");
     fs::write(&host_c, C11_HOST).expect("write host.c");
@@ -239,7 +260,7 @@ fn cli_v10_inout_nullable_opaque_handle() {
     );
     assert_eq!(
         String::from_utf8_lossy(&run_c.stdout).trim(),
-        "c11_v10_inout_opt_handle ok"
+        "drop:1\ndrop:2\ndrop:3\nc11_v10_inout_opt_handle ok"
     );
 
     let abort_out = Command::new(&exe_c)
@@ -285,6 +306,6 @@ fn cli_v10_inout_nullable_opaque_handle() {
     assert_eq!(run_cpp.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&run_cpp.stdout).trim(),
-        "cpp17_v10_inout_opt_handle ok"
+        "drop:10\ndrop:11\ncpp17_v10_inout_opt_handle ok"
     );
 }
