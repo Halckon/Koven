@@ -171,6 +171,14 @@ public object File {
     public fun linkMetadata(path: String): Result<FileMetadata, IoError> =
         pathMetadata(path, 0, "File.linkMetadata")
 
+    // STD-ID：稳定文件身份（设备号与 inode），跟随末段符号链接。
+    public fun fileId(path: String): Result<FileId, IoError> =
+        pathFileId(path, 1, "File.fileId")
+
+    // STD-ID：稳定文件身份（lstat），不跟随末段符号链接。
+    public fun linkFileId(path: String): Result<FileId, IoError> =
+        pathFileId(path, 0, "File.linkFileId")
+
     // SPEC-1595：先查 a 再查 b；任一失败即返回该路径的错误。只比较两次查询各自看到的对象。
     public fun isSameFile(a: String, b: String): Result<Boolean, IoError> {
         if (fileHasNul(a)) {
@@ -231,6 +239,10 @@ public value class FileSource(private val handle: FileHandle, private val path: 
     public fun metadata(): Result<FileMetadata, IoError> =
         handleMetadata(fileHandleMetadata(this.handle), "FileSource.metadata", this.path)
 
+    // STD-ID：fstat 打开时的同一描述符，返回稳定文件身份。
+    public fun fileId(): Result<FileId, IoError> =
+        handleFileId(fileHandleMetadata(this.handle), "FileSource.fileId", this.path)
+
     public own fun close(): Result<Unit, IoError> {
         val (handle, path) = this
         val status = fileClose(handle)
@@ -267,6 +279,10 @@ public value class FileSink(private val handle: FileHandle, private val path: St
     // SPEC-1595：fstat 打开时的同一描述符；大小是宿主已看到的状态。
     public fun metadata(): Result<FileMetadata, IoError> =
         handleMetadata(fileHandleMetadata(this.handle), "FileSink.metadata", this.path)
+
+    // STD-ID：fstat 打开时的同一描述符，返回稳定文件身份。
+    public fun fileId(): Result<FileId, IoError> =
+        handleFileId(fileHandleMetadata(this.handle), "FileSink.fileId", this.path)
 
     public own fun close(): Result<Unit, IoError> {
         val (handle, path) = this
@@ -447,6 +463,12 @@ public class DirectoryEntry(
 
 // SPEC-1595：一次元数据快照。size 只对 File 有值；modifiedTimeNanos 是自 Unix 纪元起的纳秒数（可为负），
 // 宿主不提供或超出 Long 范围时为 null。不含权限与所有者。构造器公开，用户构造的值不受这些约束。
+// STD-ID：稳定文件身份（宿主设备号与 inode），不暴露原始描述符。
+public value class FileId(
+    public val device: Long,
+    public val inode: Long
+)
+
 public class FileMetadata(
     public val kind: DirectoryEntryKind,
     public val size: Long?,
@@ -489,6 +511,22 @@ private fun pathMetadata(path: String, follow: Int, own operation: String): Resu
         return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "path contains NUL", IoErrorReason.Unspecified))
     }
     return handleMetadata(fileMetadata(path, follow), operation, path)
+}
+
+private fun handleFileId(handle: Long, own operation: String, path: String): Result<FileId, IoError> {
+    if (handle < 0L) {
+        return Err(fileStatusError(handle.toInt(), operation, path))
+    }
+    val id = FileId(metadataLong(handle, 24), metadataLong(handle, 32))
+    fileRelease(handle)
+    return Ok(id)
+}
+
+private fun pathFileId(path: String, follow: Int, own operation: String): Result<FileId, IoError> {
+    if (fileHasNul(path)) {
+        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "path contains NUL", IoErrorReason.Unspecified))
+    }
+    return handleFileId(fileMetadata(path, follow), operation, path)
 }
 
 // SPEC-1595：已存在归 Other，description 写明已存在；description 不是可编程判断的合同。
