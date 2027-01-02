@@ -127,9 +127,8 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
             | FileOperation::ProcessCurrentDirectory
             | FileOperation::ProcessOutput
             | FileOperation::ProcessOutputWith
-            // STD-MAP：打开、长度与切片读取产出 Long（控制块/字节数/打包句柄）。
+            // STD-MAP：打开产出描述符，切片读取产出打包句柄。
             | FileOperation::MappingOpen
-            | FileOperation::MappingSize
             | FileOperation::MappingReadSlice => BuiltinType::Long,
             _ => BuiltinType::Int,
         };

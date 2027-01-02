@@ -1,8 +1,8 @@
-# Koven v0.110：一致性、Phase 与实施边界
+# Koven v0.111：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.110） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.111） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.110 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.111 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -690,6 +690,13 @@ v0.108 继承 v0.107，不新增语法、关键字与诊断码，只在 `koven.i
 `koven.io` 不因修改时间依赖 `koven.time` 或 `koven.math`；Phase 3 按既有共享借用规则检查读写流的 `metadata()`；Phase 4/5 把 stat、lstat、fstat、mkdir 与逐级创建降低为文件 runtime helper，
 修改时间在 128 位整数上换算后检查 Long 范围。权限位、所有者、访问与创建时间、新的 IoErrorKind case、失败回滚、同句柄 sync、定位、截断、改名与删除不在本版。
 
+## v0.110 启用边界
+
+v0.110 继承 v0.109，不新增语法、关键字、诊断码与 IoErrorKind case，只在 `koven.io` 增加[删除、改名与排他创建](13-program-runtime-standard-library.md#文件元数据与目录创建) `File.remove`、`File.rename`、`File.create`，
+[同一句柄](13-program-runtime-standard-library.md#文件读取流-filesource-与标准输入原始字节)的 `FileSource.readAt` 与 `FileSink.sync`，`File.readLink`、`File.createSymbolicLink`、`FileId`、`FileMapping`、`Path.isAbsolute`／`parent`／`fileName`／`extension`，以及 `IoErrorReason` 的 NotSeekable、AlreadyExists、IsDirectory、NoSpace、ReadOnlyFilesystem、CrossDevice、DirectoryNotEmpty、BrokenPipe（[SPEC-1598](../archive/specs/1598-io-s4b-path-mutation-and-handle-io.md)）；目录创建遇到已存在对象的原因改为 AlreadyExists，读流打开目录的原因改为 IsDirectory，相应宿主失败的原因由 Unspecified 改为新 case。
+Phase 2 按可信标准源定型；Phase 4/5 在文件 runtime 中加入 unlink、原子改名（Linux 经 syscall 调用 renameat2，macOS renamex_np，不支持时明确失败）、pread、fsync、排他打开与 symlink/readlink，并为上述 errno 分出独立内部码；FileMapping 由私有释放凭据持有描述符、以 pread 读取，不调用 mmap。
+目录删除、递归删除、复制、跨文件系统移动、同句柄定位写、截断与 seek 不在本版。
+
 ## v0.109 启用边界
 
 v0.109 继承 v0.108，不新增语法、关键字、诊断码与 IoErrorKind case，包含两项合并启用内容：
@@ -697,9 +704,9 @@ v0.109 继承 v0.108，不新增语法、关键字、诊断码与 IoErrorKind ca
 - **IO 错误原因与可等待标准输入**（[SPEC-1597](../archive/specs/1597-io-s4a-error-reasons-and-awaitable-stdin.md)）：在 `koven.io` 增加[错误原因](13-program-runtime-standard-library.md#同步-io-与资源责任) `IoErrorReason`、`IoError` 的第五个公开字段 `reason` 与[非阻塞标准输入的等待读取](13-program-runtime-standard-library.md#文件读取流-filesource-与标准输入原始字节) `stdin.awaitBytes`。`IoError` 的普通构造器由 4 参改为 5 参，既有分类、穷尽 `when`、错误优先顺序与 `toString()` 不变。Phase 2 按可信标准源定型；Phase 4/5 在文件与标准流 runtime 中为 ENOTDIR、ELOOP、ENAMETOOLONG、EAGAIN／EWOULDBLOCK、EBADF 分出独立内部码，并把标准输入的可读等待降低为一次 poll。FileSource 的等待读取、等待超时与取消、readLine 的等待版本、公开 errno 或描述符、删除、改名、排他创建与同句柄定位、sync、截断不在本版。
 - **进程调用名与工作目录**（[SPEC-1600](../archive/specs/1600-process-invocation-name-and-current-directory.md)）：在 `koven.system` 增加[进程调用名与工作目录](13-program-runtime-standard-library.md#进程调用名与工作目录)：`invocationName` 与 `currentDirectory`；`main(args)` 仍不含 argv[0]，入口前的 UTF-8 预检与 operational failure 不变。Phase 2 按可信标准源定型，两者与 `getenv` 同源按需加载并带上 `koven.io`；Phase 4/5 把查询降低为文件 runtime helper，只有调用 `invocationName` 的程序由 native wrapper 记录宿主 argc／argv，工作目录以增长缓冲调用 getcwd。可执行文件路径、修改工作目录或环境、pid 等其他进程信息、子进程与终端模式不在本版。
 
-## v0.110 启用边界
+## v0.111 启用边界
 
-v0.110 继承 v0.109，不新增语法、关键字、诊断码与 IoErrorKind case，补录已随标准库并入的两项系统能力并修正其资源与恢复缺口（[SPEC-1601](../archive/specs/1601-process-and-terminal-contract.md)）：
+v0.111 继承 v0.110，不新增语法、关键字、诊断码与 IoErrorKind case，补录已随标准库并入的两项系统能力并修正其资源与恢复缺口（[SPEC-1601](../archive/specs/1601-process-and-terminal-contract.md)）：
 
 - **子进程**：在 `koven.system` 增加[子进程](13-program-runtime-standard-library.md#子进程-process) `Process.status`、`output`、`statusWith`、`outputWith` 与 `ExitStatus`、`ProcessOutput`。Phase 2 按可信标准源定型，与 `getenv` 同源按需加载；Phase 4/5 以 posix_spawnp 启动、poll 同时排空两条捕获管道，管道两端带 close-on-exec（macOS 建管道与启动子进程互斥）。向子进程写入标准输入、流式句柄、超时、终止与进程组不在本版。
 - **终端尺寸与原始模式**：在 `koven.io` 增加 `TerminalSize`、三条标准流的 `terminalSize()` 与[作用域原始模式](13-program-runtime-standard-library.md#标准流信息与环境变量) `stdin.withRawMode`。Phase 4/5 以 TIOCGWINSZ 与 tcgetattr／cfmakeraw／tcsetattr 实现；runtime 以进程级锁、计数与静态保存区管理作用域，`exitProcess` 与 abort 报告前在同一把锁内置一次性终止标志并写回，此后不再切换终端。外部信号时的恢复、带超时读取、尺寸变化通知与逐项终端标志不在本版。

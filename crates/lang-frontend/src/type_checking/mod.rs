@@ -365,9 +365,7 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::ProcessOutputWith
                     | FileOperation::CreateSymbolicLink
                     | FileOperation::MappingOpen
-                    | FileOperation::MappingSize
                     | FileOperation::MappingReadSlice
-                    | FileOperation::MappingClose
             )
         })
         .map(|operation| {
@@ -489,9 +487,7 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         FileOperation::ProcessOutput,
         // STD-MAP：只读 FileMapping 原语追加在末尾。
         FileOperation::MappingOpen,
-        FileOperation::MappingSize,
         FileOperation::MappingReadSlice,
-        FileOperation::MappingClose,
         // SYS-PROC 第 3 步：支持可选 cwd 与 env 的子进程原语。
         FileOperation::ProcessStatusWith,
         FileOperation::ProcessOutputWith,

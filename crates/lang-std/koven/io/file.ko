@@ -12,6 +12,8 @@ package koven.io
 // SPEC-1595：-12 表示单级创建遇到已存在的对象，-13 表示逐级创建遇到已存在但不是目录的对象。
 // SPEC-1597：宿主原因另有独立的码，粗分类不变：-14 ENOTDIR（仍归 NotFound）；-15 ELOOP、-16 ENAMETOOLONG、
 // -17 EAGAIN／EWOULDBLOCK、-18 EBADF（仍归 Other）。
+// STD-B2/B1/ERR：-19 ESPIPE、-20 EEXIST、-21 EISDIR、-22 ENOSPC、-23 EROFS、-24 EXDEV、-25 ENOTEMPTY、-26 EPIPE
+// 各有原因（归 Other）；SPEC-1598：-27、-28 是不替换改名不受支持／被拒绝，原因 Unspecified。
 
 private fun completeFileOperation(): Unit {}
 
@@ -78,6 +80,8 @@ private fun hostOtherDescription(status: Int, own fallback: String): String {
     if (status == -24) { return "cross-device link" }
     if (status == -25) { return "directory not empty" }
     if (status == -26) { return "broken pipe" }
+    if (status == -27) { return "atomic no-replace rename is not supported by this host or file system" }
+    if (status == -28) { return "atomic no-replace rename was rejected (unsupported by the file system, or an invalid move)" }
     return fallback
 }
 
@@ -207,7 +211,7 @@ public object File {
         }
         val fd = fileSourceOpen(path)
         if (fd == -11L) {
-            return Err(IoError(IoErrorKind.Other, "File.source", path.clone(), "path is a directory", IoErrorReason.Unspecified))
+            return Err(IoError(IoErrorKind.Other, "File.source", path.clone(), "path is a directory", IoErrorReason.IsDirectory))
         }
         if (fd < 0L) {
             return Err(fileStatusError(fd.toInt(), "File.source", path))
@@ -215,26 +219,34 @@ public object File {
         return Ok(FileSource(fileAdopt(fd), path.clone()))
     }
 
-    // STD-MAP：只读、私有文件映射（PROT_READ | MAP_PRIVATE）；不暴露写回或裸指针。
-    // 注意：V1 不安装全局 SIGBUS 处理器；映射期间底层文件被外部截断或删除属未受控宿主行为。
+    // STD-MAP：只读打开普通文件，长度取打开时同一描述符的 fstat；之后的切片以 pread 读取，
+    // 不调用 mmap、不交出地址。描述符由私有释放凭据持有，显式 close 与析构至多关闭一次。
     public fun mapping(path: String): Result<FileMapping, IoError> {
         if (fileHasNul(path)) {
             return Err(IoError(IoErrorKind.InvalidInput, "File.mapping", path.clone(), "path contains NUL", IoErrorReason.Unspecified))
         }
-        val slot = fileMappingOpen(path)
-        if (slot == -11L) {
-            return Err(IoError(IoErrorKind.Other, "File.mapping", path.clone(), "path is a directory", IoErrorReason.Unspecified))
+        val fd = fileMappingOpen(path)
+        if (fd == -11L) {
+            return Err(IoError(IoErrorKind.Other, "File.mapping", path.clone(), "path is a directory", IoErrorReason.IsDirectory))
         }
-        if (slot == -10L) {
+        if (fd == -10L) {
             return Err(IoError(IoErrorKind.InvalidInput, "File.mapping", path.clone(), "path is not a regular file", IoErrorReason.Unspecified))
         }
-        if (slot == -8L) {
+        if (fd == -8L) {
             return Err(IoError(IoErrorKind.Other, "File.mapping", path.clone(), "host reported a negative file size", IoErrorReason.Unspecified))
         }
-        if (slot < 0L) {
-            return Err(fileStatusError(slot.toInt(), "File.mapping", path))
+        if (fd < 0L) {
+            return Err(fileStatusError(fd.toInt(), "File.mapping", path))
         }
-        return Ok(FileMapping(slot, path.clone()))
+        val handle = fileAdopt(fd)
+        val metadata = handleMetadata(fileHandleMetadata(handle), "File.mapping", path)
+        when (metadata) {
+            is Ok -> {
+                val length = metadata.success.size ?: 0L
+                return Ok(FileMapping(handle, length, path.clone()))
+            }
+            is Err -> return Err(metadata.error)
+        }
     }
 
     // SPEC-1595：stat，跟随末段链接（与便利文件读写一致）。
@@ -347,6 +359,7 @@ public value class FileSource(private val handle: FileHandle, private val path: 
             return Err(IoError(IoErrorKind.InvalidInput, "FileSource.readAt", this.path.clone(), "offset or maxBytes is negative", IoErrorReason.Unspecified))
         }
         if (maxBytes == 0) { return Ok(emptyChunk()) }
+        // SPEC-1598：runtime 把读取长度截到 Long 上限之内再询问宿主，不可定位对象仍报 NotSeekable。
         val chunk = fileSourceReadAt(this.handle, offset, maxBytes)
         if (chunk == -7L) { return Ok(null) }
         if (chunk < 0L) {
@@ -699,10 +712,10 @@ private fun directoryCreated(path: String, all: Int, own operation: String): Res
     val status = directoryCreate(path, all)
     if (status == 0) { return Ok(completeFileOperation()) }
     if (status == -12) {
-        return Err(IoError(IoErrorKind.Other, operation, path.clone(), "already exists", IoErrorReason.Unspecified))
+        return Err(IoError(IoErrorKind.Other, operation, path.clone(), "already exists", IoErrorReason.AlreadyExists))
     }
     if (status == -13) {
-        return Err(IoError(IoErrorKind.Other, operation, path.clone(), "already exists and is not a directory", IoErrorReason.Unspecified))
+        return Err(IoError(IoErrorKind.Other, operation, path.clone(), "already exists and is not a directory", IoErrorReason.AlreadyExists))
     }
     return Err(fileStatusError(status, operation, path))
 }
@@ -855,23 +868,23 @@ public object Directory {
         directoryCreated(path, 1, "Directory.createAll")
 }
 
-// STD-MAP：只读、私有文件映射句柄。显式 close 消费本值并调用 munmap，释放控制块。
-// V1 不安装全局 SIGBUS 处理器；映射期间若底层文件被外部截断或删除，访问缺失页属未受控宿主行为。
-public value class FileMapping(private val slot: Long, private val path: String) {
-    public fun size(): Long = fileMappingSize(this.slot)
+// STD-MAP／SPEC-1598：只读切片读取句柄。描述符由私有释放凭据持有，显式 close 与析构至多关闭一次；
+// 长度取自打开时同一描述符，切片以 pread 读取，不调用 mmap、不交出地址，外部截断只会使读取失败。
+public value class FileMapping(private val handle: FileHandle, private val length: Long, private val path: String) {
+    // 打开时的长度；文件之后变长或变短都不改变它。
+    public fun size(): Long = this.length
 
     public fun readSlice(offset: Long, count: Int): Result<Array<UByte>, IoError> {
         if (offset < 0L || count < 0) {
             return Err(IoError(IoErrorKind.InvalidInput, "FileMapping.readSlice", this.path.clone(), "offset or count is negative", IoErrorReason.Unspecified))
         }
-        val length = fileMappingSize(this.slot)
-        if (offset > length || count.toLong() > length - offset) {
+        if (offset > this.length || count.toLong() > this.length - offset) {
             return Err(IoError(IoErrorKind.InvalidInput, "FileMapping.readSlice", this.path.clone(), "slice outside mapping bounds", IoErrorReason.Unspecified))
         }
         if (count == 0) { return Ok(emptyChunk()) }
-        val chunk = fileMappingReadSlice(this.slot, offset, count)
-        if (chunk == -10L) {
-            return Err(IoError(IoErrorKind.InvalidInput, "FileMapping.readSlice", this.path.clone(), "slice outside mapping bounds", IoErrorReason.Unspecified))
+        val chunk = fileMappingReadSlice(this.handle, offset, count)
+        if (chunk == -7L) {
+            return Err(IoError(IoErrorKind.Other, "FileMapping.readSlice", this.path.clone(), "file became shorter than its mapped size", IoErrorReason.Unspecified))
         }
         if (chunk < 0L) {
             return Err(fileStatusError(chunk.toInt(), "FileMapping.readSlice", this.path))
@@ -880,8 +893,8 @@ public value class FileMapping(private val slot: Long, private val path: String)
     }
 
     public own fun close(): Result<Unit, IoError> {
-        val (slot, path) = this
-        val status = fileMappingClose(slot)
+        val (handle, length, path) = this
+        val status = fileClose(handle)
         if (status < 0) {
             return Err(fileStatusError(status, "FileMapping.close", path))
         }

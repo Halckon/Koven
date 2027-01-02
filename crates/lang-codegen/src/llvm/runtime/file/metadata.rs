@@ -43,7 +43,7 @@ const _: () = assert!(std::mem::size_of::<libc::c_long>() == 8);
 const _: () = assert!(std::mem::size_of::<libc::ino_t>() == 8);
 
 impl<'ctx> Natives<'ctx> {
-    fn declare_fstatat(
+    pub(super) fn declare_fstatat(
         &self,
         llvm: &LlvmModule<'ctx>,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {

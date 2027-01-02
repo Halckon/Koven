@@ -95,4 +95,5 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.107 文件读取流与宿主信息启用账本](migrations/v0.107-enablement.md)
 - [v0.108 文件元数据与目录创建启用账本](migrations/v0.108-enablement.md)
 - [v0.109 错误原因、可等待标准输入、进程调用名与工作目录启用账本](migrations/v0.109-enablement.md)
-- [v0.110 子进程、终端尺寸与原始模式启用账本](migrations/v0.110-enablement.md)
+- [v0.110 删除、改名、排他创建与同句柄读写启用账本](migrations/v0.110-enablement.md)
+- [v0.111 子进程、终端尺寸与原始模式启用账本](migrations/v0.111-enablement.md)

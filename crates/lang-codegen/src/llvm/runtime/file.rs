@@ -20,6 +20,8 @@ mod directory;
 mod mapping;
 mod metadata;
 mod mutate;
+#[cfg(test)]
+mod mutate_tests;
 mod persistence;
 mod process_exit;
 mod process_info;
@@ -136,11 +138,9 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) process_output: FunctionValue<'ctx>,
     pub(in crate::llvm) process_status_with: FunctionValue<'ctx>,
     pub(in crate::llvm) process_output_with: FunctionValue<'ctx>,
-    /// STD-MAP：只读 FileMapping 原语（见 [`mapping`]）。
+    /// STD-MAP：只读 FileMapping 的打开与切片读取（见 [`mapping`]）；关闭沿用 `close`。
     pub(in crate::llvm) mapping_open: FunctionValue<'ctx>,
-    pub(in crate::llvm) mapping_size: FunctionValue<'ctx>,
     pub(in crate::llvm) mapping_read_slice: FunctionValue<'ctx>,
-    pub(in crate::llvm) mapping_close: FunctionValue<'ctx>,
     invocation_name: Option<FunctionValue<'ctx>>,
 }
 
@@ -266,9 +266,7 @@ impl<'ctx> FileRuntime<'ctx> {
                 lift_pipe_fds,
             )?,
             mapping_open: natives.define_mapping_open(llvm)?,
-            mapping_size: natives.define_mapping_size(llvm)?,
             mapping_read_slice: natives.define_mapping_read_slice(llvm)?,
-            mapping_close: natives.define_mapping_close(llvm)?,
             invocation_name: process_arguments
                 .then(|| natives.define_invocation_name(llvm))
                 .transpose()?,

@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | done |
 | 所属 Phase | 2–5 |
-| 规范 | [Guide 13 子进程 `Process`](../../guide/13-program-runtime-standard-library.md#子进程-process)、[标准流信息与环境变量](../../guide/13-program-runtime-standard-library.md#标准流信息与环境变量)、[Guide 15 v0.110 启用边界](../../guide/15-conformance-and-staging.md#v0110-启用边界) |
+| 规范 | [Guide 13 子进程 `Process`](../../guide/13-program-runtime-standard-library.md#子进程-process)、[标准流信息与环境变量](../../guide/13-program-runtime-standard-library.md#标准流信息与环境变量)、[Guide 15 v0.111 启用边界](../../guide/15-conformance-and-staging.md#v0111-启用边界) |
 | 批准依据 | 2027-01-02 main 经 #1052（`376239548`）并入 SYS-PROC 与 SYS-TERM 的实现而未更新 Guide；Feick 同日要求审查已实现部分，有用的或有问题的就修复并合入 |
 | 依赖 | [SPEC-1600](1600-process-invocation-name-and-current-directory.md)（environment 源与按需加载）、[SPEC-1597](1597-io-s4a-error-reasons-and-awaitable-stdin.md)（`IoErrorReason`）、[SPEC-1594](1594-file-source-and-host-info.md)（标准流信息） |
 | 影响范围 | `lang-codegen` 捕获管道、原始模式 runtime、`exitProcess` 与 abort 报告；`lang-std` environment 源的一条错误描述；Guide 02、13、15 |
@@ -74,7 +74,7 @@
 - **runtime**：新模块 `spin_lock.rs`（cmpxchg 自旋锁与原子读写）；`process_pipes.rs` 新增 `define_cloexec_pipe` 与 `define_spawnp`，四处启动改经后者，两处捕获改用前者；`raw_mode.rs` 改为加锁计数、静态保存区与 `define_stream_raw_emergency_restore`；
   `process_exit.rs` 在 `_exit` 前调用；`abort.rs` 的两个报告 helper 与无报告 abort 在有文件 runtime 时先调用（`RuntimeRequirements::terminal_restore` 给出 helper 名，文件 runtime 随后补函数体）。
 - **标准源**：`environment.ko` 的启动失败描述按是否指定 cwd 区分。
-- **规范**：Guide 13 新增「子进程 `Process`」，在标准流信息一节补入终端尺寸与原始模式；Guide 02 更新 `koven.system` 的按需加载名称；Guide 15 新增 v0.110 启用边界。
+- **规范**：Guide 13 新增「子进程 `Process`」，在标准流信息一节补入终端尺寸与原始模式；Guide 02 更新 `koven.system` 的按需加载名称；Guide 15 新增 v0.111 启用边界。
 
 ## 验收
 
