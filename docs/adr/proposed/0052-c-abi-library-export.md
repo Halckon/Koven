@@ -234,3 +234,25 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - **共享借用参数 `h: T?`**（`CParamPassing::NullableOpaqueHandlePtr`）：映射为 `const Koven_T *argN`（允许 `NULL` 表示 `null`）。
    - **返回值 `T?`**（`CResultPlan::NullableOpaqueHandleOut`）：单独导出时映射为 `Koven_T *fn(...)`（`NULL` 表示 `null`，非空由调用方调用 `<T>_free` 释放）；与 `inout String` 组合时追加 `Koven_T **out_val` 并沿用统一 `0/1/2/3` 位掩码（`0/1` 写入非空拥有所有权句柄且即使 `1=buffer_too_small` 也必须释放；`2/3` 保持 `*out_val` 不变）。
    - **只读回调参数 `T?`**（`CCallbackParamKind::NullableOpaqueHandle`）：映射为 `const Koven_T *`（`NULL` 表示 `null`），拒绝按值消费。
+
+---
+
+## C ABI v0.8 演进（进行中，零前端变更）
+
+基于已合入 `main` 的 v0.7（PR #1042 / `08b7565c0`），v0.8 补齐 `String?` 在 C ABI 边界上最后的缺失形态——**可空字符串视图参数**（导出函数与只读回调）：
+
+1. **导出函数 `String?` 只读视图参数（`CParamPassing::NullableStringView`）**：
+   - C 侧签名：`const uint8_t *argN_ptr, size_t argN_len, bool argN_present`（因非空 `String` 已允许 `NULL+0` 表示空串 `""`，故通过显式 `bool argN_present` 区分 `null` 与 `""`；`argN_present` 标注平台 `zeroext`）。
+   - `argN_present == false`：表示 `null`，忽略 `argN_ptr` 与 `argN_len`，不做 UTF-8 或空指针校验，直接向内部槽位写入零初始化的 `StringOwner` niche `null`。
+   - `argN_present == true`：完全复用 `lower_string_view_param` 校验契约（允许 `NULL+0` 表示 `""`、长度上限校验、UTF-8 合法性校验、空串使用非空 sentinel）。
+   - 明确拒绝 `inout String?` 导出参数。
+   - `CLibraryExportPlan::uses_stddef`、`uses_bool`、`needs_runtime_abort`、`needs_empty_string_sentinel` 均已纳入 `has_nullable_string_view()`。
+2. **只读回调 `String?` 参数（`CCallbackParamKind::NullableStringView`）**：
+   - C 侧签名：`const uint8_t *, size_t, bool`（`argN nullable UTF-8 view (present=false => null)`）。
+   - Trampoline 从 `InlineNullable { inner: StringOwner, niche: true }` 借用槽位加载 `{ data_ptr, len, cap }`，以 `data_ptr != NULL` 生成 `present`（附 `zeroext`）传给 C 回调。
+   - 明确拒绝按值消费的 `String?` 回调参数。
+3. **v0.8 单测与 CLI 端到端测试（3 项）**：
+   - `crates/lang-codegen/src/c_abi_v08_tests.rs`（导出/回调分类、头文件契约、`inout String?` 与按值 `String?` 回调拒绝）。
+   - `c_library_v08_nullable_string_param_cli`（C11 静态/动态/`nm -gU`/`present=false` 忽略非法指针、`NULL+0+true`、多字节 UTF-8、`inout String` + `String?` 参数 + `String?` 返回 `0/1/2/3` 及 `NULL+非零长度`/非法 UTF-8 运行时中止探针）。
+   - `c_library_v08_callback_nullable_string_param_cli`（C11 与 C++17 `std::optional<std::string_view>` 回调接收 `String?`）。
+   - `c_library_v08_nullable_string_concurrency_cli`（4 线程 × 500 轮 `pthread` 并发压测，覆盖 `String?` 参数、`inout String`、`String?` 返回与 `String?` 回调）。
