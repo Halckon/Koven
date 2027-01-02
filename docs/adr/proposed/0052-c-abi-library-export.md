@@ -279,3 +279,19 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - `crates/lang-codegen/src/c_abi_v08_tests.rs` 扩展至 6 项单测，覆盖 `X86_64LinuxGnu`（ELF version script）与 `Aarch64AppleDarwin`（Mach-O exported symbols list）下综合 v0.8 计划的头文件与符号白名单渲染。
    - `c_library_v08_python_ctypes_cli`：通过 Python 3 `ctypes` 调用 `.dylib`，覆盖 `NullableStringView`、`NullableScalarSliceView`、`NullablePodStructSliceView`、`CFUNCTYPE` 回调及 `inout String` + `String?` 返回（`0/2` 状态码）。
    - `c_library_v08_combined_header_cpp17_cli`：单个共享库同时导出全部 v0.8 可空视图、`--emit-pkg-config` `.pc`、`nm -gU` 白名单，以及 C11 / C++17 `-Wall -Wextra -Werror -Wpedantic`（含 `std::unique_ptr` RAII、`std::optional<std::string_view>` 与 `std::vector`）。
+
+---
+
+## C ABI v0.9 演进（进行中，零前端变更）
+
+基于 `feature/c-abi-v08`（`eb667c1c3`）堆叠推进，v0.9 优先完成结构拆分、去重收敛与回调可空切片契约注释增强，并明确记录当前前端/SSA 限制边界：
+
+1. **模块拆分（单文件 `<= 1000` 物理行）**：
+   - 将 `c_abi_classify.rs` 的返回值分类与非 niche 可空辅助函数拆分为 `crates/lang-codegen/src/c_abi_classify_ret.rs`（163 行），主文件收敛至 **837 行**（由 986 行下降）。
+   - 将 `c_library_lowering.rs` 的导出返回值分发拆分为 `crates/lang-codegen/src/llvm/adapter/c_library_lowering_ret.rs`（184 行），主文件收敛至 **794 行**（由 925 行下降）。
+2. **去重收敛与回调可空切片契约注释补齐**：
+   - 在 `c_abi_classify.rs` 中抽离 `finalize_export_plan`，消除 `plan_c_library_exports_by_id_with_meta` 与 `plan_c_library_exports` 之间重复的 POD / 句柄符号碰撞校验逻辑。
+   - 在 `c_abi_render.rs` 中抽离 `pod_slice_constraint_suffix`，复用 POD 切片约束后缀，并在回调参数 `CCallbackParamKind::NullableScalarSliceView` / `NullablePodStructSliceView` 的 `/* Contract: ... */` 注释中补齐 `Unicode`、`bool bytes must be 0/1` 与 POD 类型名。
+   - 新增 `crates/lang-codegen/src/c_abi_v09_tests.rs`（2 项单测），覆盖上述回调契约注释及 `finalize_export_plan` POD/导出名碰撞检测；`lang-codegen --lib c_abi` 增至 **67 项全通过**。
+3. **SSA 边界确认**：
+   - `CallableView` 在 SSA verifier 中被显式禁止作为 `InlineNullable` 内部类型（`CallableViewSlotKind::NullableInner`），因此可空回调参数（`((...) -> ...)?`）在零前端/零 verifier 变更约束下不纳入 v0.9。
