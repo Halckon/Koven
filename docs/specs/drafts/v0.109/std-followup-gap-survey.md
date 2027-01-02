@@ -64,7 +64,29 @@
     4. `netTimedDeadline(timeoutNanos)`：统一在 `timeoutNanos <= 0L` 时返回 `-11L`（`TimedOut`）。
   - **基线验证**：`cargo test -p lang-cli --test native_cli net_values --offline` **3/3 通过**（`net_timeout` 因沙盒禁用 loopback 绑定/连接未在此环境重跑）。
 
-### P4 · `koven.collections` 与 `koven.algorithms` 盘点
+### P4 · `koven.math`（零宿主 ABI 改动，已完成 @ `bdc2a1475`）
+
+- 新增 `clamp(value, minValue, maxValue)`（`Int` / `Long` / `Float` / `Double`），`minValue > maxValue` 时显式 `error("clamp: minValue > maxValue")`，浮点 `NaN` 自然保留。
+- 新增 `crates/lang-cli/tests/native_cli/math_ops.rs`（`math_ops` 1/1 通过）。
+
+### P5 · `koven.test`（零宿主 ABI 改动，已完成 @ `a48ed783b`）
+
+- 新增 `assertNotEquals`（`Int` / `String` / `Long` / `Boolean` / `Char`）、`assertTrue(condition)`、`assertFalse(condition)` 及泛型 `assertNotEqualValues<T : Equatable>`。
+- 按仓库约定在 `crates/lang-cli/tests/project_cli/test_roots.rs` 补充通过与 `SIGABRT` 失败消息断言（`not_equals_and_default_bool_assertions_cover_pass_and_failure_messages` 1/1 通过）。
+
+### 其余模块审计结论（无待修缺陷，零代码改动）
+
+- **`koven.math.big`（`crates/lang-std/koven/math/big.ko`）**：
+  - `math_big` 原生测试 **7/7 通过**。
+  - `BigInt.toLongExact()` 使用负累加器避免 `Long.MIN_VALUE` 溢出；`magDivRemLong` 中 `qhat * vNext`、`rhat * 10^8 + u[j+n-2]` 及 `qhat * v[i] + carry` 均 `< 10^16 < i64::MAX`，无溢出风险；`BigInt.parse("-0")` 与 `BigDecimal.parse("-0.00")` 均正确归零且不带负号。
+  - **两处语义/契约细节（记录备查，不改已稳定契约）**：
+    1. `scale > maxScale()` 时，`BigDecimal.parse` 返回 `Err(MathError.LimitExceeded)`，而 `fromParts` / `rescale` / `divide` 返回 `Err(MathError.InvalidScale)`。
+    2. `BigDecimal` 是 `(negative, limbs, decimals)` `value class`，结构相等 `==` 会区分 `1.0` 与 `1.00`，数值相等需使用 `compareTo`（与 Java `BigDecimal.equals` vs `compareTo` 一致）。
+- **`koven.concurrent`（`concurrent.ko`）**：12 行薄包装，导出 `thread` / `Channel` / `channel`，依赖编译器内建原语，无独立逻辑问题。
+- **`koven.builtin/members.ko`**：包含 `String.length` / `isEmpty`、`IntRange`/`LongRange.size`、`removeAtOrNull`/`removeFirstOrNull`/`removeLastOrNull`、`tryInsertAt`、`swapOrNull`，边界检查一致。
+- **`koven.core`（`display.ko` / `pair.ko` / `result.ko`）与 `koven.prelude`（`prelude.ko`）**：仅包含编译器绑定的核心接口/类型声明与 bootstrap 入口，无缺口。
+
+### P6 · `koven.collections` 与 `koven.algorithms` 盘点
 
 - `collections.ko`（1611 行）已包含 `UnionFind`、`Deque`、`MinHeap`、`MaxHeap`、`BitSet`、`RingBuffer`、`Stack`、`Queue`、`HashSet`、`Counter`、`TreeSet`、`TreeMap`、`Trie`。
 - 注意：已有独立工作树 `feature/ds-audit-perf` 负责数据结构审计与性能，本分支不介入。
@@ -74,5 +96,8 @@
 1. `c7e5c02b7`：完成缺口调研文档（`std-followup-gap-survey.md`）。
 2. `8f3228e0f`：完成 **P1 · `koven.time`**（`Duration`/`Instant` 运算与 `time_ops.rs`）。
 3. `f02fde605`：完成 **P2 · `koven.text`**（`StringBuilder` 便捷方法与 `text_ops.rs`）。
-4. 本次提交：完成 **P3 · `koven.net` 边界审计**记录（零代码/ABI 改动）。
-5. 后续待 PR `#1052` 合入 `main` 后，rebase `feature/std-followup` 到最新 `main`，再视需要推进剩余 `io` 后续项。
+4. `868330faa`：完成 **P3 · `koven.net` 边界审计**记录。
+5. `bdc2a1475`：完成 **P4 · `koven.math`**（`clamp` 与 `math_ops.rs`）。
+6. `a48ed783b`：完成 **P5 · `koven.test`**（`assertNotEquals` / `assertNotEqualValues` / 默认布尔断言与 `test_roots.rs`）。
+7. 本次提交：补齐 `koven.math.big`、`koven.concurrent`、`koven.builtin`、`koven.core`、`koven.prelude` 审计记录。
+8. 后续待 PR `#1052` 合入 `main` 后，rebase `feature/std-followup` 到最新 `main`，再统一提 PR。
