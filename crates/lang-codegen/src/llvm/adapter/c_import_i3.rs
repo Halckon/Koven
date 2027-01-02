@@ -89,6 +89,10 @@ pub(super) enum CImportI3Error {
         symbol: String,
         index: usize,
     },
+    RawPtrOnScalar {
+        symbol: String,
+        index: usize,
+    },
     RetainedWithoutRawPtr {
         symbol: String,
         index: usize,
@@ -106,6 +110,8 @@ pub(super) enum CImportI3Error {
     },
 }
 
+const I3_SHIM_PREFIX: &str = "koven_i3_call_";
+
 pub(super) fn validate_i3_plan(fns: &[CImportI3FnPlan]) -> Result<(), CImportI3Error> {
     if fns.is_empty() {
         return Err(CImportI3Error::EmptyImports);
@@ -121,14 +127,27 @@ pub(super) fn validate_i3_plan(fns: &[CImportI3FnPlan]) -> Result<(), CImportI3E
                 reason: err.to_string(),
             }
         })?;
+        if item.symbol_name.starts_with(I3_SHIM_PREFIX) {
+            return Err(CImportI3Error::InvalidSymbol {
+                symbol: item.symbol_name.clone(),
+                reason: format!("symbol collides with reserved shim prefix `{I3_SHIM_PREFIX}`"),
+            });
+        }
         if !seen.insert(item.symbol_name.as_str()) {
             return Err(CImportI3Error::DuplicateSymbol(item.symbol_name.clone()));
         }
         by_name.insert(item.symbol_name.as_str(), item);
 
         for (index, param) in item.params.iter().enumerate() {
-            if param.nullable && matches!(param.kind, CImportI2Param::Scalar(_)) {
+            let is_scalar = matches!(param.kind, CImportI2Param::Scalar(_));
+            if param.nullable && is_scalar {
                 return Err(CImportI3Error::NullabilityOnScalar {
+                    symbol: item.symbol_name.clone(),
+                    index,
+                });
+            }
+            if param.explicit_raw_ptr && is_scalar {
+                return Err(CImportI3Error::RawPtrOnScalar {
                     symbol: item.symbol_name.clone(),
                     index,
                 });
@@ -260,7 +279,7 @@ fn build_i3_module<'ctx>(
         };
 
         let ext_fn = module.add_function(&item.symbol_name, fn_type, Some(Linkage::External));
-        let shim_name = format!("koven_i3_call_{}", item.symbol_name);
+        let shim_name = format!("{I3_SHIM_PREFIX}{}", item.symbol_name);
         let shim_fn = module.add_function(&shim_name, fn_type, Some(Linkage::External));
 
         for (idx, ext) in param_exts.iter().copied().enumerate() {
@@ -323,6 +342,15 @@ pub(super) fn emit_c_import_i3_object(
 ) -> Result<(), LlvmAdapterError> {
     validate_i3_plan(fns)
         .map_err(|err| LlvmAdapterError::Build(format!("invalid I3 C import plan: {err:?}")))?;
+    let host = CTarget::host()
+        .map_err(|err| LlvmAdapterError::Build(format!("unsupported host target: {err}")))?;
+    if target != host {
+        return Err(LlvmAdapterError::Build(format!(
+            "I3 object emission requires host target `{}` (got `{}`)",
+            host.triple(),
+            target.triple()
+        )));
+    }
     let (triple, target_machine) = native_target_machine()?;
     let context = Context::create();
     let target_data = target_machine.get_target_data();

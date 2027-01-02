@@ -208,11 +208,62 @@ fn i3_plan_gate_rejects_invalid_ownership_retention_and_nullability_before_emit(
             release_symbol: "c_i3_bad_free".to_owned(),
         })
     );
+
+    // Explicit `raw_ptr` flag on scalar parameter is rejected.
+    let bad_raw_scalar = vec![CImportI3FnPlan {
+        symbol_name: "c_i3_bad_raw_scalar".to_owned(),
+        params: vec![CImportI3ParamSpec {
+            kind: CImportI2Param::Scalar(CScalarType::Int32),
+            nullable: false,
+            retained_after_call: false,
+            explicit_raw_ptr: true,
+        }],
+        ret: CImportI2Return::Void,
+        ret_ownership: CImportI3ReturnOwnership::None,
+    }];
+    assert_eq!(
+        validate_i3_plan(&bad_raw_scalar),
+        Err(CImportI3Error::RawPtrOnScalar {
+            symbol: "c_i3_bad_raw_scalar".to_owned(),
+            index: 0,
+        })
+    );
+    assert!(emit_c_import_i3_ir(target, &bad_raw_scalar).is_err());
+
+    // Symbols colliding with the reserved shim prefix `koven_i3_call_` are rejected.
+    let shim_collision = vec![CImportI3FnPlan {
+        symbol_name: "koven_i3_call_foo".to_owned(),
+        params: vec![],
+        ret: CImportI2Return::Void,
+        ret_ownership: CImportI3ReturnOwnership::None,
+    }];
+    assert!(matches!(
+        validate_i3_plan(&shim_collision),
+        Err(CImportI3Error::InvalidSymbol { ref symbol, .. }) if symbol == "koven_i3_call_foo"
+    ));
+    assert!(emit_c_import_i3_ir(target, &shim_collision).is_err());
+
+    // Object emission must reject a non-host target to avoid ABI mismatch.
+    let other_target = match target {
+        CTarget::X86_64LinuxGnu => CTarget::Aarch64AppleDarwin,
+        CTarget::Aarch64AppleDarwin => CTarget::X86_64LinuxGnu,
+    };
+    let dir = TempDir::create("wrong-target");
+    assert!(
+        emit_c_import_i3_object(other_target, &sample_i3_plans(), &dir.path().join("bad.o"))
+            .is_err()
+    );
 }
 
 #[test]
 fn i3_cross_target_ir_verifies_call_site_attrs_and_release_symbol() {
-    let plans = sample_i3_plans();
+    let mut plans = sample_i3_plans();
+    plans.push(CImportI3FnPlan {
+        symbol_name: "c_i3_narrow_signext".to_owned(),
+        params: vec![CImportI3ParamSpec::scalar(CScalarType::Int8)],
+        ret: CImportI2Return::Scalar(CScalarType::Int16),
+        ret_ownership: CImportI3ReturnOwnership::None,
+    });
     for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
         let ir = emit_c_import_i3_ir(target, &plans).expect("emit I3 IR");
         assert!(
@@ -228,6 +279,8 @@ fn i3_cross_target_ir_verifies_call_site_attrs_and_release_symbol() {
             "call ptr @c_i3_static_label()",
             "declare zeroext i1 @c_i3_format_status(i32, ptr, i64, ptr)",
             "call zeroext i1 @c_i3_format_status(i32 %0, ptr %1, i64 %2, ptr %3)",
+            "declare signext i16 @c_i3_narrow_signext(i8 signext)",
+            "call signext i16 @c_i3_narrow_signext(i8 signext %0)",
         ] {
             assert!(
                 ir.contains(expected),
