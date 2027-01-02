@@ -363,6 +363,7 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::ProcessOutput
                     | FileOperation::ProcessStatusWith
                     | FileOperation::ProcessOutputWith
+                    | FileOperation::CreateSymbolicLink
                     | FileOperation::MappingOpen
                     | FileOperation::MappingSize
                     | FileOperation::MappingReadSlice
@@ -494,6 +495,8 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         // SYS-PROC 第 3 步：支持可选 cwd 与 env 的子进程原语。
         FileOperation::ProcessStatusWith,
         FileOperation::ProcessOutputWith,
+        // SYS-OTHER：创建符号链接原语。
+        FileOperation::CreateSymbolicLink,
     ] {
         let symbol = names
             .declare_function(operation.primitive_name())

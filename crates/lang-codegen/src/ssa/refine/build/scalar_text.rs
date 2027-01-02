@@ -772,6 +772,12 @@ impl Builder<'_, '_> {
                 replace: self.text_index_slot(*replace, span)?,
             },
             (FileOperation::Create, [path]) => FileCall::Create { path: *path },
+            (FileOperation::CreateSymbolicLink, [target, link_path]) => {
+                FileCall::CreateSymbolicLink {
+                    target: *target,
+                    link_path: *link_path,
+                }
+            }
             // STD-MAP：只读 FileMapping 原语。
             (FileOperation::MappingOpen, [path]) => FileCall::MappingOpen { path: *path },
             (FileOperation::MappingSize, [slot]) => FileCall::MappingSize {

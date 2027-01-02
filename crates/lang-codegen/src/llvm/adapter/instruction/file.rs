@@ -271,6 +271,19 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     vec![view.bytes().into(), view.length().into()],
                 )
             }
+            FileCall::CreateSymbolicLink { target, link_path } => {
+                let target_view = self.string_view(EntityId::Loan(target))?;
+                let link_view = self.string_view(EntityId::Loan(link_path))?;
+                (
+                    files.create_symbolic_link,
+                    vec![
+                        target_view.bytes().into(),
+                        target_view.length().into(),
+                        link_view.bytes().into(),
+                        link_view.length().into(),
+                    ],
+                )
+            }
             // SYS-PROC：argc 与打包的 NUL 分隔 argv 字节数组。
             FileCall::ProcessStatus { argc, packed } => {
                 let (data, length) = self.byte_array_parts(packed, &name)?;
@@ -383,6 +396,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 | FileCall::Remove { .. }
                 | FileCall::Rename { .. }
                 | FileCall::Create { .. }
+                | FileCall::CreateSymbolicLink { .. }
                 | FileCall::ProcessStatus { .. }
                 | FileCall::ProcessOutput { .. }
                 | FileCall::MappingOpen { .. }

@@ -217,6 +217,8 @@ pub enum FileOperation {
     Rename,
     /// STD-B1：`fileCreate(path)` 以 O_CREAT | O_EXCL | O_WRONLY 独占新建文件，返回非负描述符或负分类码。
     Create,
+    /// SYS-OTHER：`fileCreateSymbolicLink(target, linkPath)` 调用 POSIX `symlink`，返回 0 或负分类码。
+    CreateSymbolicLink,
     /// SYS-PROC：`processStatus(argc, packed)` 以 posix_spawnp + waitpid 运行子进程（继承标准流），
     /// 返回 0..255 退出码、`1024 + sig` 信号码或负分类码。只授权给 environment 源。
     ProcessStatus,
@@ -240,7 +242,7 @@ pub enum FileOperation {
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 47] = [
+    pub const ALL: [Self; 48] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -288,6 +290,7 @@ impl FileOperation {
         Self::MappingClose,
         Self::ProcessStatusWith,
         Self::ProcessOutputWith,
+        Self::CreateSymbolicLink,
     ];
 
     /// 宿主原语名；只在授权的对应标准源内可调用。
@@ -332,6 +335,7 @@ impl FileOperation {
             Self::Remove => "fileRemove",
             Self::Rename => "fileRename",
             Self::Create => "fileCreate",
+            Self::CreateSymbolicLink => "fileCreateSymbolicLink",
             Self::ProcessStatus => "processStatus",
             Self::ProcessOutput => "processOutput",
             Self::ProcessStatusWith => "processStatusWith",
@@ -478,6 +482,7 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::Remove) => (&[B(String)], B(Int)),
             Self::File(FileOperation::Rename) => (&[B(String), B(String), B(Int)], B(Int)),
             Self::File(FileOperation::Create) => (&[B(String)], B(Long)),
+            Self::File(FileOperation::CreateSymbolicLink) => (&[B(String), B(String)], B(Int)),
             Self::File(FileOperation::ProcessStatus) => (&[B(Int), Bytes], B(Int)),
             Self::File(FileOperation::ProcessOutput) => (&[B(Int), Bytes, B(Int)], B(Long)),
             Self::File(FileOperation::ProcessStatusWith) => (&[Bytes], B(Int)),

@@ -178,6 +178,11 @@ pub(crate) enum FileCall<L, V> {
     Create {
         path: L,
     },
+    /// SYS-OTHER：`fileCreateSymbolicLink(target, linkPath)`：创建符号链接，返回 0 或负分类码。
+    CreateSymbolicLink {
+        target: L,
+        link_path: L,
+    },
     /// SYS-PROC：`processStatus(argc, packed)`：posix_spawnp + waitpid（继承标准流），返回退出码、
     /// `1024 + sig` 或负分类码（Int）。
     ProcessStatus {
@@ -354,6 +359,10 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 replace: value(replace)?,
             },
             Self::Create { path } => FileCall::Create { path: loan(path)? },
+            Self::CreateSymbolicLink { target, link_path } => FileCall::CreateSymbolicLink {
+                target: loan(target)?,
+                link_path: loan(link_path)?,
+            },
             Self::ProcessStatus { argc, packed } => FileCall::ProcessStatus {
                 argc: value(argc)?,
                 packed: loan(packed)?,
@@ -406,6 +415,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::Remove { path }
             | Self::Rename { from: path, .. }
             | Self::Create { path }
+            | Self::CreateSymbolicLink { target: path, .. }
             | Self::EnvironmentRead { name: path }
             | Self::MappingOpen { path } => Some(path),
             _ => None,
@@ -442,6 +452,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
     pub(crate) fn loans(self) -> Vec<L> {
         let extra = match self {
             Self::Rename { to, .. } => Some(to),
+            Self::CreateSymbolicLink { link_path, .. } => Some(link_path),
             _ => None,
         };
         self.path()
@@ -508,6 +519,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::HandleMetadata { .. }
             | Self::Remove { .. }
             | Self::Create { .. }
+            | Self::CreateSymbolicLink { .. }
             | Self::EnvironmentRead { .. }
             | Self::MappingOpen { .. } => Vec::new(),
         }
@@ -555,6 +567,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::Remove { .. } => "file.remove ",
             Self::Rename { .. } => "file.rename ",
             Self::Create { .. } => "file.create ",
+            Self::CreateSymbolicLink { .. } => "file.create_symbolic_link ",
             Self::ProcessStatus { .. } => "system.process_status ",
             Self::ProcessOutput { .. } => "system.process_output ",
             Self::ProcessStatusWith { .. } => "system.process_status_with ",

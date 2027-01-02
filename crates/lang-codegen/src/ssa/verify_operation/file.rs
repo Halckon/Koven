@@ -90,6 +90,9 @@ pub(super) fn file_call_contract(
         FileCall::Rename { to, replace, .. } => {
             shared_string_loan_type(module, function, to).is_some() && value_is(replace, false)
         }
+        FileCall::CreateSymbolicLink { link_path, .. } => {
+            shared_string_loan_type(module, function, link_path).is_some()
+        }
         FileCall::HandleMetadata { handle } => shared_handle(handle),
         // SPEC-1600：占位实参为 Koven Int。
         FileCall::InvocationName { unused } | FileCall::CurrentDirectory { unused } => {

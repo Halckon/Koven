@@ -270,6 +270,19 @@ public object File {
         return Ok(textCopyBytes(bytes))
     }
 
+    // SYS-OTHER：创建指向 target 的符号链接 linkPath（不校验 target 是否存在）。
+    public fun createSymbolicLink(target: String, linkPath: String): Result<Unit, IoError> {
+        if (fileHasNul(target)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.createSymbolicLink", target.clone(), "target contains NUL", IoErrorReason.Unspecified))
+        }
+        if (fileHasNul(linkPath)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.createSymbolicLink", linkPath.clone(), "linkPath contains NUL", IoErrorReason.Unspecified))
+        }
+        val status = fileCreateSymbolicLink(target, linkPath)
+        if (status == 0) { return Ok(completeFileOperation()) }
+        return Err(fileStatusError(status, "File.createSymbolicLink", linkPath))
+    }
+
     // SPEC-1595：先查 a 再查 b；任一失败即返回该路径的错误。只比较两次查询各自看到的对象。
     public fun isSameFile(a: String, b: String): Result<Boolean, IoError> {
         if (fileHasNul(a)) {

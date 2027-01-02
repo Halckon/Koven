@@ -251,4 +251,84 @@ impl<'ctx> Natives<'ctx> {
         ret(b, self.constant(ALLOCATION_FAILED))?;
         Ok(function)
     }
+
+    /// `i32 koven.file.create_symbolic_link(ptr target, i64 target_len, ptr link, i64 link_len)`：
+    /// 调用 POSIX `symlink(target, link)`，返回 0 或负分类码。
+    pub(super) fn define_create_symbolic_link(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        let (int, size, pointer) = (self.int, self.size, self.pointer);
+        let symlink_fn = declare(
+            llvm,
+            "symlink",
+            int.fn_type(&[pointer.into(), pointer.into()], false),
+        )?;
+        let function = self.function(
+            llvm,
+            "koven.file.create_symbolic_link",
+            int.fn_type(
+                &[pointer.into(), size.into(), pointer.into(), size.into()],
+                false,
+            ),
+        );
+        let target = function
+            .get_nth_param(0)
+            .expect("target")
+            .into_pointer_value();
+        let target_len = function
+            .get_nth_param(1)
+            .expect("target_len")
+            .into_int_value();
+        let link = function
+            .get_nth_param(2)
+            .expect("link")
+            .into_pointer_value();
+        let link_len = function
+            .get_nth_param(3)
+            .expect("link_len")
+            .into_int_value();
+
+        let b = &self.context.create_builder();
+        let block = |name| self.context.append_basic_block(function, name);
+        let entry = block("entry");
+        let oom_target = block("oom_target");
+        let oom_link = block("oom_link");
+        let ok = block("symlink_ok");
+        let failed = block("symlink_failed");
+
+        b.position_at_end(entry);
+        let c_target = self.c_path(b, function, target, target_len, oom_target)?;
+        let c_link = self.c_path(b, function, link, link_len, oom_link)?;
+        let status = self
+            .call(
+                b,
+                symlink_fn,
+                &[c_target.into(), c_link.into()],
+                "symlink_status",
+            )?
+            .into_int_value();
+        let is_ok = b.build_int_compare(IntPredicate::EQ, status, self.constant(0), "is_ok")?;
+        b.build_conditional_branch(is_ok, ok, failed)?;
+
+        b.position_at_end(ok);
+        self.call_void(b, self.free, &[c_target.into()])?;
+        self.call_void(b, self.free, &[c_link.into()])?;
+        b.build_return(Some(&self.constant(0)))?;
+
+        b.position_at_end(failed);
+        let errno = self.errno_value(b)?;
+        let code = self.classify(b, errno)?;
+        self.call_void(b, self.free, &[c_target.into()])?;
+        self.call_void(b, self.free, &[c_link.into()])?;
+        b.build_return(Some(&code))?;
+
+        b.position_at_end(oom_link);
+        self.call_void(b, self.free, &[c_target.into()])?;
+        b.build_return(Some(&self.constant(ALLOCATION_FAILED)))?;
+
+        b.position_at_end(oom_target);
+        b.build_return(Some(&self.constant(ALLOCATION_FAILED)))?;
+        Ok(function)
+    }
 }

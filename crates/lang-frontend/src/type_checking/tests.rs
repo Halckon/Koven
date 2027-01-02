@@ -158,6 +158,7 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
         "fileMappingClose",
         "processStatusWith",
         "processOutputWith",
+        "fileCreateSymbolicLink",
     ]);
     let actual = first_names
         .symbols()
