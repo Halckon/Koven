@@ -22,6 +22,18 @@ mod c_import_i2_interop_tests;
 mod c_import_i2_pod_tests;
 #[cfg(test)]
 mod c_import_i2_tests;
+#[cfg(test)]
+mod c_import_i3;
+#[cfg(test)]
+mod c_import_i3_cpp_san_tests;
+#[cfg(test)]
+mod c_import_i3_ownership_tests;
+#[cfg(test)]
+mod c_import_i3_shared_tests;
+#[cfg(test)]
+mod c_import_i3_status_tests;
+#[cfg(test)]
+mod c_import_i3_tests;
 mod c_library_lowering;
 pub(crate) mod call;
 mod capture_slot;
