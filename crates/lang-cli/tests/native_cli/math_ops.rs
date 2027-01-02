@@ -49,3 +49,40 @@ fn math_clamp_rejects_inverted_bounds() {
         "{executed:?}"
     );
 }
+
+#[test]
+fn big_decimal_parse_accepts_max_scale_and_rejects_overflow_with_invalid_scale() {
+    assert_both_native_entries(
+        r#"import koven.math.BigDecimal
+import koven.math.MathError
+import koven.text.buildString
+
+fun main(): Unit {
+    val zeros100k = buildString({ sb ->
+        var i = 0
+        while (i < 100000) {
+            sb.append("0")
+            i = i + 1
+        }
+    })
+    val okText = "0." + zeros100k
+    val okRes = BigDecimal.parse(okText)
+    when (okRes) {
+        is Ok -> println("${okRes.success.scale()}")
+        is Err -> error("expected 100000 scale to succeed")
+    }
+
+    val badText = okText + "0"
+    val badRes = BigDecimal.parse(badText)
+    when (badRes) {
+        is Ok -> error("expected 100001 scale to fail")
+        is Err -> when (badRes.error) {
+            MathError.InvalidScale -> println("InvalidScale")
+            else -> error("expected InvalidScale")
+        }
+    }
+}
+"#,
+        b"100000\nInvalidScale\n",
+    );
+}

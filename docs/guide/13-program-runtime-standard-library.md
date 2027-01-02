@@ -352,8 +352,9 @@ v1 的用户源码中没有 `unsafe`、`extern` 与裸指针；标准库如何�
 | `StringBuilder` 成员（v0.69） | 合同 |
 |---|---|
 | `append(text: String): Unit` | 追加 `text` 的全部 UTF-8 字节 |
-| `append(value: Char): Unit`、`append(value: Byte/Short/Int/Long/UByte/UShort/UInt/ULong/Float/Double): Unit` | 追加 `"${value}"` 的文本 |
-| `byteLength(): Int` | 当前内容的 UTF-8 字节数 |
+| `append(value: Boolean): Unit`、`append(value: Char): Unit`、`append(value: Byte/Short/Int/Long/UByte/UShort/UInt/ULong/Float/Double): Unit` | 追加 `"${value}"` 的文本 |
+| `appendLine(): Unit`、`appendLine(text: String): Unit` | 追加一个 ASCII LF，或先追加 `text` 再追加 LF |
+| `byteLength(): Int`、`isEmpty(): Boolean`、`isNotEmpty(): Boolean` | 当前内容的 UTF-8 字节数及判空／判非空 |
 | `clear(): Unit` | 清空内容，之后可继续追加 |
 | `toString(): String` | 返回当前内容的独立复制，之后的追加不影响已返回的 String |
 
@@ -480,6 +481,7 @@ String，成功结果是新独立 String，整个操作只处理词法字节。�
 | `abs(x)` | `Int`、`Long`、`Float`、`Double` 各一重载 | 整数在 `MIN_VALUE` 处按[整数溢出](04-expressions-operators.md#整数溢出与除零)规则 abort；浮点清除符号位，`abs(NaN)` 为 NaN |
 | `checkedAbs(x)` | `Int`、`Long` 各一重载，返回 `T?` | 结果可表示时返回该值，`MIN_VALUE` 返回 `null`，不 abort |
 | `min(a, b)` / `max(a, b)` | 同类型 `Int`、`Long`、`Float`、`Double` 各一重载 | 浮点任一操作数为 NaN 时结果为 NaN；`-0.0` 小于 `0.0` |
+| `clamp(value, minValue, maxValue)` | 同类型 `Int`、`Long`、`Float`、`Double` 各一重载 | `minValue > maxValue` 时显式 abort；浮点 `value` 为 `NaN` 时返回 `NaN`，任一界为 `NaN` 时对应 `<` / `>` 比较为 `false`（不以 `NaN` 替换 `value`） |
 | `sqrt(x)` | `Float`、`Double` | IEEE 754 正确舍入；负数（不含 `-0.0`）返回 NaN |
 | `floor(x)` / `ceil(x)` | `Float`、`Double` | 向负/正无穷取整，结果仍为浮点；NaN、无穷与 `±0.0` 原样返回 |
 | `round(x)` | `Float`、`Double` | 取最近整数，恰在两整数中间时取偶数（同 Kotlin `round`）；结果仍为浮点 |
@@ -549,7 +551,7 @@ String，成功结果是新独立 String，整个操作只处理词法字节。�
 | `Duration.inWholeNanoseconds/inWholeMicroseconds/inWholeMilliseconds/inWholeSeconds/inWholeMinutes/inWholeHours/inWholeDays: Long` | 只读属性/方法，向零截断返回整数单位值 |
 | `Duration.plus(other: Duration): Duration`、`Duration.minus(other: Duration): Duration` | 纳秒加减，溢出 `Long` 范围 abort |
 | `Duration.compareTo(other: Duration): Int` | 返回 `-1`、`0`、`1` |
-| `Duration.isNegative(): Boolean`、`Duration.isZero(): Boolean`、`Duration.isPositive(): Boolean`、`Duration.negate(): Duration`、`Duration.absoluteValue: Duration` | `absoluteValue` 在 `Long.MIN_VALUE` 纳秒处溢出 abort |
+| `Duration.isNegative(): Boolean`、`Duration.isZero(): Boolean`、`Duration.isPositive(): Boolean`、`Duration.negate(): Duration`、`Duration.absoluteValue: Duration` | `negate()` 与 `absoluteValue` 在 `Long.MIN_VALUE` 纳秒处溢出 abort |
 | `value class TimeMark`、`markNow(): TimeMark`、`TimeMark.elapsedNow(): Duration` | 单调时钟；同一进程内两次 `markNow()` 读数不回退；`elapsedNow()` 返回自标记起的非负时长（差值超 `Long` 纳秒上限时 abort）；构造器不向用户公开 |
 | `measureTime(block: () -> Unit): Duration` | `block` 为 Borrow 回调，同步调用一次并返回耗时（可变捕获回调受既有闭包边界约束） |
 | `value class Instant`、`systemNow(): Instant`、`Instant.epochSeconds: Long`、`Instant.nanosecondsOfSecond: Int` | 系统墙钟（自 Unix 纪元 1970-01-01T00:00:00Z 起，`0 <= nanosecondsOfSecond < 1_000_000_000`）；墙钟可随系统校时回退；提供 `compareTo(other)`、`plus(duration)`、`minus(duration)` 与 `durationSince(earlier)`（先归一化秒差与纳秒差再做受检乘加，超出 `Long` 纳秒范围 abort；墙钟不得用于单调计时或超时）；构造器不向用户公开 |
@@ -770,9 +772,9 @@ kovenc [--message-format=human|json] test --workspace <project.toml> --member <n
 | 函数 | 合同 |
 |---|---|
 | `fail(message: String): Nothing` | 以 `assertion failed: ` 加 message 调用 error |
-| `assertTrue(condition: Boolean, message: String): Unit`、`assertFalse(condition: Boolean, message: String): Unit` | 条件与期望不符时调用 fail |
-| `assertEquals(expected: T, actual: T): Unit` | Int、Long、Boolean、Char、String 各一具体重载；不等时显示 expected 与 actual |
-| `fun <T : Equatable> assertEqualValues(expected: T, actual: T, message: String): Unit` | 值不等时以给定消息失败 |
+| `assertTrue(condition: Boolean, message: String): Unit`、`assertFalse(condition: Boolean, message: String): Unit`、`assertTrue(condition: Boolean): Unit`、`assertFalse(condition: Boolean): Unit` | 条件与期望不符时调用 fail；无消息重载使用 `"expected true"` / `"expected false"` |
+| `assertEquals(expected: T, actual: T): Unit`、`assertNotEquals(unexpected: T, actual: T): Unit` | Int、Long、Boolean、Char、String 各一具体重载；失败时显示 expected/unexpected 与 actual |
+| `fun <T : Equatable> assertEqualValues(expected: T, actual: T, message: String): Unit`、`fun <T : Equatable> assertNotEqualValues(unexpected: T, actual: T, message: String): Unit` | 相等性判定与预期不符时以给定消息失败 |
 | `fun <T : Display> assertDisplayEquals(expected: String, actual: T): Unit` | 比较显示文本，失配时显示期望文本与实际文本 |
 | `fun <T> assertNull(actual: T?): Unit` | 非空时调用 `fail("expected null")` |
 | `fun <T> assertNotNull(actual: T?): Unit` | 为空时调用 `fail("expected non-null")` |

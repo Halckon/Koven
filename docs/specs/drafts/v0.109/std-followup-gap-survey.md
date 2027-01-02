@@ -81,8 +81,8 @@
 - **`koven.math.big`（`crates/lang-std/koven/math/big.ko`）**：
   - `math_big` 原生测试 **7/7 通过**。
   - `BigInt.toLongExact()` 使用负累加器避免 `Long.MIN_VALUE` 溢出；`magDivRemLong` 中 `qhat * vNext`、`rhat * 10^8 + u[j+n-2]` 及 `qhat * v[i] + carry` 均 `< 10^16 < i64::MAX`，无溢出风险；`BigInt.parse("-0")` 与 `BigDecimal.parse("-0.00")` 均正确归零且不带负号。
-  - **两处语义/契约细节（记录备查，不改已稳定契约）**：
-    1. `scale > maxScale()` 时，`BigDecimal.parse` 返回 `Err(MathError.LimitExceeded)`，而 `fromParts` / `rescale` / `divide` 返回 `Err(MathError.InvalidScale)`。
+  - **两处语义/契约说明**：
+    1. **显式合同统一**：`scale > maxScale()` 时，`BigDecimal.parse` 已统一改为返回 `Err(MathError.InvalidScale)`（原返回 `MathError.LimitExceeded`），与 `fromParts` / `rescale` / `divide` 一致，并补充 100000 / 100001 位小数边界测试。
     2. `BigDecimal` 是 `(negative, limbs, decimals)` `value class`，结构相等 `==` 会区分 `1.0` 与 `1.00`，数值相等需使用 `compareTo`（与 Java `BigDecimal.equals` vs `compareTo` 一致）。
 - **`koven.concurrent`（`concurrent.ko`）**：12 行薄包装，导出 `thread` / `Channel` / `channel`，依赖编译器内建原语，无独立逻辑问题。
 - **`koven.builtin/members.ko`**：包含 `String.length` / `isEmpty`、`IntRange`/`LongRange.size`、`removeAtOrNull`/`removeFirstOrNull`/`removeLastOrNull`、`tryInsertAt`、`swapOrNull`，边界检查一致。
