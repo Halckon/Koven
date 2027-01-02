@@ -141,12 +141,38 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     vec![view.bytes().into(), view.length().into()],
                 )
             }
+            FileCall::ReadLink { path } => {
+                let view = self.string_view(EntityId::Loan(path))?;
+                (
+                    files.read_link,
+                    vec![view.bytes().into(), view.length().into()],
+                )
+            }
             FileCall::SourceRead { handle, limit } => {
                 let descriptor = self.loaned_descriptor(handle, &name)?;
                 (
                     files.read_chunk,
                     vec![descriptor.into(), self.int_value(limit)?.into()],
                 )
+            }
+            FileCall::SourceReadAt {
+                handle,
+                offset,
+                limit,
+            } => {
+                let descriptor = self.loaned_descriptor(handle, &name)?;
+                (
+                    files.read_chunk_at,
+                    vec![
+                        descriptor.into(),
+                        self.int_value(offset)?.into(),
+                        self.int_value(limit)?.into(),
+                    ],
+                )
+            }
+            FileCall::SinkSync { handle } => {
+                let descriptor = self.loaned_descriptor(handle, &name)?;
+                (files.sink_sync, vec![descriptor.into()])
             }
             FileCall::StdinReadBytes { limit } => (
                 files.read_chunk,
@@ -161,6 +187,20 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             FileCall::StreamIsTerminal { stream } => (
                 files.stream_is_terminal,
                 vec![self.int_value(stream)?.into()],
+            ),
+            FileCall::StreamTerminalSize { stream } => (
+                files.stream_terminal_size,
+                vec![self.int_value(stream)?.into()],
+            ),
+            FileCall::StreamRawEnter { stream } => {
+                (files.stream_raw_enter, vec![self.int_value(stream)?.into()])
+            }
+            FileCall::StreamRawRestore { stream, saved } => (
+                files.stream_raw_restore,
+                vec![
+                    self.int_value(stream)?.into(),
+                    self.int_value(saved)?.into(),
+                ],
             ),
             FileCall::StreamWaitReadable { stream } => (
                 files.stream_wait_readable,
@@ -203,6 +243,128 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             // SPEC-1600：调用名 helper 只在入口记录 argc／argv 时定义；占位实参不传给宿主。
             FileCall::InvocationName { .. } => (files.invocation_name()?, Vec::new()),
             FileCall::CurrentDirectory { .. } => (files.current_directory, Vec::new()),
+            FileCall::Remove { path } => {
+                let view = self.string_view(EntityId::Loan(path))?;
+                (
+                    files.remove,
+                    vec![view.bytes().into(), view.length().into()],
+                )
+            }
+            FileCall::Rename { from, to, replace } => {
+                let from_view = self.string_view(EntityId::Loan(from))?;
+                let to_view = self.string_view(EntityId::Loan(to))?;
+                (
+                    files.rename,
+                    vec![
+                        from_view.bytes().into(),
+                        from_view.length().into(),
+                        to_view.bytes().into(),
+                        to_view.length().into(),
+                        self.int_value(replace)?.into(),
+                    ],
+                )
+            }
+            FileCall::Create { path } => {
+                let view = self.string_view(EntityId::Loan(path))?;
+                (
+                    files.create,
+                    vec![view.bytes().into(), view.length().into()],
+                )
+            }
+            FileCall::CreateSymbolicLink { target, link_path } => {
+                let target_view = self.string_view(EntityId::Loan(target))?;
+                let link_view = self.string_view(EntityId::Loan(link_path))?;
+                (
+                    files.create_symbolic_link,
+                    vec![
+                        target_view.bytes().into(),
+                        target_view.length().into(),
+                        link_view.bytes().into(),
+                        link_view.length().into(),
+                    ],
+                )
+            }
+            // SYS-PROC：argc 与打包的 NUL 分隔 argv 字节数组。
+            FileCall::ProcessStatus { argc, packed } => {
+                let (data, length) = self.byte_array_parts(packed, &name)?;
+                let length = self.builder.build_int_z_extend_or_bit_cast(
+                    length,
+                    self.dependencies.runtime.size_type(),
+                    &format!("{name}.length"),
+                )?;
+                (
+                    files.process_status,
+                    vec![self.int_value(argc)?.into(), data.into(), length.into()],
+                )
+            }
+            FileCall::ProcessOutput {
+                argc,
+                packed,
+                limit,
+            } => {
+                let (data, length) = self.byte_array_parts(packed, &name)?;
+                let length = self.builder.build_int_z_extend_or_bit_cast(
+                    length,
+                    self.dependencies.runtime.size_type(),
+                    &format!("{name}.length"),
+                )?;
+                (
+                    files.process_output,
+                    vec![
+                        self.int_value(argc)?.into(),
+                        data.into(),
+                        length.into(),
+                        self.int_value(limit)?.into(),
+                    ],
+                )
+            }
+            FileCall::ProcessStatusWith { packed } => {
+                let (data, length) = self.byte_array_parts(packed, &name)?;
+                let length = self.builder.build_int_z_extend_or_bit_cast(
+                    length,
+                    self.dependencies.runtime.size_type(),
+                    &format!("{name}.length"),
+                )?;
+                (files.process_status_with, vec![data.into(), length.into()])
+            }
+            FileCall::ProcessOutputWith { packed, limit } => {
+                let (data, length) = self.byte_array_parts(packed, &name)?;
+                let length = self.builder.build_int_z_extend_or_bit_cast(
+                    length,
+                    self.dependencies.runtime.size_type(),
+                    &format!("{name}.length"),
+                )?;
+                (
+                    files.process_output_with,
+                    vec![data.into(), length.into(), self.int_value(limit)?.into()],
+                )
+            }
+            // STD-MAP：只读 FileMapping 原语。
+            FileCall::MappingOpen { path } => {
+                let view = self.string_view(EntityId::Loan(path))?;
+                (
+                    files.mapping_open,
+                    vec![view.bytes().into(), view.length().into()],
+                )
+            }
+            FileCall::MappingSize { slot } => {
+                (files.mapping_size, vec![self.int_value(slot)?.into()])
+            }
+            FileCall::MappingReadSlice {
+                slot,
+                offset,
+                count,
+            } => (
+                files.mapping_read_slice,
+                vec![
+                    self.int_value(slot)?.into(),
+                    self.int_value(offset)?.into(),
+                    self.int_value(count)?.into(),
+                ],
+            ),
+            FileCall::MappingClose { slot } => {
+                (files.mapping_close, vec![self.int_value(slot)?.into()])
+            }
             FileCall::Adopt { .. } => {
                 return Err(LlvmAdapterError::Build("file.adopt lowered twice".into()));
             }
@@ -219,15 +381,26 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 | FileCall::DirectoryLoad { .. }
                 | FileCall::SinkOpen { .. }
                 | FileCall::SourceOpen { .. }
+                | FileCall::ReadLink { .. }
                 | FileCall::SourceRead { .. }
+                | FileCall::SourceReadAt { .. }
                 | FileCall::StdinReadBytes { .. }
                 | FileCall::StreamInfo { .. }
+                | FileCall::StreamRawEnter { .. }
                 | FileCall::EnvironmentRead { .. }
                 | FileCall::Metadata { .. }
                 | FileCall::HandleMetadata { .. }
                 | FileCall::DirectoryCreate { .. }
                 | FileCall::InvocationName { .. }
                 | FileCall::CurrentDirectory { .. }
+                | FileCall::Remove { .. }
+                | FileCall::Rename { .. }
+                | FileCall::Create { .. }
+                | FileCall::CreateSymbolicLink { .. }
+                | FileCall::ProcessStatus { .. }
+                | FileCall::ProcessOutput { .. }
+                | FileCall::MappingOpen { .. }
+                | FileCall::MappingReadSlice { .. }
         ) {
             self.abort_on_file_allocation_failure(value, &name)?;
         }

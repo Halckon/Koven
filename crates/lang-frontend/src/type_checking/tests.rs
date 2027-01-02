@@ -124,10 +124,14 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
         "fileClose",
         // SPEC-1594：读流、标准流原始字节与宿主信息的六个原语。
         "fileSourceOpen",
+        "fileReadLink",
         "fileSourceRead",
         "stdinReadBytes",
         "streamInfo",
         "streamIsTerminal",
+        "streamTerminalSize",
+        "streamRawEnter",
+        "streamRawRestore",
         "environmentRead",
         // SPEC-1595：元数据与目录创建的三个原语。
         "fileMetadata",
@@ -138,6 +142,23 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
         // SPEC-1600：进程调用名与当前工作目录原语。
         "processInvocationName",
         "processCurrentDirectory",
+        // STD-B2：同句柄定位读与同步原语。
+        "fileSourceReadAt",
+        "fileSinkSync",
+        // STD-B1：文件删除、重命名与独占创建原语。
+        "fileRemove",
+        "fileRename",
+        "fileCreate",
+        // SYS-PROC：子进程退出状态原语。
+        "processStatus",
+        "processOutput",
+        "fileMappingOpen",
+        "fileMappingSize",
+        "fileMappingReadSlice",
+        "fileMappingClose",
+        "processStatusWith",
+        "processOutputWith",
+        "fileCreateSymbolicLink",
     ]);
     let actual = first_names
         .symbols()

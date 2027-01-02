@@ -204,7 +204,13 @@ int main(void) {
     assert(file_status(EPERM) == -2);
     assert(file_status(EFBIG) == -3);
     assert(file_status(EDQUOT) == -3);
-    assert(file_status(ENOSPC) == -5);
+    /* STD-ERR：六项常见宿主原因独立编码，Koven 侧保持 Other 分类。 */
+    assert(file_status(EISDIR) == -21);
+    assert(file_status(ENOSPC) == -22);
+    assert(file_status(EROFS) == -23);
+    assert(file_status(EXDEV) == -24);
+    assert(file_status(ENOTEMPTY) == -25);
+    assert(file_status(EPIPE) == -26);
     assert(file_status(EIO) == -5);
     assert(file_status(-1) == -5);
     assert(file_status(0) == -2);
@@ -217,14 +223,14 @@ int main(void) {
     write_error = EBADF;
     assert(stderr_write("x", 1) == 5);
     check_progress(-1, 0, 0);
-    check_progress(-1, ENOSPC, -5);
+    check_progress(-1, ENOSPC, -22);
     check_progress(-1, EDQUOT, -3);
     check_progress(STDOUT_FILENO, 0, 0);
     check_progress(STDERR_FILENO, 0, 0);
     check_progress(STDOUT_FILENO, EIO, 3);
     check_progress(STDERR_FILENO, EACCES, 1);
     check_positioned(0, 0);
-    check_positioned(ENOSPC, -5);
+    check_positioned(ENOSPC, -22);
     check_positioned(EDQUOT, -3);
     write_error = -1;
     close_error = 0;
@@ -243,7 +249,7 @@ int main(void) {
         check_sync(directory, 0, EINTR, -5);
     }
     check_sink(0, 0);
-    check_sink(ENOSPC, -5);
+    check_sink(ENOSPC, -22);
     check_sink(EDQUOT, -3);
     check_sink_append_and_close();
 }

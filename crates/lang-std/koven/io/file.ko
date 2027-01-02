@@ -53,6 +53,14 @@ private fun hostReason(status: Int): IoErrorReason {
     if (status == -16) { return IoErrorReason.NameTooLong }
     if (status == -17) { return IoErrorReason.WouldBlock }
     if (status == -18) { return IoErrorReason.BadHandle }
+    if (status == -19) { return IoErrorReason.NotSeekable }
+    if (status == -20) { return IoErrorReason.AlreadyExists }
+    if (status == -21) { return IoErrorReason.IsDirectory }
+    if (status == -22) { return IoErrorReason.NoSpace }
+    if (status == -23) { return IoErrorReason.ReadOnlyFilesystem }
+    if (status == -24) { return IoErrorReason.CrossDevice }
+    if (status == -25) { return IoErrorReason.DirectoryNotEmpty }
+    if (status == -26) { return IoErrorReason.BrokenPipe }
     return IoErrorReason.Unspecified
 }
 
@@ -62,6 +70,14 @@ private fun hostOtherDescription(status: Int, own fallback: String): String {
     if (status == -16) { return "file name too long" }
     if (status == -17) { return "resource temporarily unavailable" }
     if (status == -18) { return "handle cannot be used for this operation" }
+    if (status == -19) { return "handle is not seekable" }
+    if (status == -20) { return "file already exists" }
+    if (status == -21) { return "path is a directory" }
+    if (status == -22) { return "no space left on device" }
+    if (status == -23) { return "read-only file system" }
+    if (status == -24) { return "cross-device link" }
+    if (status == -25) { return "directory not empty" }
+    if (status == -26) { return "broken pipe" }
     return fallback
 }
 
@@ -135,6 +151,42 @@ public object File {
         return fileWriteAll(path, bytes, "File.writeText")
     }
 
+    // STD-B1：移除文件或符号链接（不递归、不移除目录）。
+    public fun remove(path: String): Result<Unit, IoError> {
+        if (fileHasNul(path)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.remove", path.clone(), "path contains NUL", IoErrorReason.Unspecified))
+        }
+        val status = fileRemove(path)
+        if (status == 0) { return Ok(completeFileOperation()) }
+        return Err(fileStatusError(status, "File.remove", path))
+    }
+
+    // STD-B1：原子重命名；replace = false 时目标已存在报 Other + IoErrorReason.AlreadyExists。
+    public fun rename(from: String, to: String, replace: Boolean): Result<Unit, IoError> {
+        if (fileHasNul(from)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.rename", from.clone(), "path contains NUL", IoErrorReason.Unspecified))
+        }
+        if (fileHasNul(to)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.rename", to.clone(), "path contains NUL", IoErrorReason.Unspecified))
+        }
+        val flag = if (replace) 1 else 0
+        val status = fileRename(from, to, flag)
+        if (status == 0) { return Ok(completeFileOperation()) }
+        return Err(fileStatusError(status, "File.rename", to))
+    }
+
+    // STD-B1：独占新建文件（O_CREAT | O_EXCL | O_WRONLY）；已存在报 Other + IoErrorReason.AlreadyExists。
+    public fun create(path: String): Result<FileSink, IoError> {
+        if (fileHasNul(path)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.create", path.clone(), "path contains NUL", IoErrorReason.Unspecified))
+        }
+        val fd = fileCreate(path)
+        if (fd < 0L) {
+            return Err(fileStatusError(fd.toInt(), "File.create", path))
+        }
+        return Ok(FileSink(fileAdopt(fd), path.clone()))
+    }
+
     // SPEC-1593：返回 Ok 之前已真实打开；append = false 创建或截断，true 创建或追加。
     public fun sink(path: String, append: Boolean): Result<FileSink, IoError> {
         if (fileHasNul(path)) {
@@ -163,6 +215,28 @@ public object File {
         return Ok(FileSource(fileAdopt(fd), path.clone()))
     }
 
+    // STD-MAP：只读、私有文件映射（PROT_READ | MAP_PRIVATE）；不暴露写回或裸指针。
+    // 注意：V1 不安装全局 SIGBUS 处理器；映射期间底层文件被外部截断或删除属未受控宿主行为。
+    public fun mapping(path: String): Result<FileMapping, IoError> {
+        if (fileHasNul(path)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.mapping", path.clone(), "path contains NUL", IoErrorReason.Unspecified))
+        }
+        val slot = fileMappingOpen(path)
+        if (slot == -11L) {
+            return Err(IoError(IoErrorKind.Other, "File.mapping", path.clone(), "path is a directory", IoErrorReason.Unspecified))
+        }
+        if (slot == -10L) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.mapping", path.clone(), "path is not a regular file", IoErrorReason.Unspecified))
+        }
+        if (slot == -8L) {
+            return Err(IoError(IoErrorKind.Other, "File.mapping", path.clone(), "host reported a negative file size", IoErrorReason.Unspecified))
+        }
+        if (slot < 0L) {
+            return Err(fileStatusError(slot.toInt(), "File.mapping", path))
+        }
+        return Ok(FileMapping(slot, path.clone()))
+    }
+
     // SPEC-1595：stat，跟随末段链接（与便利文件读写一致）。
     public fun metadata(path: String): Result<FileMetadata, IoError> =
         pathMetadata(path, 1, "File.metadata")
@@ -170,6 +244,44 @@ public object File {
     // SPEC-1595：lstat，末段是链接时 kind 为 Symlink。
     public fun linkMetadata(path: String): Result<FileMetadata, IoError> =
         pathMetadata(path, 0, "File.linkMetadata")
+
+    // STD-ID：稳定文件身份（设备号与 inode），跟随末段符号链接。
+    public fun fileId(path: String): Result<FileId, IoError> =
+        pathFileId(path, 1, "File.fileId")
+
+    // STD-ID：稳定文件身份（lstat），不跟随末段符号链接。
+    public fun linkFileId(path: String): Result<FileId, IoError> =
+        pathFileId(path, 0, "File.linkFileId")
+
+    // SYS-OTHER：读取符号链接的原始目标路径（不规范化、不跟随后续链接）。
+    public fun readLink(path: String): Result<String, IoError> {
+        if (fileHasNul(path)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.readLink", path.clone(), "path contains NUL", IoErrorReason.Unspecified))
+        }
+        val handle = fileReadLink(path)
+        if (handle < 0L) {
+            return Err(fileStatusError(handle.toInt(), "File.readLink", path))
+        }
+        val bytes = Array<UByte>(fileLoadedSize(handle), { index -> fileLoadedByte(handle, index) })
+        fileRelease(handle)
+        if (textUtf8ErrorOffset(bytes) >= 0) {
+            return Err(IoError(IoErrorKind.InvalidEncoding, "File.readLink", path.clone(), "symlink target is not valid UTF-8", IoErrorReason.Unspecified))
+        }
+        return Ok(textCopyBytes(bytes))
+    }
+
+    // SYS-OTHER：创建指向 target 的符号链接 linkPath（不校验 target 是否存在）。
+    public fun createSymbolicLink(target: String, linkPath: String): Result<Unit, IoError> {
+        if (fileHasNul(target)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.createSymbolicLink", target.clone(), "target contains NUL", IoErrorReason.Unspecified))
+        }
+        if (fileHasNul(linkPath)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.createSymbolicLink", linkPath.clone(), "linkPath contains NUL", IoErrorReason.Unspecified))
+        }
+        val status = fileCreateSymbolicLink(target, linkPath)
+        if (status == 0) { return Ok(completeFileOperation()) }
+        return Err(fileStatusError(status, "File.createSymbolicLink", linkPath))
+    }
 
     // SPEC-1595：先查 a 再查 b；任一失败即返回该路径的错误。只比较两次查询各自看到的对象。
     public fun isSameFile(a: String, b: String): Result<Boolean, IoError> {
@@ -227,9 +339,29 @@ public value class FileSource(private val handle: FileHandle, private val path: 
         return Ok(loadedChunk(chunk))
     }
 
+    // STD-B2：在同一打开描述符上按偏移定位读取（pread），不改变顺序 read 的偏移。
+    // offset 或 maxBytes 为负返回 InvalidInput；maxBytes == 0 直接返回空数组；越过 EOF 返回 null；
+    // 非可定位句柄返回 Other + IoErrorReason.NotSeekable。单次读取上限与 read 一致（1 MiB），允许短读。
+    public fun readAt(offset: Long, maxBytes: Int): Result<Array<UByte>?, IoError> {
+        if (offset < 0L || maxBytes < 0) {
+            return Err(IoError(IoErrorKind.InvalidInput, "FileSource.readAt", this.path.clone(), "offset or maxBytes is negative", IoErrorReason.Unspecified))
+        }
+        if (maxBytes == 0) { return Ok(emptyChunk()) }
+        val chunk = fileSourceReadAt(this.handle, offset, maxBytes)
+        if (chunk == -7L) { return Ok(null) }
+        if (chunk < 0L) {
+            return Err(fileStatusError(chunk.toInt(), "FileSource.readAt", this.path))
+        }
+        return Ok(loadedChunk(chunk))
+    }
+
     // SPEC-1595：fstat 打开时的同一描述符；只读借用，不移动读取位置，不按路径重新查找。
     public fun metadata(): Result<FileMetadata, IoError> =
         handleMetadata(fileHandleMetadata(this.handle), "FileSource.metadata", this.path)
+
+    // STD-ID：fstat 打开时的同一描述符，返回稳定文件身份。
+    public fun fileId(): Result<FileId, IoError> =
+        handleFileId(fileHandleMetadata(this.handle), "FileSource.fileId", this.path)
 
     public own fun close(): Result<Unit, IoError> {
         val (handle, path) = this
@@ -264,9 +396,20 @@ public value class FileSink(private val handle: FileHandle, private val path: St
     // 没有库缓冲：直接成功，不调用宿主，不承诺持久化。
     public fun flush(): Result<Unit, IoError> = Ok(completeFileOperation())
 
+    // STD-B2：对实际打开的写描述符调用宿主 fsync；区别于 flush() 与 File.sync(path)。
+    public fun sync(): Result<Unit, IoError> {
+        val status = fileSinkSync(this.handle)
+        if (status == 0) { return Ok(completeFileOperation()) }
+        return Err(fileStatusError(status, "FileSink.sync", this.path))
+    }
+
     // SPEC-1595：fstat 打开时的同一描述符；大小是宿主已看到的状态。
     public fun metadata(): Result<FileMetadata, IoError> =
         handleMetadata(fileHandleMetadata(this.handle), "FileSink.metadata", this.path)
+
+    // STD-ID：fstat 打开时的同一描述符，返回稳定文件身份。
+    public fun fileId(): Result<FileId, IoError> =
+        handleFileId(fileHandleMetadata(this.handle), "FileSink.fileId", this.path)
 
     public own fun close(): Result<Unit, IoError> {
         val (handle, path) = this
@@ -378,6 +521,12 @@ public class StreamInfo(
     public val blockSize: Long?
 )
 
+// SYS-TERM：终端行列尺寸（TIOCGWINSZ）；非终端或零尺寸返回 null。
+public value class TerminalSize(
+    public val rows: Int,
+    public val columns: Int
+)
+
 // 句柄布局见 runtime：byte 0 kind，byte 1 flags（bit0 size、bit1 position、bit2 blockSize），
 // 8/16/24 起为三个 i64 LE。三份标准流源各自持有同样的私有解码（私有声明不跨文件）。
 private fun stdinInfoField(handle: Long, flag: Int, at: Int): Long? {
@@ -429,6 +578,35 @@ public object stdin {
     public fun info(): Result<StreamInfo, IoError> = stdinInfo()
 
     public fun isTerminal(): Boolean = streamIsTerminal(0) != 0
+
+    public fun terminalSize(): Result<TerminalSize?, IoError> {
+        val packed = streamTerminalSize(0)
+        if (packed == 0L) { return Ok(null) }
+        if (packed < 0L) {
+            return Err(IoError(IoErrorKind.Other, "stdin.terminalSize", null, "could not query terminal size", hostReason(packed.toInt())))
+        }
+        val rows = (packed / 4294967296L).toInt()
+        val columns = (packed % 4294967296L).toInt()
+        return Ok(TerminalSize(rows, columns))
+    }
+
+    // SYS-TERM 第 2 步：在作用域内将 stdin 切换为原始模式（cfmakeraw 语义），
+    // 回调返回后立即恢复原 termios；非终端返回 InvalidInput，关闭的 fd 返回 Other/BadHandle。
+    public fun <T> withRawMode(block: () -> T): Result<T, IoError> {
+        val saved = streamRawEnter(0)
+        if (saved == -10L) {
+            return Err(IoError(IoErrorKind.InvalidInput, "stdin.withRawMode", null, "standard input is not a terminal", IoErrorReason.Unspecified))
+        }
+        if (saved < 0L) {
+            return Err(IoError(IoErrorKind.Other, "stdin.withRawMode", null, "could not enter raw mode", hostReason(saved.toInt())))
+        }
+        val value = block()
+        val restore = streamRawRestore(0, saved)
+        if (restore < 0) {
+            return Err(IoError(IoErrorKind.Other, "stdin.withRawMode", null, "could not restore terminal mode", hostReason(restore)))
+        }
+        return Ok(value)
+    }
 }
 
 public enum class DirectoryEntryKind {
@@ -447,6 +625,12 @@ public class DirectoryEntry(
 
 // SPEC-1595：一次元数据快照。size 只对 File 有值；modifiedTimeNanos 是自 Unix 纪元起的纳秒数（可为负），
 // 宿主不提供或超出 Long 范围时为 null。不含权限与所有者。构造器公开，用户构造的值不受这些约束。
+// STD-ID：稳定文件身份（宿主设备号与 inode），不暴露原始描述符。
+public value class FileId(
+    public val device: Long,
+    public val inode: Long
+)
+
 public class FileMetadata(
     public val kind: DirectoryEntryKind,
     public val size: Long?,
@@ -489,6 +673,22 @@ private fun pathMetadata(path: String, follow: Int, own operation: String): Resu
         return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "path contains NUL", IoErrorReason.Unspecified))
     }
     return handleMetadata(fileMetadata(path, follow), operation, path)
+}
+
+private fun handleFileId(handle: Long, own operation: String, path: String): Result<FileId, IoError> {
+    if (handle < 0L) {
+        return Err(fileStatusError(handle.toInt(), operation, path))
+    }
+    val id = FileId(metadataLong(handle, 24), metadataLong(handle, 32))
+    fileRelease(handle)
+    return Ok(id)
+}
+
+private fun pathFileId(path: String, follow: Int, own operation: String): Result<FileId, IoError> {
+    if (fileHasNul(path)) {
+        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "path contains NUL", IoErrorReason.Unspecified))
+    }
+    return handleFileId(fileMetadata(path, follow), operation, path)
 }
 
 // SPEC-1595：已存在归 Other，description 写明已存在；description 不是可编程判断的合同。
@@ -653,4 +853,38 @@ public object Directory {
     // SPEC-1595：逐级创建；已存在的对象跟随链接复核为目录才继续，失败不回滚已建成的上级目录。
     public fun createAll(path: String): Result<Unit, IoError> =
         directoryCreated(path, 1, "Directory.createAll")
+}
+
+// STD-MAP：只读、私有文件映射句柄。显式 close 消费本值并调用 munmap，释放控制块。
+// V1 不安装全局 SIGBUS 处理器；映射期间若底层文件被外部截断或删除，访问缺失页属未受控宿主行为。
+public value class FileMapping(private val slot: Long, private val path: String) {
+    public fun size(): Long = fileMappingSize(this.slot)
+
+    public fun readSlice(offset: Long, count: Int): Result<Array<UByte>, IoError> {
+        if (offset < 0L || count < 0) {
+            return Err(IoError(IoErrorKind.InvalidInput, "FileMapping.readSlice", this.path.clone(), "offset or count is negative", IoErrorReason.Unspecified))
+        }
+        val length = fileMappingSize(this.slot)
+        if (offset > length || count.toLong() > length - offset) {
+            return Err(IoError(IoErrorKind.InvalidInput, "FileMapping.readSlice", this.path.clone(), "slice outside mapping bounds", IoErrorReason.Unspecified))
+        }
+        if (count == 0) { return Ok(emptyChunk()) }
+        val chunk = fileMappingReadSlice(this.slot, offset, count)
+        if (chunk == -10L) {
+            return Err(IoError(IoErrorKind.InvalidInput, "FileMapping.readSlice", this.path.clone(), "slice outside mapping bounds", IoErrorReason.Unspecified))
+        }
+        if (chunk < 0L) {
+            return Err(fileStatusError(chunk.toInt(), "FileMapping.readSlice", this.path))
+        }
+        return Ok(loadedChunk(chunk))
+    }
+
+    public own fun close(): Result<Unit, IoError> {
+        val (slot, path) = this
+        val status = fileMappingClose(slot)
+        if (status < 0) {
+            return Err(fileStatusError(status, "FileMapping.close", path))
+        }
+        return Ok(completeFileOperation())
+    }
 }

@@ -91,6 +91,10 @@ accepted 候选，未纳入本基线，不在此复制或重新接受。
 定义与 V1 Refine/SSA 主路径及 V2 内核接管解耦的 C ABI v0.1 最小合同、显式白名单导出、
 独立库调试 CU 根、原子产物提交与 `kovenc build --lib-kind` CLI 入口。
 
+[0055 Koven 调用 C ABI 导入路线（I0 / FF0 合同与 I1 私有原型）](proposed/0055-c-abi-import-ff0-i1.md)
+记录 Koven 主动调用外部 C 函数的 J22 五条边界合同、`CCallSitePlan` / `ReverseImport` 复用与缺口对账，
+以及不触碰 V1 公开语法和 `X10` 排期的 I1 私有标量/Unit 后端原型边界。
+
 
 新决策使用 [TEMPLATE.md](TEMPLATE.md) 并先放入 `proposed/`。改变 accepted 决定时新增 ADR；完整被取代的旧记录
 进入 archive 并建立双向取代关系；局部扩展保留旧 ADR 的其他决定，只追加双向关系。

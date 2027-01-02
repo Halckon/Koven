@@ -339,10 +339,16 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::SinkWrite
                     | FileOperation::Close
                     | FileOperation::SourceOpen
+                    | FileOperation::ReadLink
                     | FileOperation::SourceRead
+                    | FileOperation::SourceReadAt
+                    | FileOperation::SinkSync
                     | FileOperation::StdinReadBytes
                     | FileOperation::StreamInfo
                     | FileOperation::StreamIsTerminal
+                    | FileOperation::StreamTerminalSize
+                    | FileOperation::StreamRawEnter
+                    | FileOperation::StreamRawRestore
                     | FileOperation::EnvironmentRead
                     | FileOperation::Metadata
                     | FileOperation::HandleMetadata
@@ -350,6 +356,18 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::StreamWaitReadable
                     | FileOperation::ProcessInvocationName
                     | FileOperation::ProcessCurrentDirectory
+                    | FileOperation::Remove
+                    | FileOperation::Rename
+                    | FileOperation::Create
+                    | FileOperation::ProcessStatus
+                    | FileOperation::ProcessOutput
+                    | FileOperation::ProcessStatusWith
+                    | FileOperation::ProcessOutputWith
+                    | FileOperation::CreateSymbolicLink
+                    | FileOperation::MappingOpen
+                    | FileOperation::MappingSize
+                    | FileOperation::MappingReadSlice
+                    | FileOperation::MappingClose
             )
         })
         .map(|operation| {
@@ -441,10 +459,14 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
     // SPEC-1594：FileSource、标准流原始字节与宿主信息原语追加在末尾，既有符号编号不变。
     for operation in [
         FileOperation::SourceOpen,
+        FileOperation::ReadLink,
         FileOperation::SourceRead,
         FileOperation::StdinReadBytes,
         FileOperation::StreamInfo,
         FileOperation::StreamIsTerminal,
+        FileOperation::StreamTerminalSize,
+        FileOperation::StreamRawEnter,
+        FileOperation::StreamRawRestore,
         FileOperation::EnvironmentRead,
         // SPEC-1595：元数据与目录创建原语同样追加在末尾。
         FileOperation::Metadata,
@@ -455,6 +477,26 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         // SPEC-1600：进程调用名与当前工作目录原语追加在末尾。
         FileOperation::ProcessInvocationName,
         FileOperation::ProcessCurrentDirectory,
+        // STD-B2：同句柄定位读与同步原语追加在末尾，保持既有符号编号稳定。
+        FileOperation::SourceReadAt,
+        FileOperation::SinkSync,
+        // STD-B1：文件删除、重命名与独占创建原语。
+        FileOperation::Remove,
+        FileOperation::Rename,
+        FileOperation::Create,
+        // SYS-PROC：子进程退出状态与有界输出捕获原语追加在末尾。
+        FileOperation::ProcessStatus,
+        FileOperation::ProcessOutput,
+        // STD-MAP：只读 FileMapping 原语追加在末尾。
+        FileOperation::MappingOpen,
+        FileOperation::MappingSize,
+        FileOperation::MappingReadSlice,
+        FileOperation::MappingClose,
+        // SYS-PROC 第 3 步：支持可选 cwd 与 env 的子进程原语。
+        FileOperation::ProcessStatusWith,
+        FileOperation::ProcessOutputWith,
+        // SYS-OTHER：创建符号链接原语。
+        FileOperation::CreateSymbolicLink,
     ] {
         let symbol = names
             .declare_function(operation.primitive_name())

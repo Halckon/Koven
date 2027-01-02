@@ -89,10 +89,24 @@ pub(crate) enum FileCall<L, V> {
     SourceOpen {
         path: L,
     },
+    /// SYS-OTHER：`fileReadLink(path)`：读取符号链接原始目标到同布局句柄，失败返回负分类码。
+    ReadLink {
+        path: L,
+    },
     /// SPEC-1594：`fileSourceRead(handle, maxBytes)`：借用凭据读一次到同布局句柄，EOF 为 -7。
     SourceRead {
         handle: L,
         limit: V,
+    },
+    /// STD-B2：`fileSourceReadAt(handle, offset, maxBytes)`：借用凭据在指定偏移 pread 一次，不改顺序偏移。
+    SourceReadAt {
+        handle: L,
+        offset: V,
+        limit: V,
+    },
+    /// STD-B2：`fileSinkSync(handle)`：借用凭据对同一描述符 fsync，返回 0 或负分类码。
+    SinkSync {
+        handle: L,
     },
     /// SPEC-1594：`stdinReadBytes(maxBytes)`：读一次标准输入到同布局句柄，EOF 为 -7。
     StdinReadBytes {
@@ -105,6 +119,19 @@ pub(crate) enum FileCall<L, V> {
     /// SPEC-1594：`streamIsTerminal(stream)`：宿主 isatty，返回 1 或 0。
     StreamIsTerminal {
         stream: V,
+    },
+    /// SYS-TERM：`streamTerminalSize(stream)`：宿主 ioctl(TIOCGWINSZ)，返回打包尺寸、0 或负分类码。
+    StreamTerminalSize {
+        stream: V,
+    },
+    /// SYS-TERM 第 2 步：`streamRawEnter(stream)`：保存 termios 并切换原始模式，返回正句柄或负状态码。
+    StreamRawEnter {
+        stream: V,
+    },
+    /// SYS-TERM 第 2 步：`streamRawRestore(stream, saved)`：恢复 termios 并释放保存缓冲，返回 0 或负状态码。
+    StreamRawRestore {
+        stream: V,
+        saved: V,
     },
     /// SPEC-1597：`streamWaitReadable(stream)`：poll(POLLIN) 直到可读、挂断或错误；返回 0 或负分类码。
     StreamWaitReadable {
@@ -136,6 +163,64 @@ pub(crate) enum FileCall<L, V> {
     /// SPEC-1600：`processCurrentDirectory(unused)`：getcwd 结果到同布局句柄或负分类码（Long）。
     CurrentDirectory {
         unused: V,
+    },
+    /// STD-B1：`fileRemove(path)`：unlink，返回 0 或负分类码。
+    Remove {
+        path: L,
+    },
+    /// STD-B1：`fileRename(from, to, replace)`：原子重命名，返回 0 或负分类码。
+    Rename {
+        from: L,
+        to: L,
+        replace: V,
+    },
+    /// STD-B1：`fileCreate(path)`：独占新建文件，返回非负描述符或负分类码（Long）。
+    Create {
+        path: L,
+    },
+    /// SYS-OTHER：`fileCreateSymbolicLink(target, linkPath)`：创建符号链接，返回 0 或负分类码。
+    CreateSymbolicLink {
+        target: L,
+        link_path: L,
+    },
+    /// SYS-PROC：`processStatus(argc, packed)`：posix_spawnp + waitpid（继承标准流），返回退出码、
+    /// `1024 + sig` 或负分类码（Int）。
+    ProcessStatus {
+        argc: V,
+        packed: L,
+    },
+    /// SYS-PROC：`processOutput(argc, packed, maxBytes)`：双管道捕获 stdout/stderr 到同布局句柄（Long）。
+    ProcessOutput {
+        argc: V,
+        packed: L,
+        limit: V,
+    },
+    /// SYS-PROC 第 3 步：`processStatusWith(packed)` 支持可选 cwd 与 env。
+    ProcessStatusWith {
+        packed: L,
+    },
+    /// SYS-PROC 第 3 步：`processOutputWith(packed, maxBytes)` 支持可选 cwd 与 env 并捕获输出。
+    ProcessOutputWith {
+        packed: L,
+        limit: V,
+    },
+    /// STD-MAP：`fileMappingOpen(path)`：只读 `PROT_READ | MAP_PRIVATE` 打开并映射普通文件。
+    MappingOpen {
+        path: L,
+    },
+    /// STD-MAP：`fileMappingSize(slot)`：返回映射文件字节数（Long）。
+    MappingSize {
+        slot: V,
+    },
+    /// STD-MAP：`fileMappingReadSlice(slot, offset, count)`：有界复制一段映射字节到同布局句柄（Long）。
+    MappingReadSlice {
+        slot: V,
+        offset: V,
+        count: V,
+    },
+    /// STD-MAP：`fileMappingClose(slot)`：解除映射并释放控制块，返回 0 或负分类码。
+    MappingClose {
+        slot: V,
     },
 }
 
@@ -210,9 +295,22 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 handle: value(handle)?,
             },
             Self::SourceOpen { path } => FileCall::SourceOpen { path: loan(path)? },
+            Self::ReadLink { path } => FileCall::ReadLink { path: loan(path)? },
             Self::SourceRead { handle, limit } => FileCall::SourceRead {
                 handle: loan(handle)?,
                 limit: value(limit)?,
+            },
+            Self::SourceReadAt {
+                handle,
+                offset,
+                limit,
+            } => FileCall::SourceReadAt {
+                handle: loan(handle)?,
+                offset: value(offset)?,
+                limit: value(limit)?,
+            },
+            Self::SinkSync { handle } => FileCall::SinkSync {
+                handle: loan(handle)?,
             },
             Self::StdinReadBytes { limit } => FileCall::StdinReadBytes {
                 limit: value(limit)?,
@@ -222,6 +320,16 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             },
             Self::StreamIsTerminal { stream } => FileCall::StreamIsTerminal {
                 stream: value(stream)?,
+            },
+            Self::StreamTerminalSize { stream } => FileCall::StreamTerminalSize {
+                stream: value(stream)?,
+            },
+            Self::StreamRawEnter { stream } => FileCall::StreamRawEnter {
+                stream: value(stream)?,
+            },
+            Self::StreamRawRestore { stream, saved } => FileCall::StreamRawRestore {
+                stream: value(stream)?,
+                saved: value(saved)?,
             },
             Self::StreamWaitReadable { stream } => FileCall::StreamWaitReadable {
                 stream: value(stream)?,
@@ -244,6 +352,49 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::CurrentDirectory { unused } => FileCall::CurrentDirectory {
                 unused: value(unused)?,
             },
+            Self::Remove { path } => FileCall::Remove { path: loan(path)? },
+            Self::Rename { from, to, replace } => FileCall::Rename {
+                from: loan(from)?,
+                to: loan(to)?,
+                replace: value(replace)?,
+            },
+            Self::Create { path } => FileCall::Create { path: loan(path)? },
+            Self::CreateSymbolicLink { target, link_path } => FileCall::CreateSymbolicLink {
+                target: loan(target)?,
+                link_path: loan(link_path)?,
+            },
+            Self::ProcessStatus { argc, packed } => FileCall::ProcessStatus {
+                argc: value(argc)?,
+                packed: loan(packed)?,
+            },
+            Self::ProcessOutput {
+                argc,
+                packed,
+                limit,
+            } => FileCall::ProcessOutput {
+                argc: value(argc)?,
+                packed: loan(packed)?,
+                limit: value(limit)?,
+            },
+            Self::ProcessStatusWith { packed } => FileCall::ProcessStatusWith {
+                packed: loan(packed)?,
+            },
+            Self::ProcessOutputWith { packed, limit } => FileCall::ProcessOutputWith {
+                packed: loan(packed)?,
+                limit: value(limit)?,
+            },
+            Self::MappingOpen { path } => FileCall::MappingOpen { path: loan(path)? },
+            Self::MappingSize { slot } => FileCall::MappingSize { slot: value(slot)? },
+            Self::MappingReadSlice {
+                slot,
+                offset,
+                count,
+            } => FileCall::MappingReadSlice {
+                slot: value(slot)?,
+                offset: value(offset)?,
+                count: value(count)?,
+            },
+            Self::MappingClose { slot } => FileCall::MappingClose { slot: value(slot)? },
         })
     }
 
@@ -258,9 +409,15 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::DirectoryLoad { path, .. }
             | Self::SinkOpen { path, .. }
             | Self::SourceOpen { path }
+            | Self::ReadLink { path }
             | Self::Metadata { path, .. }
             | Self::DirectoryCreate { path, .. }
-            | Self::EnvironmentRead { name: path } => Some(path),
+            | Self::Remove { path }
+            | Self::Rename { from: path, .. }
+            | Self::Create { path }
+            | Self::CreateSymbolicLink { target: path, .. }
+            | Self::EnvironmentRead { name: path }
+            | Self::MappingOpen { path } => Some(path),
             _ => None,
         }
     }
@@ -270,7 +427,11 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
         match self {
             Self::Write { bytes, .. }
             | Self::WriteAt { bytes, .. }
-            | Self::SinkWrite { bytes, .. } => Some(bytes),
+            | Self::SinkWrite { bytes, .. }
+            | Self::ProcessStatus { packed: bytes, .. }
+            | Self::ProcessOutput { packed: bytes, .. }
+            | Self::ProcessStatusWith { packed: bytes }
+            | Self::ProcessOutputWith { packed: bytes, .. } => Some(bytes),
             _ => None,
         }
     }
@@ -280,15 +441,23 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
         match self {
             Self::SinkWrite { handle, .. }
             | Self::SourceRead { handle, .. }
+            | Self::SourceReadAt { handle, .. }
+            | Self::SinkSync { handle }
             | Self::HandleMetadata { handle } => Some(handle),
             _ => None,
         }
     }
 
-    /// 按 path、bytes、凭据的顺序列出全部借用操作数。
+    /// 按 path（及 rename 的目标路径）、bytes、凭据的顺序列出全部借用操作数。
     pub(crate) fn loans(self) -> Vec<L> {
+        let extra = match self {
+            Self::Rename { to, .. } => Some(to),
+            Self::CreateSymbolicLink { link_path, .. } => Some(link_path),
+            _ => None,
+        };
         self.path()
             .into_iter()
+            .chain(extra)
             .chain(self.bytes())
             .chain(self.handle_loan())
             .collect()
@@ -310,10 +479,19 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::DirectoryLoad { limit, .. }
             | Self::SourceRead { limit, .. }
             | Self::StdinReadBytes { limit } => vec![limit],
+            Self::SourceReadAt { offset, limit, .. } => vec![offset, limit],
+            Self::SinkSync { .. } => vec![],
             Self::StreamInfo { stream }
             | Self::StreamIsTerminal { stream }
+            | Self::StreamTerminalSize { stream }
+            | Self::StreamRawEnter { stream }
             | Self::StreamWaitReadable { stream } => vec![stream],
+            Self::StreamRawRestore { stream, saved } => vec![stream, saved],
             Self::InvocationName { unused } | Self::CurrentDirectory { unused } => vec![unused],
+            Self::ProcessStatus { argc, .. } => vec![argc],
+            Self::ProcessOutput { argc, limit, .. } => vec![argc, limit],
+            Self::ProcessStatusWith { .. } => vec![],
+            Self::ProcessOutputWith { limit, .. } => vec![limit],
             Self::LoadedSize { handle } | Self::Release { handle } => vec![handle],
             Self::ProcessExit { status } => vec![status],
             Self::TimeMonotonicNanos { unused } | Self::TimeWallNanos { unused } => vec![unused],
@@ -323,15 +501,27 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::SinkOpen { append, .. } => vec![append],
             Self::Metadata { follow, .. } => vec![follow],
             Self::DirectoryCreate { all, .. } => vec![all],
+            Self::Rename { replace, .. } => vec![replace],
             Self::Adopt { descriptor } => vec![descriptor],
             Self::Close { handle } => vec![handle],
+            Self::MappingSize { slot } | Self::MappingClose { slot } => vec![slot],
+            Self::MappingReadSlice {
+                slot,
+                offset,
+                count,
+            } => vec![slot, offset, count],
             Self::Write { .. }
             | Self::Sync { .. }
             | Self::DirectorySync { .. }
             | Self::SinkWrite { .. }
             | Self::SourceOpen { .. }
+            | Self::ReadLink { .. }
             | Self::HandleMetadata { .. }
-            | Self::EnvironmentRead { .. } => Vec::new(),
+            | Self::Remove { .. }
+            | Self::Create { .. }
+            | Self::CreateSymbolicLink { .. }
+            | Self::EnvironmentRead { .. }
+            | Self::MappingOpen { .. } => Vec::new(),
         }
     }
 
@@ -357,10 +547,16 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::SinkWrite { .. } => "file.sink_write ",
             Self::Close { .. } => "file.close ",
             Self::SourceOpen { .. } => "file.source_open ",
+            Self::ReadLink { .. } => "file.read_link ",
             Self::SourceRead { .. } => "file.source_read ",
+            Self::SourceReadAt { .. } => "file.source_read_at ",
+            Self::SinkSync { .. } => "file.sink_sync ",
             Self::StdinReadBytes { .. } => "file.stdin_read_bytes ",
             Self::StreamInfo { .. } => "file.stream_info ",
             Self::StreamIsTerminal { .. } => "file.stream_is_terminal ",
+            Self::StreamTerminalSize { .. } => "file.stream_terminal_size ",
+            Self::StreamRawEnter { .. } => "file.stream_raw_enter ",
+            Self::StreamRawRestore { .. } => "file.stream_raw_restore ",
             Self::StreamWaitReadable { .. } => "file.stream_wait_readable ",
             Self::EnvironmentRead { .. } => "system.environment_read ",
             Self::Metadata { .. } => "file.metadata ",
@@ -368,6 +564,18 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::DirectoryCreate { .. } => "file.directory_create ",
             Self::InvocationName { .. } => "system.invocation_name ",
             Self::CurrentDirectory { .. } => "system.current_directory ",
+            Self::Remove { .. } => "file.remove ",
+            Self::Rename { .. } => "file.rename ",
+            Self::Create { .. } => "file.create ",
+            Self::CreateSymbolicLink { .. } => "file.create_symbolic_link ",
+            Self::ProcessStatus { .. } => "system.process_status ",
+            Self::ProcessOutput { .. } => "system.process_output ",
+            Self::ProcessStatusWith { .. } => "system.process_status_with ",
+            Self::ProcessOutputWith { .. } => "system.process_output_with ",
+            Self::MappingOpen { .. } => "file.mapping_open ",
+            Self::MappingSize { .. } => "file.mapping_size ",
+            Self::MappingReadSlice { .. } => "file.mapping_read_slice ",
+            Self::MappingClose { .. } => "file.mapping_close ",
         }
     }
 
@@ -387,14 +595,24 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 | Self::TimeWallNanos { .. }
                 | Self::SinkOpen { .. }
                 | Self::SourceOpen { .. }
+                | Self::ReadLink { .. }
                 | Self::SourceRead { .. }
+                | Self::SourceReadAt { .. }
                 | Self::StdinReadBytes { .. }
                 | Self::StreamInfo { .. }
+                | Self::StreamTerminalSize { .. }
+                | Self::StreamRawEnter { .. }
                 | Self::EnvironmentRead { .. }
                 | Self::Metadata { .. }
                 | Self::HandleMetadata { .. }
                 | Self::InvocationName { .. }
                 | Self::CurrentDirectory { .. }
+                | Self::Create { .. }
+                | Self::ProcessOutput { .. }
+                | Self::ProcessOutputWith { .. }
+                | Self::MappingOpen { .. }
+                | Self::MappingSize { .. }
+                | Self::MappingReadSlice { .. }
         )
     }
 
