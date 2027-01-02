@@ -256,3 +256,14 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - `c_library_v08_nullable_string_param_cli`（C11 静态/动态/`nm -gU`/`present=false` 忽略非法指针、`NULL+0+true`、多字节 UTF-8、`inout String` + `String?` 参数 + `String?` 返回 `0/1/2/3` 及 `NULL+非零长度`/非法 UTF-8 运行时中止探针）。
    - `c_library_v08_callback_nullable_string_param_cli`（C11 与 C++17 `std::optional<std::string_view>` 回调接收 `String?`）。
    - `c_library_v08_nullable_string_concurrency_cli`（4 线程 × 500 轮 `pthread` 并发压测，覆盖 `String?` 参数、`inout String`、`String?` 返回与 `String?` 回调）。
+4. **可空只读切片视图参数 `List<T>?` / `Array<T>?` 与 `List<S>?` / `Array<S>?`（`NullableScalarSliceView` / `NullablePodStructSliceView`）**：
+   - 复用 Koven SSA 既有 `InlineNullable { inner: SequentialContainer, niche: true }`（与 `SequentialContainer` 同构 `{ ptr, size_t }`，以 `ptr == NULL` 作为空 niche）。
+   - **导出函数参数**：C 侧映射为 `const T *argN_ptr, size_t argN_len, bool argN_present` 或 `const S *argN_ptr, size_t argN_len, bool argN_present`（`argN_present` 标注平台 `zeroext`）。`present == false` 时忽略 `ptr`/`len` 并写入零初始化 `null`；`present == true` 时复用 `lower_slice_view_param`（允许 `NULL+0` 表示空序列，保留对齐、`bool` 字节 `0/1` 与 `Char` Unicode 代理项校验）。明确拒绝 `inout` 可空切片参数。
+   - **只读回调参数**：映射为 `const T *, size_t, bool` 或 `const S *, size_t, bool`；trampoline 从借用槽位提取 `(ptr, len)` 并以 `ptr != NULL` 生成 `present`（附 `zeroext`）。明确拒绝按值消费的可空切片回调参数。
+   - `CLibraryExportPlan::has_nullable_scalar_slice_view()`、`has_nullable_pod_slice_view()` 已纳入 `uses_stddef`、`uses_bool`、`needs_runtime_abort`、`needs_empty_string_sentinel`、`min_sentinel_alignment` 与 `has_char_input`。
+5. **v0.8 补充单测与交叉矩阵 CLI 测试（4 项）**：
+   - `crates/lang-codegen/src/c_abi_v08_tests.rs` 扩展至 4 项单测，覆盖可空标量/POD 切片导出与回调、`inout`/按值拒绝及头文件契约。
+   - `c_library_v08_nullable_slice_cli`（C11 静态/动态/`nm -gU` 覆盖 `List<Int>?`、`Array<Double>?`、`List<Boolean>?`、`List<Char>?`、`List<Point>?`、`present=false` 忽略非法 ptr/len、`NULL+0+true` 与非法 bool/对齐/Unicode 代理项/非零 NULL 中止探针）。
+   - `c_library_v08_callback_nullable_slice_cli`（C11 与 C++17 回调接收 `List<Int>?` 与 `List<Point>?`）。
+   - `c_library_v08_callback_opt_str_to_opt_str_cli`（`(String?) -> String?` 回调往返、`0/1/2` 状态码、UTF-8 与非法 UTF-8 中止）。
+   - `c_library_v08_opt_str_multi_and_pod_cli`（多 `String?` 参数混用 `inout String`、`PodStructOut` 与 `OpaqueHandleOut`）。
