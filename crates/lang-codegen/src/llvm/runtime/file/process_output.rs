@@ -13,177 +13,20 @@
 //! 回收（防止管道写满死锁或留下僵尸进程），返回 [`OVER_LIMIT`]（`-4`）。
 //! 分配失败返回 [`ALLOCATION_FAILED`]（`-6`），由 adapter 按 Abort 合同终止。
 
+use super::process_pipes::{CHUNK_BYTES, FILE_ACTIONS_BYTES, NFDS_BITS, POLLFD_ALIGN};
 use super::*;
 
-/// 每次 `read` 使用的栈上临时缓冲字节数。
-const CHUNK_BYTES: u64 = 4096;
-/// 可扩容输出缓冲的初始字节数（不超过 `max_bytes + 1`）。
-const INITIAL_CAPTURE_BYTES: u64 = 256;
-/// `posix_spawn_file_actions_t` 在 macOS (8B) 与 Linux (80B) 上的安全上界。
-const FILE_ACTIONS_BYTES: u64 = 128;
-const POLLFD_ALIGN: u32 = std::mem::align_of::<libc::pollfd>() as u32;
-const NFDS_BITS: u32 = (std::mem::size_of::<libc::nfds_t>() * 8) as u32;
-
 impl<'ctx> Natives<'ctx> {
-    /// 写入小端 `i32` 到 `buf[offset..offset + 4)`。
-    pub(super) fn store_i32_le(
-        &self,
-        b: &Builder<'ctx>,
-        buf: PointerValue<'ctx>,
-        offset: u64,
-        value: IntValue<'ctx>,
-    ) -> Result<(), LlvmAdapterError> {
-        let i8 = self.context.i8_type();
-        for shift in 0..4u64 {
-            let shifted = if shift == 0 {
-                value
-            } else {
-                b.build_right_shift(value, self.constant((shift * 8) as i32), false, "le_shift")?
-            };
-            let byte = b.build_int_truncate(shifted, i8, "le_byte")?;
-            // SAFETY: caller allocates at least offset + 4 bytes.
-            let slot = unsafe {
-                b.build_in_bounds_gep(i8, buf, &[self.size.const_int(offset + shift, false)], "le")?
-            };
-            b.build_store(slot, byte)?;
-        }
-        Ok(())
-    }
-
-    /// 内部辅助：`i32 koven.system.buf_append(ptr buf_slot, ptr len_slot, ptr cap_slot, ptr chunk, i64 n)`。
-    /// 成功返回 0，分配失败返回 `ALLOCATION_FAILED`。
-    fn define_buf_append(
-        &self,
-        llvm: &LlvmModule<'ctx>,
-    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
-        let (int, size, pointer) = (self.int, self.size, self.pointer);
-        let i8 = self.context.i8_type();
-        let function = self.function(
-            llvm,
-            "koven.system.buf_append",
-            int.fn_type(
-                &[
-                    pointer.into(),
-                    pointer.into(),
-                    pointer.into(),
-                    pointer.into(),
-                    size.into(),
-                ],
-                false,
-            ),
-        );
-        let buf_slot = function
-            .get_nth_param(0)
-            .expect("buf_slot")
-            .into_pointer_value();
-        let len_slot = function
-            .get_nth_param(1)
-            .expect("len_slot")
-            .into_pointer_value();
-        let cap_slot = function
-            .get_nth_param(2)
-            .expect("cap_slot")
-            .into_pointer_value();
-        let chunk = function
-            .get_nth_param(3)
-            .expect("chunk")
-            .into_pointer_value();
-        let n = function.get_nth_param(4).expect("n").into_int_value();
-
-        let b = &self.context.create_builder();
-        let block = |name| self.context.append_basic_block(function, name);
-        let entry = block("entry");
-        let need_grow = block("need_grow");
-        let grow_loop = block("grow_loop");
-        let grow_step = block("grow_step");
-        let do_realloc = block("do_realloc");
-        let realloc_ok = block("realloc_ok");
-        let copy = block("copy");
-        let oom = block("oom");
-
-        b.position_at_end(entry);
-        let len = b.build_load(size, len_slot, "len")?.into_int_value();
-        let cap = b.build_load(size, cap_slot, "cap")?.into_int_value();
-        let needed = b.build_int_add(len, n, "needed")?;
-        let fits = b.build_int_compare(IntPredicate::ULE, needed, cap, "fits")?;
-        b.build_conditional_branch(fits, copy, need_grow)?;
-
-        b.position_at_end(need_grow);
-        let init_cap = b
-            .build_select(
-                b.build_int_compare(IntPredicate::EQ, cap, size.const_zero(), "cap_zero")?,
-                size.const_int(INITIAL_CAPTURE_BYTES, false),
-                cap,
-                "init_cap",
-            )?
-            .into_int_value();
-        b.build_unconditional_branch(grow_loop)?;
-
-        b.position_at_end(grow_loop);
-        let cur_cap = b.build_phi(size, "cur_cap")?;
-        cur_cap.add_incoming(&[(&init_cap, need_grow)]);
-        let cur_cap_val = cur_cap.as_basic_value().into_int_value();
-        let enough = b.build_int_compare(IntPredicate::UGE, cur_cap_val, needed, "enough")?;
-        b.build_conditional_branch(enough, do_realloc, grow_step)?;
-
-        b.position_at_end(grow_step);
-        let doubled = b.build_int_mul(cur_cap_val, size.const_int(2, false), "doubled")?;
-        cur_cap.add_incoming(&[(&doubled, grow_step)]);
-        b.build_unconditional_branch(grow_loop)?;
-
-        b.position_at_end(do_realloc);
-        let old_buf = b
-            .build_load(pointer, buf_slot, "old_buf")?
-            .into_pointer_value();
-        let grown = self
-            .call(
-                b,
-                self.realloc,
-                &[old_buf.into(), cur_cap_val.into()],
-                "grown",
-            )?
-            .into_pointer_value();
-        b.build_conditional_branch(b.build_is_null(grown, "grown_null")?, oom, realloc_ok)?;
-
-        b.position_at_end(realloc_ok);
-        b.build_store(buf_slot, grown)?;
-        b.build_store(cap_slot, cur_cap_val)?;
-        b.build_unconditional_branch(copy)?;
-
-        b.position_at_end(copy);
-        let dest_buf = b
-            .build_load(pointer, buf_slot, "dest_buf")?
-            .into_pointer_value();
-        // SAFETY: dest_buf has capacity >= len + n.
-        let dest = unsafe { b.build_in_bounds_gep(i8, dest_buf, &[len], "dest")? };
-        self.call(
-            b,
-            self.memcpy,
-            &[dest.into(), chunk.into(), n.into()],
-            "append_copy",
-        )?;
-        b.build_store(len_slot, needed)?;
-        b.build_return(Some(&self.constant(0)))?;
-
-        b.position_at_end(oom);
-        b.build_return(Some(&self.constant(ALLOCATION_FAILED)))?;
-        Ok(function)
-    }
-
     pub(super) fn define_process_output(
         &self,
         llvm: &LlvmModule<'ctx>,
+        buf_append: FunctionValue<'ctx>,
+        lift_pipe_fds: FunctionValue<'ctx>,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
         let (int, long, size, pointer) = (self.int, self.long, self.size, self.pointer);
         let i8 = self.context.i8_type();
         let i16 = self.context.i16_type();
-        let buf_append = self.define_buf_append(llvm)?;
 
-        let memset = declare(
-            llvm,
-            "memset",
-            pointer.fn_type(&[pointer.into(), int.into(), size.into()], false),
-        )?;
         let pipe = declare(llvm, "pipe", int.fn_type(&[pointer.into()], false))?;
         let fcntl = declare(llvm, "fcntl", int.fn_type(&[int.into(), int.into()], true))?;
         let nfds = if NFDS_BITS == 64 { self.long } else { int };
@@ -193,21 +36,6 @@ impl<'ctx> Natives<'ctx> {
             int.fn_type(&[pointer.into(), nfds.into(), int.into()], false),
         )?;
         let kill = declare(llvm, "kill", int.fn_type(&[int.into(), int.into()], false))?;
-        let fa_init = declare(
-            llvm,
-            "posix_spawn_file_actions_init",
-            int.fn_type(&[pointer.into()], false),
-        )?;
-        let fa_dup2 = declare(
-            llvm,
-            "posix_spawn_file_actions_adddup2",
-            int.fn_type(&[pointer.into(), int.into(), int.into()], false),
-        )?;
-        let fa_close = declare(
-            llvm,
-            "posix_spawn_file_actions_addclose",
-            int.fn_type(&[pointer.into(), int.into()], false),
-        )?;
         let fa_destroy = declare(
             llvm,
             "posix_spawn_file_actions_destroy",
@@ -277,7 +105,10 @@ impl<'ctx> Natives<'ctx> {
         let make_err_pipe = block("make_err_pipe");
         let pipe_out_failed = block("pipe_out_failed");
         let pipe_err_failed = block("pipe_err_failed");
+        let lift_pipes = block("lift_pipes");
         let do_spawn = block("do_spawn");
+        let fa_fail_destroy = block("fa_fail_destroy");
+        let close_all_pipes_fail = block("close_all_pipes_fail");
         let spawn_failed = block("spawn_failed");
         let setup_poll = block("setup_poll");
         let poll_loop = block("poll_loop");
@@ -308,8 +139,10 @@ impl<'ctx> Natives<'ctx> {
         b.position_at_end(entry);
         let pid_slot = b.build_alloca(int, "pid")?;
         let status_slot = b.build_alloca(int, "wait_status")?;
-        let out_fds = b.build_array_alloca(int, int.const_int(2, false), "out_fds")?;
-        let err_fds = b.build_array_alloca(int, int.const_int(2, false), "err_fds")?;
+        let pipe_fds = b.build_array_alloca(int, int.const_int(4, false), "pipe_fds")?;
+        // SAFETY: pipe_fds has 4 i32 slots: [out_r, out_w, err_r, err_w].
+        let err_fds =
+            unsafe { b.build_in_bounds_gep(int, pipe_fds, &[int.const_int(2, false)], "err_fds")? };
         let fa_slot = b.build_array_alloca(
             i8,
             size.const_int(FILE_ACTIONS_BYTES, false),
@@ -419,7 +252,7 @@ impl<'ctx> Natives<'ctx> {
             unsafe { b.build_in_bounds_gep(pointer, argv, &[argc_size], "argv_null_slot")? };
         b.build_store(null_slot, pointer.const_null())?;
         let p_out = self
-            .call(b, pipe, &[out_fds.into()], "pipe_out")?
+            .call(b, pipe, &[pipe_fds.into()], "pipe_out")?
             .into_int_value();
         let p_out_ok =
             b.build_int_compare(IntPredicate::EQ, p_out, int.const_zero(), "p_out_ok")?;
@@ -436,13 +269,13 @@ impl<'ctx> Natives<'ctx> {
             .into_int_value();
         let p_err_ok =
             b.build_int_compare(IntPredicate::EQ, p_err, int.const_zero(), "p_err_ok")?;
-        b.build_conditional_branch(p_err_ok, do_spawn, pipe_err_failed)?;
+        b.build_conditional_branch(p_err_ok, lift_pipes, pipe_err_failed)?;
 
         b.position_at_end(pipe_err_failed);
         let err_p_err = self.classify(b, self.errno_value(b)?)?;
-        let out_r0 = b.build_load(int, out_fds, "out_r0")?.into_int_value();
+        let out_r0 = b.build_load(int, pipe_fds, "out_r0")?.into_int_value();
         let out_w0_ptr = unsafe {
-            b.build_in_bounds_gep(int, out_fds, &[int.const_int(1, false)], "out_w0_ptr")?
+            b.build_in_bounds_gep(int, pipe_fds, &[int.const_int(1, false)], "out_w0_ptr")?
         };
         let out_w0 = b.build_load(int, out_w0_ptr, "out_w0")?.into_int_value();
         self.call_void(b, self.close, &[out_r0.into()])?;
@@ -450,45 +283,41 @@ impl<'ctx> Natives<'ctx> {
         self.call_void(b, self.free, &[argv.into()])?;
         self.return_status(b, err_p_err)?;
 
+        // P1: 把所有 < 3 的管道 fd 规范到 >= 3，避免 dup2/close 误关重定向后的标准流。
+        b.position_at_end(lift_pipes);
+        let lift_rc = self
+            .call(b, lift_pipe_fds, &[pipe_fds.into()], "lift_rc")?
+            .into_int_value();
+        b.build_store(fail_code_slot, lift_rc)?;
+        b.build_conditional_branch(
+            b.build_int_compare(IntPredicate::EQ, lift_rc, int.const_zero(), "lift_ok")?,
+            do_spawn,
+            close_all_pipes_fail,
+        )?;
+
         // 初始化 file_actions 并调用 posix_spawnp。
         b.position_at_end(do_spawn);
-        let out_r = b.build_load(int, out_fds, "out_r")?.into_int_value();
-        let out_w_ptr = unsafe {
-            b.build_in_bounds_gep(int, out_fds, &[int.const_int(1, false)], "out_w_ptr")?
+        let load_fd = |index: u64, name: &str| -> Result<IntValue<'ctx>, LlvmAdapterError> {
+            let ptr = unsafe {
+                b.build_in_bounds_gep(int, pipe_fds, &[int.const_int(index, false)], "fd_p")?
+            };
+            Ok(b.build_load(int, ptr, name)?.into_int_value())
         };
-        let out_w = b.build_load(int, out_w_ptr, "out_w")?.into_int_value();
-        let err_r = b.build_load(int, err_fds, "err_r")?.into_int_value();
-        let err_w_ptr = unsafe {
-            b.build_in_bounds_gep(int, err_fds, &[int.const_int(1, false)], "err_w_ptr")?
-        };
-        let err_w = b.build_load(int, err_w_ptr, "err_w")?.into_int_value();
+        let out_r = load_fd(0, "out_r")?;
+        let out_w = load_fd(1, "out_w")?;
+        let err_r = load_fd(2, "err_r")?;
+        let err_w = load_fd(3, "err_w")?;
 
-        self.call(
+        self.setup_pipe_file_actions(
+            llvm,
             b,
-            memset,
-            &[
-                fa_slot.into(),
-                int.const_zero().into(),
-                size.const_int(FILE_ACTIONS_BYTES, false).into(),
-            ],
-            "fa_zero",
+            function,
+            fa_slot,
+            [out_r, out_w, err_r, err_w],
+            fail_code_slot,
+            close_all_pipes_fail,
+            fa_fail_destroy,
         )?;
-        self.call(b, fa_init, &[fa_slot.into()], "fa_init")?;
-        self.call(
-            b,
-            fa_dup2,
-            &[fa_slot.into(), out_w.into(), self.constant(1).into()],
-            "dup_out",
-        )?;
-        self.call(
-            b,
-            fa_dup2,
-            &[fa_slot.into(), err_w.into(), self.constant(2).into()],
-            "dup_err",
-        )?;
-        for fd in [out_r, out_w, err_r, err_w] {
-            self.call(b, fa_close, &[fa_slot.into(), fd.into()], "fa_close")?;
-        }
         let program_ptr = b
             .build_load(pointer, argv, "program_ptr")?
             .into_pointer_value();
@@ -526,6 +355,24 @@ impl<'ctx> Natives<'ctx> {
         let spawn_ok =
             b.build_int_compare(IntPredicate::EQ, spawn_rc, int.const_zero(), "spawn_ok")?;
         b.build_conditional_branch(spawn_ok, setup_poll, spawn_failed)?;
+
+        b.position_at_end(fa_fail_destroy);
+        self.call(b, fa_destroy, &[fa_slot.into()], "fa_destroy_err")?;
+        b.build_unconditional_branch(close_all_pipes_fail)?;
+
+        b.position_at_end(close_all_pipes_fail);
+        for i in 0..4u64 {
+            let ptr = unsafe {
+                b.build_in_bounds_gep(int, pipe_fds, &[int.const_int(i, false)], "cp_ptr")?
+            };
+            let fd = b.build_load(int, ptr, "cp_fd")?.into_int_value();
+            self.call_void(b, self.close, &[fd.into()])?;
+        }
+        self.call_void(b, self.free, &[argv.into()])?;
+        let fc_init = b
+            .build_load(int, fail_code_slot, "fc_init")?
+            .into_int_value();
+        self.return_status(b, fc_init)?;
 
         b.position_at_end(spawn_failed);
         self.call_void(b, self.close, &[out_r.into()])?;

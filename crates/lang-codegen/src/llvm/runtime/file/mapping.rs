@@ -73,7 +73,9 @@ impl<'ctx> Natives<'ctx> {
             b.build_alloca(long.array_type(STAT_SIZE.div_ceil(8) as u32), "stat_buffer")?;
         let ret = |b: &Builder<'ctx>, status: IntValue<'ctx>| self.return_status(b, status);
         let c_path = self.c_path(b, function, path, path_length, out_of_memory)?;
-        let descriptor = self.open_path(b, function, c_path, libc::O_RDONLY, &ret)?;
+        // 使用 O_NONBLOCK 避免无写端 FIFO 在 open 阶段永久阻塞；随后仍由同句柄 fstat 拒绝非普通文件。
+        let descriptor =
+            self.open_path(b, function, c_path, libc::O_RDONLY | libc::O_NONBLOCK, &ret)?;
 
         let stat_status = self
             .call(

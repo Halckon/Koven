@@ -26,7 +26,9 @@ mod process_info;
 #[cfg(test)]
 mod process_info_tests;
 mod process_output;
+mod process_pipes;
 mod process_spawn;
+mod process_spawn_output;
 mod raw_mode;
 mod read_line;
 mod ready;
@@ -205,7 +207,9 @@ impl<'ctx> FileRuntime<'ctx> {
         };
         let stream_is_terminal = natives.define_stream_is_terminal(llvm)?;
         let stream_terminal_size = natives.define_stream_terminal_size(llvm)?;
-        let process_output = natives.define_process_output(llvm)?;
+        let buf_append = natives.define_buf_append(llvm)?;
+        let lift_pipe_fds = natives.define_lift_pipe_fds(llvm)?;
+        let process_output = natives.define_process_output(llvm, buf_append, lift_pipe_fds)?;
         let unpack_cstrs = natives.define_unpack_cstrs(llvm)?;
         Ok(Self {
             load: natives.define_load(llvm)?,
@@ -249,7 +253,12 @@ impl<'ctx> FileRuntime<'ctx> {
             process_status: natives.define_process_status(llvm)?,
             process_output,
             process_status_with: natives.define_process_status_with(llvm, unpack_cstrs)?,
-            process_output_with: natives.define_process_output_with(llvm, unpack_cstrs)?,
+            process_output_with: natives.define_process_output_with(
+                llvm,
+                unpack_cstrs,
+                buf_append,
+                lift_pipe_fds,
+            )?,
             mapping_open: natives.define_mapping_open(llvm)?,
             mapping_size: natives.define_mapping_size(llvm)?,
             mapping_read_slice: natives.define_mapping_read_slice(llvm)?,

@@ -183,3 +183,39 @@ fn file_mapping_primitives_are_private_to_the_standard_library() {
         assert!(stderr.contains("error[L0164]"), "{name}: {stderr}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn file_mapping_rejects_fifo_without_blocking() {
+    use std::ffi::CString;
+
+    let directory = TestDirectory::create();
+    let fifo = directory.join("input.fifo");
+    let c_fifo = CString::new(fifo.to_str().unwrap()).unwrap();
+    // SAFETY: valid NUL-terminated path in an owned temp directory.
+    assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+
+    let program = r#"
+import koven.io.File
+
+fun main(args: Array<String>) {
+    when (File.mapping(args[0])) {
+        is Ok -> println("unexpected-ok")
+        is Err -> println("err")
+    }
+}
+"#;
+    let entries = build_both_entries(&directory, program);
+    for (label, executable) in &entries {
+        let out = Command::new(executable)
+            .arg(fifo.as_os_str())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{label}: {out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "err\n",
+            "{label}: stdout mismatch"
+        );
+    }
+}

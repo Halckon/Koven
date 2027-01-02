@@ -324,3 +324,58 @@ fn process_with_primitives_are_private_to_the_standard_library() {
         assert!(stderr.contains("error[L0164]"), "{stderr}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn process_output_captures_when_stdio_fds_are_closed() {
+    let directory = TestDirectory::create();
+    let out_file = directory.join("closed_stdio_result.txt");
+    let out_path = out_file.to_str().unwrap();
+    let source = format!(
+        r#"
+import koven.system.Process
+import koven.io.File
+
+fun main(): Unit {{
+    val r1 = Process.output("/bin/sh", arrayOf<String>("-c", "printf out1; printf err1 >&2"), 64)
+    val o1 = when (r1) {{
+        is Ok -> r1.success
+        is Err -> error("r1 failed")
+    }}
+    val r2 = Process.outputWith("/bin/sh", arrayOf<String>("-c", "printf out2; printf err2 >&2"), "/tmp", arrayOf<String>("K=V"), 64)
+    val o2 = when (r2) {{
+        is Ok -> r2.success
+        is Err -> error("r2 failed")
+    }}
+    val summary = "${{o1.stdout.size}}:${{o1.stderr.size}}:${{o1.status.code ?: -1}}|${{o2.stdout.size}}:${{o2.stderr.size}}:${{o2.status.code ?: -1}}"
+    val w = File.writeText("{out_path}", summary)
+    when (w) {{
+        is Ok -> Unit
+        is Err -> error("write failed")
+    }}
+}}
+"#
+    );
+    let src_file = directory.join("closed_stdio.ko");
+    let bin_file = directory.join("closed_stdio_bin");
+    fs::write(&src_file, source).unwrap();
+    let build = run([
+        OsStr::new("build"),
+        src_file.as_os_str(),
+        OsStr::new("-o"),
+        bin_file.as_os_str(),
+    ]);
+    assert!(build.status.success(), "{build:?}");
+
+    // 关闭 stdin/stdout/stderr (fd 0/1/2) 运行编译产物，复现 pipe() 分配到 0/1/2 的场景。
+    let child = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("\"$1\" <&- >&- 2>&-")
+        .arg("--")
+        .arg(&bin_file)
+        .status()
+        .unwrap();
+    assert!(child.success(), "closed-stdio child failed: {child:?}");
+    let recorded = fs::read_to_string(&out_file).unwrap();
+    assert_eq!(recorded, "4:4:0|4:4:0");
+}
