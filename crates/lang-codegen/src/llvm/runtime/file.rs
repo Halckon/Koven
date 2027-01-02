@@ -23,6 +23,7 @@ mod process_exit;
 mod process_info;
 #[cfg(test)]
 mod process_info_tests;
+mod process_output;
 mod read_line;
 mod ready;
 #[cfg(test)]
@@ -100,6 +101,7 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) current_directory: FunctionValue<'ctx>,
     /// SYS-PROC：以 posix_spawnp + waitpid 执行子进程（见 [`process_info`]）。
     pub(in crate::llvm) process_status: FunctionValue<'ctx>,
+    pub(in crate::llvm) process_output: FunctionValue<'ctx>,
     invocation_name: Option<FunctionValue<'ctx>>,
 }
 
@@ -199,6 +201,7 @@ impl<'ctx> FileRuntime<'ctx> {
             directory_create: natives.define_directory_create(llvm)?,
             current_directory: natives.define_current_directory(llvm)?,
             process_status: natives.define_process_status(llvm)?,
+            process_output: natives.define_process_output(llvm)?,
             invocation_name: process_arguments
                 .then(|| natives.define_invocation_name(llvm))
                 .transpose()?,

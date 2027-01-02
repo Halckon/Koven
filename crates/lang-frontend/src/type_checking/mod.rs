@@ -351,6 +351,7 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::ProcessInvocationName
                     | FileOperation::ProcessCurrentDirectory
                     | FileOperation::ProcessStatus
+                    | FileOperation::ProcessOutput
             )
         })
         .map(|operation| {
@@ -456,8 +457,9 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         // SPEC-1600：进程调用名与当前工作目录原语追加在末尾。
         FileOperation::ProcessInvocationName,
         FileOperation::ProcessCurrentDirectory,
-        // SYS-PROC：子进程退出状态原语追加在末尾。
+        // SYS-PROC：子进程退出状态与有界输出捕获原语追加在末尾。
         FileOperation::ProcessStatus,
+        FileOperation::ProcessOutput,
     ] {
         let symbol = names
             .declare_function(operation.primitive_name())

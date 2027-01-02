@@ -14,12 +14,13 @@ use crate::unit_build::UnitBuildError;
 const BIG_NUMBER_NAMES: [&str; 4] = ["BigInt", "BigDecimal", "RoundingMode", "MathError"];
 
 /// environment 源公开的顶层名称（SPEC-1594 getenv、SPEC-1600 调用名与工作目录）。
-const ENVIRONMENT_NAMES: [&str; 5] = [
+const ENVIRONMENT_NAMES: [&str; 6] = [
     "getenv",
     "invocationName",
     "currentDirectory",
     "Process",
     "ExitStatus",
+    "ProcessOutput",
 ];
 
 /// 按需追加的标准 package（`koven.` 之后的段）。

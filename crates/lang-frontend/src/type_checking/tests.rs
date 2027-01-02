@@ -140,6 +140,7 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
         "processCurrentDirectory",
         // SYS-PROC：子进程退出状态原语。
         "processStatus",
+        "processOutput",
     ]);
     let actual = first_names
         .symbols()

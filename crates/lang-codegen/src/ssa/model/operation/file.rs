@@ -143,6 +143,12 @@ pub(crate) enum FileCall<L, V> {
         argc: V,
         packed: L,
     },
+    /// SYS-PROC：`processOutput(argc, packed, maxBytes)`：双管道捕获 stdout/stderr 到同布局句柄（Long）。
+    ProcessOutput {
+        argc: V,
+        packed: L,
+        limit: V,
+    },
 }
 
 impl<L: Copy, V: Copy> FileCall<L, V> {
@@ -254,6 +260,15 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 argc: value(argc)?,
                 packed: loan(packed)?,
             },
+            Self::ProcessOutput {
+                argc,
+                packed,
+                limit,
+            } => FileCall::ProcessOutput {
+                argc: value(argc)?,
+                packed: loan(packed)?,
+                limit: value(limit)?,
+            },
         })
     }
 
@@ -281,7 +296,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::Write { bytes, .. }
             | Self::WriteAt { bytes, .. }
             | Self::SinkWrite { bytes, .. }
-            | Self::ProcessStatus { packed: bytes, .. } => Some(bytes),
+            | Self::ProcessStatus { packed: bytes, .. }
+            | Self::ProcessOutput { packed: bytes, .. } => Some(bytes),
             _ => None,
         }
     }
@@ -326,6 +342,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::StreamWaitReadable { stream } => vec![stream],
             Self::InvocationName { unused } | Self::CurrentDirectory { unused } => vec![unused],
             Self::ProcessStatus { argc, .. } => vec![argc],
+            Self::ProcessOutput { argc, limit, .. } => vec![argc, limit],
             Self::LoadedSize { handle } | Self::Release { handle } => vec![handle],
             Self::ProcessExit { status } => vec![status],
             Self::TimeMonotonicNanos { unused } | Self::TimeWallNanos { unused } => vec![unused],
@@ -381,6 +398,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::InvocationName { .. } => "system.invocation_name ",
             Self::CurrentDirectory { .. } => "system.current_directory ",
             Self::ProcessStatus { .. } => "system.process_status ",
+            Self::ProcessOutput { .. } => "system.process_output ",
         }
     }
 
@@ -408,6 +426,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 | Self::HandleMetadata { .. }
                 | Self::InvocationName { .. }
                 | Self::CurrentDirectory { .. }
+                | Self::ProcessOutput { .. }
         )
     }
 
