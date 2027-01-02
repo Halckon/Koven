@@ -40,7 +40,7 @@ Koven 的 **C ABI 库导出线**（ADR-0052）已覆盖 `.a` / `.dylib` / `.so` 
 | ABI 分类与属性 | `CTarget`、`CScalarType`（12 标量）、`CArgExtension`（`signext`/`zeroext`）、`CFnAbiPlan::call_site_plan(CCallDirection::ReverseImport)` | 尚无独立于 `CFnAbiPlan`（内部 `FunctionId` 绑定）的纯导入声明模型；非标量导入所有权规则不可直接照搬导出 wrapper（例如 C 返回的指针不自动具备 `Counter_free` 语义）。 |
 | 符号与链接 | `validate_c_export_symbol_name`（非法标识符/关键字/保留前缀校验） | 尚无 `project.toml` 声明式外部链接输入（静态/动态库、系统库、目标平台 source-set 筛选）及链接阶段结构化缺失符号诊断。 |
 | 权限与安全边界 | 无 | 依赖 Evolution U0/U1/AT1：特权包 gating、`unsafe` 块、`RawPtr` 地址来源与存活 loan 冲突检查。 |
-| 私有后端调用点 | I1 原型（`c_import_i1.rs`，仅 `#[cfg(test)]`）验证真实 LLVM `declare` + `call` + C11 对象实链 | 仅覆盖无参/`Unit` 与 12 标量直接值参/返回；不包含聚合、字符串、`RawPtr`、回调、可变参数或闭包。 |
+| 私有后端调用点 | I1 原型（`c_import_i1.rs`，仅 `#[cfg(test)]`）验证真实 LLVM `declare` + `call` + C11 对象实链；`c_abi_import.rs` 提供独立于 `FunctionId` 的纯 `CImportFnPlan` / `CImportPlan` 与 `CImportLinkError`（兼容 macOS ld64 多行与 GNU ld 单行缺符号解析）；双目标 `emit_c_import_i1_ir` 已校验 `x86_64-unknown-linux-gnu` / `aarch64-apple-darwin` 上的 `signext`/`zeroext` 属性 | 仅覆盖无参/`Unit` 与 12 标量直接值参/返回；不包含聚合、字符串、`RawPtr`、回调、可变参数或闭包。 |
 
 ### 3. I1 私有后端原型边界
 
@@ -48,8 +48,14 @@ I1 严格限定为**私有后端证据**（不改 parser、类型检查、SSA ve
 
 - 仅接受 `AbiFamily::C`、`CCallDirection::ReverseImport`、合法且不重复的 C 符号名；
 - 仅允许 `Unit` 与 12 种 `CScalarType` 直接值传递/返回，拒绝 `inout`、可空类型、`String`、POD、切片、句柄、回调与 `KovenNative`；
-- 在双目标规则（当前实测宿主 macOS arm64，Linux x86_64 共享同一属性生成逻辑）下显式附加 `signext` / `zeroext`；
-- 通过真实 LLVM 对象发射与 `cc -std=c11` 独立编译的 C fixture 链接执行，并包含缺失符号的链接失败诊断验证。
+- 在双目标规则（`x86_64-unknown-linux-gnu`、`aarch64-apple-darwin`）下通过 `emit_c_import_i1_ir` 验证 `signext` / `zeroext` 属性；
+- 通过真实 LLVM 对象发射与 `cc -std=c11` 独立编译的 C fixture 链接执行（含全部 12 种标量的极值往返：`INT8_MIN/MAX`、`UINT8_MAX`、`INT16_MIN/MAX`、`UINT16_MAX`、`INT32_MIN/MAX`、`UINT32_MAX`、`INT64_MIN/MAX`、`UINT64_MAX`、`FLT_MIN`、`DBL_MAX`、`0x10FFFF`），并验证结构化缺失符号诊断 `CImportLinkError`。
+
+### 4. 已验证回执（仅 macOS arm64 宿主与双目标 IR）
+
+- `cargo test -p lang-codegen --lib c_import_i1`：5/5 通过（`i1_validator_rejects_non_c_wrong_direction_non_scalar_and_invalid_symbols`、`c_import_plan_validates_target_duplicates_reserved_symbols_and_linker_stderr`、`i1_cross_target_ir_emits_exact_signext_and_zeroext_attributes`、`i1_all_twelve_scalars_extreme_value_round_trip`、`i1_end_to_end_links_and_calls_c11_scalar_fixture_and_reports_missing_symbol`）。
+- `cargo clippy -p lang-codegen --lib --tests -- -D warnings`：0 警告。
+- `python3 scripts/check_docs.py`：通过（编号为 ADR-0055，已避开 accepted ADR-0053）。
 
 ## 替代方案
 
