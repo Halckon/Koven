@@ -49,6 +49,10 @@ fn run_kovenc(args: &[&str]) -> Output {
         .expect("spawn kovenc")
 }
 
+#[path = "support/c_library.rs"]
+mod c_library_support;
+use c_library_support::assert_aborted_with;
+
 const SOURCE_KO: &str = r#"
 value class FlagChar(val active: Boolean, val ch: Char)
 
@@ -197,9 +201,18 @@ fn cli_v08_nullable_pod_bool_char_slice_c11_and_cpp17() {
         "c11_v08_opt_flagchar ok"
     );
 
-    for probe in ["abort-bool", "abort-char"] {
+    for (probe, expected_stderr) in [
+        (
+            "abort-bool",
+            "invalid Boolean byte (expected 0 or 1) passed to C ABI sequence parameter",
+        ),
+        (
+            "abort-char",
+            "invalid Unicode scalar value passed to C ABI Char parameter",
+        ),
+    ] {
         let abort_run = Command::new(&exe_c).arg(probe).output().expect("run probe");
-        assert!(!abort_run.status.success(), "expected abort for {probe}");
+        assert_aborted_with(&abort_run, probe, expected_stderr);
     }
 
     let host_cpp = dir.path().join("host.cpp");

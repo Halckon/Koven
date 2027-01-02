@@ -300,3 +300,59 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - 新增 `crates/lang-cli/tests/c_library_v09_contract_cli.rs`（1 项端到端测试），在 C11 `-Wall -Wextra -Werror -Wpedantic` 下验证生成头文件中的可空切片回调契约注释（`Unicode`、`bool bytes must be 0/1` 与 `FlagChar`）及共享库往返；同时回归通过 `c_library_v08_callback_nullable_slice_cli` 与 `c_library_v08_combined_header_cpp17_cli`。
 3. **SSA 边界确认**：
    - `CallableView` 在 SSA verifier 中被显式禁止作为 `InlineNullable` 内部类型（`CallableViewSlotKind::NullableInner`），因此可空回调参数（`((...) -> ...)?`）在零前端/零 verifier 变更约束下不纳入 v0.9。
+
+---
+
+## C ABI v1.0 演进（进行中，零前端变更）
+
+基于 `feature/c-abi-v09`（`16c4ae596`）继续推进，v1.0 聚焦测试有效性加固、公共测试 helper 去重、`c_abi_classify.rs` 瘦身与 Linux ELF CI 门禁修复：
+
+1. **补齐 PR #1049 审阅的 3 项 P2 测试有效性修复（`0ebf3791c`）**：
+   - 补回此前未随 #1049 squash-merge 合入 `main` 的 `7e54bd2d8`：运行时中止断言校验 `SIGABRT` 与精确 `AbortMessage::Text` `stderr`（同步修复 `bad_utf8_cb` 未遵守两阶段 `cap=0` 探测协议导致的假阳性）；未对齐指针探测改为 `_Alignas(T)` 基址加确定偏移；跨 ELF/Mach-O 使用 `BTreeSet` 精确比对完整导出符号白名单。
+2. **抽取共享测试辅助模块并全面收敛符号白名单检查（`0d9353599`、`4b5ba2378`、`e5c22b90d`）**：
+   - 新增 `crates/lang-cli/tests/support/c_library.rs`（`exported_global_symbols` + `assert_aborted_with`），覆盖 ELF/Mach-O 跨平台导出集合精确比对。
+   - 先后将 `c_library_cli.rs` 与 7 个 `c_library_v08_*.rs`（`0d9353599`，净减 247 行）、`c_library_v06_dylib_symbols_cli.rs` 与 `c_library_v05_multi_handle_cli.rs` / `c_library_v05_combined_cli.rs`（`4b5ba2378`，同步消除后两者 `if let Ok(nm_out)` 静默跳过，净减 80 行），以及 `c_library_project_cli.rs` / `c_library_multi_project_cli.rs`（`e5c22b90d`，补齐 Linux ELF 兼容，净减 55 行）切换复用。
+3. **Linux ELF CI 门禁修复（`098456311`）**：
+   - 同步 `.github/workflows/c-abi-linux-elf.yml` 修复（枚举 `--test c_library_*` 并断言每个目标均执行非零测试，消除此前 `--tests c_library_` 误按函数名过滤导致 13 个 v0.8 目标 `running 0 tests` 的问题）。
+4. **模块拆分（`bf7fe8a5c`）**：
+   - 将 `c_abi_classify.rs` 中的可空与非空切片参数分类逻辑统一抽离至 `crates/lang-codegen/src/c_abi_classify_slice.rs`（151 行），`c_abi_classify.rs` 收敛至 **698 行**（由 837 行下降）。
+5. **支持 `inout T?` 与 `inout S?` 可空标量/POD 结构体参数（零前端变更）**：
+   - C 侧签名：`T *argN_val, bool *argN_present` / `S *argN_val, bool *argN_present`（`NullableScalarInOutPtr` / `NullablePodStructInOutPtr`）。
+   - 入口校验 `val` 与 `present` 均非空；`present == false` 时不解引用 `val` 直接写入零初始化 `null`；`present == true` 时读取并按需执行 `Boolean` `i8 != 0 -> i1` 规范化或 `Char` Unicode 校验（含嵌套 POD 字段）。
+   - 返回时按左到右顺序写回 `0/1` 至 `*present`，仅当输出 `present == true` 时写入 `*val`（为 `false` 时保持 `*val` 不变）。
+   - 新增 `crates/lang-codegen/src/llvm/adapter/c_library_lowering_inout_opt.rs` 与端到端测试 `crates/lang-cli/tests/c_library_v10_inout_nullable_cli.rs`（覆盖 C11/C++17 `-Wall -Wextra -Werror -Wpedantic`、`Boolean`/`Char`/`Point?`/`FlagChar?`、5 项 `SIGABRT` 中止探针与共享库导出白名单），并更新既有 `c_abi_v03_tests` / `c_abi_v04_tests` / `c_library_v04_nullable_pod_cli` 断言。
+6. **支持 `inout h: T?` 可空不透明句柄参数（零前端变更）**：
+   - C 侧签名：`Koven_T **argN`（`NullableOpaqueHandleInOutPtr`，复用 `MutableHandlePtr` 槽位；外层 `argN == NULL` 运行时中止，`*argN == NULL` 表示输入或输出为 `null`）。
+   - 新增端到端测试 `crates/lang-cli/tests/c_library_v10_inout_nullable_handle_cli.rs`，覆盖 `NULL -> NULL`、`NULL -> live`、`live -> live`、`live -> NULL`、外层 `NULL` `SIGABRT` 探针、C11/C++17 `-Wall -Wextra -Werror -Wpedantic` 与共享库精确导出白名单。
+
+---
+
+## 导出线收尾矩阵与验收口径（v1.0 Freeze）
+
+按 2027-01-02 交接路线，第一代 **C ABI 库导出线**在此冻结能力矩阵并完成收尾准备，不再继续扩展非核心导出类型；后续工作转向独立推进线 **Koven 主动调用 C（导入）**（I0/FF0 合同复审与 I1 私有标量后端原型）。
+
+### 最终支持 / 拒绝矩阵
+
+| 类别 | 已支持（v0.1–v1.0） | 明确排除（不在首代导出合同内） |
+| --- | --- | --- |
+| 构建与产物 | 单文件 / Project / Workspace 显式白名单导出、`.a` / `.dylib` / `.so`、C11/C++17 头文件、`pkg-config`、ELF `--version-script`、Mach-O `-exported_symbols_list`、无合成 `main` DWARF、原子提交/回滚 | Windows/MSVC、Linux ARM64、macOS Intel、版本化 SONAME 分发门（E-07 独立后续） |
+| 标量与可空标量 | 8 种定宽有符号/无符号整数、`Boolean`、`Char`、`Float`、`Double`、`Unit`；值参、`inout T`、`T?`、`inout T?`、直接返回、`T?` 返回、平台 `signext`/`zeroext` | 可变参数（variadics）、未列入标量 |
+| `String` | 只读 UTF-8 视图（`NULL+0` 允许）、`String?` 视图参数（显式 `present` 区分 `null` 与 `""`）、固定缓冲输出（`0/1`）、`String?` 输出（`0/1/2`）、调用方缓冲 `inout String`（支持全部单返回值及 `0/1/2/3` 位掩码） | `inout String?`、隐式 NUL 结尾转换 |
+| POD `value class` | 非空/非泛型 `Copyable` 结构体（含递归数值/`Boolean`/`Char` 字段）、`const S*`、`inout S*`、`S?`、`inout S?`、出参返回 `S`/`S?`、`_Static_assert`/`static_assert` 布局锁定 | 非 `Copyable`/含所有权字段值类、空结构体、泛型/递归值类 |
+| 只读序列视图 | 固定元素标量/POD 的 `List`/`Array` 与 `List?`/`Array?` 只读视图（对齐、`bool 0/1` 与 `Char` Unicode 校验） | `MutableList`、`inout` 切片、拥有容器返回 |
+| 不透明句柄 | 非泛型非 `boxed` 堆 `class`：`const Koven_T*`、`const Koven_T*`（nullable）、`Koven_T**`（`inout h: T`）、`Koven_T**`（`inout h: T?`，`*arg` 可为 `NULL`）、拥有返回 `Koven_T*` / nullable 与专属 `<T>_free`（`NULL` 安全） | 按值消费句柄参数、`Box<T>`/`Rc<T>`、泛型句柄 |
+| 只读同步回调 | `(fn, user_data)` 非空同步借用回调，覆盖已支持标量/`String`/`String?`/切片/可空切片/POD/可空句柄参数及 `Unit`/标量/POD/`String`/`String?`/可空标量与 POD 返回 | 可空 callable `((...) -> ...)?`（SSA verifier 禁止）、`inout` 回调、异步/留存回调、捕获对象跨 ABI、跨 C 栈帧异常展开 |
+
+### 方向声明：`ReverseImport` 不是用户语言 C 导入
+
+- `crates/lang-codegen/src/c_abi.rs` 中的 `CCallSitePlan` / `CCallDirection::ReverseImport` 仅用于导出分类器与反向 C 夹具的对称性校验，**不代表 Koven 用户源码已支持调用外部 C 函数**。
+- `docs/roadmap/v1.json` 中 `X10` 仍保持 `priority=v2 / status=deferred`，`extern` / `RawPtr` / `unsafe` 尚未对普通源码启用。
+
+### 收尾门禁核销状态（E-01–E-06）
+
+- **E-01（ELF 专项 CI 过滤修复）**：已修复 `.github/workflows/c-abi-linux-elf.yml` 为逐个枚举 `--test c_library_*` 并断言每个目标执行非零测试（`v09: 05e839270`、`v10: 098456311`），待推送分支取得真实 Linux CI 回执。
+- **E-02（#1050 拆分收尾）**：代码拆分已核对无 P0/P1，待 `v09` 推送后的新 head CI 回执。
+- **E-03（#1049 3 项 P2 测试有效性）**：已在 `v10`（`0ebf3791c`、`0d9353599`、`4b5ba2378`、`e5c22b90d`）全部补齐并统一复用 `crates/lang-cli/tests/support/c_library.rs`。
+- **E-04（专项 CI 触发路径）**：已补齐 `.github/workflows/c-abi-linux-elf.yml` 全部直接依赖触发路径（`module_lowering.rs`、`llvm/runtime.rs`、`native/c_library.rs`、`ssa/unit_lower/c_library.rs`、`unit_build/c_library.rs`、`tests/support/c_library.rs`）。
+- **E-05（内存安全定向验收）**：已在 macOS arm64 实测通过 C11 `-fsanitize=address,undefined` 宿主探针（`macos_asan_ubsan_host ok`），并同步加入 Linux ELF 工作流；**覆盖边界说明**：ASan/UBSan 仅插桩 C/C++ 宿主与 `malloc`/`free` 拦截器，Koven 生成的 LLVM IR 本身未开启 ASan/UBSan 插桩。
+- **E-06（ADR-0052 状态）**：本文档保持 `proposed`，待推送并取得 Linux/macOS CI 回执及用户明确批准接受范围后转为 `accepted`。

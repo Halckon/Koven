@@ -7,7 +7,12 @@
 //! - C callback returning non-canonical `bool` byte (e.g. `2`), verifying normalization to `true`
 //! - Consumed by C11 static/shared, C++17 shared, and Python `ctypes` against the built shared lib.
 
+#[path = "support/c_library.rs"]
+mod c_library_support;
+
+use c_library_support::exported_global_symbols;
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -526,52 +531,23 @@ fn multi_file_project_exports_combined_v05_c_library_for_c_cpp_and_python() {
     }
 
     // 4. Verify shared-library exported symbol whitelist and absence of internal leaks.
-    let nm_args: &[&str] = if cfg!(target_os = "macos") {
-        &["-gU", "-j"]
-    } else {
-        &["-D", "--defined-only", "--format=posix"]
-    };
-    if let Ok(nm_out) = Command::new("nm").args(nm_args).arg(&shared_lib).output() {
-        assert!(
-            nm_out.status.success(),
-            "nm failed for {}:\n{}",
-            shared_lib.display(),
-            String::from_utf8_lossy(&nm_out.stderr)
-        );
-        let stdout = String::from_utf8_lossy(&nm_out.stdout);
-        let mut exported: Vec<String> = stdout
-            .lines()
-            .filter_map(|line| {
-                let mut parts = line.split_whitespace();
-                let raw = parts.next()?;
-                if !cfg!(target_os = "macos") && parts.next() != Some("T") {
-                    return None;
-                }
-                let no_ver = raw.split('@').next().unwrap_or(raw);
-                let normalized = if cfg!(target_os = "macos") {
-                    no_ver.strip_prefix('_').unwrap_or(no_ver)
-                } else {
-                    no_ver
-                };
-                (!normalized.is_empty()).then(|| normalized.to_owned())
-            })
-            .collect();
-        exported.sort();
-        exported.dedup();
-        let expected = vec![
-            "Ledger_free".to_owned(),
-            "ledger_check_cb".to_owned(),
-            "ledger_create".to_owned(),
-            "ledger_filter_sum".to_owned(),
-            "ledger_record".to_owned(),
-            "ledger_tag_and_count".to_owned(),
-            "ledger_total".to_owned(),
-        ];
-        assert_eq!(
-            exported,
-            expected,
-            "unexpected exported symbol set from {}:\nraw nm:\n{stdout}",
-            shared_lib.display()
-        );
-    }
+    let exported = exported_global_symbols(&shared_lib);
+    let expected: BTreeSet<String> = [
+        "Ledger_free",
+        "ledger_check_cb",
+        "ledger_create",
+        "ledger_filter_sum",
+        "ledger_record",
+        "ledger_tag_and_count",
+        "ledger_total",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    assert_eq!(
+        exported,
+        expected,
+        "unexpected exported symbol set from {}: {exported:?}",
+        shared_lib.display()
+    );
 }

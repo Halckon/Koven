@@ -1,6 +1,11 @@
 //! End-to-end CLI tests for `--project <project.toml> --lib-kind static|shared` C ABI v0.1 builds.
 
+#[path = "support/c_library.rs"]
+mod c_library_support;
+
+use c_library_support::exported_global_symbols;
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -143,36 +148,15 @@ fn cli_builds_multi_file_project_static_and_shared_c_libraries_and_links_c11_hos
         "unexpected header:\n{header_text}"
     );
 
-    // Verify symbol whitelist via nm -gU
-    let nm_static = Command::new("nm")
-        .args(["-gU", archive.to_str().unwrap()])
-        .output()
-        .expect("run nm -gU on archive");
-    assert!(nm_static.status.success());
-    let nm_static_text = String::from_utf8_lossy(&nm_static.stdout);
-    let mut exported = nm_static_text
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.split_whitespace();
-            let first = parts.next()?;
-            let second = parts.next()?;
-            let third = parts.next()?;
-            if second == "T" || first == "T" {
-                Some(third.trim_start_matches('_').to_owned())
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-    exported.sort();
+    // Verify symbol whitelist via cross-platform `nm`
+    let exported = exported_global_symbols(&archive);
+    let expected: BTreeSet<String> = ["proj_add_scaled", "proj_compute", "proj_noop"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     assert_eq!(
-        exported,
-        vec![
-            "proj_add_scaled".to_owned(),
-            "proj_compute".to_owned(),
-            "proj_noop".to_owned(),
-        ],
-        "unexpected global defined symbols in project static archive:\n{nm_static_text}"
+        exported, expected,
+        "unexpected global defined symbols in project static archive: {exported:?}"
     );
 
     // Compile and run C11 host against static library
@@ -512,30 +496,11 @@ fun calc(a: Int, b: Int): Int {
     }
 
     // Verify symbol whitelist (only ws_calc, no core::triple or main).
-    let nm = Command::new("nm")
-        .args(["-gU", shared.to_str().unwrap()])
-        .output()
-        .expect("run nm -gU on shared lib");
-    assert!(nm.status.success());
-    let nm_text = String::from_utf8_lossy(&nm.stdout);
-    let exported = nm_text
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.split_whitespace();
-            let first = parts.next()?;
-            let second = parts.next()?;
-            let third = parts.next()?;
-            if second == "T" || first == "T" {
-                Some(third.trim_start_matches('_').to_owned())
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
+    let exported = exported_global_symbols(&shared);
+    let expected: BTreeSet<String> = ["ws_calc"].into_iter().map(str::to_owned).collect();
     assert_eq!(
-        exported,
-        vec!["ws_calc".to_owned()],
-        "nm output:\n{nm_text}"
+        exported, expected,
+        "unexpected exported symbols: {exported:?}"
     );
 
     // Link and run C11 host against both static and shared workspace libraries.

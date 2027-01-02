@@ -274,6 +274,8 @@ pub enum CParamPassing {
     InOutPointer,
     /// Passed by nullable read-only pointer (`const T *argN`, `NULL` = `null`) for `x: T?`.
     NullableScalarPtr,
+    /// Exclusive non-null pointer pair (`T *argN_val, bool *argN_present`) for `inout x: T?`.
+    NullableScalarInOutPtr,
     /// Read-only UTF-8 byte slice (`const uint8_t *argN_ptr, size_t argN_len`) for `s: String`.
     StringView,
     /// Nullable read-only UTF-8 byte slice (`const uint8_t *argN_ptr, size_t argN_len, bool argN_present`) for `s: String?`.
@@ -290,6 +292,8 @@ pub enum CParamPassing {
     PodStructInOutPtr(usize),
     /// Nullable read-only pointer to POD struct (`const S *argN`, `NULL` = `null`) for `x: S?`.
     NullablePodStructPtr(usize),
+    /// Exclusive non-null pointer pair (`S *argN_val, bool *argN_present`) for `inout x: S?`.
+    NullablePodStructInOutPtr(usize),
     /// Read-only POD struct sequence view (`const S *argN_ptr, size_t argN_len`) for `List<S>` / `Array<S>`.
     PodStructSliceView(usize),
     /// Nullable read-only POD struct sequence view (`const S *argN_ptr, size_t argN_len, bool argN_present`) for `List<S>?` / `Array<S>?`.
@@ -298,8 +302,10 @@ pub enum CParamPassing {
     OpaqueHandlePtr(usize),
     /// Borrowed nullable opaque handle (`const Koven_T *argN`, `NULL` = `null`) for `h: T?`.
     NullableOpaqueHandlePtr(usize),
-    /// Exclusive non-null opaque handle (`Koven_T *argN`) for `inout h: T`.
+    /// Exclusive non-null opaque handle (`Koven_T **argN`, `*argN` non-null) for `inout h: T`.
     OpaqueHandleInOutPtr(usize),
+    /// Exclusive nullable opaque handle (`Koven_T **argN`, `argN` non-null, `*argN` may be `NULL`) for `inout h: T?`.
+    NullableOpaqueHandleInOutPtr(usize),
     /// Read-only synchronous borrowed callback (`ret (*argN_fn)(..., void *user_data), void *argN_data`).
     CallbackFn(usize),
 }
@@ -311,6 +317,8 @@ pub enum CSlotKind {
     Scalar(CScalarType),
     /// Non-null mutable pointer to scalar (`T *`).
     MutableScalarPtr(CScalarType),
+    /// Non-null mutable pointer to boolean presence flag (`bool *`).
+    MutableBoolPtr,
     /// Nullable read-only pointer to scalar (`const T *`).
     ConstScalarPtr(CScalarType),
     /// Non-null read-only pointer to POD struct (`const S *`).
@@ -608,6 +616,8 @@ mod callback;
 mod classify;
 #[path = "c_abi_classify_ret.rs"]
 mod classify_ret;
+#[path = "c_abi_classify_slice.rs"]
+mod classify_slice;
 #[path = "c_abi_error.rs"]
 mod error;
 #[path = "c_abi_handle.rs"]

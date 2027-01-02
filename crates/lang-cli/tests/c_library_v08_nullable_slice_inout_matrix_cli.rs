@@ -3,6 +3,7 @@
 //! (`0/1/2/3` status bitmask) plus `nm -gU` export whitelist.
 
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -48,6 +49,10 @@ fn run_kovenc(args: &[&str]) -> Output {
         .output()
         .expect("spawn kovenc")
 }
+
+#[path = "support/c_library.rs"]
+mod c_library_support;
+use c_library_support::exported_global_symbols;
 
 const SOURCE_KO: &str = r#"
 value class Point(val x: Int, val y: Int)
@@ -243,18 +248,18 @@ fn cli_v08_nullable_slice_inout_matrix() {
         "c11_v08_opt_slice_mat ok"
     );
 
-    #[cfg(target_os = "macos")]
-    {
-        let nm = Command::new("nm")
-            .args(["-gU"])
-            .arg(dist.join("libv08_opt_slice_mat.dylib"))
-            .output()
-            .expect("nm -gU");
-        assert!(nm.status.success());
-        let syms = String::from_utf8_lossy(&nm.stdout);
-        for expected in ["_c_summarize_slices", "_c_slice_tag_or_null"] {
-            assert!(syms.contains(expected), "missing {expected} in:\n{syms}");
-        }
-        assert!(!syms.contains("koven_"), "internal symbol leak:\n{syms}");
-    }
+    let shared_path = dist.join(if cfg!(target_os = "macos") {
+        "libv08_opt_slice_mat.dylib"
+    } else {
+        "libv08_opt_slice_mat.so"
+    });
+    let expected_symbols: BTreeSet<String> = ["c_summarize_slices", "c_slice_tag_or_null"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        exported_global_symbols(&shared_path),
+        expected_symbols,
+        "shared library exported unexpected symbols"
+    );
 }

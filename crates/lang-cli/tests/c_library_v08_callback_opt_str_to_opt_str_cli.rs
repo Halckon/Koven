@@ -49,6 +49,10 @@ fn run_kovenc(args: &[&str]) -> Output {
         .expect("spawn kovenc")
 }
 
+#[path = "support/c_library.rs"]
+mod c_library_support;
+use c_library_support::assert_aborted_with;
+
 const SOURCE_KO: &str = r#"
 fun mapOptStr(s: String?, cb: (String?) -> String?): String? {
     return cb(s)
@@ -101,10 +105,12 @@ static int32_t bad_utf8_cb(
     void *user_data
 ) {
     (void)in_ptr; (void)in_len; (void)in_present; (void)user_data;
-    assert(out_cap >= 2);
+    *out_len = 2;
+    if (out_cap < 2) {
+        return 1;
+    }
     out_ptr[0] = 0xff;
     out_ptr[1] = 0xfe;
-    *out_len = 2;
     return 0;
 }
 
@@ -213,5 +219,9 @@ fn cli_v08_callback_opt_str_to_opt_str_round_trip() {
         .arg("abort-bad-utf8")
         .output()
         .expect("run abort probe");
-    assert!(!abort_run.status.success(), "expected abort for bad utf8");
+    assert_aborted_with(
+        &abort_run,
+        "abort-bad-utf8",
+        "invalid UTF-8 returned from C ABI String callback",
+    );
 }

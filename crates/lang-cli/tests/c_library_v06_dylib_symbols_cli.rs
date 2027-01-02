@@ -5,6 +5,10 @@
 //!   from the shared library with zero leaked `koven.*` / trampoline / internal symbols
 //! - Dynamically links and runs a strict C11 host against the shared library
 
+#[path = "support/c_library.rs"]
+mod c_library_support;
+
+use c_library_support::exported_global_symbols;
 use std::{
     collections::BTreeSet,
     fs,
@@ -59,44 +63,6 @@ fn shared_lib_filename(name: &str) -> String {
     } else {
         format!("lib{name}.so")
     }
-}
-
-fn exported_symbols(lib_path: &Path) -> BTreeSet<String> {
-    let args = if cfg!(target_os = "macos") {
-        vec!["-gU", "--format=posix"]
-    } else {
-        vec!["-D", "--defined-only", "--format=posix"]
-    };
-    let out = Command::new("nm")
-        .args(&args)
-        .arg(lib_path)
-        .output()
-        .expect("run nm on shared library");
-    assert!(
-        out.status.success(),
-        "nm failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let mut syms = BTreeSet::new();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let mut parts = line.split_whitespace();
-        let Some(raw) = parts.next() else {
-            continue;
-        };
-        if !cfg!(target_os = "macos") && parts.next() != Some("T") {
-            continue;
-        }
-        let no_ver = raw.split('@').next().unwrap_or(raw);
-        let normalized = if cfg!(target_os = "macos") {
-            no_ver.strip_prefix('_').unwrap_or(no_ver)
-        } else {
-            no_ver
-        };
-        if !normalized.is_empty() {
-            syms.insert(normalized.to_owned());
-        }
-    }
-    syms
 }
 
 const SOURCE_KO: &str = r#"
@@ -224,7 +190,7 @@ fn cli_shared_library_v06_exports_only_whitelisted_symbols() {
     );
 
     let dylib = dist.join(shared_lib_filename("v06_dylib_syms"));
-    let syms = exported_symbols(&dylib);
+    let syms = exported_global_symbols(&dylib);
     let expected: BTreeSet<String> = [
         "Token_free",
         "c_map_opt_pair",

@@ -465,16 +465,25 @@ fn classifier_accepts_nullable_pod_struct_params_and_returns_and_rejects_inout()
         );
     }
 
-    let bad = "bad_inout_opt_pod";
-    let err = plan_c_library_exports(
+    let inout_plan = plan_c_library_exports(
         CTarget::X86_64LinuxGnu,
         module,
-        &[CExportSpec::same_name(bad)],
+        &[CExportSpec::renamed("bad_inout_opt_pod", "c_inout_opt_pod")],
     )
-    .expect_err("invalid nullable POD param should be rejected");
-    assert!(
-        matches!(err, CAbiError::UnsupportedParameter { index: 0, .. }),
-        "unexpected error for {bad}: {err:?}"
+    .expect("inout nullable POD param should be accepted in v1.0");
+    assert!(inout_plan.uses_bool());
+    assert!(inout_plan.has_nullable_inout_param());
+    assert_eq!(
+        inout_plan.exports[0].parameters[0].passing,
+        CParamPassing::NullablePodStructInOutPtr(0)
+    );
+    assert_eq!(
+        inout_plan.exports[0].render_c_prototype(
+            &inout_plan.pod_structs,
+            &inout_plan.opaque_handles,
+            &inout_plan.callbacks
+        ),
+        "KOVEN_API void c_inout_opt_pod(Point *arg0_val, bool *arg0_present);"
     );
     let opt_flag_plan = plan_c_library_exports(
         CTarget::X86_64LinuxGnu,

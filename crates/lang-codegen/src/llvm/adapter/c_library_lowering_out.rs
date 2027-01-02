@@ -23,7 +23,9 @@ use super::c_scalar_basic_type;
 
 pub(super) enum InOutWritebackKind<'ctx> {
     Scalar(CScalarType),
+    NullableScalar(BasicTypeEnum<'ctx>, CScalarType, PointerValue<'ctx>),
     PodStruct(BasicTypeEnum<'ctx>, usize),
+    NullablePodStruct(BasicTypeEnum<'ctx>, usize, PointerValue<'ctx>),
     OpaqueHandle,
 }
 
@@ -143,6 +145,29 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     let ptr_ty = self.context.ptr_type(AddressSpace::default());
                     let updated = builder.build_load(ptr_ty, slot, &format!("{name}_out"))?;
                     builder.build_store(c_ptr, updated)?;
+                }
+                InOutWritebackKind::NullableScalar(nullable_ty, scalar, present_ptr) => {
+                    self.emit_nullable_scalar_inout_writeback(
+                        builder,
+                        c_ptr,
+                        present_ptr,
+                        slot,
+                        nullable_ty,
+                        scalar,
+                        name,
+                    )?;
+                }
+                InOutWritebackKind::NullablePodStruct(nullable_ty, struct_idx, present_ptr) => {
+                    self.emit_nullable_pod_inout_writeback(
+                        builder,
+                        pod_structs,
+                        c_ptr,
+                        present_ptr,
+                        slot,
+                        nullable_ty,
+                        struct_idx,
+                        name,
+                    )?;
                 }
             }
         }
@@ -340,6 +365,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         handle_ptr_ptr: PointerValue<'ctx>,
         slot: PointerValue<'ctx>,
         name: &str,
+        nullable: bool,
     ) -> Result<BasicMetadataValueEnum<'ctx>, LlvmAdapterError> {
         let ptr_type = self.context.ptr_type(AddressSpace::default());
         let pp_is_null = builder.build_is_null(handle_ptr_ptr, &format!("{name}_pp_is_null"))?;
@@ -353,14 +379,16 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         let loaded_handle = builder
             .build_load(ptr_type, handle_ptr_ptr, &format!("{name}_in_handle"))?
             .into_pointer_value();
-        let h_is_null = builder.build_is_null(loaded_handle, &format!("{name}_is_null"))?;
-        self.runtime.abort_if(
-            builder,
-            wrapper,
-            h_is_null,
-            name,
-            AbortMessage::Text("null inout handle passed to C ABI parameter"),
-        )?;
+        if !nullable {
+            let h_is_null = builder.build_is_null(loaded_handle, &format!("{name}_is_null"))?;
+            self.runtime.abort_if(
+                builder,
+                wrapper,
+                h_is_null,
+                name,
+                AbortMessage::Text("null inout handle passed to C ABI parameter"),
+            )?;
+        }
         builder.build_store(slot, loaded_handle)?;
         Ok(slot.into())
     }

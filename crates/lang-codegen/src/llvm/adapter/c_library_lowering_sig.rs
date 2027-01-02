@@ -75,7 +75,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 | CParamPassing::NullablePodStructPtr(_)
                 | CParamPassing::OpaqueHandlePtr(_)
                 | CParamPassing::NullableOpaqueHandlePtr(_)
-                | CParamPassing::OpaqueHandleInOutPtr(_) => {
+                | CParamPassing::OpaqueHandleInOutPtr(_)
+                | CParamPassing::NullableOpaqueHandleInOutPtr(_) => {
                     param_types.push(ptr_type.into());
                 }
                 CParamPassing::StringView
@@ -84,7 +85,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     param_types.push(ptr_type.into());
                     param_types.push(size_type.into());
                 }
-                CParamPassing::CallbackFn(_) => {
+                CParamPassing::CallbackFn(_)
+                | CParamPassing::NullableScalarInOutPtr
+                | CParamPassing::NullablePodStructInOutPtr(_) => {
                     param_types.push(ptr_type.into());
                     param_types.push(ptr_type.into());
                 }
@@ -168,7 +171,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 | CParamPassing::NullablePodStructPtr(_)
                 | CParamPassing::OpaqueHandlePtr(_)
                 | CParamPassing::NullableOpaqueHandlePtr(_)
-                | CParamPassing::OpaqueHandleInOutPtr(_) => {
+                | CParamPassing::OpaqueHandleInOutPtr(_)
+                | CParamPassing::NullableOpaqueHandleInOutPtr(_) => {
                     if let Some(llvm_param) = wrapper.get_nth_param(phys_idx) {
                         llvm_param.set_name(&param.name);
                     }
@@ -197,6 +201,16 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     }
                     if let Some(data_param) = wrapper.get_nth_param(phys_idx + 1) {
                         data_param.set_name(&format!("{}_data", param.name));
+                    }
+                    phys_idx += 2;
+                }
+                CParamPassing::NullableScalarInOutPtr
+                | CParamPassing::NullablePodStructInOutPtr(_) => {
+                    if let Some(val_param) = wrapper.get_nth_param(phys_idx) {
+                        val_param.set_name(&format!("{}_val", param.name));
+                    }
+                    if let Some(present_param) = wrapper.get_nth_param(phys_idx + 1) {
+                        present_param.set_name(&format!("{}_present", param.name));
                     }
                     phys_idx += 2;
                 }
