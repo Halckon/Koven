@@ -231,6 +231,23 @@ public object File {
     public fun linkFileId(path: String): Result<FileId, IoError> =
         pathFileId(path, 0, "File.linkFileId")
 
+    // SYS-OTHER：读取符号链接的原始目标路径（不规范化、不跟随后续链接）。
+    public fun readLink(path: String): Result<String, IoError> {
+        if (fileHasNul(path)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.readLink", path.clone(), "path contains NUL", IoErrorReason.Unspecified))
+        }
+        val handle = fileReadLink(path)
+        if (handle < 0L) {
+            return Err(fileStatusError(handle.toInt(), "File.readLink", path))
+        }
+        val bytes = Array<UByte>(fileLoadedSize(handle), { index -> fileLoadedByte(handle, index) })
+        fileRelease(handle)
+        if (textUtf8ErrorOffset(bytes) >= 0) {
+            return Err(IoError(IoErrorKind.InvalidEncoding, "File.readLink", path.clone(), "symlink target is not valid UTF-8", IoErrorReason.Unspecified))
+        }
+        return Ok(textCopyBytes(bytes))
+    }
+
     // SPEC-1595：先查 a 再查 b；任一失败即返回该路径的错误。只比较两次查询各自看到的对象。
     public fun isSameFile(a: String, b: String): Result<Boolean, IoError> {
         if (fileHasNul(a)) {

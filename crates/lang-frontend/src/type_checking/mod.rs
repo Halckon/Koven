@@ -339,6 +339,7 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::SinkWrite
                     | FileOperation::Close
                     | FileOperation::SourceOpen
+                    | FileOperation::ReadLink
                     | FileOperation::SourceRead
                     | FileOperation::SourceReadAt
                     | FileOperation::SinkSync
@@ -447,6 +448,7 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
     // SPEC-1594：FileSource、标准流原始字节与宿主信息原语追加在末尾，既有符号编号不变。
     for operation in [
         FileOperation::SourceOpen,
+        FileOperation::ReadLink,
         FileOperation::SourceRead,
         FileOperation::StdinReadBytes,
         FileOperation::StreamInfo,

@@ -98,6 +98,7 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     /// SPEC-1594：`FileSource` 打开、单次分块读取（读流与 `stdin.readBytes` 共用）、标准流信息与
     /// 环境变量（见 [`source`]）。
     pub(in crate::llvm) source_open: FunctionValue<'ctx>,
+    pub(in crate::llvm) read_link: FunctionValue<'ctx>,
     pub(in crate::llvm) read_chunk: FunctionValue<'ctx>,
     pub(in crate::llvm) read_chunk_at: FunctionValue<'ctx>,
     pub(in crate::llvm) sink_sync: FunctionValue<'ctx>,
@@ -207,6 +208,7 @@ impl<'ctx> FileRuntime<'ctx> {
             sink_write: natives.define_sink_write(llvm, descriptor_write)?,
             close: natives.define_close(llvm)?,
             source_open: natives.define_source_open(llvm)?,
+            read_link: natives.define_read_link(llvm)?,
             read_chunk: natives.define_read_chunk(llvm)?,
             read_chunk_at: natives.define_read_chunk_at(llvm)?,
             sink_sync: natives.define_sink_sync(llvm)?,

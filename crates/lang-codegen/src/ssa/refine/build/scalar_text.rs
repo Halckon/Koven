@@ -696,6 +696,7 @@ impl Builder<'_, '_> {
             (FileOperation::Close, [handle]) => FileCall::Close { handle: *handle },
             // SPEC-1594：凭据与名字以 shared loan 借用，上限与流编号读出为值。
             (FileOperation::SourceOpen, [path]) => FileCall::SourceOpen { path: *path },
+            (FileOperation::ReadLink, [path]) => FileCall::ReadLink { path: *path },
             (FileOperation::SourceRead, [handle, limit]) => FileCall::SourceRead {
                 handle: *handle,
                 limit: self.text_index_slot(*limit, span)?,

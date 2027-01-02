@@ -105,6 +105,7 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
             // SPEC-1594：读流打开与四个打包句柄原语同样产出 Long。
             | FileOperation::SourceOpen
             | FileOperation::Create
+            | FileOperation::ReadLink
             | FileOperation::SourceRead
             | FileOperation::SourceReadAt
             | FileOperation::StdinReadBytes

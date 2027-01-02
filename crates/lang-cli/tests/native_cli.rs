@@ -352,6 +352,9 @@ mod io_path;
 #[cfg(unix)]
 #[path = "native_cli/io_read_at_sync.rs"]
 mod io_read_at_sync;
+#[cfg(unix)]
+#[path = "native_cli/io_read_link.rs"]
+mod io_read_link;
 #[path = "native_cli/io_stderr.rs"]
 mod io_stderr;
 #[path = "native_cli/io_stdin.rs"]
