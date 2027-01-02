@@ -117,6 +117,33 @@ fn classifier_accepts_nullable_string_view_param_and_rejects_inout() {
         err.to_string().contains("inout nullable String parameters"),
         "{err}"
     );
+
+    let fn_by_value = module
+        .add_function("by_value_opt_str", vec![i32_ty], dummy_origin())
+        .expect("by_value_opt_str");
+    {
+        let f = module.function_mut(fn_by_value).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(opt_str_ty)], dummy_origin())
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+    let err = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::same_name("by_value_opt_str")],
+    )
+    .expect_err("by-value String? param must be rejected");
+    assert!(
+        err.to_string()
+            .contains("by-value consuming nullable String parameters"),
+        "{err}"
+    );
 }
 
 #[test]

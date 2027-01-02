@@ -175,6 +175,13 @@ fn classify_c_fn_abi_with_registries(
                     reason: "inout nullable String parameters are excluded from C ABI",
                 });
             }
+            if !is_shared_loan {
+                return Err(CAbiError::UnsupportedParameter {
+                    export_name: export_name.to_owned(),
+                    index,
+                    reason: "by-value consuming nullable String parameters are excluded from C ABI; pass borrowed",
+                });
+            }
             let ptr_slot = CPhysicalSlot {
                 logical_index: index,
                 physical_index: next_physical_index,
