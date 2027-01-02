@@ -715,6 +715,9 @@ impl Builder<'_, '_> {
             (FileOperation::StreamIsTerminal, [stream]) => FileCall::StreamIsTerminal {
                 stream: self.text_index_slot(*stream, span)?,
             },
+            (FileOperation::StreamTerminalSize, [stream]) => FileCall::StreamTerminalSize {
+                stream: self.text_index_slot(*stream, span)?,
+            },
             (FileOperation::StreamWaitReadable, [stream]) => FileCall::StreamWaitReadable {
                 stream: self.text_index_slot(*stream, span)?,
             },

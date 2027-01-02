@@ -128,6 +128,7 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
         "stdinReadBytes",
         "streamInfo",
         "streamIsTerminal",
+        "streamTerminalSize",
         "environmentRead",
         // SPEC-1595：元数据与目录创建的三个原语。
         "fileMetadata",

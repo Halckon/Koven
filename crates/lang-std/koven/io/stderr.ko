@@ -91,4 +91,15 @@ public object stderr {
     public fun info(): Result<StreamInfo, IoError> = stderrInfo()
 
     public fun isTerminal(): Boolean = streamIsTerminal(2) != 0
+
+    public fun terminalSize(): Result<TerminalSize?, IoError> {
+        val packed = streamTerminalSize(2)
+        if (packed == 0L) { return Ok(null) }
+        if (packed < 0L) {
+            return Err(IoError(IoErrorKind.Other, "stderr.terminalSize", null, "could not query terminal size", stderrInfoReason(packed)))
+        }
+        val rows = (packed / 4294967296L).toInt()
+        val columns = (packed % 4294967296L).toInt()
+        return Ok(TerminalSize(rows, columns))
+    }
 }

@@ -591,6 +591,121 @@ impl<'ctx> Natives<'ctx> {
         Ok(function)
     }
 
+    /// SYS-TERM：`i64 koven.stream.terminal_size(i32 fd)`：调用 `ioctl(fd, TIOCGWINSZ, &ws)`（EINTR 重试）。
+    /// 正行列时返回 `(rows << 32) | cols`；非终端（ENOTTY/EINVAL/EOPNOTSUPP）或零尺寸返回 0；
+    /// 其余失败返回 `classify(errno)`。
+    pub(super) fn define_stream_terminal_size(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        let (int, long, size) = (self.int, self.long, self.size);
+        let i16_ty = self.context.i16_type();
+        // ioctl(int, unsigned long, ...) is variadic; on macOS arm64, varargs are passed on the stack.
+        let ioctl = declare(llvm, "ioctl", int.fn_type(&[int.into(), size.into()], true))?;
+        let function = self.function(
+            llvm,
+            "koven.stream.terminal_size",
+            long.fn_type(&[int.into()], false),
+        );
+        let descriptor = function.get_nth_param(0).expect("fd").into_int_value();
+        let b = &self.context.create_builder();
+        let block = |name| self.context.append_basic_block(function, name);
+        let entry = block("entry");
+        let attempt = block("ioctl_attempt");
+        let ok = block("ioctl_ok");
+        let failed = block("ioctl_failed");
+        let non_tty = block("non_tty");
+        let other_err = block("other_err");
+
+        b.position_at_end(entry);
+        // struct winsize { u16 ws_row, ws_col, ws_xpixel, ws_ypixel; }
+        let ws = b.build_alloca(i16_ty.array_type(4), "winsize")?;
+        b.build_unconditional_branch(attempt)?;
+
+        b.position_at_end(attempt);
+        let req = size.const_int(libc::TIOCGWINSZ as u64, false);
+        let rc = self
+            .call(
+                b,
+                ioctl,
+                &[descriptor.into(), req.into(), ws.into()],
+                "ioctl",
+            )?
+            .into_int_value();
+        let is_err = b.build_int_compare(IntPredicate::SLT, rc, self.constant(0), "is_err")?;
+        b.build_conditional_branch(is_err, failed, ok)?;
+
+        b.position_at_end(failed);
+        let errno = self.errno_value(b)?;
+        let is_eintr =
+            b.build_int_compare(IntPredicate::EQ, errno, self.constant(libc::EINTR), "eintr")?;
+        let retry_check = block("retry_check");
+        b.build_conditional_branch(is_eintr, attempt, retry_check)?;
+
+        b.position_at_end(retry_check);
+        let is_enotty = b.build_int_compare(
+            IntPredicate::EQ,
+            errno,
+            self.constant(libc::ENOTTY),
+            "enotty",
+        )?;
+        let is_einval = b.build_int_compare(
+            IntPredicate::EQ,
+            errno,
+            self.constant(libc::EINVAL),
+            "einval",
+        )?;
+        let is_eopnotsupp = b.build_int_compare(
+            IntPredicate::EQ,
+            errno,
+            self.constant(libc::EOPNOTSUPP),
+            "eopnotsupp",
+        )?;
+        let is_enodev = b.build_int_compare(
+            IntPredicate::EQ,
+            errno,
+            self.constant(libc::ENODEV),
+            "enodev",
+        )?;
+        let not_tty = b.build_or(
+            b.build_or(is_enotty, is_einval, "not_tty_1")?,
+            b.build_or(is_eopnotsupp, is_enodev, "not_tty_2")?,
+            "not_tty",
+        )?;
+        b.build_conditional_branch(not_tty, non_tty, other_err)?;
+
+        b.position_at_end(non_tty);
+        b.build_return(Some(&long.const_zero()))?;
+
+        b.position_at_end(other_err);
+        let status = self.classify(b, errno)?;
+        self.return_status(b, status)?;
+
+        b.position_at_end(ok);
+        // SAFETY: ws holds 4 i16 values; index 0 is ws_row and index 1 is ws_col.
+        let row_ptr = unsafe { b.build_in_bounds_gep(i16_ty, ws, &[self.constant(0)], "row_ptr")? };
+        let col_ptr = unsafe { b.build_in_bounds_gep(i16_ty, ws, &[self.constant(1)], "col_ptr")? };
+        let rows = b.build_load(i16_ty, row_ptr, "ws_row")?.into_int_value();
+        let cols = b.build_load(i16_ty, col_ptr, "ws_col")?.into_int_value();
+        let rows_long = b.build_int_z_extend(rows, long, "rows_long")?;
+        let cols_long = b.build_int_z_extend(cols, long, "cols_long")?;
+        let rows_pos =
+            b.build_int_compare(IntPredicate::SGT, rows_long, long.const_zero(), "rows_pos")?;
+        let cols_pos =
+            b.build_int_compare(IntPredicate::SGT, cols_long, long.const_zero(), "cols_pos")?;
+        let valid = b.build_and(rows_pos, cols_pos, "valid_size")?;
+        let packed = b.build_or(
+            b.build_left_shift(rows_long, long.const_int(32, false), "rows_hi")?,
+            cols_long,
+            "packed",
+        )?;
+        let result = b
+            .build_select(valid, packed, long.const_zero(), "result")?
+            .into_int_value();
+        b.build_return(Some(&result))?;
+        Ok(function)
+    }
+
     /// SPEC-1594：`i64 koven.system.getenv(ptr name, i64 name_length)`：复制为 C 字符串后 `getenv`，
     /// 值复制进同布局句柄；不存在返回 [`END_OF_INPUT`]，分配失败返回 [`ALLOCATION_FAILED`]。
     /// Koven 侧已拒绝空名、`=` 与 NUL；runtime 不修改环境。

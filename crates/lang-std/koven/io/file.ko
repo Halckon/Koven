@@ -469,6 +469,12 @@ public class StreamInfo(
     public val blockSize: Long?
 )
 
+// SYS-TERM：终端行列尺寸（TIOCGWINSZ）；非终端或零尺寸返回 null。
+public value class TerminalSize(
+    public val rows: Int,
+    public val columns: Int
+)
+
 // 句柄布局见 runtime：byte 0 kind，byte 1 flags（bit0 size、bit1 position、bit2 blockSize），
 // 8/16/24 起为三个 i64 LE。三份标准流源各自持有同样的私有解码（私有声明不跨文件）。
 private fun stdinInfoField(handle: Long, flag: Int, at: Int): Long? {
@@ -520,6 +526,17 @@ public object stdin {
     public fun info(): Result<StreamInfo, IoError> = stdinInfo()
 
     public fun isTerminal(): Boolean = streamIsTerminal(0) != 0
+
+    public fun terminalSize(): Result<TerminalSize?, IoError> {
+        val packed = streamTerminalSize(0)
+        if (packed == 0L) { return Ok(null) }
+        if (packed < 0L) {
+            return Err(IoError(IoErrorKind.Other, "stdin.terminalSize", null, "could not query terminal size", hostReason(packed.toInt())))
+        }
+        val rows = (packed / 4294967296L).toInt()
+        val columns = (packed % 4294967296L).toInt()
+        return Ok(TerminalSize(rows, columns))
+    }
 }
 
 public enum class DirectoryEntryKind {
