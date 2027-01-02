@@ -3,6 +3,7 @@
 //! (`0/1/2/3` status bitmask) plus `nm -gU` export whitelist.
 
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -47,6 +48,50 @@ fn run_kovenc(args: &[&str]) -> Output {
         .args(args)
         .output()
         .expect("spawn kovenc")
+}
+
+fn exported_global_symbols(path: &Path) -> BTreeSet<String> {
+    let output = if cfg!(target_os = "macos") {
+        Command::new("nm")
+            .args(["-gU"])
+            .arg(path)
+            .output()
+            .expect("run nm -gU")
+    } else {
+        Command::new("nm")
+            .args(["-g", "--defined-only"])
+            .arg(path)
+            .output()
+            .expect("run nm -g --defined-only")
+    };
+    assert!(
+        output.status.success(),
+        "nm failed for {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut symbols = BTreeSet::new();
+    for line in stdout.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(first) = parts.next() else {
+            continue;
+        };
+        let (sym_type, name) = match (parts.next(), parts.next()) {
+            (Some(ty), Some(sym)) => (ty, sym),
+            (Some(sym), None) => (first, sym),
+            _ => continue,
+        };
+        if sym_type == "T" {
+            let normalized = if cfg!(target_os = "macos") {
+                name.strip_prefix('_').unwrap_or(name)
+            } else {
+                name.split("@@").next().unwrap_or(name)
+            };
+            symbols.insert(normalized.to_owned());
+        }
+    }
+    symbols
 }
 
 const SOURCE_KO: &str = r#"
@@ -243,18 +288,18 @@ fn cli_v08_nullable_slice_inout_matrix() {
         "c11_v08_opt_slice_mat ok"
     );
 
-    #[cfg(target_os = "macos")]
-    {
-        let nm = Command::new("nm")
-            .args(["-gU"])
-            .arg(dist.join("libv08_opt_slice_mat.dylib"))
-            .output()
-            .expect("nm -gU");
-        assert!(nm.status.success());
-        let syms = String::from_utf8_lossy(&nm.stdout);
-        for expected in ["_c_summarize_slices", "_c_slice_tag_or_null"] {
-            assert!(syms.contains(expected), "missing {expected} in:\n{syms}");
-        }
-        assert!(!syms.contains("koven_"), "internal symbol leak:\n{syms}");
-    }
+    let shared_path = dist.join(if cfg!(target_os = "macos") {
+        "libv08_opt_slice_mat.dylib"
+    } else {
+        "libv08_opt_slice_mat.so"
+    });
+    let expected_symbols: BTreeSet<String> = ["c_summarize_slices", "c_slice_tag_or_null"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        exported_global_symbols(&shared_path),
+        expected_symbols,
+        "shared library exported unexpected symbols"
+    );
 }

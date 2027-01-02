@@ -49,6 +49,34 @@ fn run_kovenc(args: &[&str]) -> Output {
         .expect("spawn kovenc")
 }
 
+fn assert_aborted_with(output: &Output, label: &str, expected_stderr: &str) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(
+            output.status.signal(),
+            Some(6),
+            "expected SIGABRT for {label}, got status={:?}, stderr={}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    #[cfg(not(unix))]
+    {
+        assert!(
+            !output.status.success(),
+            "expected abort for {label}, got status={:?}, stderr={}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(expected_stderr),
+        "expected stderr containing {expected_stderr:?} for {label}, got:\n{stderr}"
+    );
+}
+
 const SOURCE_KO: &str = r#"
 value class FlagChar(val active: Boolean, val ch: Char)
 
@@ -197,9 +225,18 @@ fn cli_v08_nullable_pod_bool_char_slice_c11_and_cpp17() {
         "c11_v08_opt_flagchar ok"
     );
 
-    for probe in ["abort-bool", "abort-char"] {
+    for (probe, expected_stderr) in [
+        (
+            "abort-bool",
+            "invalid Boolean byte (expected 0 or 1) passed to C ABI sequence parameter",
+        ),
+        (
+            "abort-char",
+            "invalid Unicode scalar value passed to C ABI Char parameter",
+        ),
+    ] {
         let abort_run = Command::new(&exe_c).arg(probe).output().expect("run probe");
-        assert!(!abort_run.status.success(), "expected abort for {probe}");
+        assert_aborted_with(&abort_run, probe, expected_stderr);
     }
 
     let host_cpp = dir.path().join("host.cpp");

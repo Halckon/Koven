@@ -3,6 +3,7 @@
 //! all v0.8 nullable views together in one shared library.
 
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -47,6 +48,50 @@ fn run_kovenc(args: &[&str]) -> Output {
         .args(args)
         .output()
         .expect("spawn kovenc")
+}
+
+fn exported_global_symbols(path: &Path) -> BTreeSet<String> {
+    let output = if cfg!(target_os = "macos") {
+        Command::new("nm")
+            .args(["-gU"])
+            .arg(path)
+            .output()
+            .expect("run nm -gU")
+    } else {
+        Command::new("nm")
+            .args(["-g", "--defined-only"])
+            .arg(path)
+            .output()
+            .expect("run nm -g --defined-only")
+    };
+    assert!(
+        output.status.success(),
+        "nm failed for {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut symbols = BTreeSet::new();
+    for line in stdout.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(first) = parts.next() else {
+            continue;
+        };
+        let (sym_type, name) = match (parts.next(), parts.next()) {
+            (Some(ty), Some(sym)) => (ty, sym),
+            (Some(sym), None) => (first, sym),
+            _ => continue,
+        };
+        if sym_type == "T" {
+            let normalized = if cfg!(target_os = "macos") {
+                name.strip_prefix('_').unwrap_or(name)
+            } else {
+                name.split("@@").next().unwrap_or(name)
+            };
+            symbols.insert(normalized.to_owned());
+        }
+    }
+    symbols
 }
 
 const SOURCE_KO: &str = r#"
@@ -270,18 +315,18 @@ fn cli_v08_combined_header_pkgconfig_c11_and_cpp17() {
         "cpp17_v08_combined ok"
     );
 
-    #[cfg(target_os = "macos")]
-    {
-        let nm = Command::new("nm")
-            .args(["-gU"])
-            .arg(dist.join("libv08_combined.dylib"))
-            .output()
-            .expect("nm -gU");
-        assert!(nm.status.success());
-        let syms = String::from_utf8_lossy(&nm.stdout);
-        for expected in ["_c_make_session", "_c_session_count", "_Session_free"] {
-            assert!(syms.contains(expected), "missing {expected} in:\n{syms}");
-        }
-        assert!(!syms.contains("koven_"), "internal symbol leak:\n{syms}");
-    }
+    let shared_path = dist.join(if cfg!(target_os = "macos") {
+        "libv08_combined.dylib"
+    } else {
+        "libv08_combined.so"
+    });
+    let expected_symbols: BTreeSet<String> = ["c_make_session", "c_session_count", "Session_free"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        exported_global_symbols(&shared_path),
+        expected_symbols,
+        "shared library exported unexpected symbols"
+    );
 }

@@ -4,6 +4,7 @@
 //! `nm -gU` export whitelist, and runtime abort probes.
 
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -48,6 +49,78 @@ fn run_kovenc(args: &[&str]) -> Output {
         .args(args)
         .output()
         .expect("spawn kovenc")
+}
+
+fn exported_global_symbols(path: &Path) -> BTreeSet<String> {
+    let output = if cfg!(target_os = "macos") {
+        Command::new("nm")
+            .args(["-gU"])
+            .arg(path)
+            .output()
+            .expect("run nm -gU")
+    } else {
+        Command::new("nm")
+            .args(["-g", "--defined-only"])
+            .arg(path)
+            .output()
+            .expect("run nm -g --defined-only")
+    };
+    assert!(
+        output.status.success(),
+        "nm failed for {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut symbols = BTreeSet::new();
+    for line in stdout.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(first) = parts.next() else {
+            continue;
+        };
+        let (sym_type, name) = match (parts.next(), parts.next()) {
+            (Some(ty), Some(sym)) => (ty, sym),
+            (Some(sym), None) => (first, sym),
+            _ => continue,
+        };
+        if sym_type == "T" {
+            let normalized = if cfg!(target_os = "macos") {
+                name.strip_prefix('_').unwrap_or(name)
+            } else {
+                name.split("@@").next().unwrap_or(name)
+            };
+            symbols.insert(normalized.to_owned());
+        }
+    }
+    symbols
+}
+
+fn assert_aborted_with(output: &Output, label: &str, expected_stderr: &str) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(
+            output.status.signal(),
+            Some(6),
+            "expected SIGABRT for {label}, got status={:?}, stderr={}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    #[cfg(not(unix))]
+    {
+        assert!(
+            !output.status.success(),
+            "expected abort for {label}, got status={:?}, stderr={}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(expected_stderr),
+        "expected stderr containing {expected_stderr:?} for {label}, got:\n{stderr}"
+    );
 }
 
 const SOURCE_KO: &str = r#"
@@ -212,12 +285,21 @@ fn cli_v08_nullable_string_view_param_c11_static_shared_and_abort() {
         "c11_v08_opt_str_param ok"
     );
 
-    for arg in ["abort-null-nonzero", "abort-bad-utf8"] {
+    for (arg, expected_stderr) in [
+        (
+            "abort-null-nonzero",
+            "null pointer passed with non-zero length to C ABI String parameter",
+        ),
+        (
+            "abort-bad-utf8",
+            "invalid UTF-8 passed to C ABI String parameter",
+        ),
+    ] {
         let abort_run = Command::new(&exe_shared)
             .arg(arg)
             .output()
             .expect("run abort probe");
-        assert!(!abort_run.status.success(), "expected abort for {arg}");
+        assert_aborted_with(&abort_run, arg, expected_stderr);
     }
 
     let exe_static = dir.path().join("host_static");
@@ -243,18 +325,23 @@ fn cli_v08_nullable_string_view_param_c11_static_shared_and_abort() {
     let run_static = Command::new(&exe_static).output().expect("run static host");
     assert_eq!(run_static.status.code(), Some(0));
 
-    #[cfg(target_os = "macos")]
-    {
-        let nm = Command::new("nm")
-            .args(["-gU"])
-            .arg(dist.join("libv08_opt_str_param.dylib"))
-            .output()
-            .expect("nm -gU");
-        assert!(nm.status.success());
-        let syms = String::from_utf8_lossy(&nm.stdout);
-        for expected in ["_c_opt_str_len", "_c_append_if_present"] {
-            assert!(syms.contains(expected), "missing {expected} in:\n{syms}");
-        }
-        assert!(!syms.contains("koven_"), "internal symbol leak:\n{syms}");
-    }
+    let shared_path = dist.join(if cfg!(target_os = "macos") {
+        "libv08_opt_str_param.dylib"
+    } else {
+        "libv08_opt_str_param.so"
+    });
+    let expected_symbols: BTreeSet<String> = ["c_opt_str_len", "c_append_if_present"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        exported_global_symbols(&shared_path),
+        expected_symbols,
+        "shared library exported unexpected symbols"
+    );
+    assert_eq!(
+        exported_global_symbols(&dist.join("libv08_opt_str_param.a")),
+        expected_symbols,
+        "static library exported unexpected symbols"
+    );
 }
