@@ -7,6 +7,7 @@ on:
     paths:
       - 'crates/lang-codegen/src/c_abi*.rs'
       - 'crates/lang-codegen/src/llvm/adapter/c_library_*.rs'
+      - 'crates/lang-cli/src/c_library_command*.rs'
       - 'crates/lang-cli/src/linker/c_library.rs'
       - 'crates/lang-cli/tests/c_library_*.rs'
       - '.github/workflows/c-abi-linux-elf.yml'
@@ -16,6 +17,7 @@ on:
     paths:
       - 'crates/lang-codegen/src/c_abi*.rs'
       - 'crates/lang-codegen/src/llvm/adapter/c_library_*.rs'
+      - 'crates/lang-cli/src/c_library_command*.rs'
       - 'crates/lang-cli/src/linker/c_library.rs'
       - 'crates/lang-cli/tests/c_library_*.rs'
       - '.github/workflows/c-abi-linux-elf.yml'
