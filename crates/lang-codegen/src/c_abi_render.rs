@@ -103,6 +103,16 @@ fn pod_contract_tag(pod_structs: &[CPodStructDef], idx: usize) -> &'static str {
     }
 }
 
+fn pod_slice_constraint_suffix(pod_structs: &[CPodStructDef], idx: usize) -> &'static str {
+    let s = &pod_structs[idx];
+    match (s.has_char_field(pod_structs), s.has_bool_field(pod_structs)) {
+        (true, true) => ", Unicode, bool bytes must be 0/1",
+        (true, false) => ", Unicode",
+        (false, true) => ", bool bytes must be 0/1",
+        (false, false) => "",
+    }
+}
+
 impl CFnAbiPlan {
     /// Returns a concise single-line C comment documenting runtime boundary contracts
     /// (nullability, alignment, UTF-8/Unicode validation, and out-parameter status codes),
@@ -201,45 +211,19 @@ impl CFnAbiPlan {
                 }
                 CParamPassing::PodStructSliceView(idx) => {
                     let s = &pod_structs[idx];
-                    match (s.has_char_field(pod_structs), s.has_bool_field(pod_structs)) {
-                        (true, true) => notes.push(format!(
-                            "{} aligned {} slice (NULL+0 allowed, Unicode, bool bytes must be 0/1)",
-                            param.name, s.name
-                        )),
-                        (true, false) => notes.push(format!(
-                            "{} aligned {} slice (NULL+0 allowed, Unicode)",
-                            param.name, s.name
-                        )),
-                        (false, true) => notes.push(format!(
-                            "{} aligned {} slice (NULL+0 allowed, bool bytes must be 0/1)",
-                            param.name, s.name
-                        )),
-                        (false, false) => notes.push(format!(
-                            "{} aligned {} slice (NULL+0 allowed)",
-                            param.name, s.name
-                        )),
-                    }
+                    let suffix = pod_slice_constraint_suffix(pod_structs, idx);
+                    notes.push(format!(
+                        "{} aligned {} slice (NULL+0 allowed{suffix})",
+                        param.name, s.name
+                    ));
                 }
                 CParamPassing::NullablePodStructSliceView(idx) => {
                     let s = &pod_structs[idx];
-                    match (s.has_char_field(pod_structs), s.has_bool_field(pod_structs)) {
-                        (true, true) => notes.push(format!(
-                            "{} nullable aligned {} slice (present=false => null; present=true allows NULL+0, Unicode, bool bytes must be 0/1)",
-                            param.name, s.name
-                        )),
-                        (true, false) => notes.push(format!(
-                            "{} nullable aligned {} slice (present=false => null; present=true allows NULL+0, Unicode)",
-                            param.name, s.name
-                        )),
-                        (false, true) => notes.push(format!(
-                            "{} nullable aligned {} slice (present=false => null; present=true allows NULL+0, bool bytes must be 0/1)",
-                            param.name, s.name
-                        )),
-                        (false, false) => notes.push(format!(
-                            "{} nullable aligned {} slice (present=false => null; present=true allows NULL+0)",
-                            param.name, s.name
-                        )),
-                    }
+                    let suffix = pod_slice_constraint_suffix(pod_structs, idx);
+                    notes.push(format!(
+                        "{} nullable aligned {} slice (present=false => null; present=true allows NULL+0{suffix})",
+                        param.name, s.name
+                    ));
                 }
                 CParamPassing::OpaqueHandlePtr(idx) => {
                     notes.push(format!(
@@ -313,10 +297,22 @@ impl CFnAbiPlan {
                                 ));
                                 c_arg_idx += 3;
                             }
-                            super::CCallbackParamKind::NullableScalarSliceView(_)
-                            | super::CCallbackParamKind::NullablePodStructSliceView(_) => {
+                            super::CCallbackParamKind::NullableScalarSliceView(scalar) => {
+                                let suffix = match scalar {
+                                    super::CScalarType::Char => ", Unicode",
+                                    super::CScalarType::Bool => ", bool bytes must be 0/1",
+                                    _ => "",
+                                };
                                 flags.push(format!(
-                                    "arg{c_arg_idx} nullable slice view (present=false => null)"
+                                    "arg{c_arg_idx} nullable slice view (present=false => null{suffix})"
+                                ));
+                                c_arg_idx += 3;
+                            }
+                            super::CCallbackParamKind::NullablePodStructSliceView(idx) => {
+                                let suffix = pod_slice_constraint_suffix(pod_structs, idx);
+                                flags.push(format!(
+                                    "arg{c_arg_idx} nullable {} slice view (present=false => null{suffix})",
+                                    pod_structs[idx].name
                                 ));
                                 c_arg_idx += 3;
                             }

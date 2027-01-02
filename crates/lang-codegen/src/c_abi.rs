@@ -606,6 +606,8 @@ impl CExportSpec {
 mod callback;
 #[path = "c_abi_classify.rs"]
 mod classify;
+#[path = "c_abi_classify_ret.rs"]
+mod classify_ret;
 #[path = "c_abi_error.rs"]
 mod error;
 #[path = "c_abi_handle.rs"]
@@ -636,6 +638,10 @@ pub use symbols::{sanitize_library_header_guard, validate_c_export_symbol_name};
 mod tests;
 
 #[cfg(test)]
+#[path = "c_abi_tests_extra.rs"]
+mod tests_extra;
+
+#[cfg(test)]
 #[path = "c_abi_v02_tests.rs"]
 mod v02_tests;
 
@@ -646,6 +652,10 @@ mod v03_tests;
 #[cfg(test)]
 #[path = "c_abi_v04_tests.rs"]
 mod v04_tests;
+
+#[cfg(test)]
+#[path = "c_abi_v04_tests_extra.rs"]
+mod v04_tests_extra;
 
 #[cfg(test)]
 #[path = "c_abi_v05_tests.rs"]
@@ -662,3 +672,7 @@ mod v07_tests;
 #[cfg(test)]
 #[path = "c_abi_v08_tests.rs"]
 mod v08_tests;
+
+#[cfg(test)]
+#[path = "c_abi_v09_tests.rs"]
+mod v09_tests;

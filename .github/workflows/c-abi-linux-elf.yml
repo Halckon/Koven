@@ -7,6 +7,7 @@ on:
     paths:
       - 'crates/lang-codegen/src/c_abi*.rs'
       - 'crates/lang-codegen/src/llvm/adapter/c_library_*.rs'
+      - 'crates/lang-cli/src/c_library_command*.rs'
       - 'crates/lang-cli/src/linker/c_library.rs'
       - 'crates/lang-cli/tests/c_library_*.rs'
       - '.github/workflows/c-abi-linux-elf.yml'
@@ -16,6 +17,7 @@ on:
     paths:
       - 'crates/lang-codegen/src/c_abi*.rs'
       - 'crates/lang-codegen/src/llvm/adapter/c_library_*.rs'
+      - 'crates/lang-cli/src/c_library_command*.rs'
       - 'crates/lang-cli/src/linker/c_library.rs'
       - 'crates/lang-cli/tests/c_library_*.rs'
       - '.github/workflows/c-abi-linux-elf.yml'
@@ -60,7 +62,29 @@ jobs:
       - name: Run lang-codegen C ABI unit tests
         run: cargo test --locked -p lang-codegen --lib c_abi
       - name: Run all C library CLI integration tests on Linux ELF
-        run: cargo test --locked -p lang-cli --tests c_library_
+        run: |
+          set -euo pipefail
+          test_args=()
+          for f in crates/lang-cli/tests/c_library_*.rs; do
+            test_args+=(--test "$(basename "$f" .rs)")
+          done
+          (( ${#test_args[@]} > 0 ))
+          expected_targets=$(( ${#test_args[@]} / 2 ))
+          log="$RUNNER_TEMP/c-abi-cli-tests.log"
+          cargo test --locked -p lang-cli "${test_args[@]}" | tee "$log"
+          python3 - "$log" "$expected_targets" <<'PY'
+          import re, sys
+          log_path, expected_targets = sys.argv[1], int(sys.argv[2])
+          with open(log_path, encoding="utf-8") as fh:
+              text = fh.read()
+          counts = [int(m) for m in re.findall(r"^running (\d+) tests?$", text, re.M)]
+          if len(counts) != expected_targets:
+              sys.exit(f"expected {expected_targets} running-target lines, got {len(counts)}")
+          zero_targets = sum(1 for c in counts if c == 0)
+          if zero_targets:
+              sys.exit(f"found {zero_targets} target(s) running 0 tests")
+          print(f"Verified {len(counts)} C library CLI targets ran {sum(counts)} tests total.")
+          PY
       - name: Verify ELF .so dynamic symbol visibility matches --export whitelist
         run: |
           set -euo pipefail
