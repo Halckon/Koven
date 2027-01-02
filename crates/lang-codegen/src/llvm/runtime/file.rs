@@ -118,6 +118,8 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) remove: FunctionValue<'ctx>,
     pub(in crate::llvm) rename: FunctionValue<'ctx>,
     pub(in crate::llvm) create: FunctionValue<'ctx>,
+    /// SYS-PROC：以 posix_spawnp + waitpid 执行子进程（见 [`process_info`]）。
+    pub(in crate::llvm) process_status: FunctionValue<'ctx>,
     invocation_name: Option<FunctionValue<'ctx>>,
 }
 
@@ -224,6 +226,7 @@ impl<'ctx> FileRuntime<'ctx> {
             remove: natives.define_remove(llvm)?,
             rename: natives.define_rename(llvm)?,
             create: natives.define_create(llvm)?,
+            process_status: natives.define_process_status(llvm)?,
             invocation_name: process_arguments
                 .then(|| natives.define_invocation_name(llvm))
                 .transpose()?,

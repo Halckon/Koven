@@ -222,4 +222,249 @@ impl<'ctx> Natives<'ctx> {
         self.return_status(b, self.constant(ALLOCATION_FAILED))?;
         Ok(function)
     }
+
+    /// 定义 `i32 koven.system.process_status(i32 argc, ptr packed, i64 packed_length)`。
+    ///
+    /// `packed` 为 `argc` 个紧邻的 NUL 结尾 C 字符串（`program\0arg0\0...`）；
+    /// 返回 `0..=255` 正常退出码、`1024 + sig` 信号终止码或负分类码。
+    /// `posix_spawnp` 直接返回 errno，不写入线程 `errno`。
+    pub(super) fn define_process_status(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        let (int, size, pointer) = (self.int, self.size, self.pointer);
+        let i8 = self.context.i8_type();
+        let posix_spawnp = declare(
+            llvm,
+            "posix_spawnp",
+            int.fn_type(
+                &[
+                    pointer.into(),
+                    pointer.into(),
+                    pointer.into(),
+                    pointer.into(),
+                    pointer.into(),
+                    pointer.into(),
+                ],
+                false,
+            ),
+        )?;
+        let waitpid = declare(
+            llvm,
+            "waitpid",
+            int.fn_type(&[int.into(), pointer.into(), int.into()], false),
+        )?;
+        #[cfg(target_os = "macos")]
+        let get_environ = declare(llvm, "_NSGetEnviron", pointer.fn_type(&[], false))?;
+        #[cfg(target_os = "linux")]
+        let environ_global = llvm
+            .get_global("environ")
+            .unwrap_or_else(|| llvm.add_global(pointer, None, "environ"));
+
+        let function = self.function(
+            llvm,
+            "koven.system.process_status",
+            int.fn_type(&[int.into(), pointer.into(), size.into()], false),
+        );
+        let argc = function.get_nth_param(0).expect("argc").into_int_value();
+        let packed = function
+            .get_nth_param(1)
+            .expect("packed")
+            .into_pointer_value();
+        let packed_length = function
+            .get_nth_param(2)
+            .expect("packed_length")
+            .into_int_value();
+
+        let b = &self.context.create_builder();
+        let block = |name| self.context.append_basic_block(function, name);
+        let entry = block("entry");
+        let check_alloc = block("check_alloc");
+        let arg_loop = block("arg_loop");
+        let arg_store = block("arg_store");
+        let scan_nul = block("scan_nul");
+        let scan_check = block("scan_check");
+        let scan_step = block("scan_step");
+        let arg_next = block("arg_next");
+        let do_spawn = block("do_spawn");
+        let spawn_failed = block("spawn_failed");
+        let wait_loop = block("wait_loop");
+        let wait_error = block("wait_error");
+        let wait_failed = block("wait_failed");
+        let decode_status = block("decode_status");
+        let bad_input = block("bad_input");
+        let out_of_memory = block("out_of_memory");
+
+        b.position_at_end(entry);
+        let pid_slot = b.build_alloca(int, "pid")?;
+        let status_slot = b.build_alloca(int, "wait_status")?;
+        let argc_ok = b.build_int_compare(IntPredicate::SGT, argc, int.const_zero(), "argc_ok")?;
+        let len_ok = b.build_int_compare(
+            IntPredicate::SGT,
+            packed_length,
+            size.const_zero(),
+            "len_ok",
+        )?;
+        let input_ok = b.build_and(argc_ok, len_ok, "input_ok")?;
+        b.build_conditional_branch(input_ok, check_alloc, bad_input)?;
+
+        b.position_at_end(check_alloc);
+        let argc_size = b.build_int_z_extend(argc, size, "argc_size")?;
+        let argv_count = b.build_int_add(argc_size, size.const_int(1, false), "argv_count")?;
+        let argv_bytes = b.build_int_mul(argv_count, size.const_int(8, false), "argv_bytes")?;
+        let argv = self
+            .call(b, self.malloc, &[argv_bytes.into()], "argv")?
+            .into_pointer_value();
+        b.build_conditional_branch(b.build_is_null(argv, "argv_null")?, out_of_memory, arg_loop)?;
+
+        b.position_at_end(arg_loop);
+        let idx = b.build_phi(size, "arg_idx")?;
+        let offset = b.build_phi(size, "arg_offset")?;
+        idx.add_incoming(&[(&size.const_zero(), check_alloc)]);
+        offset.add_incoming(&[(&size.const_zero(), check_alloc)]);
+        let idx_val = idx.as_basic_value().into_int_value();
+        let offset_val = offset.as_basic_value().into_int_value();
+        let more_args = b.build_int_compare(IntPredicate::ULT, idx_val, argc_size, "more_args")?;
+        b.build_conditional_branch(more_args, arg_store, do_spawn)?;
+
+        b.position_at_end(arg_store);
+        let in_bounds =
+            b.build_int_compare(IntPredicate::ULT, offset_val, packed_length, "in_bounds")?;
+        let free_and_bad = block("free_and_bad");
+        b.build_conditional_branch(in_bounds, scan_nul, free_and_bad)?;
+
+        b.position_at_end(scan_nul);
+        // SAFETY: offset_val < packed_length.
+        let arg_ptr = unsafe { b.build_in_bounds_gep(i8, packed, &[offset_val], "arg_ptr")? };
+        // SAFETY: idx_val < argc_size < argv_count.
+        let argv_slot = unsafe { b.build_in_bounds_gep(pointer, argv, &[idx_val], "argv_slot")? };
+        b.build_store(argv_slot, arg_ptr)?;
+        b.build_unconditional_branch(scan_check)?;
+
+        b.position_at_end(scan_check);
+        let cur = b.build_phi(size, "scan_pos")?;
+        cur.add_incoming(&[(&offset_val, scan_nul)]);
+        let cur_val = cur.as_basic_value().into_int_value();
+        let cur_ok = b.build_int_compare(IntPredicate::ULT, cur_val, packed_length, "cur_ok")?;
+        b.build_conditional_branch(cur_ok, scan_step, free_and_bad)?;
+
+        b.position_at_end(scan_step);
+        // SAFETY: cur_val < packed_length.
+        let byte_ptr = unsafe { b.build_in_bounds_gep(i8, packed, &[cur_val], "byte_ptr")? };
+        let byte_val = b.build_load(i8, byte_ptr, "byte_val")?.into_int_value();
+        let is_nul = b.build_int_compare(IntPredicate::EQ, byte_val, i8.const_zero(), "is_nul")?;
+        let next_pos = b.build_int_add(cur_val, size.const_int(1, false), "next_pos")?;
+        cur.add_incoming(&[(&next_pos, scan_step)]);
+        b.build_conditional_branch(is_nul, arg_next, scan_check)?;
+
+        b.position_at_end(arg_next);
+        let next_idx = b.build_int_add(idx_val, size.const_int(1, false), "next_idx")?;
+        idx.add_incoming(&[(&next_idx, arg_next)]);
+        offset.add_incoming(&[(&next_pos, arg_next)]);
+        b.build_unconditional_branch(arg_loop)?;
+
+        b.position_at_end(free_and_bad);
+        self.call_void(b, self.free, &[argv.into()])?;
+        b.build_unconditional_branch(bad_input)?;
+
+        b.position_at_end(do_spawn);
+        // SAFETY: argc_size == argv_count - 1.
+        let null_slot =
+            unsafe { b.build_in_bounds_gep(pointer, argv, &[argc_size], "argv_null_slot")? };
+        b.build_store(null_slot, pointer.const_null())?;
+        let program_ptr = b
+            .build_load(pointer, argv, "program_ptr")?
+            .into_pointer_value();
+        #[cfg(target_os = "macos")]
+        let envp = {
+            let env_ptr_ptr = self
+                .call(b, get_environ, &[], "environ_ptr_ptr")?
+                .into_pointer_value();
+            b.build_load(pointer, env_ptr_ptr, "envp")?
+                .into_pointer_value()
+        };
+        #[cfg(target_os = "linux")]
+        let envp = b
+            .build_load(pointer, environ_global.as_pointer_value(), "envp")?
+            .into_pointer_value();
+        let spawn_rc = self
+            .call(
+                b,
+                posix_spawnp,
+                &[
+                    pid_slot.into(),
+                    program_ptr.into(),
+                    pointer.const_null().into(),
+                    pointer.const_null().into(),
+                    argv.into(),
+                    envp.into(),
+                ],
+                "spawn_rc",
+            )?
+            .into_int_value();
+        let spawn_ok =
+            b.build_int_compare(IntPredicate::EQ, spawn_rc, int.const_zero(), "spawn_ok")?;
+        b.build_conditional_branch(spawn_ok, wait_loop, spawn_failed)?;
+
+        b.position_at_end(spawn_failed);
+        self.call_void(b, self.free, &[argv.into()])?;
+        let spawn_status = self.classify(b, spawn_rc)?;
+        b.build_return(Some(&spawn_status))?;
+
+        b.position_at_end(wait_loop);
+        let pid = b.build_load(int, pid_slot, "pid_val")?.into_int_value();
+        let waited = self
+            .call(
+                b,
+                waitpid,
+                &[pid.into(), status_slot.into(), int.const_zero().into()],
+                "waited",
+            )?
+            .into_int_value();
+        let wait_neg =
+            b.build_int_compare(IntPredicate::SLT, waited, int.const_zero(), "wait_neg")?;
+        b.build_conditional_branch(wait_neg, wait_error, decode_status)?;
+
+        b.position_at_end(wait_error);
+        let errno = self.errno_value(b)?;
+        let eintr = b.build_int_compare(
+            IntPredicate::EQ,
+            errno,
+            self.constant(libc::EINTR),
+            "wait_eintr",
+        )?;
+        b.build_conditional_branch(eintr, wait_loop, wait_failed)?;
+
+        b.position_at_end(wait_failed);
+        self.call_void(b, self.free, &[argv.into()])?;
+        let wait_err_status = self.classify(b, errno)?;
+        b.build_return(Some(&wait_err_status))?;
+
+        b.position_at_end(decode_status);
+        self.call_void(b, self.free, &[argv.into()])?;
+        let raw_status = b
+            .build_load(int, status_slot, "raw_status")?
+            .into_int_value();
+        let sig = b.build_and(raw_status, self.constant(0x7f), "sig")?;
+        let exited = b.build_int_compare(IntPredicate::EQ, sig, int.const_zero(), "exited")?;
+        let shifted = b.build_right_shift(raw_status, self.constant(8), false, "shifted")?;
+        let exit_code = b.build_and(shifted, self.constant(0xff), "exit_code")?;
+        let not_stopped =
+            b.build_int_compare(IntPredicate::NE, sig, self.constant(0x7f), "not_stopped")?;
+        let sig_code = b.build_int_add(self.constant(1024), sig, "sig_code")?;
+        let non_exit = b
+            .build_select(not_stopped, sig_code, self.constant(OTHER), "non_exit")?
+            .into_int_value();
+        let final_code = b
+            .build_select(exited, exit_code, non_exit, "final_code")?
+            .into_int_value();
+        b.build_return(Some(&final_code))?;
+
+        b.position_at_end(bad_input);
+        b.build_return(Some(&self.constant(OTHER)))?;
+
+        b.position_at_end(out_of_memory);
+        b.build_return(Some(&self.constant(ALLOCATION_FAILED)))?;
+        Ok(function)
+    }
 }

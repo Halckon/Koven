@@ -93,6 +93,10 @@ pub(super) fn file_call_contract(
         FileCall::InvocationName { unused } | FileCall::CurrentDirectory { unused } => {
             value_is(unused, false)
         }
+        // SYS-PROC：argc 为 Koven Int，packed 为 shared `Array<UByte>` loan。
+        FileCall::ProcessStatus { argc, packed } => {
+            value_is(argc, false) && integer::shared_byte_array(module, function, packed)
+        }
     };
     let path = call
         .path()

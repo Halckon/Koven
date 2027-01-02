@@ -213,11 +213,14 @@ pub enum FileOperation {
     Rename,
     /// STD-B1：`fileCreate(path)` 以 O_CREAT | O_EXCL | O_WRONLY 独占新建文件，返回非负描述符或负分类码。
     Create,
+    /// SYS-PROC：`processStatus(argc, packed)` 以 posix_spawnp + waitpid 运行子进程（继承标准流），
+    /// 返回 0..255 退出码、`1024 + sig` 信号码或负分类码。只授权给 environment 源。
+    ProcessStatus,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 38] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -255,6 +258,7 @@ impl FileOperation {
         Self::Remove,
         Self::Rename,
         Self::Create,
+        Self::ProcessStatus,
     ];
 
     /// 宿主原语名；只在授权的对应标准源内可调用。
@@ -297,6 +301,7 @@ impl FileOperation {
             Self::Remove => "fileRemove",
             Self::Rename => "fileRename",
             Self::Create => "fileCreate",
+            Self::ProcessStatus => "processStatus",
         }
     }
 }
@@ -433,6 +438,7 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::Remove) => (&[B(String)], B(Int)),
             Self::File(FileOperation::Rename) => (&[B(String), B(String), B(Int)], B(Int)),
             Self::File(FileOperation::Create) => (&[B(String)], B(Long)),
+            Self::File(FileOperation::ProcessStatus) => (&[B(Int), Bytes], B(Int)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset | Self::StdoutWriteBytes | Self::StderrWriteBytes => {
@@ -534,7 +540,8 @@ impl StandardPrimitiveKind {
             Self::File(
                 FileOperation::EnvironmentRead
                 | FileOperation::ProcessInvocationName
-                | FileOperation::ProcessCurrentDirectory,
+                | FileOperation::ProcessCurrentDirectory
+                | FileOperation::ProcessStatus,
             ) => environment.primitive_sources.environment == Some(source),
             Self::File(
                 FileOperation::StreamInfo

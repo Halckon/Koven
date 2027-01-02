@@ -261,6 +261,19 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     vec![view.bytes().into(), view.length().into()],
                 )
             }
+            // SYS-PROC：argc 与打包的 NUL 分隔 argv 字节数组。
+            FileCall::ProcessStatus { argc, packed } => {
+                let (data, length) = self.byte_array_parts(packed, &name)?;
+                let length = self.builder.build_int_z_extend_or_bit_cast(
+                    length,
+                    self.dependencies.runtime.size_type(),
+                    &format!("{name}.length"),
+                )?;
+                (
+                    files.process_status,
+                    vec![self.int_value(argc)?.into(), data.into(), length.into()],
+                )
+            }
             FileCall::Adopt { .. } => {
                 return Err(LlvmAdapterError::Build("file.adopt lowered twice".into()));
             }
@@ -291,6 +304,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 | FileCall::Remove { .. }
                 | FileCall::Rename { .. }
                 | FileCall::Create { .. }
+                | FileCall::ProcessStatus { .. }
         ) {
             self.abort_on_file_allocation_failure(value, &name)?;
         }
