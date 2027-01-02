@@ -2,6 +2,8 @@
 
 #[path = "c_library_lowering_cb.rs"]
 mod cb_helpers;
+#[path = "c_library_lowering_cb_str.rs"]
+mod cb_str_helpers;
 #[path = "c_library_lowering_helpers.rs"]
 mod helpers;
 #[path = "c_library_lowering_inout_str.rs"]
