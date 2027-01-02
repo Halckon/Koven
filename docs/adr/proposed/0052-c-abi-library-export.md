@@ -309,8 +309,9 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
 
 1. **补齐 PR #1049 审阅的 3 项 P2 测试有效性修复（`0ebf3791c`）**：
    - 补回此前未随 #1049 squash-merge 合入 `main` 的 `7e54bd2d8`：运行时中止断言校验 `SIGABRT` 与精确 `AbortMessage::Text` `stderr`（同步修复 `bad_utf8_cb` 未遵守两阶段 `cap=0` 探测协议导致的假阳性）；未对齐指针探测改为 `_Alignas(T)` 基址加确定偏移；跨 ELF/Mach-O 使用 `BTreeSet` 精确比对完整导出符号白名单。
-2. **抽取共享测试辅助模块（`0d9353599`）**：
-   - 新增 `crates/lang-cli/tests/support/c_library.rs`（`exported_global_symbols` + `assert_aborted_with`），将 `c_library_cli.rs` 与 7 个 `c_library_v08_*.rs` 切换复用（净减 247 行）。
+2. **抽取共享测试辅助模块并全面收敛符号白名单检查（`0d9353599`、`4b5ba2378`、`e5c22b90d`）**：
+   - 新增 `crates/lang-cli/tests/support/c_library.rs`（`exported_global_symbols` + `assert_aborted_with`），覆盖 ELF/Mach-O 跨平台导出集合精确比对。
+   - 先后将 `c_library_cli.rs` 与 7 个 `c_library_v08_*.rs`（`0d9353599`，净减 247 行）、`c_library_v06_dylib_symbols_cli.rs` 与 `c_library_v05_multi_handle_cli.rs` / `c_library_v05_combined_cli.rs`（`4b5ba2378`，同步消除后两者 `if let Ok(nm_out)` 静默跳过，净减 80 行），以及 `c_library_project_cli.rs` / `c_library_multi_project_cli.rs`（`e5c22b90d`，补齐 Linux ELF 兼容，净减 55 行）切换复用。
 3. **Linux ELF CI 门禁修复（`098456311`）**：
    - 同步 `.github/workflows/c-abi-linux-elf.yml` 修复（枚举 `--test c_library_*` 并断言每个目标均执行非零测试，消除此前 `--tests c_library_` 误按函数名过滤导致 13 个 v0.8 目标 `running 0 tests` 的问题）。
 4. **模块拆分（`bf7fe8a5c`）**：
