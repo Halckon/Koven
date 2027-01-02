@@ -61,8 +61,8 @@ I1 严格限定为**私有后端证据**（不改 parser、类型检查、SSA ve
 
 ### 5. 已验证回执（仅 macOS arm64 宿主与双目标 IR；Linux ELF 由 PR CI 实跑）
 
-- `cargo test -p lang-codegen --lib c_import_i`：**24/24** 通过（I1 11 项 + I2 8 项 + I3 5 项；I1/I2/I3 已统一复用 `apply_ext_attr` / `apply_ext_attr_to_call_site`，并在双目标实际 `call` 指令上校验 `signext`/`zeroext` 参数与返回属性，含 `i8`/`i16`/`i1`）。
-- I3（`c_import_i3.rs`、`c_import_i3_tests.rs`、`c_import_i3_status_tests.rs`，仅 `#[cfg(test)]`）已将发射前校验收口至 `validate_i3_plan`：拒绝标量 `nullable`、未标注 `explicit_raw_ptr` 的跨调用留存（J22 #2）、缺少或签名不匹配的显式 C 释放符号，并实测 `Borrowed` / `OwnedByCAllocator` 返回所有权、回调状态码错误传播及 `g_live == 0` 零泄漏生命周期。
+- `cargo test -p lang-codegen --lib c_import_i`：**26/26** 通过（I1 11 项 + I2 8 项 + I3 7 项；I1/I2/I3 已统一复用 `apply_ext_attr` / `apply_ext_attr_to_call_site`，并在双目标实际 `call` 指令上校验 `signext`/`zeroext` 参数与返回属性，含 `i8`/`i16`/`i1`）。
+- I3（`c_import_i3.rs`、`c_import_i3_tests.rs`、`c_import_i3_status_tests.rs`、`c_import_i3_cpp_san_tests.rs`，仅 `#[cfg(test)]`）已将发射前校验收口至 `validate_i3_plan`：拒绝标量 `nullable`、未标注 `explicit_raw_ptr` 的跨调用留存（J22 #2）、缺少或签名不匹配的显式 C 释放符号，并实测 `Borrowed` / `OwnedByCAllocator` 返回所有权、回调状态码错误传播、`g_live == 0` 零泄漏生命周期、C++17 `new`/`delete` 析构平衡及宿主 ASan/UBSan 探针。
 - `cargo clippy -p lang-codegen --lib --tests -- -D warnings`：0 警告。
 - `python3 scripts/check_docs.py`：通过（编号为 ADR-0055，已避开 accepted ADR-0053）。
 - `.github/workflows/c-abi-linux-elf.yml`：已覆盖 `c_import_i*.rs` 触发路径、`feature/c-abi-import-*` 目标分支与 `cargo test --locked -p lang-codegen --lib c_import_i` 步骤，并在动态符号白名单中仅排除版本节点 `A KOVEN_ABI_0_1`；**I3 当前 HEAD 尚未取得 Linux ELF runner 通过回执**。

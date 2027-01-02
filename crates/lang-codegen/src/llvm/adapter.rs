@@ -25,6 +25,8 @@ mod c_import_i2_tests;
 #[cfg(test)]
 mod c_import_i3;
 #[cfg(test)]
+mod c_import_i3_cpp_san_tests;
+#[cfg(test)]
 mod c_import_i3_status_tests;
 #[cfg(test)]
 mod c_import_i3_tests;
