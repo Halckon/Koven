@@ -509,6 +509,8 @@ mod process_exit;
 mod subjectless_when_narrowing;
 #[path = "native_cli/text_field_reads.rs"]
 mod text_field_reads;
+#[path = "native_cli/text_ops.rs"]
+mod text_ops;
 #[path = "native_cli/thread_frontend.rs"]
 mod thread_frontend;
 #[path = "native_cli/thread_native.rs"]
