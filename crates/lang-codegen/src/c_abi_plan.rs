@@ -111,6 +111,17 @@ impl CLibraryExportPlan {
         })
     }
 
+    /// Returns true if any exported signature contains a read-only `NullableStringView` parameter.
+    #[must_use]
+    pub fn has_nullable_string_view(&self) -> bool {
+        self.exports.iter().any(|export| {
+            export
+                .parameters
+                .iter()
+                .any(|param| param.passing == CParamPassing::NullableStringView)
+        })
+    }
+
     /// Returns true if any exported signature contains a caller-buffered `inout String` parameter.
     #[must_use]
     pub fn has_inout_string(&self) -> bool {
@@ -251,6 +262,7 @@ impl CLibraryExportPlan {
     pub fn needs_runtime_abort(&self) -> bool {
         self.has_inout_pointer()
             || self.has_string_view()
+            || self.has_nullable_string_view()
             || self.has_inout_string()
             || self.has_string_buffer_return()
             || self.has_char_input()
@@ -265,6 +277,7 @@ impl CLibraryExportPlan {
     #[must_use]
     pub fn needs_empty_string_sentinel(&self) -> bool {
         self.has_string_view()
+            || self.has_nullable_string_view()
             || self.has_inout_string()
             || self.has_scalar_slice_view()
             || self.has_pod_slice_view()
@@ -275,6 +288,7 @@ impl CLibraryExportPlan {
     #[must_use]
     pub fn uses_stddef(&self) -> bool {
         self.has_string_view()
+            || self.has_nullable_string_view()
             || self.has_inout_string()
             || self.has_string_buffer_return()
             || self.has_scalar_slice_view()
@@ -288,6 +302,7 @@ impl CLibraryExportPlan {
         self.pod_structs
             .iter()
             .any(|pod| pod.has_bool_field(&self.pod_structs))
+            || self.has_nullable_string_view()
             || self.callbacks.iter().any(CCallbackSignature::needs_stdbool)
             || self.exports.iter().any(|export| {
                 export

@@ -93,6 +93,11 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     param_types.push(size_type.into());
                     param_types.push(ptr_type.into());
                 }
+                CParamPassing::NullableStringView => {
+                    param_types.push(ptr_type.into());
+                    param_types.push(size_type.into());
+                    param_types.push(self.context.bool_type().into());
+                }
             }
         }
 
@@ -192,6 +197,20 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         data_param.set_name(&format!("{}_data", param.name));
                     }
                     phys_idx += 2;
+                }
+                CParamPassing::NullableStringView => {
+                    for (offset, suffix) in [(0, "ptr"), (1, "len"), (2, "present")] {
+                        if let Some(p) = wrapper.get_nth_param(phys_idx + offset) {
+                            p.set_name(&format!("{}_{suffix}", param.name));
+                        }
+                    }
+                    apply_ext_attr(
+                        self.context,
+                        wrapper,
+                        AttributeLoc::Param(phys_idx + 2),
+                        CArgExtension::for_scalar(export.target, CScalarType::Bool),
+                    );
+                    phys_idx += 3;
                 }
                 CParamPassing::InOutStringBuffer => {
                     for (offset, suffix) in [(0, "ptr"), (1, "cap"), (2, "len")] {

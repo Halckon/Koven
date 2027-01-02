@@ -161,6 +161,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         param_slots.push(Some(slot));
                     }
                     CParamPassing::StringView
+                    | CParamPassing::NullableStringView
                     | CParamPassing::InOutStringBuffer
                     | CParamPassing::ScalarSliceView
                     | CParamPassing::PodStructSliceView(_)
@@ -350,6 +351,31 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             .expect("StringView parameter always has an entry stack slot");
                         let arg = self.lower_string_view_param(
                             &builder, wrapper, param, raw_ptr, len, slot,
+                        )?;
+                        call_args.push(arg);
+                    }
+                    CParamPassing::NullableStringView => {
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper NullableStringView ptr parameter")
+                            .into_pointer_value();
+                        let len = wrapper
+                            .get_nth_param(phys_arg_idx + 1)
+                            .expect("wrapper NullableStringView len parameter")
+                            .into_int_value();
+                        let present = wrapper
+                            .get_nth_param(phys_arg_idx + 2)
+                            .expect("wrapper NullableStringView present parameter")
+                            .into_int_value();
+                        phys_arg_idx += 3;
+                        let slot = param_slots[idx]
+                            .expect("NullableStringView parameter always has an entry stack slot");
+                        let arg = self.lower_nullable_string_view_param(
+                            &builder,
+                            wrapper,
+                            param,
+                            (raw_ptr, len, present),
+                            slot,
                         )?;
                         call_args.push(arg);
                     }

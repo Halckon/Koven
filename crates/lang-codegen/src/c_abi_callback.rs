@@ -26,6 +26,8 @@ pub enum CCallbackParamKind {
     NullableScalar(CScalarType),
     /// Read-only UTF-8 string view expanded to `(const uint8_t *, size_t)`.
     StringView,
+    /// Nullable read-only UTF-8 string view expanded to `(const uint8_t *, size_t, bool)`.
+    NullableStringView,
     /// Read-only scalar sequence view (`List<T>` / `Array<T>`) expanded to `(const T *, size_t)`.
     ScalarSliceView(CScalarType),
     /// Read-only POD value class sequence view (`List<S>` / `Array<S>`) expanded to `(const S *, size_t)`.
@@ -92,6 +94,7 @@ impl CCallbackSignature {
                     CCallbackParamKind::Scalar(CScalarType::Bool)
                         | CCallbackParamKind::NullableScalar(CScalarType::Bool)
                         | CCallbackParamKind::ScalarSliceView(CScalarType::Bool)
+                        | CCallbackParamKind::NullableStringView
                 )
             })
     }
@@ -103,6 +106,7 @@ impl CCallbackSignature {
                 matches!(
                     p.kind,
                     CCallbackParamKind::StringView
+                        | CCallbackParamKind::NullableStringView
                         | CCallbackParamKind::ScalarSliceView(_)
                         | CCallbackParamKind::PodStructSliceView(_)
                 )
@@ -163,6 +167,9 @@ impl CCallbackSignature {
                 CCallbackParamKind::Scalar(ty) => ty.c_type_name().to_owned(),
                 CCallbackParamKind::NullableScalar(ty) => format!("const {} *", ty.c_type_name()),
                 CCallbackParamKind::StringView => "const uint8_t *, size_t".to_owned(),
+                CCallbackParamKind::NullableStringView => {
+                    "const uint8_t *, size_t, bool".to_owned()
+                }
                 CCallbackParamKind::ScalarSliceView(ty) => {
                     format!("const {} *, size_t", ty.c_type_name())
                 }
@@ -250,6 +257,15 @@ pub(crate) fn classify_callback_signature(
         };
         let param_kind = if let Some(scalar) = CScalarType::from_ssa_kind(kind) {
             CCallbackParamKind::Scalar(scalar)
+        } else if let SsaTypeKind::InlineNullable { inner, niche: true } = kind
+            && matches!(module.type_kind(*inner), Some(SsaTypeKind::StringOwner))
+        {
+            if !is_loan {
+                return Err(Err(
+                    "by-value consuming nullable String parameters inside callback signatures are excluded from C ABI",
+                ));
+            }
+            CCallbackParamKind::NullableStringView
         } else if let SsaTypeKind::NullableHandle { inner }
         | SsaTypeKind::InlineNullable { inner, niche: true } = kind
             && matches!(

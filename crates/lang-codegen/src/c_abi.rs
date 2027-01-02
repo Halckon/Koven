@@ -276,6 +276,8 @@ pub enum CParamPassing {
     NullableScalarPtr,
     /// Read-only UTF-8 byte slice (`const uint8_t *argN_ptr, size_t argN_len`) for `s: String`.
     StringView,
+    /// Nullable read-only UTF-8 byte slice (`const uint8_t *argN_ptr, size_t argN_len, bool argN_present`) for `s: String?`.
+    NullableStringView,
     /// Caller-buffered mutable UTF-8 string (`uint8_t *argN_ptr, size_t argN_cap, size_t *argN_len`) for `inout s: String`.
     InOutStringBuffer,
     /// Read-only numeric scalar sequence view (`const T *argN_ptr, size_t argN_len`) for `List<T>` / `Array<T>`.
@@ -652,3 +654,7 @@ mod v06_tests;
 #[cfg(test)]
 #[path = "c_abi_v07_tests.rs"]
 mod v07_tests;
+
+#[cfg(test)]
+#[path = "c_abi_v08_tests.rs"]
+mod v08_tests;

@@ -61,6 +61,12 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     c_params.push(ptr_type.into());
                     c_params.push(self.runtime.size_type().into());
                 }
+                CCallbackParamKind::NullableStringView => {
+                    tramp_params.push(ptr_type.into());
+                    c_params.push(ptr_type.into());
+                    c_params.push(self.runtime.size_type().into());
+                    c_params.push(self.context.bool_type().into());
+                }
                 CCallbackParamKind::OpaqueHandle(_)
                 | CCallbackParamKind::NullableOpaqueHandle(_) => {
                     tramp_params.push(ptr_type.into());
@@ -357,6 +363,27 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     let s_len = builder.build_extract_value(view, 1, &format!("cb_view{i}_len"))?;
                     call_args.push(s_ptr.into());
                     call_args.push(s_len.into());
+                }
+                CCallbackParamKind::NullableStringView => {
+                    let agg_ty = self.type_map.basic_type(p.ssa_type)?;
+                    let view = builder
+                        .build_load(
+                            agg_ty,
+                            arg_val.into_pointer_value(),
+                            &format!("cb_opt_str{i}"),
+                        )?
+                        .into_struct_value();
+                    let s_ptr = builder
+                        .build_extract_value(view, 0, &format!("cb_opt_str{i}_ptr"))?
+                        .into_pointer_value();
+                    let s_len =
+                        builder.build_extract_value(view, 1, &format!("cb_opt_str{i}_len"))?;
+                    let is_not_null =
+                        builder.build_is_not_null(s_ptr, &format!("cb_opt_str{i}_present"))?;
+                    call_args.push(s_ptr.into());
+                    call_args.push(s_len.into());
+                    scalar_ext_locs.push((c_idx + 2, CScalarType::Bool));
+                    call_args.push(is_not_null.into());
                 }
                 CCallbackParamKind::PodStruct(struct_idx) => {
                     let needs_bool_conv = pod_structs[struct_idx].has_bool_field(pod_structs);

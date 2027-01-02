@@ -241,6 +241,41 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         }
     }
 
+    pub(super) fn lower_nullable_string_view_param(
+        &self,
+        builder: &Builder<'ctx>,
+        wrapper: FunctionValue<'ctx>,
+        param: &crate::c_abi::CParamPlan,
+        (raw_ptr, len, present): (PointerValue<'ctx>, IntValue<'ctx>, IntValue<'ctx>),
+        slot: PointerValue<'ctx>,
+    ) -> Result<BasicMetadataValueEnum<'ctx>, LlvmAdapterError> {
+        let ssa_ty = param.ssa_type.ok_or_else(|| {
+            LlvmAdapterError::Build("missing SSA type for NullableStringView".into())
+        })?;
+        let string_ty = self.type_map.basic_type(ssa_ty)?.into_struct_type();
+        let some_bb = self
+            .context
+            .append_basic_block(wrapper, &format!("{}_opt_str_some", param.name));
+        let none_bb = self
+            .context
+            .append_basic_block(wrapper, &format!("{}_opt_str_none", param.name));
+        let cont_bb = self
+            .context
+            .append_basic_block(wrapper, &format!("{}_opt_str_cont", param.name));
+        builder.build_conditional_branch(present, some_bb, none_bb)?;
+
+        builder.position_at_end(none_bb);
+        builder.build_store(slot, string_ty.const_zero())?;
+        builder.build_unconditional_branch(cont_bb)?;
+
+        builder.position_at_end(some_bb);
+        let _ = self.lower_string_view_param(builder, wrapper, param, raw_ptr, len, slot)?;
+        builder.build_unconditional_branch(cont_bb)?;
+
+        builder.position_at_end(cont_bb);
+        Ok(slot.into())
+    }
+
     pub(super) fn lower_opaque_handle_param(
         &self,
         builder: &Builder<'ctx>,

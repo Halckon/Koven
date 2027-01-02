@@ -165,6 +165,47 @@ fn classify_c_fn_abi_with_registries(
             });
             continue;
         }
+        if let SsaTypeKind::InlineNullable { inner, niche: true } = kind
+            && matches!(module.type_kind(*inner), Some(SsaTypeKind::StringOwner))
+        {
+            if is_exclusive_loan {
+                return Err(CAbiError::UnsupportedParameter {
+                    export_name: export_name.to_owned(),
+                    index,
+                    reason: "inout nullable String parameters are excluded from C ABI",
+                });
+            }
+            let ptr_slot = CPhysicalSlot {
+                logical_index: index,
+                physical_index: next_physical_index,
+                kind: CSlotKind::ConstBytePtr,
+                extension: CArgExtension::None,
+            };
+            let len_slot = CPhysicalSlot {
+                logical_index: index,
+                physical_index: next_physical_index + 1,
+                kind: CSlotKind::SizeT,
+                extension: CArgExtension::None,
+            };
+            let present_slot = CPhysicalSlot {
+                logical_index: index,
+                physical_index: next_physical_index + 2,
+                kind: CSlotKind::Scalar(CScalarType::Bool),
+                extension: CArgExtension::for_scalar(target, CScalarType::Bool),
+            };
+            next_physical_index += 3;
+            parameters.push(CParamPlan {
+                logical_index: index,
+                name: format!("arg{index}"),
+                ty: None,
+                passing: CParamPassing::NullableStringView,
+                extension: CArgExtension::None,
+                physical_slots: vec![ptr_slot, len_slot, present_slot],
+                internal_shared_slot: true,
+                ssa_type: Some(ty_id),
+            });
+            continue;
+        }
         if matches!(kind, SsaTypeKind::StringOwner) && is_exclusive_loan {
             let ptr_slot = CPhysicalSlot {
                 logical_index: index,
