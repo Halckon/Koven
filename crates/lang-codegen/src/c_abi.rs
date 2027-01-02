@@ -638,6 +638,10 @@ pub use symbols::{sanitize_library_header_guard, validate_c_export_symbol_name};
 mod tests;
 
 #[cfg(test)]
+#[path = "c_abi_tests_extra.rs"]
+mod tests_extra;
+
+#[cfg(test)]
 #[path = "c_abi_v02_tests.rs"]
 mod v02_tests;
 
