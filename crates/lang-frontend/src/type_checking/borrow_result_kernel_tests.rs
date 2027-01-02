@@ -82,7 +82,13 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
             reads_bytes,
             matches!(
                 operation,
-                FileOperation::Write | FileOperation::WriteAt | FileOperation::SinkWrite
+                FileOperation::Write
+                    | FileOperation::WriteAt
+                    | FileOperation::SinkWrite
+                    | FileOperation::ProcessStatus
+                    | FileOperation::ProcessOutput
+                    | FileOperation::ProcessStatusWith
+                    | FileOperation::ProcessOutputWith
             )
         );
         // SPEC-1593：只有 `fileAdopt` 产出 `FileHandle`，只有 `fileClose` 消费它。
@@ -104,16 +110,27 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
             | FileOperation::TimeWallNanos
             // SPEC-1594：读流打开与四个打包句柄原语同样产出 Long。
             | FileOperation::SourceOpen
+            | FileOperation::Create
+            | FileOperation::ReadLink
             | FileOperation::SourceRead
+            | FileOperation::SourceReadAt
             | FileOperation::StdinReadBytes
             | FileOperation::StreamInfo
+            | FileOperation::StreamTerminalSize
+            | FileOperation::StreamRawEnter
             | FileOperation::EnvironmentRead
             // SPEC-1595：两个元数据原语同样产出打包句柄。
             | FileOperation::Metadata
             | FileOperation::HandleMetadata
             // SPEC-1600：进程信息同样产出打包句柄。
             | FileOperation::ProcessInvocationName
-            | FileOperation::ProcessCurrentDirectory => BuiltinType::Long,
+            | FileOperation::ProcessCurrentDirectory
+            | FileOperation::ProcessOutput
+            | FileOperation::ProcessOutputWith
+            // STD-MAP：打开、长度与切片读取产出 Long（控制块/字节数/打包句柄）。
+            | FileOperation::MappingOpen
+            | FileOperation::MappingSize
+            | FileOperation::MappingReadSlice => BuiltinType::Long,
             _ => BuiltinType::Int,
         };
         assert!(matches!(result, B(builtin) if builtin == expected));

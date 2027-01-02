@@ -17,12 +17,19 @@ use super::stdout_write::{ERRNO_ACCESSOR, declare};
 use super::*;
 
 mod directory;
+mod mapping;
 mod metadata;
+mod mutate;
 mod persistence;
 mod process_exit;
 mod process_info;
 #[cfg(test)]
 mod process_info_tests;
+mod process_output;
+mod process_pipes;
+mod process_spawn;
+mod process_spawn_output;
+mod raw_mode;
 mod read_line;
 mod ready;
 #[cfg(test)]
@@ -52,6 +59,17 @@ const NAME_TOO_LONG: i32 = -16;
 pub(in crate::llvm) const WOULD_BLOCK: i32 = -17;
 /// EBADF：句柄本身不可用于该操作（已关闭、或方向不符，如读只写端）。
 const BAD_HANDLE: i32 = -18;
+/// ESPIPE：句柄不支持定位读（如管道、FIFO、套接字）。
+const NOT_SEEKABLE: i32 = -19;
+/// STD-B1：EEXIST：目标路径已存在（使用 -20 避免与 STD-B2 的 -19 NotSeekable 冲突）。
+const ALREADY_EXISTS: i32 = -20;
+/// STD-ERR：补充稳定宿主原因码（使用 -21..-26 避免与 STD-B2 的 -19、STD-B1 的 -20 冲突）。
+const IS_DIRECTORY: i32 = -21;
+const NO_SPACE: i32 = -22;
+const READ_ONLY_FS: i32 = -23;
+const CROSS_DEVICE: i32 = -24;
+const DIRECTORY_NOT_EMPTY: i32 = -25;
+const BROKEN_PIPE: i32 = -26;
 /// 分配失败；调用点据此 Abort（见 `adapter/instruction/file.rs`）。
 pub(in crate::llvm) const ALLOCATION_FAILED: i32 = -6;
 /// 读取缓冲的初始容量；随后按需倍增，不按上限一次性分配。
@@ -86,9 +104,15 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     /// SPEC-1594：`FileSource` 打开、单次分块读取（读流与 `stdin.readBytes` 共用）、标准流信息与
     /// 环境变量（见 [`source`]）。
     pub(in crate::llvm) source_open: FunctionValue<'ctx>,
+    pub(in crate::llvm) read_link: FunctionValue<'ctx>,
     pub(in crate::llvm) read_chunk: FunctionValue<'ctx>,
+    pub(in crate::llvm) read_chunk_at: FunctionValue<'ctx>,
+    pub(in crate::llvm) sink_sync: FunctionValue<'ctx>,
     pub(in crate::llvm) stream_info: FunctionValue<'ctx>,
     pub(in crate::llvm) stream_is_terminal: FunctionValue<'ctx>,
+    pub(in crate::llvm) stream_terminal_size: FunctionValue<'ctx>,
+    pub(in crate::llvm) stream_raw_enter: FunctionValue<'ctx>,
+    pub(in crate::llvm) stream_raw_restore: FunctionValue<'ctx>,
     /// SPEC-1597：标准流的可读就绪等待（见 [`ready`]）。
     pub(in crate::llvm) stream_wait_readable: FunctionValue<'ctx>,
     pub(in crate::llvm) environment_read: FunctionValue<'ctx>,
@@ -98,6 +122,21 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) directory_create: FunctionValue<'ctx>,
     /// SPEC-1600：当前工作目录；调用名只在程序查询它时定义（见 [`process_info`]）。
     pub(in crate::llvm) current_directory: FunctionValue<'ctx>,
+    /// STD-B1：文件移除、原子重命名与独占创建（见 [`mutate`]）。
+    pub(in crate::llvm) remove: FunctionValue<'ctx>,
+    pub(in crate::llvm) rename: FunctionValue<'ctx>,
+    pub(in crate::llvm) create: FunctionValue<'ctx>,
+    pub(in crate::llvm) create_symbolic_link: FunctionValue<'ctx>,
+    /// SYS-PROC：以 posix_spawnp + waitpid 执行子进程（见 [`process_info`]、[`process_output`]、[`process_spawn`]）。
+    pub(in crate::llvm) process_status: FunctionValue<'ctx>,
+    pub(in crate::llvm) process_output: FunctionValue<'ctx>,
+    pub(in crate::llvm) process_status_with: FunctionValue<'ctx>,
+    pub(in crate::llvm) process_output_with: FunctionValue<'ctx>,
+    /// STD-MAP：只读 FileMapping 原语（见 [`mapping`]）。
+    pub(in crate::llvm) mapping_open: FunctionValue<'ctx>,
+    pub(in crate::llvm) mapping_size: FunctionValue<'ctx>,
+    pub(in crate::llvm) mapping_read_slice: FunctionValue<'ctx>,
+    pub(in crate::llvm) mapping_close: FunctionValue<'ctx>,
     invocation_name: Option<FunctionValue<'ctx>>,
 }
 
@@ -167,6 +206,11 @@ impl<'ctx> FileRuntime<'ctx> {
             errno: declare(llvm, ERRNO_ACCESSOR, pointer.fn_type(&[], false))?,
         };
         let stream_is_terminal = natives.define_stream_is_terminal(llvm)?;
+        let stream_terminal_size = natives.define_stream_terminal_size(llvm)?;
+        let buf_append = natives.define_buf_append(llvm)?;
+        let lift_pipe_fds = natives.define_lift_pipe_fds(llvm)?;
+        let process_output = natives.define_process_output(llvm, buf_append, lift_pipe_fds)?;
+        let unpack_cstrs = natives.define_unpack_cstrs(llvm)?;
         Ok(Self {
             load: natives.define_load(llvm)?,
             size: natives.define_size(llvm)?,
@@ -187,15 +231,38 @@ impl<'ctx> FileRuntime<'ctx> {
             sink_write: natives.define_sink_write(llvm, descriptor_write)?,
             close: natives.define_close(llvm)?,
             source_open: natives.define_source_open(llvm)?,
+            read_link: natives.define_read_link(llvm)?,
             read_chunk: natives.define_read_chunk(llvm)?,
+            read_chunk_at: natives.define_read_chunk_at(llvm)?,
+            sink_sync: natives.define_sink_sync(llvm)?,
             stream_info: natives.define_stream_info(llvm, stream_is_terminal)?,
             stream_is_terminal,
+            stream_terminal_size,
+            stream_raw_enter: natives.define_stream_raw_enter(llvm)?,
+            stream_raw_restore: natives.define_stream_raw_restore(llvm)?,
             stream_wait_readable: natives.define_stream_wait_readable(llvm)?,
             environment_read: natives.define_environment_read(llvm)?,
             metadata: natives.define_metadata(llvm)?,
             handle_metadata: natives.define_handle_metadata(llvm)?,
             directory_create: natives.define_directory_create(llvm)?,
             current_directory: natives.define_current_directory(llvm)?,
+            remove: natives.define_remove(llvm)?,
+            rename: natives.define_rename(llvm)?,
+            create: natives.define_create(llvm)?,
+            create_symbolic_link: natives.define_create_symbolic_link(llvm)?,
+            process_status: natives.define_process_status(llvm)?,
+            process_output,
+            process_status_with: natives.define_process_status_with(llvm, unpack_cstrs)?,
+            process_output_with: natives.define_process_output_with(
+                llvm,
+                unpack_cstrs,
+                buf_append,
+                lift_pipe_fds,
+            )?,
+            mapping_open: natives.define_mapping_open(llvm)?,
+            mapping_size: natives.define_mapping_size(llvm)?,
+            mapping_read_slice: natives.define_mapping_read_slice(llvm)?,
+            mapping_close: natives.define_mapping_close(llvm)?,
             invocation_name: process_arguments
                 .then(|| natives.define_invocation_name(llvm))
                 .transpose()?,
@@ -281,6 +348,26 @@ impl<'ctx> Natives<'ctx> {
             (denied, PERMISSION_DENIED, "denied_status"),
             (blocked, WOULD_BLOCK, "blocked_status"),
             (is(libc::EBADF, "ebadf")?, BAD_HANDLE, "bad_handle_status"),
+            (
+                is(libc::ESPIPE, "espipe")?,
+                NOT_SEEKABLE,
+                "not_seekable_status",
+            ),
+            (
+                is(libc::EEXIST, "eexist")?,
+                ALREADY_EXISTS,
+                "already_exists_status",
+            ),
+            (is(libc::EISDIR, "eisdir")?, IS_DIRECTORY, "is_dir_status"),
+            (is(libc::ENOSPC, "enospc")?, NO_SPACE, "no_space_status"),
+            (is(libc::EROFS, "erofs")?, READ_ONLY_FS, "rofs_status"),
+            (is(libc::EXDEV, "exdev")?, CROSS_DEVICE, "exdev_status"),
+            (
+                is(libc::ENOTEMPTY, "enotempty")?,
+                DIRECTORY_NOT_EMPTY,
+                "not_empty_status",
+            ),
+            (is(libc::EPIPE, "epipe")?, BROKEN_PIPE, "broken_pipe_status"),
             (is(libc::ELOOP, "eloop")?, LINK_LOOP, "loop_status"),
             (
                 is(libc::ENAMETOOLONG, "enametoolong")?,

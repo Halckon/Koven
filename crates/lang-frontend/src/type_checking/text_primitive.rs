@@ -171,15 +171,28 @@ pub enum FileOperation {
     Close,
     /// SPEC-1594：`fileSourceOpen(path)` 以只读方式打开（目录在返回前拒绝），返回非负描述符或负分类码。
     SourceOpen,
+    /// SYS-OTHER：`fileReadLink(path)` 读取符号链接的原始目标路径到与 `Load` 同布局的句柄，失败返回负分类码。
+    ReadLink,
     /// SPEC-1594：`fileSourceRead(handle, maxBytes)` 共享借用凭据，一次宿主读取（EINTR 重试）到与 `Load`
     /// 相同布局的句柄；EOF 返回 -7，失败返回负分类码。调用方保证 `maxBytes > 0`。
     SourceRead,
+    /// STD-B2：`fileSourceReadAt(handle, offset, maxBytes)` 共享借用凭据，使用 pread 在指定偏移读取一次，
+    /// 不修改顺序读偏移；EOF 返回 -7，失败返回负分类码。调用方保证 `offset >= 0 && maxBytes > 0`。
+    SourceReadAt,
+    /// STD-B2：`fileSinkSync(handle)` 共享借用凭据，对同一写描述符调用 fsync（EINTR 重试），返回 0 或负分类码。
+    SinkSync,
     /// SPEC-1594：`stdinReadBytes(maxBytes)` 与 `SourceRead` 相同，读取继承的标准输入。
     StdinReadBytes,
     /// SPEC-1594：`streamInfo(stream)` 对标准流（0 stdin、1 stdout、2 stderr）做一次 fstat，打包为同布局句柄。
     StreamInfo,
     /// SPEC-1594：`streamIsTerminal(stream)` 宿主 isatty，返回 1 或 0。
     StreamIsTerminal,
+    /// SYS-TERM：`streamTerminalSize(stream)` 宿主 ioctl(TIOCGWINSZ)，成功打包 (rows << 32) | cols，非终端返回 0，失败返回负分类码。
+    StreamTerminalSize,
+    /// SYS-TERM 第 2 步：`streamRawEnter(stream)` 保存 termios 并进入原始模式，返回正句柄或负状态码。
+    StreamRawEnter,
+    /// SYS-TERM 第 2 步：`streamRawRestore(stream, saved)` 恢复 termios 并释放保存缓冲，返回 0 或负状态码。
+    StreamRawRestore,
     /// SPEC-1597：`streamWaitReadable(stream)` 对继承的标准流 poll(POLLIN) 直到可读、挂断或错误；
     /// 返回 0，poll 失败返回负分类码。只授权给 file 源。
     StreamWaitReadable,
@@ -198,11 +211,38 @@ pub enum FileOperation {
     /// SPEC-1600：`processCurrentDirectory(unused)` 以 getcwd 读取当前工作目录到同布局句柄，
     /// 失败返回负分类码；不要求记录 argc／argv。只授权给 environment 源。
     ProcessCurrentDirectory,
+    /// STD-B1：`fileRemove(path)` 调用宿主 unlink，返回 0 或负分类码。
+    Remove,
+    /// STD-B1：`fileRename(from, to, replace)` 原子重命名（replace 为 0 时拒绝覆盖），返回 0 或负分类码。
+    Rename,
+    /// STD-B1：`fileCreate(path)` 以 O_CREAT | O_EXCL | O_WRONLY 独占新建文件，返回非负描述符或负分类码。
+    Create,
+    /// SYS-OTHER：`fileCreateSymbolicLink(target, linkPath)` 调用 POSIX `symlink`，返回 0 或负分类码。
+    CreateSymbolicLink,
+    /// SYS-PROC：`processStatus(argc, packed)` 以 posix_spawnp + waitpid 运行子进程（继承标准流），
+    /// 返回 0..255 退出码、`1024 + sig` 信号码或负分类码。只授权给 environment 源。
+    ProcessStatus,
+    /// SYS-PROC：`processOutput(argc, packed, maxBytes)` 以 posix_spawnp + poll 双管道捕获
+    /// stdout/stderr 到同布局句柄（12 字节头 + stdout + stderr），总字节超过 maxBytes 返回 -4。
+    /// 只授权给 environment 源。
+    ProcessOutput,
+    /// SYS-PROC 第 3 步：`processStatusWith(packed)` 支持可选 cwd 与 env。
+    ProcessStatusWith,
+    /// SYS-PROC 第 3 步：`processOutputWith(packed, maxBytes)` 支持可选 cwd 与 env 并捕获输出。
+    ProcessOutputWith,
+    /// STD-MAP：`fileMappingOpen(path)` 以只读 `PROT_READ | MAP_PRIVATE` 打开并映射普通文件。
+    MappingOpen,
+    /// STD-MAP：`fileMappingSize(slot)` 返回映射文件字节数。
+    MappingSize,
+    /// STD-MAP：`fileMappingReadSlice(slot, offset, count)` 有界复制一段映射字节到同布局句柄。
+    MappingReadSlice,
+    /// STD-MAP：`fileMappingClose(slot)` 解除映射并释放控制块。
+    MappingClose,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 48] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -222,10 +262,14 @@ impl FileOperation {
         Self::SinkWrite,
         Self::Close,
         Self::SourceOpen,
+        Self::ReadLink,
         Self::SourceRead,
         Self::StdinReadBytes,
         Self::StreamInfo,
         Self::StreamIsTerminal,
+        Self::StreamTerminalSize,
+        Self::StreamRawEnter,
+        Self::StreamRawRestore,
         Self::StreamWaitReadable,
         Self::EnvironmentRead,
         Self::Metadata,
@@ -233,6 +277,20 @@ impl FileOperation {
         Self::DirectoryCreate,
         Self::ProcessInvocationName,
         Self::ProcessCurrentDirectory,
+        Self::SourceReadAt,
+        Self::SinkSync,
+        Self::Remove,
+        Self::Rename,
+        Self::Create,
+        Self::ProcessStatus,
+        Self::ProcessOutput,
+        Self::MappingOpen,
+        Self::MappingSize,
+        Self::MappingReadSlice,
+        Self::MappingClose,
+        Self::ProcessStatusWith,
+        Self::ProcessOutputWith,
+        Self::CreateSymbolicLink,
     ];
 
     /// 宿主原语名；只在授权的对应标准源内可调用。
@@ -257,10 +315,16 @@ impl FileOperation {
             Self::SinkWrite => "fileSinkWrite",
             Self::Close => "fileClose",
             Self::SourceOpen => "fileSourceOpen",
+            Self::ReadLink => "fileReadLink",
             Self::SourceRead => "fileSourceRead",
+            Self::SourceReadAt => "fileSourceReadAt",
+            Self::SinkSync => "fileSinkSync",
             Self::StdinReadBytes => "stdinReadBytes",
             Self::StreamInfo => "streamInfo",
             Self::StreamIsTerminal => "streamIsTerminal",
+            Self::StreamTerminalSize => "streamTerminalSize",
+            Self::StreamRawEnter => "streamRawEnter",
+            Self::StreamRawRestore => "streamRawRestore",
             Self::StreamWaitReadable => "streamWaitReadable",
             Self::EnvironmentRead => "environmentRead",
             Self::Metadata => "fileMetadata",
@@ -268,6 +332,18 @@ impl FileOperation {
             Self::DirectoryCreate => "directoryCreate",
             Self::ProcessInvocationName => "processInvocationName",
             Self::ProcessCurrentDirectory => "processCurrentDirectory",
+            Self::Remove => "fileRemove",
+            Self::Rename => "fileRename",
+            Self::Create => "fileCreate",
+            Self::CreateSymbolicLink => "fileCreateSymbolicLink",
+            Self::ProcessStatus => "processStatus",
+            Self::ProcessOutput => "processOutput",
+            Self::ProcessStatusWith => "processStatusWith",
+            Self::ProcessOutputWith => "processOutputWith",
+            Self::MappingOpen => "fileMappingOpen",
+            Self::MappingSize => "fileMappingSize",
+            Self::MappingReadSlice => "fileMappingReadSlice",
+            Self::MappingClose => "fileMappingClose",
         }
     }
 }
@@ -380,22 +456,41 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::Adopt) => (&[B(Long)], FileHandle),
             Self::File(FileOperation::SinkWrite) => (&[FileHandle, Bytes], B(Int)),
             Self::File(FileOperation::Close) => (&[FileHandle], B(Int)),
-            Self::File(FileOperation::SourceOpen | FileOperation::EnvironmentRead) => {
-                (&[B(String)], B(Long))
-            }
+            Self::File(
+                FileOperation::SourceOpen
+                | FileOperation::ReadLink
+                | FileOperation::EnvironmentRead,
+            ) => (&[B(String)], B(Long)),
             Self::File(FileOperation::SourceRead) => (&[FileHandle, B(Int)], B(Long)),
+            Self::File(FileOperation::SourceReadAt) => (&[FileHandle, B(Long), B(Int)], B(Long)),
+            Self::File(FileOperation::SinkSync) => (&[FileHandle], B(Int)),
             Self::File(
                 FileOperation::StdinReadBytes
                 | FileOperation::StreamInfo
+                | FileOperation::StreamTerminalSize
+                | FileOperation::StreamRawEnter
                 | FileOperation::ProcessInvocationName
                 | FileOperation::ProcessCurrentDirectory,
             ) => (&[B(Int)], B(Long)),
             Self::File(FileOperation::StreamIsTerminal | FileOperation::StreamWaitReadable) => {
                 (&[B(Int)], B(Int))
             }
+            Self::File(FileOperation::StreamRawRestore) => (&[B(Int), B(Long)], B(Int)),
             Self::File(FileOperation::Metadata) => (&[B(String), B(Int)], B(Long)),
             Self::File(FileOperation::HandleMetadata) => (&[FileHandle], B(Long)),
             Self::File(FileOperation::DirectoryCreate) => (&[B(String), B(Int)], B(Int)),
+            Self::File(FileOperation::Remove) => (&[B(String)], B(Int)),
+            Self::File(FileOperation::Rename) => (&[B(String), B(String), B(Int)], B(Int)),
+            Self::File(FileOperation::Create) => (&[B(String)], B(Long)),
+            Self::File(FileOperation::CreateSymbolicLink) => (&[B(String), B(String)], B(Int)),
+            Self::File(FileOperation::ProcessStatus) => (&[B(Int), Bytes], B(Int)),
+            Self::File(FileOperation::ProcessOutput) => (&[B(Int), Bytes, B(Int)], B(Long)),
+            Self::File(FileOperation::ProcessStatusWith) => (&[Bytes], B(Int)),
+            Self::File(FileOperation::ProcessOutputWith) => (&[Bytes, B(Int)], B(Long)),
+            Self::File(FileOperation::MappingOpen) => (&[B(String)], B(Long)),
+            Self::File(FileOperation::MappingSize) => (&[B(Long)], B(Long)),
+            Self::File(FileOperation::MappingReadSlice) => (&[B(Long), B(Long), B(Int)], B(Long)),
+            Self::File(FileOperation::MappingClose) => (&[B(Long)], B(Int)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset | Self::StdoutWriteBytes | Self::StderrWriteBytes => {
@@ -497,9 +592,17 @@ impl StandardPrimitiveKind {
             Self::File(
                 FileOperation::EnvironmentRead
                 | FileOperation::ProcessInvocationName
-                | FileOperation::ProcessCurrentDirectory,
+                | FileOperation::ProcessCurrentDirectory
+                | FileOperation::ProcessStatus
+                | FileOperation::ProcessOutput
+                | FileOperation::ProcessStatusWith
+                | FileOperation::ProcessOutputWith,
             ) => environment.primitive_sources.environment == Some(source),
-            Self::File(FileOperation::StreamInfo | FileOperation::StreamIsTerminal) => {
+            Self::File(
+                FileOperation::StreamInfo
+                | FileOperation::StreamIsTerminal
+                | FileOperation::StreamTerminalSize,
+            ) => {
                 let sources = environment.primitive_sources;
                 [sources.file, sources.stdout, sources.stderr].contains(&Some(source))
             }

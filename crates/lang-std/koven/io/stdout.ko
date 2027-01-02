@@ -47,6 +47,14 @@ private fun stdoutInfoReason(status: Long): IoErrorReason {
     if (status == -16L) { return IoErrorReason.NameTooLong }
     if (status == -17L) { return IoErrorReason.WouldBlock }
     if (status == -18L) { return IoErrorReason.BadHandle }
+    if (status == -19L) { return IoErrorReason.NotSeekable }
+    if (status == -20L) { return IoErrorReason.AlreadyExists }
+    if (status == -21L) { return IoErrorReason.IsDirectory }
+    if (status == -22L) { return IoErrorReason.NoSpace }
+    if (status == -23L) { return IoErrorReason.ReadOnlyFilesystem }
+    if (status == -24L) { return IoErrorReason.CrossDevice }
+    if (status == -25L) { return IoErrorReason.DirectoryNotEmpty }
+    if (status == -26L) { return IoErrorReason.BrokenPipe }
     return IoErrorReason.Unspecified
 }
 
@@ -83,4 +91,15 @@ public object stdout {
     public fun info(): Result<StreamInfo, IoError> = stdoutInfo()
 
     public fun isTerminal(): Boolean = streamIsTerminal(1) != 0
+
+    public fun terminalSize(): Result<TerminalSize?, IoError> {
+        val packed = streamTerminalSize(1)
+        if (packed == 0L) { return Ok(null) }
+        if (packed < 0L) {
+            return Err(IoError(IoErrorKind.Other, "stdout.terminalSize", null, "could not query terminal size", stdoutInfoReason(packed)))
+        }
+        val rows = (packed / 4294967296L).toInt()
+        val columns = (packed % 4294967296L).toInt()
+        return Ok(TerminalSize(rows, columns))
+    }
 }

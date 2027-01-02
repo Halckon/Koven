@@ -115,6 +115,9 @@ mod survey_repairs;
 #[cfg(unix)]
 #[path = "native_cli/sys_invocation.rs"]
 mod sys_invocation;
+#[cfg(unix)]
+#[path = "native_cli/sys_process.rs"]
+mod sys_process;
 #[path = "native_cli/tested_fields.rs"]
 mod tested_fields;
 #[path = "native_cli/unit_element_writes.rs"]
@@ -333,22 +336,40 @@ mod io_error_reasons;
 #[path = "native_cli/io_file.rs"]
 mod io_file;
 #[cfg(unix)]
+#[path = "native_cli/io_file_id.rs"]
+mod io_file_id;
+#[cfg(unix)]
+#[path = "native_cli/io_file_mutate.rs"]
+mod io_file_mutate;
+#[cfg(unix)]
 #[path = "native_cli/io_file_sink.rs"]
 mod io_file_sink;
 #[cfg(unix)]
 #[path = "native_cli/io_file_source.rs"]
 mod io_file_source;
 #[cfg(unix)]
+#[path = "native_cli/io_mapping.rs"]
+mod io_mapping;
+#[cfg(unix)]
 #[path = "native_cli/io_metadata.rs"]
 mod io_metadata;
 #[path = "native_cli/io_path.rs"]
 mod io_path;
+#[cfg(unix)]
+#[path = "native_cli/io_read_at_sync.rs"]
+mod io_read_at_sync;
+#[cfg(unix)]
+#[path = "native_cli/io_read_link.rs"]
+mod io_read_link;
 #[path = "native_cli/io_stderr.rs"]
 mod io_stderr;
 #[path = "native_cli/io_stdin.rs"]
 mod io_stdin;
 #[path = "native_cli/io_stdout.rs"]
 mod io_stdout;
+#[cfg(unix)]
+#[path = "native_cli/io_terminal_size.rs"]
+mod io_terminal_size;
 #[path = "native_cli/literal_operand.rs"]
 mod literal_operand;
 #[path = "native_cli/macos_leaks.rs"]

@@ -19,7 +19,15 @@ public enum class IoErrorReason {
     LinkLoop,
     NameTooLong,
     WouldBlock,
-    BadHandle
+    BadHandle,
+    NotSeekable,
+    AlreadyExists,
+    IsDirectory,
+    NoSpace,
+    ReadOnlyFilesystem,
+    CrossDevice,
+    DirectoryNotEmpty,
+    BrokenPipe
 }
 
 public class IoError(
@@ -90,8 +98,73 @@ private fun joinWithinLimit(parent: String, child: String, limit: Int): Result<S
     return Ok(withSeparator + child)
 }
 
+private fun trimTrailingSlashes(path: String, length: Int): Int {
+    val slash: UByte = 47u
+    var end = length
+    while (end > 0 && textByteAt(path, end - 1) == slash) {
+        end = end - 1
+    }
+    return end
+}
+
+private fun lastSlashBefore(path: String, end: Int): Int {
+    val slash: UByte = 47u
+    var index = end
+    while (index > 0) {
+        index = index - 1
+        if (textByteAt(path, index) == slash) { return index }
+    }
+    return -1
+}
+
+private fun extractFileName(path: String): String? {
+    val length = textByteLength(path)
+    val end = trimTrailingSlashes(path, length)
+    if (end == 0) { return null }
+    val slash = lastSlashBefore(path, end)
+    val start = slash + 1
+    return textCopySlice(path, start, end)
+}
+
 public object Path {
     public fun join(parent: String, child: String): Result<String, IoError> {
         return joinWithinLimit(parent, child, 2147483647)
+    }
+
+    // STD-PATH：POSIX 绝对路径判定（以 '/' 开头）。
+    public fun isAbsolute(path: String): Boolean {
+        val slash: UByte = 47u
+        return textByteLength(path) > 0 && textByteAt(path, 0) == slash
+    }
+
+    // STD-PATH：返回父目录；空路径、根路径 "/" 或无分隔符的相对单段名返回 null。
+    public fun parent(path: String): String? {
+        val length = textByteLength(path)
+        val end = trimTrailingSlashes(path, length)
+        if (end == 0) { return null }
+        val slash = lastSlashBefore(path, end)
+        if (slash < 0) { return null }
+        val parentEnd = trimTrailingSlashes(path, slash)
+        if (parentEnd == 0) { return "/" }
+        return textCopySlice(path, 0, parentEnd)
+    }
+
+    // STD-PATH：返回末尾文件名（忽略末尾 '/'）；空路径或全 '/' 返回 null。
+    public fun fileName(path: String): String? = extractFileName(path)
+
+    // STD-PATH：返回末尾文件名的扩展名（不含 '.'）；点文件（如 ".gitignore"）与末尾为 '.' 时返回 null。
+    public fun extension(path: String): String? {
+        val name = extractFileName(path) ?: return null
+        val dot: UByte = 46u
+        val length = textByteLength(name)
+        var index = length
+        while (index > 1) {
+            index = index - 1
+            if (textByteAt(name, index) == dot) {
+                if (index + 1 == length) { return null }
+                return textCopySlice(name, index + 1, length)
+            }
+        }
+        return null
     }
 }

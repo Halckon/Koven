@@ -106,3 +106,28 @@ fun main() {
     );
     assert!(output.stderr.is_empty(), "{output:?}");
 }
+
+#[test]
+fn path_component_helpers_follow_posix_rules_in_both_entries() {
+    assert_both_native_entries(
+        r#"
+import koven.io.Path
+
+fun opt(own value: String?): String {
+    if (value == null) { return "<null>" }
+    return value
+}
+
+fun main() {
+    println("abs=" + "${Path.isAbsolute("/")}" + "," + "${Path.isAbsolute("/a/b")}" + "," + "${Path.isAbsolute("a/b")}" + "," + "${Path.isAbsolute("")}")
+    println("parent=" + opt(Path.parent("/a/b/c")) + "|" + opt(Path.parent("/a/b///")) + "|" + opt(Path.parent("/a")) + "|" + opt(Path.parent("///a")) + "|" + opt(Path.parent("/")) + "|" + opt(Path.parent("file")) + "|" + opt(Path.parent("")))
+    println("name=" + opt(Path.fileName("/a/b/c.txt")) + "|" + opt(Path.fileName("/a/b///")) + "|" + opt(Path.fileName("file")) + "|" + opt(Path.fileName("/")) + "|" + opt(Path.fileName("")))
+    println("ext=" + opt(Path.extension("/a.dir/file")) + "|" + opt(Path.extension("archive.tar.gz")) + "|" + opt(Path.extension(".gitignore")) + "|" + opt(Path.extension(".config.json")) + "|" + opt(Path.extension("trailing.")) + "|" + opt(Path.extension("/a/b/plain.ko/")))
+}
+"#,
+        b"abs=true,true,false,false\n\
+          parent=/a/b|/a|/|/|<null>|<null>|<null>\n\
+          name=c.txt|b|file|<null>|<null>\n\
+          ext=<null>|gz|<null>|json|<null>|ko\n",
+    );
+}
