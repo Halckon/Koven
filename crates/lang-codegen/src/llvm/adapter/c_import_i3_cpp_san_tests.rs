@@ -313,6 +313,26 @@ int main(void) {
     )
     .expect("write san_driver.c");
 
+    // Probe whether the host toolchain supports ASan/UBSan independently of the I3 fixture
+    // so genuine fixture compile/link failures are never masked by stderr substring checks.
+    let probe_c = dir.path().join("san_probe.c");
+    let probe_exe = dir.path().join("san_probe");
+    fs::write(&probe_c, "int main(void) { return 0; }\n").expect("write san_probe.c");
+    let probe = Command::new("cc")
+        .args(["-std=c11", "-fsanitize=address,undefined"])
+        .arg(&probe_c)
+        .arg("-o")
+        .arg(&probe_exe)
+        .output()
+        .expect("probe ASan/UBSan toolchain support");
+    if !probe.status.success() {
+        eprintln!(
+            "skipping i3_owned_buffer_asan_ubsan_host_probe: host cc does not support -fsanitize=address,undefined:\n{}",
+            String::from_utf8_lossy(&probe.stderr)
+        );
+        return;
+    }
+
     let exe = dir.path().join("san_driver");
     let link = Command::new("cc")
         .args([
@@ -332,13 +352,11 @@ int main(void) {
         .arg(&exe)
         .output()
         .expect("build ASan/UBSan I3 host probe");
-    if !link.status.success() {
-        let stderr = String::from_utf8_lossy(&link.stderr);
-        if stderr.contains("unsupported") || stderr.contains("cannot find") {
-            return;
-        }
-        panic!("I3 ASan/UBSan host probe link failed:\n{stderr}");
-    }
+    assert!(
+        link.status.success(),
+        "I3 ASan/UBSan host probe link failed:\n{}",
+        String::from_utf8_lossy(&link.stderr)
+    );
 
     let run = Command::new(&exe)
         .env("ASAN_OPTIONS", "detect_leaks=0:halt_on_error=1")

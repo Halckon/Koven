@@ -264,6 +264,19 @@ fn i3_cross_target_ir_verifies_call_site_attrs_and_release_symbol() {
         ret: CImportI2Return::Scalar(CScalarType::Int16),
         ret_ownership: CImportI3ReturnOwnership::None,
     });
+    // Positive coverage for J22 Rule #2: non-releaser retained pointer with explicit RawPtr.
+    plans.push(CImportI3FnPlan {
+        symbol_name: "c_i3_register_retained".to_owned(),
+        params: vec![CImportI3ParamSpec {
+            kind: CImportI2Param::OpaqueConstPtr,
+            nullable: false,
+            retained_after_call: true,
+            explicit_raw_ptr: true,
+        }],
+        ret: CImportI2Return::Void,
+        ret_ownership: CImportI3ReturnOwnership::None,
+    });
+    assert_eq!(validate_i3_plan(&plans), Ok(()));
     for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
         let ir = emit_c_import_i3_ir(target, &plans).expect("emit I3 IR");
         assert!(
@@ -281,6 +294,8 @@ fn i3_cross_target_ir_verifies_call_site_attrs_and_release_symbol() {
             "call zeroext i1 @c_i3_format_status(i32 %0, ptr %1, i64 %2, ptr %3)",
             "declare signext i16 @c_i3_narrow_signext(i8 signext)",
             "call signext i16 @c_i3_narrow_signext(i8 signext %0)",
+            "declare void @c_i3_register_retained(ptr)",
+            "call void @c_i3_register_retained(ptr %0)",
         ] {
             assert!(
                 ir.contains(expected),
