@@ -39,6 +39,13 @@ fun reasonName(reason: IoErrorReason): String = when (reason) {
     IoErrorReason.WouldBlock -> "WouldBlock"
     IoErrorReason.BadHandle -> "BadHandle"
     IoErrorReason.NotSeekable -> "NotSeekable"
+    IoErrorReason.AlreadyExists -> "AlreadyExists"
+    IoErrorReason.IsDirectory -> "IsDirectory"
+    IoErrorReason.NoSpace -> "NoSpace"
+    IoErrorReason.ReadOnlyFilesystem -> "ReadOnlyFilesystem"
+    IoErrorReason.CrossDevice -> "CrossDevice"
+    IoErrorReason.DirectoryNotEmpty -> "DirectoryNotEmpty"
+    IoErrorReason.BrokenPipe -> "BrokenPipe"
 }
 
 fun describe(err: IoError): String = err.operation + " " + kindName(err.kind) + " " + reasonName(err.reason)
