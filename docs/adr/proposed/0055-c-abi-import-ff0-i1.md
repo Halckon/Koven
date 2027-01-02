@@ -51,11 +51,12 @@ I1 严格限定为**私有后端证据**（不改 parser、类型检查、SSA ve
 - 在双目标规则（`x86_64-unknown-linux-gnu`、`aarch64-apple-darwin`）下通过 `emit_c_import_i1_ir` 验证 `signext` / `zeroext` 属性；
 - 通过真实 LLVM 对象发射与 `cc -std=c11` 独立编译的 C fixture 链接执行（含全部 12 种标量的极值往返：`INT8_MIN/MAX`、`UINT8_MAX`、`INT16_MIN/MAX`、`UINT16_MAX`、`INT32_MIN/MAX`、`UINT32_MAX`、`INT64_MIN/MAX`、`UINT64_MAX`、`FLT_MIN`、`DBL_MAX`、`0x10FFFF`），并验证结构化缺失符号诊断 `CImportLinkError`。
 
-### 4. 已验证回执（仅 macOS arm64 宿主与双目标 IR）
+### 4. 已验证回执（仅 macOS arm64 宿主与双目标 IR；Linux ELF 步骤已接入 CI）
 
-- `cargo test -p lang-codegen --lib c_import_i1`：5/5 通过（`i1_validator_rejects_non_c_wrong_direction_non_scalar_and_invalid_symbols`、`c_import_plan_validates_target_duplicates_reserved_symbols_and_linker_stderr`、`i1_cross_target_ir_emits_exact_signext_and_zeroext_attributes`、`i1_all_twelve_scalars_extreme_value_round_trip`、`i1_end_to_end_links_and_calls_c11_scalar_fixture_and_reports_missing_symbol`）。
+- `cargo test -p lang-codegen --lib c_import_i1`：7/7 通过（含 `c_import_plan_validates_target_duplicates_reserved_symbols_and_linker_stderr`、`i1_cross_target_ir_emits_exact_signext_and_zeroext_attributes`、`i1_all_twelve_scalars_extreme_value_round_trip`、`i1_end_to_end_links_and_calls_c11_scalar_fixture_and_reports_missing_symbol`、`c_import_link_inputs_filter_target_dedup_and_reject_flag_injection`、`i1_register_stack_spill_and_cpp17_extern_c_fixture_round_trip`）。
 - `cargo clippy -p lang-codegen --lib --tests -- -D warnings`：0 警告。
 - `python3 scripts/check_docs.py`：通过（编号为 ADR-0055，已避开 accepted ADR-0053）。
+- `.github/workflows/c-abi-linux-elf.yml`：已新增 `c_import_i1*.rs` 触发路径与 `cargo test --locked -p lang-codegen --lib c_import_i1` Linux ELF 步骤。
 
 ## 替代方案
 
