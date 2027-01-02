@@ -159,6 +159,86 @@ fun main() {
     );
 }
 
+/// 稀疏文件偏移 2^32 + 17：低位 17 处写不同标记，同时验证前后顺序 read 的游标不变（捕获 32 位截断）。
+#[test]
+fn file_source_read_at_handles_64bit_sparse_offset_without_truncation_in_both_entries() {
+    for_both_entries(
+        r#"
+fun exercise(path: String): Result<Unit, IoError> {
+    val source = File.source(path)?
+    println(chunkText(source.read(4)))
+    println(chunkText(source.readAt(4294967313L, 4)))
+    println(chunkText(source.readAt(17L, 4)))
+    println(chunkText(source.read(4)))
+    println(unitText(source.close()))
+    return Ok(Unit)
+}
+
+fun main() {
+    val r = exercise(ROOT + "/sparse.bin")
+    if (r is Err) { println(describe(r.error)) }
+}
+"#,
+        |data| {
+            use std::io::{Seek, SeekFrom};
+            let mut file = fs::File::create(data.join("sparse.bin")).unwrap();
+            file.write_all(b"HEADTAIL").unwrap();
+            file.seek(SeekFrom::Start(17)).unwrap();
+            file.write_all(b"LOW!").unwrap();
+            file.seek(SeekFrom::Start((1u64 << 32) + 17)).unwrap();
+            file.write_all(b"HIGH").unwrap();
+        },
+        plain,
+        "[72 69 65 68]\n[72 73 71 72]\n[76 79 87 33]\n[84 65 73 76]\nok\n",
+        "",
+    );
+}
+
+/// 1 MiB 是内部缓冲上限而非 API 拒绝上限：请求 16 MiB 时按短读语义返回 1..=1 MiB 字节，不报错。
+#[test]
+fn file_source_read_at_short_reads_large_requests_in_both_entries() {
+    let payload: Vec<u8> = (0..(1024 * 1024 + 512))
+        .map(|i: u32| ((i.wrapping_mul(13).wrapping_add(5)) % 256) as u8)
+        .collect();
+    let expected_first = payload[0];
+    let expected_last_in_chunk = payload[1024 * 1024 - 1];
+    let expected =
+        format!("ok withinCap=true first={expected_first} last={expected_last_in_chunk}\nok\n");
+    for_both_entries(
+        r#"
+fun exercise(path: String): Result<Unit, IoError> {
+    val source = File.source(path)?
+    val r = source.readAt(0L, 16777216)
+    when (r) {
+        is Ok -> {
+            val chunk = r.success
+            if (chunk == null) {
+                println("unexpected eof")
+            } else {
+                val n = chunk.size
+                val first = chunk[0].toInt()
+                val last = chunk[n - 1].toInt()
+                println("ok withinCap=${n > 0 && n <= 1048576} first=${first} last=${last}")
+            }
+        }
+        is Err -> println(describe(r.error))
+    }
+    println(unitText(source.close()))
+    return Ok(Unit)
+}
+
+fun main() {
+    val r = exercise(ROOT + "/large.bin")
+    if (r is Err) { println(describe(r.error)) }
+}
+"#,
+        |data| fs::write(data.join("large.bin"), &payload).unwrap(),
+        plain,
+        &expected,
+        "",
+    );
+}
+
 /// 打开后路径被改名并由新文件替代，readAt 仍从原打开描述符读取。
 #[test]
 fn file_source_read_at_keeps_reading_original_descriptor_after_rename_in_both_entries() {
