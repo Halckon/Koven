@@ -19,7 +19,13 @@ public enum class IoErrorReason {
     LinkLoop,
     NameTooLong,
     WouldBlock,
-    BadHandle
+    BadHandle,
+    IsDirectory,
+    NoSpace,
+    ReadOnlyFilesystem,
+    CrossDevice,
+    DirectoryNotEmpty,
+    BrokenPipe
 }
 
 public class IoError(
