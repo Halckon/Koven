@@ -274,3 +274,8 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - `c_library_v08_nullable_slice_inout_matrix_cli`（多可空切片 + `String?` 混用 `inout String`、`PodStructOut`、`NullableStringBuffer` `0/1/2/3` 状态位掩码与 `nm -gU` 导出白名单）。
    - `c_library_v08_nullable_slice_abort_edges_cli`（CLI 拒绝 `inout String?` / `inout List<Int>?` / `inout List<P>?`，以及 `0x110000` / `0xDC00` / `bool 0xff` / `Pair` 未对齐中止探针）。
    - `c_library_v08_nullable_pod_bool_char_slice_cli`（C11 与 C++17 下 `List<FlagChar>?` 嵌套 `Boolean`+`Char` 字段校验及非法字段中止探针）。
+7. **跨目标头文件/符号脚本、回调诊断同步与 Python `ctypes` / 综合 C++17 集成（新增 2 项 CLI 测试 + 1 项单测）**：
+   - 更新 `c_abi_callback.rs` 回调参数不支持时的错误提示，完整列出可空 `String` 视图、可空标量/POD 切片与可空借用不透明句柄。
+   - `crates/lang-codegen/src/c_abi_v08_tests.rs` 扩展至 6 项单测，覆盖 `X86_64LinuxGnu`（ELF version script）与 `Aarch64AppleDarwin`（Mach-O exported symbols list）下综合 v0.8 计划的头文件与符号白名单渲染。
+   - `c_library_v08_python_ctypes_cli`：通过 Python 3 `ctypes` 调用 `.dylib`，覆盖 `NullableStringView`、`NullableScalarSliceView`、`NullablePodStructSliceView`、`CFUNCTYPE` 回调及 `inout String` + `String?` 返回（`0/2` 状态码）。
+   - `c_library_v08_combined_header_cpp17_cli`：单个共享库同时导出全部 v0.8 可空视图、`--emit-pkg-config` `.pc`、`nm -gU` 白名单，以及 C11 / C++17 `-Wall -Wextra -Werror -Wpedantic`（含 `std::unique_ptr` RAII、`std::optional<std::string_view>` 与 `std::vector`）。
