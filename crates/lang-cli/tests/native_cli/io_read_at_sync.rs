@@ -148,6 +148,8 @@ fun exercise(path: String): Result<Unit, IoError> {
     println(chunkText(source.readAt(2L, 0)))
     println(chunkText(source.readAt(-1L, 4)))
     println(chunkText(source.readAt(0L, -1)))
+    println(chunkText(source.readAt(9223372036854775807L, 8)))
+    println(chunkText(source.readAt(9223372036854775800L, 100)))
     println(unitText(source.close()))
     return Ok(Unit)
 }
@@ -161,7 +163,7 @@ fun main() {
         plain,
         "[48 49 50]\n[54 55 56 57]\n[48 49]\n[51 52 53]\neof\neof\n[]\n\
          FileSource.readAt InvalidInput Unspecified\n\
-         FileSource.readAt InvalidInput Unspecified\nok\n",
+         FileSource.readAt InvalidInput Unspecified\neof\neof\nok\n",
         "",
     );
 }

@@ -110,6 +110,33 @@ fun main(args: Array<String>) {
         }
         is Err -> println("data open err " + errText(rData.error))
     }
+
+    val shrinkPath = args[3] + ".shrink"
+    val made = File.writeText(shrinkPath, "hello world")
+    when (made) {
+        is Ok -> {}
+        is Err -> println("shrink setup err " + errText(made.error))
+    }
+    val rShrink = File.mapping(shrinkPath)
+    when (rShrink) {
+        is Ok -> {
+            val m = rShrink.success
+            val shrink = File.writeText(shrinkPath, "hi")
+            when (shrink) {
+                is Ok -> println("shrunk to 2")
+                is Err -> println("shrink err " + errText(shrink.error))
+            }
+            println("shrunk size " + m.size().toString())
+            checkSlice(m.readSlice(0L, 2), "shrunk_0_2")
+            checkSlice(m.readSlice(0L, 5), "shrunk_0_5")
+            val rc = m.close()
+            when (rc) {
+                is Ok -> println("shrunk close ok")
+                is Err -> println("shrunk close err " + errText(rc.error))
+            }
+        }
+        is Err -> println("shrink open err " + errText(rShrink.error))
+    }
 }
 "#;
 
@@ -138,7 +165,7 @@ fn file_mapping_handles_errors_empty_slices_and_close_in_both_entries() {
         assert_eq!(out.status.code(), Some(0), "{label}: {out:?}");
         let expected = "\
 missing File.mapping NotFound NotFound
-dir File.mapping Other Unspecified
+dir File.mapping Other IsDirectory
 devnull File.mapping InvalidInput Unspecified
 empty size 0
 empty_0_0 ok 0
@@ -153,6 +180,11 @@ slice_neg_cnt err FileMapping.readSlice InvalidInput Unspecified
 slice_oob err FileMapping.readSlice InvalidInput Unspecified
 slice_past_end err FileMapping.readSlice InvalidInput Unspecified
 data close ok
+shrunk to 2
+shrunk size 11
+shrunk_0_2 ok 2 104 105
+shrunk_0_5 err FileMapping.readSlice Other Unspecified
+shrunk close ok
 ";
         assert_eq!(
             String::from_utf8_lossy(&out.stdout),
@@ -167,9 +199,7 @@ fn file_mapping_primitives_are_private_to_the_standard_library() {
     let directory = TestDirectory::create();
     for (name, call) in [
         ("private_map_open.ko", "fileMappingOpen(\"x\")"),
-        ("private_map_size.ko", "fileMappingSize(0L)"),
         ("private_map_slice.ko", "fileMappingReadSlice(0L, 0L, 0)"),
-        ("private_map_close.ko", "fileMappingClose(0L)"),
     ] {
         let source = directory.join(name);
         fs::write(
@@ -217,5 +247,24 @@ fun main(args: Array<String>) {
             "err\n",
             "{label}: stdout mismatch"
         );
+    }
+}
+
+/// SPEC-1598：用户代码不能伪造 `FileMapping`：构造器要求私有释放凭据，伪造的整数不能代替它。
+#[test]
+fn file_mapping_cannot_be_forged_from_user_code() {
+    let directory = TestDirectory::create();
+    for (name, body) in [
+        ("forge_slot.ko", "val m = FileMapping(4096L, \"x\")"),
+        ("forge_three.ko", "val m = FileMapping(4096L, 0L, \"x\")"),
+    ] {
+        let source = directory.join(name);
+        fs::write(
+            &source,
+            format!("import koven.io.FileMapping\nfun main(): Unit {{ {body} }}\n"),
+        )
+        .unwrap();
+        let checked = run([OsStr::new("check"), source.as_os_str()]);
+        assert_eq!(checked.status.code(), Some(1), "{name}: {checked:?}");
     }
 }

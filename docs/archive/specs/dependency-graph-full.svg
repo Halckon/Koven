@@ -6,7 +6,7 @@
   </defs>
   <rect width="159552" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="150760" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="75420" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1319 份）</text>
+  <text x="75420" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1320 份）</text>
   <rect x="150864" y="342" width="6352" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="154040" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="157280" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1769,9 +1769,13 @@
   <path d="M 149604 138 C 149604 170, 16284 188, 16284 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 150132 120 C 150132 152, 16548 188, 16548 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 150132 120 C 150132 152, 13116 344, 13116 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 150132 120 C 150132 152, 7836 500, 7836 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 150396 138 C 150396 170, 16548 188, 16548 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 150396 138 C 150396 170, 13116 344, 13116 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 150396 138 C 150396 170, 7836 500, 7836 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 16548 294 C 16548 326, 13116 344, 13116 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 16548 294 C 16548 326, 7836 500, 7836 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 13116 450 C 13116 482, 7836 500, 7836 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -7708,6 +7712,11 @@
   <text x="13116" y="399" text-anchor="middle" font-size="13">SPEC-1597</text>
   <text x="13116" y="417" text-anchor="middle" font-size="13">IO-S4A 稳定错误原因与</text>
   <text x="13116" y="435" text-anchor="middle" font-size="13">可等待的标准输入</text>
+  <rect x="7716" y="532" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="7836" y="555" text-anchor="middle" font-size="13">SPEC-1598</text>
+  <text x="7836" y="573" text-anchor="middle" font-size="13">IO-S4B 文件路径操作、</text>
+  <text x="7836" y="591" text-anchor="middle" font-size="13">同一句柄读写与 #1052 </text>
+  <text x="7836" y="609" text-anchor="middle" font-size="13">File 部分的审查修复</text>
   <rect x="150540" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="150660" y="87" text-anchor="middle" font-size="13">SPEC-1600</text>
   <text x="150660" y="105" text-anchor="middle" font-size="13">进程调用名与当前工作目录（S</text>

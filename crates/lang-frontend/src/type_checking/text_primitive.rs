@@ -230,19 +230,17 @@ pub enum FileOperation {
     ProcessStatusWith,
     /// SYS-PROC 第 3 步：`processOutputWith(packed, maxBytes)` 支持可选 cwd 与 env 并捕获输出。
     ProcessOutputWith,
-    /// STD-MAP：`fileMappingOpen(path)` 以只读 `PROT_READ | MAP_PRIVATE` 打开并映射普通文件。
+    /// STD-MAP：`fileMappingOpen(path)` 只读打开普通文件并返回描述符（目录、非普通文件另有负码），
+    /// 由 `fileAdopt` 收为唯一释放凭据。不调用 `mmap`，不交出地址。
     MappingOpen,
-    /// STD-MAP：`fileMappingSize(slot)` 返回映射文件字节数。
-    MappingSize,
-    /// STD-MAP：`fileMappingReadSlice(slot, offset, count)` 有界复制一段映射字节到同布局句柄。
+    /// STD-MAP：`fileMappingReadSlice(handle, offset, count)` 共享借用凭据，以 pread 读满 `count`
+    /// 字节到同布局句柄；文件在打开后变短时返回 -7。
     MappingReadSlice,
-    /// STD-MAP：`fileMappingClose(slot)` 解除映射并释放控制块。
-    MappingClose,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 46] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -285,9 +283,7 @@ impl FileOperation {
         Self::ProcessStatus,
         Self::ProcessOutput,
         Self::MappingOpen,
-        Self::MappingSize,
         Self::MappingReadSlice,
-        Self::MappingClose,
         Self::ProcessStatusWith,
         Self::ProcessOutputWith,
         Self::CreateSymbolicLink,
@@ -341,9 +337,7 @@ impl FileOperation {
             Self::ProcessStatusWith => "processStatusWith",
             Self::ProcessOutputWith => "processOutputWith",
             Self::MappingOpen => "fileMappingOpen",
-            Self::MappingSize => "fileMappingSize",
             Self::MappingReadSlice => "fileMappingReadSlice",
-            Self::MappingClose => "fileMappingClose",
         }
     }
 }
@@ -488,9 +482,9 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::ProcessStatusWith) => (&[Bytes], B(Int)),
             Self::File(FileOperation::ProcessOutputWith) => (&[Bytes, B(Int)], B(Long)),
             Self::File(FileOperation::MappingOpen) => (&[B(String)], B(Long)),
-            Self::File(FileOperation::MappingSize) => (&[B(Long)], B(Long)),
-            Self::File(FileOperation::MappingReadSlice) => (&[B(Long), B(Long), B(Int)], B(Long)),
-            Self::File(FileOperation::MappingClose) => (&[B(Long)], B(Int)),
+            Self::File(FileOperation::MappingReadSlice) => {
+                (&[FileHandle, B(Long), B(Int)], B(Long))
+            }
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset | Self::StdoutWriteBytes | Self::StderrWriteBytes => {
