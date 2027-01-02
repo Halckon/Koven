@@ -61,7 +61,7 @@ I1 严格限定为**私有后端证据**（不改 parser、类型检查、SSA ve
 
 ### 5. 已验证回执（仅 macOS arm64 宿主与双目标 IR；Linux ELF 步骤已接入 CI）
 
-- `cargo test -p lang-codegen --lib c_import_i`：**17/17** 通过（I1 11 项 + I2 6 项，含 J22 第 5 条跨 C 帧 `SIGABRT` 不展开、动态库 `rpath` 回调重入、POD 结构体指针布局校验与借用切片视图 `(NULL, 0)` 安全处理）。
+- `cargo test -p lang-codegen --lib c_import_i`：**19/19** 通过（I1 11 项 + I2 8 项，含 J22 第 5 条跨 C 帧 `SIGABRT` 不展开、动态库 `rpath` 回调重入、POD 结构体指针布局校验、借用切片视图 `(NULL, 0)` 安全处理、C++17 `extern "C"` POD 结构体回调互操作与借用指针 aliasing/null/留存契约校验）。
 - `cargo clippy -p lang-codegen --lib --tests -- -D warnings`：0 警告。
 - `python3 scripts/check_docs.py`：通过（编号为 ADR-0055，已避开 accepted ADR-0053）。
 - `.github/workflows/c-abi-linux-elf.yml`：已覆盖 `c_import_i*.rs` 触发路径与 `cargo test --locked -p lang-codegen --lib c_import_i` Linux ELF 步骤，并在动态符号白名单中仅排除版本节点 `A KOVEN_ABI_0_1`。

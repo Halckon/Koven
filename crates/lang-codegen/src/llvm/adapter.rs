@@ -17,6 +17,8 @@ mod c_import_i2;
 #[cfg(test)]
 mod c_import_i2_edge_tests;
 #[cfg(test)]
+mod c_import_i2_interop_tests;
+#[cfg(test)]
 mod c_import_i2_pod_tests;
 #[cfg(test)]
 mod c_import_i2_tests;
