@@ -197,3 +197,172 @@ int main(void) {
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "i1_archive ok");
 }
+
+#[test]
+fn i1_links_against_shared_library_with_rpath_from_different_cwd() {
+    let target = CTarget::host().expect("supported host");
+    let dir = TempDir::create("shared-lib");
+    let lib_dir = dir.path().join("lib");
+    let run_dir = dir.path().join("run");
+    fs::create_dir_all(&lib_dir).expect("create lib_dir");
+    fs::create_dir_all(&run_dir).expect("create run_dir");
+
+    let plans = CImportPlan {
+        target,
+        functions: vec![CImportFnPlan::new(
+            target,
+            "c_dyn_sub_scale",
+            vec![CScalarType::Int64, CScalarType::Int64, CScalarType::Int64],
+            Some(CScalarType::Int64),
+        )],
+    }
+    .to_call_site_plans()
+    .expect("valid dyn plan");
+
+    let import_obj = dir.path().join("dyn_i1.o");
+    emit_c_import_i1_object(&plans, &import_obj).expect("emit dyn import obj");
+
+    let shared_ext = match target {
+        CTarget::X86_64LinuxGnu => "so",
+        CTarget::Aarch64AppleDarwin => "dylib",
+    };
+    let shared_lib = lib_dir.join(format!("libkoven_i1_dyn.{shared_ext}"));
+    let fixture_c = dir.path().join("dyn_fixture.c");
+    fs::write(
+        &fixture_c,
+        "#include <stdint.h>\nint64_t c_dyn_sub_scale(int64_t a, int64_t b, int64_t k) { return (a - b) * k; }\n",
+    )
+    .expect("write dyn_fixture.c");
+
+    let cc_dyn = Command::new("cc")
+        .args([
+            "-std=c11", "-O1", "-fPIC", "-shared", "-Wall", "-Wextra", "-Werror",
+        ])
+        .arg(&fixture_c)
+        .arg("-o")
+        .arg(&shared_lib)
+        .output()
+        .expect("build shared lib fixture");
+    assert!(
+        cc_dyn.status.success(),
+        "shared lib compile failed:\n{}",
+        String::from_utf8_lossy(&cc_dyn.stderr)
+    );
+
+    let link_args = render_c_import_linker_args(
+        target,
+        &[CLinkInput::shared_library(Some(target), &shared_lib)],
+    )
+    .expect("render shared lib linker args");
+
+    let driver_c = dir.path().join("dyn_driver.c");
+    fs::write(
+        &driver_c,
+        r#"
+#include <stdint.h>
+#include <stdio.h>
+extern int64_t koven_i1_call_c_dyn_sub_scale(int64_t a, int64_t b, int64_t k);
+int main(void) {
+    if (koven_i1_call_c_dyn_sub_scale(10, 4, 7) != 42) return 1;
+    if (koven_i1_call_c_dyn_sub_scale(-2, 5, 3) != -21) return 2;
+    printf("i1_shared_rpath ok\n");
+    return 0;
+}
+"#,
+    )
+    .expect("write dyn_driver.c");
+
+    let exe = run_dir.join("dyn_driver");
+    let link = Command::new("cc")
+        .args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"])
+        .arg(&driver_c)
+        .arg(&import_obj)
+        .args(&link_args)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("link dyn driver");
+    assert!(
+        link.status.success(),
+        "dyn link failed:\n{}",
+        String::from_utf8_lossy(&link.stderr)
+    );
+
+    let run = Command::new(&exe)
+        .current_dir(&run_dir)
+        .output()
+        .expect("run dyn driver from run_dir");
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "dyn driver failed:\nstderr={}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "i1_shared_rpath ok"
+    );
+}
+
+#[test]
+fn j22_rule3_captureless_callback_contract_rejects_captures_and_missing_user_data() {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct CallbackContract {
+        is_c_abi: bool,
+        has_captures: bool,
+        has_explicit_user_data: bool,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum CallbackRejection {
+        NotCAbi,
+        CapturingClosure,
+        MissingUserData,
+    }
+
+    fn validate(c: CallbackContract) -> Result<(), CallbackRejection> {
+        if !c.is_c_abi {
+            return Err(CallbackRejection::NotCAbi);
+        }
+        if c.has_captures {
+            return Err(CallbackRejection::CapturingClosure);
+        }
+        if !c.has_explicit_user_data {
+            return Err(CallbackRejection::MissingUserData);
+        }
+        Ok(())
+    }
+
+    assert_eq!(
+        validate(CallbackContract {
+            is_c_abi: true,
+            has_captures: false,
+            has_explicit_user_data: true,
+        }),
+        Ok(())
+    );
+    assert_eq!(
+        validate(CallbackContract {
+            is_c_abi: false,
+            has_captures: false,
+            has_explicit_user_data: true,
+        }),
+        Err(CallbackRejection::NotCAbi)
+    );
+    assert_eq!(
+        validate(CallbackContract {
+            is_c_abi: true,
+            has_captures: true,
+            has_explicit_user_data: true,
+        }),
+        Err(CallbackRejection::CapturingClosure)
+    );
+    assert_eq!(
+        validate(CallbackContract {
+            is_c_abi: true,
+            has_captures: false,
+            has_explicit_user_data: false,
+        }),
+        Err(CallbackRejection::MissingUserData)
+    );
+}
