@@ -530,4 +530,141 @@ impl<'ctx> Natives<'ctx> {
         self.return_status(b, self.constant(ALLOCATION_FAILED))?;
         Ok(function)
     }
+
+    /// SYS-OTHER：`i64 koven.file.read_link(ptr path, i64 path_length)`：倍增缓冲读取符号链接原始目标，
+    /// 初始 256 字节、上限 65536 字节（仍被截断则返回 [`HOST_LIMIT`]）。成功返回同布局句柄
+    /// `{ i64 size, ptr data }`，失败返回负分类码并在所有退出路径释放 `c_path`。
+    pub(super) fn define_read_link(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        const INITIAL_LINK_CAPACITY: u64 = 256;
+        const MAX_LINK_CAPACITY: u64 = 65536;
+        let (long, size, pointer) = (self.long, self.size, self.pointer);
+        let readlink = declare(
+            llvm,
+            "readlink",
+            size.fn_type(&[pointer.into(), pointer.into(), size.into()], false),
+        )?;
+        let function = self.function(
+            llvm,
+            "koven.file.read_link",
+            long.fn_type(&[pointer.into(), size.into()], false),
+        );
+        let path = function
+            .get_nth_param(0)
+            .expect("path")
+            .into_pointer_value();
+        let path_length = function
+            .get_nth_param(1)
+            .expect("path length")
+            .into_int_value();
+        let b = &self.context.create_builder();
+        let block = |name| self.context.append_basic_block(function, name);
+        let entry = block("entry");
+        let out_of_memory = block("out_of_memory");
+        let no_initial_buffer = block("no_initial_buffer");
+        let loop_head = block("readlink_loop");
+        let non_negative = block("non_negative");
+        let failed = block("failed");
+        let failed_final = block("failed_final");
+        let succeeded = block("succeeded");
+        let check_grow = block("check_grow");
+        let too_long = block("too_long");
+        let grow = block("grow");
+        let no_grow_buffer = block("no_grow_buffer");
+
+        b.position_at_end(entry);
+        let c_path = self.c_path(b, function, path, path_length, out_of_memory)?;
+        let initial_cap = size.const_int(INITIAL_LINK_CAPACITY, false);
+        let initial_buf = self
+            .call(b, self.malloc, &[initial_cap.into()], "link_buffer")?
+            .into_pointer_value();
+        let initial_origin = b.get_insert_block().expect("insert block");
+        b.build_conditional_branch(
+            b.build_is_null(initial_buf, "initial_null")?,
+            no_initial_buffer,
+            loop_head,
+        )?;
+
+        b.position_at_end(no_initial_buffer);
+        self.call_void(b, self.free, &[c_path.into()])?;
+        self.return_status(b, self.constant(ALLOCATION_FAILED))?;
+
+        b.position_at_end(loop_head);
+        let buf = b.build_phi(pointer, "buf")?;
+        let cap = b.build_phi(size, "cap")?;
+        buf.add_incoming(&[(&initial_buf, initial_origin)]);
+        cap.add_incoming(&[(&initial_cap, initial_origin)]);
+        let buf_value = buf.as_basic_value().into_pointer_value();
+        let cap_value = cap.as_basic_value().into_int_value();
+        let count = self
+            .call(
+                b,
+                readlink,
+                &[c_path.into(), buf_value.into(), cap_value.into()],
+                "count",
+            )?
+            .into_int_value();
+        let is_error = b.build_int_compare(IntPredicate::SLT, count, size.const_zero(), "err")?;
+        b.build_conditional_branch(is_error, failed, non_negative)?;
+
+        b.position_at_end(failed);
+        let errno = self.errno_value(b)?;
+        let interrupted =
+            b.build_int_compare(IntPredicate::EQ, errno, self.constant(libc::EINTR), "eintr")?;
+        buf.add_incoming(&[(&buf_value, failed)]);
+        cap.add_incoming(&[(&cap_value, failed)]);
+        b.build_conditional_branch(interrupted, loop_head, failed_final)?;
+
+        b.position_at_end(failed_final);
+        let status = self.classify(b, errno)?;
+        self.call_void(b, self.free, &[c_path.into()])?;
+        self.call_void(b, self.free, &[buf_value.into()])?;
+        self.return_status(b, status)?;
+
+        b.position_at_end(non_negative);
+        let complete = b.build_int_compare(IntPredicate::SLT, count, cap_value, "complete")?;
+        b.build_conditional_branch(complete, succeeded, check_grow)?;
+
+        b.position_at_end(check_grow);
+        let at_limit = b.build_int_compare(
+            IntPredicate::UGE,
+            cap_value,
+            size.const_int(MAX_LINK_CAPACITY, false),
+            "at_limit",
+        )?;
+        b.build_conditional_branch(at_limit, too_long, grow)?;
+
+        b.position_at_end(too_long);
+        self.call_void(b, self.free, &[c_path.into()])?;
+        self.call_void(b, self.free, &[buf_value.into()])?;
+        self.return_status(b, self.constant(HOST_LIMIT))?;
+
+        b.position_at_end(grow);
+        self.call_void(b, self.free, &[buf_value.into()])?;
+        let next_cap = b.build_int_mul(cap_value, size.const_int(2, false), "next_cap")?;
+        let next_buf = self
+            .call(b, self.malloc, &[next_cap.into()], "next_buf")?
+            .into_pointer_value();
+        buf.add_incoming(&[(&next_buf, grow)]);
+        cap.add_incoming(&[(&next_cap, grow)]);
+        b.build_conditional_branch(
+            b.build_is_null(next_buf, "grow_null")?,
+            no_grow_buffer,
+            loop_head,
+        )?;
+
+        b.position_at_end(no_grow_buffer);
+        self.call_void(b, self.free, &[c_path.into()])?;
+        self.return_status(b, self.constant(ALLOCATION_FAILED))?;
+
+        b.position_at_end(succeeded);
+        self.call_void(b, self.free, &[c_path.into()])?;
+        self.return_buffer_handle(b, function, buf_value, count)?;
+
+        b.position_at_end(out_of_memory);
+        self.return_status(b, self.constant(ALLOCATION_FAILED))?;
+        Ok(function)
+    }
 }

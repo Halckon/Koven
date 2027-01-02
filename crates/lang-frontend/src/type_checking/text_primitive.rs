@@ -171,6 +171,8 @@ pub enum FileOperation {
     Close,
     /// SPEC-1594：`fileSourceOpen(path)` 以只读方式打开（目录在返回前拒绝），返回非负描述符或负分类码。
     SourceOpen,
+    /// SYS-OTHER：`fileReadLink(path)` 读取符号链接的原始目标路径到与 `Load` 同布局的句柄，失败返回负分类码。
+    ReadLink,
     /// SPEC-1594：`fileSourceRead(handle, maxBytes)` 共享借用凭据，一次宿主读取（EINTR 重试）到与 `Load`
     /// 相同布局的句柄；EOF 返回 -7，失败返回负分类码。调用方保证 `maxBytes > 0`。
     SourceRead,
@@ -202,7 +204,7 @@ pub enum FileOperation {
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -222,6 +224,7 @@ impl FileOperation {
         Self::SinkWrite,
         Self::Close,
         Self::SourceOpen,
+        Self::ReadLink,
         Self::SourceRead,
         Self::StdinReadBytes,
         Self::StreamInfo,
@@ -257,6 +260,7 @@ impl FileOperation {
             Self::SinkWrite => "fileSinkWrite",
             Self::Close => "fileClose",
             Self::SourceOpen => "fileSourceOpen",
+            Self::ReadLink => "fileReadLink",
             Self::SourceRead => "fileSourceRead",
             Self::StdinReadBytes => "stdinReadBytes",
             Self::StreamInfo => "streamInfo",
@@ -380,9 +384,11 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::Adopt) => (&[B(Long)], FileHandle),
             Self::File(FileOperation::SinkWrite) => (&[FileHandle, Bytes], B(Int)),
             Self::File(FileOperation::Close) => (&[FileHandle], B(Int)),
-            Self::File(FileOperation::SourceOpen | FileOperation::EnvironmentRead) => {
-                (&[B(String)], B(Long))
-            }
+            Self::File(
+                FileOperation::SourceOpen
+                | FileOperation::ReadLink
+                | FileOperation::EnvironmentRead,
+            ) => (&[B(String)], B(Long)),
             Self::File(FileOperation::SourceRead) => (&[FileHandle, B(Int)], B(Long)),
             Self::File(
                 FileOperation::StdinReadBytes

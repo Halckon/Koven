@@ -89,6 +89,10 @@ pub(crate) enum FileCall<L, V> {
     SourceOpen {
         path: L,
     },
+    /// SYS-OTHER：`fileReadLink(path)`：读取符号链接原始目标到同布局句柄，失败返回负分类码。
+    ReadLink {
+        path: L,
+    },
     /// SPEC-1594：`fileSourceRead(handle, maxBytes)`：借用凭据读一次到同布局句柄，EOF 为 -7。
     SourceRead {
         handle: L,
@@ -210,6 +214,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 handle: value(handle)?,
             },
             Self::SourceOpen { path } => FileCall::SourceOpen { path: loan(path)? },
+            Self::ReadLink { path } => FileCall::ReadLink { path: loan(path)? },
             Self::SourceRead { handle, limit } => FileCall::SourceRead {
                 handle: loan(handle)?,
                 limit: value(limit)?,
@@ -258,6 +263,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::DirectoryLoad { path, .. }
             | Self::SinkOpen { path, .. }
             | Self::SourceOpen { path }
+            | Self::ReadLink { path }
             | Self::Metadata { path, .. }
             | Self::DirectoryCreate { path, .. }
             | Self::EnvironmentRead { name: path } => Some(path),
@@ -330,6 +336,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::DirectorySync { .. }
             | Self::SinkWrite { .. }
             | Self::SourceOpen { .. }
+            | Self::ReadLink { .. }
             | Self::HandleMetadata { .. }
             | Self::EnvironmentRead { .. } => Vec::new(),
         }
@@ -357,6 +364,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::SinkWrite { .. } => "file.sink_write ",
             Self::Close { .. } => "file.close ",
             Self::SourceOpen { .. } => "file.source_open ",
+            Self::ReadLink { .. } => "file.read_link ",
             Self::SourceRead { .. } => "file.source_read ",
             Self::StdinReadBytes { .. } => "file.stdin_read_bytes ",
             Self::StreamInfo { .. } => "file.stream_info ",
@@ -387,6 +395,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 | Self::TimeWallNanos { .. }
                 | Self::SinkOpen { .. }
                 | Self::SourceOpen { .. }
+                | Self::ReadLink { .. }
                 | Self::SourceRead { .. }
                 | Self::StdinReadBytes { .. }
                 | Self::StreamInfo { .. }

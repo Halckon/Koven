@@ -141,6 +141,13 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     vec![view.bytes().into(), view.length().into()],
                 )
             }
+            FileCall::ReadLink { path } => {
+                let view = self.string_view(EntityId::Loan(path))?;
+                (
+                    files.read_link,
+                    vec![view.bytes().into(), view.length().into()],
+                )
+            }
             FileCall::SourceRead { handle, limit } => {
                 let descriptor = self.loaned_descriptor(handle, &name)?;
                 (
@@ -219,6 +226,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 | FileCall::DirectoryLoad { .. }
                 | FileCall::SinkOpen { .. }
                 | FileCall::SourceOpen { .. }
+                | FileCall::ReadLink { .. }
                 | FileCall::SourceRead { .. }
                 | FileCall::StdinReadBytes { .. }
                 | FileCall::StreamInfo { .. }

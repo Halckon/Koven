@@ -124,6 +124,7 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
         "fileClose",
         // SPEC-1594：读流、标准流原始字节与宿主信息的六个原语。
         "fileSourceOpen",
+        "fileReadLink",
         "fileSourceRead",
         "stdinReadBytes",
         "streamInfo",
