@@ -344,6 +344,8 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::StreamInfo
                     | FileOperation::StreamIsTerminal
                     | FileOperation::StreamTerminalSize
+                    | FileOperation::StreamRawEnter
+                    | FileOperation::StreamRawRestore
                     | FileOperation::EnvironmentRead
                     | FileOperation::Metadata
                     | FileOperation::HandleMetadata
@@ -447,6 +449,8 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         FileOperation::StreamInfo,
         FileOperation::StreamIsTerminal,
         FileOperation::StreamTerminalSize,
+        FileOperation::StreamRawEnter,
+        FileOperation::StreamRawRestore,
         FileOperation::EnvironmentRead,
         // SPEC-1595：元数据与目录创建原语同样追加在末尾。
         FileOperation::Metadata,

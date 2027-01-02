@@ -141,3 +141,174 @@ fn terminal_size_handles_pipe_closed_and_pty_in_both_entries() {
         );
     }
 }
+
+const RAW_MODE_PROGRAM: &str = r#"
+import koven.io.IoError
+import koven.io.IoErrorKind
+import koven.io.IoErrorReason
+import koven.io.stdin
+
+fun kindName(kind: IoErrorKind): String = when (kind) {
+    IoErrorKind.InvalidInput -> "InvalidInput"
+    IoErrorKind.NotFound -> "NotFound"
+    IoErrorKind.PermissionDenied -> "PermissionDenied"
+    IoErrorKind.InvalidEncoding -> "InvalidEncoding"
+    IoErrorKind.LimitExceeded -> "LimitExceeded"
+    IoErrorKind.Interrupted -> "Interrupted"
+    IoErrorKind.Other -> "Other"
+}
+
+fun reasonName(reason: IoErrorReason): String = when (reason) {
+    IoErrorReason.Unspecified -> "Unspecified"
+    IoErrorReason.NotFound -> "NotFound"
+    IoErrorReason.NotADirectory -> "NotADirectory"
+    IoErrorReason.LinkLoop -> "LinkLoop"
+    IoErrorReason.NameTooLong -> "NameTooLong"
+    IoErrorReason.WouldBlock -> "WouldBlock"
+    IoErrorReason.BadHandle -> "BadHandle"
+}
+
+fun main() {
+    val result = stdin.withRawMode({
+        println("in_raw")
+        val chunk = stdin.readBytes(1)
+        when (chunk) {
+            is Ok -> {
+                val bytes = chunk.success
+                if (bytes == null || bytes.size != 1) { -1 } else { bytes[0].toInt() }
+            }
+            is Err -> -2
+        }
+    })
+    when (result) {
+        is Ok -> println("done " + result.success.toString())
+        is Err -> println(result.error.operation + " " + kindName(result.error.kind) + " " + reasonName(result.error.reason))
+    }
+}
+"#;
+
+fn get_termios(fd: std::os::fd::RawFd) -> libc::termios {
+    let mut termios = std::mem::MaybeUninit::<libc::termios>::zeroed();
+    let rc = unsafe { libc::tcgetattr(fd, termios.as_mut_ptr()) };
+    assert_eq!(rc, 0, "tcgetattr failed");
+    unsafe { termios.assume_init() }
+}
+
+#[test]
+fn raw_mode_handles_non_tty_closed_and_pty_restore_in_both_entries() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::fd::AsRawFd;
+
+    let directory = TestDirectory::create();
+    let entries = build_both_entries(&directory, RAW_MODE_PROGRAM);
+    for (label, executable) in &entries {
+        // 1. /dev/null -> InvalidInput
+        let out = Command::new(executable)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{label}: {out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "stdin.withRawMode InvalidInput Unspecified\n",
+            "{label}"
+        );
+
+        // 2. Closed stdin -> Other BadHandle
+        let mut cmd = Command::new(executable);
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::close(0);
+                Ok(())
+            });
+        }
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{label}: {out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "stdin.withRawMode Other BadHandle\n",
+            "{label}"
+        );
+
+        // 3. Real PTY: verify raw mode disables ECHO/ICANON, delivers single byte without newline,
+        // and restores exact original termios flags on return.
+        let (master, slave) = open_pty(24, 80);
+        let before = get_termios(slave.as_raw_fd());
+        let slave_dup = slave.try_clone().unwrap();
+        let mut child = Command::new(executable)
+            .stdin(Stdio::from(fs::File::from(slave_dup)))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line, "in_raw\n", "{label}");
+
+        let during = get_termios(slave.as_raw_fd());
+        assert_eq!(
+            during.c_lflag & (libc::ECHO | libc::ICANON),
+            0,
+            "{label}: expected ECHO and ICANON cleared in raw mode"
+        );
+
+        let mut master_file = fs::File::from(master);
+        master_file.write_all(b"x").unwrap();
+        master_file.flush().unwrap();
+
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line, "done 120\n", "{label}");
+
+        let status = child.wait().unwrap();
+        assert_eq!(status.code(), Some(0), "{label}");
+
+        let after = get_termios(slave.as_raw_fd());
+        // Darwin sets the transient kernel state bit PENDIN (0x20000000) in c_lflag
+        // when restoring termios on a PTY with pending input state.
+        let lflag_mask = !libc::PENDIN;
+        assert_eq!(
+            after.c_lflag & lflag_mask,
+            before.c_lflag & lflag_mask,
+            "{label}: c_lflag not restored"
+        );
+        assert_eq!(
+            after.c_iflag, before.c_iflag,
+            "{label}: c_iflag not restored"
+        );
+        assert_eq!(
+            after.c_oflag, before.c_oflag,
+            "{label}: c_oflag not restored"
+        );
+        assert_eq!(
+            after.c_cflag, before.c_cflag,
+            "{label}: c_cflag not restored"
+        );
+    }
+}
+
+#[test]
+fn raw_mode_primitives_are_private_to_the_standard_library() {
+    use super::run;
+    use std::ffi::OsStr;
+
+    let directory = TestDirectory::create();
+    for (name, call) in [
+        ("private_raw_enter.ko", "streamRawEnter(0)"),
+        ("private_raw_restore.ko", "streamRawRestore(0, 0L)"),
+    ] {
+        let source = directory.join(name);
+        fs::write(
+            &source,
+            format!("import koven.io.stdin\nfun main(): Unit {{ val r = {call} }}\n"),
+        )
+        .unwrap();
+        let checked = run([OsStr::new("check"), source.as_os_str()]);
+        let stderr = String::from_utf8_lossy(&checked.stderr);
+        assert_eq!(checked.status.code(), Some(1), "{name}: {checked:?}");
+        assert!(stderr.contains("error[L0164]"), "{name}: {stderr}");
+    }
+}

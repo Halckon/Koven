@@ -108,6 +108,7 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
             | FileOperation::StdinReadBytes
             | FileOperation::StreamInfo
             | FileOperation::StreamTerminalSize
+            | FileOperation::StreamRawEnter
             | FileOperation::EnvironmentRead
             // SPEC-1595：两个元数据原语同样产出打包句柄。
             | FileOperation::Metadata

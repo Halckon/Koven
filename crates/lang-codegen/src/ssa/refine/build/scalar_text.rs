@@ -712,6 +712,13 @@ impl Builder<'_, '_> {
             (FileOperation::StreamTerminalSize, [stream]) => FileCall::StreamTerminalSize {
                 stream: self.text_index_slot(*stream, span)?,
             },
+            (FileOperation::StreamRawEnter, [stream]) => FileCall::StreamRawEnter {
+                stream: self.text_index_slot(*stream, span)?,
+            },
+            (FileOperation::StreamRawRestore, [stream, saved]) => FileCall::StreamRawRestore {
+                stream: self.text_index_slot(*stream, span)?,
+                saved: self.text_index_slot(*saved, span)?,
+            },
             (FileOperation::StreamWaitReadable, [stream]) => FileCall::StreamWaitReadable {
                 stream: self.text_index_slot(*stream, span)?,
             },

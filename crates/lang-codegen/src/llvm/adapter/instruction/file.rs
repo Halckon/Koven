@@ -166,6 +166,16 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 files.stream_terminal_size,
                 vec![self.int_value(stream)?.into()],
             ),
+            FileCall::StreamRawEnter { stream } => {
+                (files.stream_raw_enter, vec![self.int_value(stream)?.into()])
+            }
+            FileCall::StreamRawRestore { stream, saved } => (
+                files.stream_raw_restore,
+                vec![
+                    self.int_value(stream)?.into(),
+                    self.int_value(saved)?.into(),
+                ],
+            ),
             FileCall::StreamWaitReadable { stream } => (
                 files.stream_wait_readable,
                 vec![self.int_value(stream)?.into()],
@@ -226,6 +236,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 | FileCall::SourceRead { .. }
                 | FileCall::StdinReadBytes { .. }
                 | FileCall::StreamInfo { .. }
+                | FileCall::StreamRawEnter { .. }
                 | FileCall::EnvironmentRead { .. }
                 | FileCall::Metadata { .. }
                 | FileCall::HandleMetadata { .. }

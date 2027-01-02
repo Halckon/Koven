@@ -446,6 +446,24 @@ public object stdin {
         val columns = (packed % 4294967296L).toInt()
         return Ok(TerminalSize(rows, columns))
     }
+
+    // SYS-TERM 第 2 步：在作用域内将 stdin 切换为原始模式（cfmakeraw 语义），
+    // 回调返回后立即恢复原 termios；非终端返回 InvalidInput，关闭的 fd 返回 Other/BadHandle。
+    public fun <T> withRawMode(block: () -> T): Result<T, IoError> {
+        val saved = streamRawEnter(0)
+        if (saved == -10L) {
+            return Err(IoError(IoErrorKind.InvalidInput, "stdin.withRawMode", null, "standard input is not a terminal", IoErrorReason.Unspecified))
+        }
+        if (saved < 0L) {
+            return Err(IoError(IoErrorKind.Other, "stdin.withRawMode", null, "could not enter raw mode", hostReason(saved.toInt())))
+        }
+        val value = block()
+        val restore = streamRawRestore(0, saved)
+        if (restore < 0) {
+            return Err(IoError(IoErrorKind.Other, "stdin.withRawMode", null, "could not restore terminal mode", hostReason(restore)))
+        }
+        return Ok(value)
+    }
 }
 
 public enum class DirectoryEntryKind {
