@@ -4,6 +4,8 @@
 mod cb_helpers;
 #[path = "c_library_lowering_helpers.rs"]
 mod helpers;
+#[path = "c_library_lowering_inout_str.rs"]
+mod inout_str_helpers;
 #[path = "c_library_lowering_out.rs"]
 mod out_helpers;
 #[path = "c_library_lowering_pod.rs"]
