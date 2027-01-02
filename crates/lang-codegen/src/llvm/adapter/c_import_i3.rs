@@ -176,7 +176,8 @@ pub(super) fn validate_i3_plan(fns: &[CImportI3FnPlan]) -> Result<(), CImportI3E
             };
             let valid_sig = release_fn.ret == CImportI2Return::Void
                 && release_fn.params.len() == 1
-                && matches!(release_fn.params[0].kind, CImportI2Param::OpaqueMutPtr);
+                && matches!(release_fn.params[0].kind, CImportI2Param::OpaqueMutPtr)
+                && !release_fn.params[0].retained_after_call;
             if !valid_sig {
                 return Err(CImportI3Error::InvalidReleaseSignature {
                     symbol: item.symbol_name.clone(),

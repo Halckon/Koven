@@ -129,6 +129,37 @@ fn i3_plan_gate_rejects_const_and_multi_param_releasers() {
         })
     );
     assert!(emit_c_import_i3_ir(target, &self_rel).is_err());
+
+    // Releaser claiming to retain its freed pointer after call must be rejected (UAF contract).
+    let retaining_rel = vec![
+        CImportI3FnPlan {
+            symbol_name: "c_i3_alloc_ret_rel".to_owned(),
+            params: vec![],
+            ret: CImportI2Return::OpaquePtr,
+            ret_ownership: CImportI3ReturnOwnership::OwnedByCAllocator {
+                release_symbol: "c_i3_free_retains".to_owned(),
+            },
+        },
+        CImportI3FnPlan {
+            symbol_name: "c_i3_free_retains".to_owned(),
+            params: vec![CImportI3ParamSpec {
+                kind: CImportI2Param::OpaqueMutPtr,
+                nullable: true,
+                retained_after_call: true,
+                explicit_raw_ptr: true,
+            }],
+            ret: CImportI2Return::Void,
+            ret_ownership: CImportI3ReturnOwnership::None,
+        },
+    ];
+    assert_eq!(
+        validate_i3_plan(&retaining_rel),
+        Err(CImportI3Error::InvalidReleaseSignature {
+            symbol: "c_i3_alloc_ret_rel".to_owned(),
+            release_symbol: "c_i3_free_retains".to_owned(),
+        })
+    );
+    assert!(emit_c_import_i3_ir(target, &retaining_rel).is_err());
 }
 
 #[test]
