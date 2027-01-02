@@ -1,6 +1,10 @@
 //! End-to-end CLI tests for multi-alias C exports, multi-project static library
 //! co-linking under C11 & C++17, executable zero-regression, and non-function export rejections.
 
+#[path = "support/c_library.rs"]
+mod c_library_support;
+
+use c_library_support::exported_global_symbols;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -62,31 +66,7 @@ fn write_file(path: &Path, content: &str) {
 }
 
 fn defined_global_text_symbols(binary: &Path) -> Vec<String> {
-    let nm = Command::new("nm")
-        .args(["-gU", binary.to_str().unwrap()])
-        .output()
-        .expect("run nm -gU");
-    assert!(
-        nm.status.success(),
-        "nm -gU failed:\n{}",
-        String::from_utf8_lossy(&nm.stderr)
-    );
-    let mut symbols: Vec<String> = String::from_utf8_lossy(&nm.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.split_whitespace();
-            let first = parts.next()?;
-            let second = parts.next()?;
-            let third = parts.next()?;
-            if second == "T" || first == "T" {
-                Some(third.trim_start_matches('_').to_owned())
-            } else {
-                None
-            }
-        })
-        .collect();
-    symbols.sort();
-    symbols
+    exported_global_symbols(binary).into_iter().collect()
 }
 
 #[test]
