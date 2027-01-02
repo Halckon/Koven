@@ -1,6 +1,6 @@
-# ADR-0055：Koven 调用 C ABI 导入路线（I0 / FF0 合同与 I1 私有原型）
+# ADR-0055：Koven 调用 C ABI 导入路线（I0 / FF0 合同与 I1/I2 私有原型）
 
-> **性质**：架构决策记录 · **状态**：proposed · **读取时机**：评估 Koven 主动调用外部 C 函数（FF0–FF4）、复用 `CCallSitePlan` / `ReverseImport` 或设计 I1/FF1 边界时 · **唯一真源**：本 ADR 记录 I0/FF0 的 J22 合同复审、现有代码缺口对账与 I1 私有标量后端原型边界；不启用任何 V1 公开 `extern` / `RawPtr` / `unsafe` 语法
+> **性质**：架构决策记录 · **状态**：proposed · **读取时机**：评估 Koven 主动调用外部 C 函数（FF0–FF4）、复用 `CCallSitePlan` / `ReverseImport` 或设计 I1/I2/FF1 边界时 · **唯一真源**：本 ADR 记录 I0/FF0 的 J22 合同复审、现有代码缺口对账与 I1/I2 私有后端原型边界；不启用任何 V1 公开 `extern` / `RawPtr` / `unsafe` 语法
 
 ## 状态
 
@@ -35,12 +35,12 @@ Koven 的 **C ABI 库导出线**（ADR-0052）已覆盖 `.a` / `.dylib` / `.so` 
 
 ### 2. `CCallSitePlan` / `ReverseImport` 复用与缺口对账
 
-| 层面 | 当前已有（可复用） | 距 I2 / FF1 的真实缺口 |
+| 层面 | 当前已有（可复用） | 距 FF1 的真实缺口 |
 | --- | --- | --- |
-| ABI 分类与属性 | `CTarget`、`CScalarType`（12 标量）、`CArgExtension`（`signext`/`zeroext`）、`CFnAbiPlan::call_site_plan(CCallDirection::ReverseImport)` | 尚无独立于 `CFnAbiPlan`（内部 `FunctionId` 绑定）的纯导入声明模型；非标量导入所有权规则不可直接照搬导出 wrapper（例如 C 返回的指针不自动具备 `Counter_free` 语义）。 |
-| 符号与链接 | `validate_c_export_symbol_name`（非法标识符/关键字/保留前缀校验） | 尚无 `project.toml` 声明式外部链接输入（静态/动态库、系统库、目标平台 source-set 筛选）及链接阶段结构化缺失符号诊断。 |
-| 权限与安全边界 | 无 | 依赖 Evolution U0/U1/AT1：特权包 gating、`unsafe` 块、`RawPtr` 地址来源与存活 loan 冲突检查。 |
-| 私有后端调用点 | I1 原型（`c_import_i1.rs`，仅 `#[cfg(test)]`）验证真实 LLVM `declare` + `call` + C11 对象实链；`c_abi_import.rs` 提供独立于 `FunctionId` 的纯 `CImportFnPlan` / `CImportPlan` 与 `CImportLinkError`（兼容 macOS ld64 多行与 GNU ld 单行缺符号解析）；双目标 `emit_c_import_i1_ir` 已校验 `x86_64-unknown-linux-gnu` / `aarch64-apple-darwin` 上的 `signext`/`zeroext` 属性 | 仅覆盖无参/`Unit` 与 12 标量直接值参/返回；不包含聚合、字符串、`RawPtr`、回调、可变参数或闭包。 |
+| ABI 分类与属性 | `CTarget`、`CScalarType`（12 标量）、`CArgExtension`（`signext`/`zeroext`）、`CFnAbiPlan::call_site_plan(CCallDirection::ReverseImport)`；`c_abi_import.rs` 提供独立于 `FunctionId` 的纯 `CImportFnPlan` / `CImportPlan` | 非标量导入所有权规则（如 C 返回指针的释放策略）尚未上升到公开语言类型系统；不包含可变参数（variadic）或按值大结构体传递。 |
+| 符号与链接 | `validate_c_export_symbol_name`、`CImportLinkError`（兼容 macOS ld64 多行与 GNU ld 单行缺符号解析）、`CLinkInput` / `render_c_import_linker_args`（目标筛选、去重、防 flag 注入） | 尚无 `project.toml` 声明式外部链接输入与 CLI 链接管线集成。 |
+| 权限与安全边界 | `#[cfg(test)]` 独立契约模型（J22 第 3 条无捕获回调校验、第 4 条显式 C 字符串边界、`validate_borrowed_ptr_call` aliasing/null/overflow/留存模型）；**尚未接入** I2 声明验证或发射调用 | 依赖 Evolution U0/U1/AT1：特权包 gating、`unsafe` 块、统一 `RawPtr` 计划凭据与拒绝路径、存活 loan 冲突检查。 |
+| 私有后端调用点 | I1（`c_import_i1*.rs`）与 I2（`c_import_i2*.rs`）原型（均仅 `#[cfg(test)]`）已验证 LLVM `declare` + `call`、双目标 IR、C11/C++17 对象、`.a` / `.dylib`/`.so` + `rpath`、借用指针、显式 C 字符串、不透明指针、`(fn_ptr, void *user_data)` 回调与重入、POD 结构体布局与借用切片 `(NULL, 0)` | 仅为私有后端测试证据，未接通 Koven 前端语法、类型检查或 SSA verifier。 |
 
 ### 3. I1 私有后端原型边界
 
@@ -51,12 +51,32 @@ I1 严格限定为**私有后端证据**（不改 parser、类型检查、SSA ve
 - 在双目标规则（`x86_64-unknown-linux-gnu`、`aarch64-apple-darwin`）下通过 `emit_c_import_i1_ir` 验证 `signext` / `zeroext` 属性；
 - 通过真实 LLVM 对象发射与 `cc -std=c11` 独立编译的 C fixture 链接执行（含全部 12 种标量的极值往返：`INT8_MIN/MAX`、`UINT8_MAX`、`INT16_MIN/MAX`、`UINT16_MAX`、`INT32_MIN/MAX`、`UINT32_MAX`、`INT64_MIN/MAX`、`UINT64_MAX`、`FLT_MIN`、`DBL_MAX`、`0x10FFFF`），并验证结构化缺失符号诊断 `CImportLinkError`。
 
-### 4. 已验证回执（仅 macOS arm64 宿主与双目标 IR；Linux ELF 步骤已接入 CI）
+### 4. I2 私有后端原型边界（`c_import_i2.rs`，仅 `#[cfg(test)]`）
 
-- `cargo test -p lang-codegen --lib c_import_i1`：11/11 通过（含 `c_import_plan_validates_target_duplicates_reserved_symbols_and_linker_stderr`、`i1_cross_target_ir_emits_exact_signext_and_zeroext_attributes`、`i1_all_twelve_scalars_extreme_value_round_trip`、`i1_end_to_end_links_and_calls_c11_scalar_fixture_and_reports_missing_symbol`、`c_import_link_inputs_filter_target_dedup_and_reject_flag_injection`、`i1_register_stack_spill_and_cpp17_extern_c_fixture_round_trip`、`explicit_c_string_boundary_rejects_interior_nul_null_unterminated_and_invalid_utf8`、`i1_links_against_prebuilt_static_archive_via_render_c_import_linker_args`、`i1_links_against_shared_library_with_rpath_from_different_cwd`、`j22_rule3_captureless_callback_contract_rejects_captures_and_missing_user_data`）。
+在保留 I1 纯标量边界不变的前提下，I2 原型进一步验证非标量借用与回调调用约定（同样**不修改** V1 parser/frontend/verifier/Guide/`X10`）：
+
+- 借用标量指针（`const T *` / `T *`）：仅在调用期间有效，实测读取与原地写回；
+- 显式 C 字符串（`const char *`）与不透明指针返回（`void *`）：不自动假定 Koven `free` 语义；
+- 无捕获回调（`CallbackWithUserData`）：强制以 `(fn_ptr, void *user_data)` 成对降级，符合 J22 第 3 条。
+
+### 5. 已验证回执（仅 macOS arm64 宿主与双目标 IR；Linux ELF 待堆叠 PR CI 实跑）
+
+- `cargo test -p lang-codegen --lib c_import_i`：**19/19** 通过（I1 11 项 + I2 8 项；I1/I2 已复用共享的 `apply_ext_attr` / `apply_ext_attr_to_call_site`，并在双目标实际 `call` 指令上校验 `signext`/`zeroext` 参数与返回属性，含 `i8`/`i16`/`i1`）。
 - `cargo clippy -p lang-codegen --lib --tests -- -D warnings`：0 警告。
 - `python3 scripts/check_docs.py`：通过（编号为 ADR-0055，已避开 accepted ADR-0053）。
-- `.github/workflows/c-abi-linux-elf.yml`：已新增 `c_import_i1*.rs` 触发路径与 `cargo test --locked -p lang-codegen --lib c_import_i1` Linux ELF 步骤，并在动态符号白名单中仅排除版本节点 `A KOVEN_ABI_0_1`。
+- `.github/workflows/c-abi-linux-elf.yml`：已覆盖 `c_import_i*.rs` 触发路径、`feature/c-abi-import-*` 堆叠 PR 目标分支与 `cargo test --locked -p lang-codegen --lib c_import_i` 步骤，并在动态符号白名单中仅排除版本节点 `A KOVEN_ABI_0_1`；**尚未在 Linux ELF runner 取得本 HEAD 的通过回执**。
+
+### 6. FF0–FF1 缺口与验收清单
+
+| 验收项 | 当前状态 | 现有证据（仅 `#[cfg(test)]`） | 进入 FF1 前的剩余阻塞项 |
+| --- | --- | --- | --- |
+| J22 #1：外部调用一律 `unsafe` | 未实现（前端未开） | 文档合同（§1） | U0/U1/AT1：`unsafe` 块、特权包 gating 与 verifier 检查 |
+| J22 #2：借用指针仅调用期有效、留存须显式 `RawPtr` | 后端调用已测；契约校验为独立模型 | `c_import_i2_tests.rs`、`c_import_i2_pod_tests.rs`；`c_import_i2_interop_tests.rs` 中的 `validate_borrowed_ptr_call` 为独立契约模型（未接入 I2 声明验证或发射） | 前端 `RawPtr` 类型、统一计划凭据与拒绝路径、borrow/loan 冲突检查 |
+| J22 #3：无捕获 C 回调 + 显式 `void *user_data` | 后端原型已验证 | `c_import_i1_boundary_tests.rs`、`c_import_i2_tests.rs`、`c_import_i2_edge_tests.rs`、`c_import_i2_interop_tests.rs` | 前端闭包捕获检查与 C ABI 函数指针类型语法 |
+| J22 #4：`String` / C 字符串显式转换 | 后端原型已验证 | `c_abi_import_cstr.rs`、`c_import_i1_boundary_tests.rs`（拒绝内部 `\0`、`NULL`、未终止与非法 UTF-8） | 公开标准库显式转换 API |
+| J22 #5：`abort` 跨 C 帧直接终止不展开 | 宿主已验证 | `c_import_i2_edge_tests.rs`（`SIGABRT` 无展开） | 需 Linux ELF CI 实跑确认（已接入 workflow） |
+| 链接输入与缺失符号诊断 | 纯后端模块已验证 | `c_abi_import.rs`、`c_abi_import_link.rs`、`c_import_i1_abi_tests.rs`、`c_import_i1_boundary_tests.rs` | `project.toml` 声明式配置与 CLI 链接器接入 |
+| 公开语法与排期边界 | 保持冻结 | 无 parser/verifier/Guide/`X10` 改动 | 需单独裁决 `X10`（当前 `priority=v2 / status=deferred`） |
 
 ## 替代方案
 

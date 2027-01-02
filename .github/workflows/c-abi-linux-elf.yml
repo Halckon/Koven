@@ -4,9 +4,10 @@ on:
   pull_request:
     branches:
       - main
+      - 'feature/c-abi-import-*'
     paths:
       - 'crates/lang-codegen/src/c_abi*.rs'
-      - 'crates/lang-codegen/src/llvm/adapter/c_import_i1*.rs'
+      - 'crates/lang-codegen/src/llvm/adapter/c_import_i*.rs'
       - 'crates/lang-codegen/src/llvm/adapter/c_library_*.rs'
       - 'crates/lang-codegen/src/llvm/adapter/module_lowering.rs'
       - 'crates/lang-codegen/src/llvm/runtime.rs'
@@ -23,7 +24,7 @@ on:
       - main
     paths:
       - 'crates/lang-codegen/src/c_abi*.rs'
-      - 'crates/lang-codegen/src/llvm/adapter/c_import_i1*.rs'
+      - 'crates/lang-codegen/src/llvm/adapter/c_import_i*.rs'
       - 'crates/lang-codegen/src/llvm/adapter/c_library_*.rs'
       - 'crates/lang-codegen/src/llvm/adapter/module_lowering.rs'
       - 'crates/lang-codegen/src/llvm/runtime.rs'
@@ -75,8 +76,8 @@ jobs:
           shared-key: ubuntu-26.04-x86_64-rust-1.96.0-llvm-21.1.8-${{ hashFiles('Cargo.lock', 'scripts/verify_ci_toolchain_image.sh') }}
       - name: Run lang-codegen C ABI unit tests
         run: cargo test --locked -p lang-codegen --lib c_abi
-      - name: Run lang-codegen I1 scalar C-import prototype tests on Linux ELF
-        run: cargo test --locked -p lang-codegen --lib c_import_i1
+      - name: Run lang-codegen I1/I2 C-import prototype tests on Linux ELF
+        run: cargo test --locked -p lang-codegen --lib c_import_i
       - name: Run all C library CLI integration tests on Linux ELF
         run: |
           set -euo pipefail

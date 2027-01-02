@@ -114,3 +114,55 @@ val Long.sign: Int get() = if (this < 0L) -1 else if (this > 0L) 1 else 0
 val Float.sign: Float get() = if (this > 0.0f) 1.0f else if (this < 0.0f) -1.0f else this
 
 val Double.sign: Double get() = if (this > 0.0) 1.0 else if (this < 0.0) -1.0 else this
+
+fun clamp(value: Int, minValue: Int, maxValue: Int): Int {
+    if (minValue > maxValue) {
+        error("clamp: minValue > maxValue")
+    }
+    if (value < minValue) {
+        return minValue
+    }
+    if (value > maxValue) {
+        return maxValue
+    }
+    return value
+}
+
+fun clamp(value: Long, minValue: Long, maxValue: Long): Long {
+    if (minValue > maxValue) {
+        error("clamp: minValue > maxValue")
+    }
+    if (value < minValue) {
+        return minValue
+    }
+    if (value > maxValue) {
+        return maxValue
+    }
+    return value
+}
+
+fun clamp(value: Float, minValue: Float, maxValue: Float): Float {
+    if (minValue > maxValue) {
+        error("clamp: minValue > maxValue")
+    }
+    if (value < minValue) {
+        return minValue
+    }
+    if (value > maxValue) {
+        return maxValue
+    }
+    return value
+}
+
+fun clamp(value: Double, minValue: Double, maxValue: Double): Double {
+    if (minValue > maxValue) {
+        error("clamp: minValue > maxValue")
+    }
+    if (value < minValue) {
+        return minValue
+    }
+    if (value > maxValue) {
+        return maxValue
+    }
+    return value
+}

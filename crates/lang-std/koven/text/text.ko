@@ -377,8 +377,20 @@ class StringBuilder(private var bytes: MutableList<UByte>) {
     inout fun append(value: ULong): Unit { this.append("${value}") }
     inout fun append(value: Float): Unit { this.append("${value}") }
     inout fun append(value: Double): Unit { this.append("${value}") }
+    inout fun append(value: Boolean): Unit { this.append("${value}") }
+
+    inout fun appendLine(): Unit { this.append("\n") }
+
+    inout fun appendLine(text: String): Unit {
+        this.append(text)
+        this.append("\n")
+    }
 
     borrow fun byteLength(): Int = this.bytes.size
+
+    borrow fun isEmpty(): Boolean = this.bytes.size == 0
+
+    borrow fun isNotEmpty(): Boolean = this.bytes.size != 0
 
     // 字段上的 MutableList.clear 尚未进入后端准入；整体替换为空缓冲，旧缓冲随即析构。
     inout fun clear(): Unit { this.bytes = MutableList<UByte>() }

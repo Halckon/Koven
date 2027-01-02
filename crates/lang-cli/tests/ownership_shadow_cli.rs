@@ -565,7 +565,7 @@ fn compare_user_copy_of_the_assertion_library(root: &str) {
     };
     let report = assert_only_report_added(&run(false), &run(true));
     assert!(
-        report.starts_with("ownership-shadow: functions=15 "),
+        report.starts_with("ownership-shadow: functions=23 "),
         "{root}: {report}"
     );
 }

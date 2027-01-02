@@ -479,11 +479,17 @@ fn i1_cross_target_ir_emits_exact_signext_and_zeroext_attributes() {
         );
         for expected in [
             "declare signext i8 @c_id_i8(i8 signext)",
+            "call signext i8 @c_id_i8(i8 signext",
             "declare zeroext i8 @c_id_u8(i8 zeroext)",
+            "call zeroext i8 @c_id_u8(i8 zeroext",
             "declare signext i16 @c_id_i16(i16 signext)",
+            "call signext i16 @c_id_i16(i16 signext",
             "declare zeroext i16 @c_id_u16(i16 zeroext)",
+            "call zeroext i16 @c_id_u16(i16 zeroext",
             "declare zeroext i1 @c_id_bool(i1 zeroext)",
+            "call zeroext i1 @c_id_bool(i1 zeroext",
             "declare i64 @c_id_i64(i64)",
+            "call i64 @c_id_i64(i64",
         ] {
             assert!(
                 ir.contains(expected),

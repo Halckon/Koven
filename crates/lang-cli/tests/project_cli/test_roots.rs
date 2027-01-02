@@ -464,3 +464,85 @@ fun testReuse(): Unit {
     assert_eq!(events[4]["outcome"], "passed");
     assert_eq!(events[5]["failed"], 4);
 }
+
+#[test]
+fn not_equals_and_default_bool_assertions_cover_pass_and_failure_messages() {
+    let project = TestProject::create("not-equals-assertions");
+    let manifest = test_manifest(&project);
+    project.write("src/App.ko", "internal fun value(): Int = 7");
+    project.write(
+        "tests/NotEquals.ko",
+        r#"
+import koven.test.assertNotEquals
+import koven.test.assertNotEqualValues
+import koven.test.assertTrue
+import koven.test.assertFalse
+
+fun testPass(): Unit {
+    assertNotEquals(1, 2)
+    assertNotEquals("a", "b")
+    assertNotEquals(10L, 20L)
+    assertNotEquals(true, false)
+    assertNotEquals('a', 'b')
+    assertTrue(true)
+    assertFalse(false)
+    assertNotEqualValues(1, value(), "must differ")
+}
+fun testIntEq(): Unit { assertNotEquals(7, value()) }
+fun testLongEq(): Unit { assertNotEquals(3L, 3L) }
+fun testStringEq(): Unit { assertNotEquals("same", "same") }
+fun testCharEq(): Unit { assertNotEquals('甲', '甲') }
+fun testBoolTrueEq(): Unit { assertNotEquals(true, true) }
+fun testBoolFalseEq(): Unit { assertNotEquals(false, false) }
+fun testDefaultTrue(): Unit { assertTrue(false) }
+fun testDefaultFalse(): Unit { assertFalse(true) }
+fun testValuesEq(): Unit { assertNotEqualValues(7, value(), "equal 7") }
+"#,
+    );
+    let output = run([
+        OsStr::new("--message-format=json"),
+        OsStr::new("test"),
+        OsStr::new("--project"),
+        manifest.as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let events: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    for (name, detail) in [
+        ("testIntEq", "unexpected equal Int: 7"),
+        ("testLongEq", "unexpected equal Long: 3"),
+        ("testStringEq", "unexpected equal String: same"),
+        ("testCharEq", "unexpected equal Char: 甲"),
+        ("testBoolTrueEq", "unexpected true"),
+        ("testBoolFalseEq", "unexpected false"),
+        ("testDefaultTrue", "expected true"),
+        ("testDefaultFalse", "expected false"),
+        ("testValuesEq", "equal 7"),
+    ] {
+        let event = events
+            .iter()
+            .find(|event| event["name"] == name)
+            .unwrap_or_else(|| panic!("{name}: {text}"));
+        assert_eq!(event["outcome"], "aborted", "{event}");
+        assert_eq!(event["signal"], libc::SIGABRT, "{event}");
+        assert!(
+            event["stderr"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("assertion failed: {detail}\n")),
+            "{event}"
+        );
+    }
+    let passed = events
+        .iter()
+        .find(|event| event["name"] == "testPass")
+        .unwrap();
+    assert_eq!(passed["outcome"], "passed", "{passed}");
+    let summary = events.last().unwrap();
+    assert_eq!(summary["passed"], 1);
+    assert_eq!(summary["failed"], 9);
+}

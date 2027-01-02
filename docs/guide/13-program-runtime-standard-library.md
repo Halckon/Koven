@@ -352,8 +352,9 @@ v1 的用户源码中没有 `unsafe`、`extern` 与裸指针；标准库如何�
 | `StringBuilder` 成员（v0.69） | 合同 |
 |---|---|
 | `append(text: String): Unit` | 追加 `text` 的全部 UTF-8 字节 |
-| `append(value: Char): Unit`、`append(value: Byte/Short/Int/Long/UByte/UShort/UInt/ULong/Float/Double): Unit` | 追加 `"${value}"` 的文本 |
-| `byteLength(): Int` | 当前内容的 UTF-8 字节数 |
+| `append(value: Boolean): Unit`、`append(value: Char): Unit`、`append(value: Byte/Short/Int/Long/UByte/UShort/UInt/ULong/Float/Double): Unit` | 追加 `"${value}"` 的文本 |
+| `appendLine(): Unit`、`appendLine(text: String): Unit` | 追加一个 ASCII LF，或先追加 `text` 再追加 LF |
+| `byteLength(): Int`、`isEmpty(): Boolean`、`isNotEmpty(): Boolean` | 当前内容的 UTF-8 字节数及判空／判非空 |
 | `clear(): Unit` | 清空内容，之后可继续追加 |
 | `toString(): String` | 返回当前内容的独立复制，之后的追加不影响已返回的 String |
 
@@ -478,6 +479,7 @@ Long 的十进制格式化复用既有 Display 合同，不新增竞争的格式
 | `abs(x)` | `Int`、`Long`、`Float`、`Double` 各一重载 | 整数在 `MIN_VALUE` 处按[整数溢出](04-expressions-operators.md#整数溢出与除零)规则 abort；浮点清除符号位，`abs(NaN)` 为 NaN |
 | `checkedAbs(x)` | `Int`、`Long` 各一重载，返回 `T?` | 结果可表示时返回该值，`MIN_VALUE` 返回 `null`，不 abort |
 | `min(a, b)` / `max(a, b)` | 同类型 `Int`、`Long`、`Float`、`Double` 各一重载 | 浮点任一操作数为 NaN 时结果为 NaN；`-0.0` 小于 `0.0` |
+| `clamp(value, minValue, maxValue)` | 同类型 `Int`、`Long`、`Float`、`Double` 各一重载 | `minValue > maxValue` 时显式 abort；浮点 `value` 为 `NaN` 时返回 `NaN`，任一界为 `NaN` 时对应 `<` / `>` 比较为 `false`（不以 `NaN` 替换 `value`） |
 | `sqrt(x)` | `Float`、`Double` | IEEE 754 正确舍入；负数（不含 `-0.0`）返回 NaN |
 | `floor(x)` / `ceil(x)` | `Float`、`Double` | 向负/正无穷取整，结果仍为浮点；NaN、无穷与 `±0.0` 原样返回 |
 | `round(x)` | `Float`、`Double` | 取最近整数，恰在两整数中间时取偶数（同 Kotlin `round`）；结果仍为浮点 |
@@ -532,7 +534,7 @@ Long 的十进制格式化复用既有 Display 合同，不新增竞争的格式
 
 `RoundingMode` 为 `Down`（向零）、`Up`（远离零）、`Floor`（向负无穷）、`Ceiling`（向正无穷）、`HalfUp`（恰半远离零）、`HalfEven`（恰半取偶数末位）与 `Unnecessary`（舍去部分非零时返回 Inexact）；舍去部分为零时不进位，恰半由两倍余数与除数精确比较判定。`MathError` 是实现 `Display` 的无载荷 enum class：`InvalidFormat`（`"invalid number format"`，含空串、只有符号、小数点缺一侧、空白、分组符、指数、`NaN`、`Infinity`）、`DivideByZero`（`"division by zero"`）、`InvalidScale`（`"invalid scale"`）、`Inexact`（`"rounding necessary"`）、`OutOfRange`（`"value out of range"`）与 `LimitExceeded`（`"number size limit exceeded"`）。
 
-资源上限：每个值的有效十进制位数不超过 100000，scale 在 0 至 100000。`fromParts`、`rescale`、`divide` 的 scale 实参越界为 InvalidScale；解析或乘法得到的 scale、任一结果的位数，以及 `divide` 放大后超过 200000 位的被除数或除数为 LimitExceeded。检查在分配结果前完成；分配失败仍按现行 Abort 合同终止。`==` 沿用 value class 的结构相等：`BigInt` 即数值相等，`BigDecimal` 同时比较 scale（`1.20 == 1.2` 为 false），按数值判等用 `compareTo`。不提供运算符、科学计数法、有效数字上下文、浮点转换与 128 位原生整数。
+资源上限：每个值的有效十进制位数不超过 100000，scale 在 0 至 100000。`BigDecimal.parse`、`fromParts`、`rescale`、`divide` 的 scale 越界为 InvalidScale；乘法得到的 scale、任一结果的位数，以及 `divide` 放大后超过 200000 位的被除数或除数为 LimitExceeded。检查在分配结果前完成；分配失败仍按现行 Abort 合同终止。`==` 沿用 value class 的结构相等：`BigInt` 即数值相等，`BigDecimal` 同时比较 scale（`1.20 == 1.2` 为 false），按数值判等用 `compareTo`。不提供运算符、科学计数法、有效数字上下文、浮点转换与 128 位原生整数。
 
 #### 时间与时长 `koven.time`
 
@@ -547,10 +549,10 @@ Long 的十进制格式化复用既有 Display 合同，不新增竞争的格式
 | `Duration.inWholeNanoseconds/inWholeMicroseconds/inWholeMilliseconds/inWholeSeconds/inWholeMinutes/inWholeHours/inWholeDays: Long` | 只读属性/方法，向零截断返回整数单位值 |
 | `Duration.plus(other: Duration): Duration`、`Duration.minus(other: Duration): Duration` | 纳秒加减，溢出 `Long` 范围 abort |
 | `Duration.compareTo(other: Duration): Int` | 返回 `-1`、`0`、`1` |
-| `Duration.isNegative(): Boolean`、`Duration.absoluteValue: Duration` | `absoluteValue` 在 `Long.MIN_VALUE` 纳秒处溢出 abort |
+| `Duration.isNegative(): Boolean`、`Duration.isZero(): Boolean`、`Duration.isPositive(): Boolean`、`Duration.negate(): Duration`、`Duration.absoluteValue: Duration` | `negate()` 与 `absoluteValue` 在 `Long.MIN_VALUE` 纳秒处溢出 abort |
 | `value class TimeMark`、`markNow(): TimeMark`、`TimeMark.elapsedNow(): Duration` | 单调时钟；同一进程内两次 `markNow()` 读数不回退；`elapsedNow()` 返回自标记起的非负时长（差值超 `Long` 纳秒上限时 abort）；构造器不向用户公开 |
 | `measureTime(block: () -> Unit): Duration` | `block` 为 Borrow 回调，同步调用一次并返回耗时（可变捕获回调受既有闭包边界约束） |
-| `value class Instant`、`systemNow(): Instant`、`Instant.epochSeconds: Long`、`Instant.nanosecondsOfSecond: Int` | 系统墙钟（自 Unix 纪元 1970-01-01T00:00:00Z 起，`0 <= nanosecondsOfSecond < 1_000_000_000`）；墙钟可随系统校时回退；`Instant` 不提供相减产生 `Duration`（墙钟不得用于超时）；构造器不向用户公开 |
+| `value class Instant`、`systemNow(): Instant`、`Instant.epochSeconds: Long`、`Instant.nanosecondsOfSecond: Int` | 系统墙钟（自 Unix 纪元 1970-01-01T00:00:00Z 起，`0 <= nanosecondsOfSecond < 1_000_000_000`）；墙钟可随系统校时回退；提供 `compareTo(other)`、`plus(duration)`、`minus(duration)` 与 `durationSince(earlier)`（先归一化秒差与纳秒差再做受检乘加，超出 `Long` 纳秒范围 abort；墙钟不得用于单调计时或超时）；构造器不向用户公开 |
 | `sleep(duration: Duration): Unit` | 非正时长立即返回；被宿主信号（EINTR）中断时继续睡足剩余单调时长；返回时单调时钟前进不少于 `duration` |
 
 时钟读取与 `sleep` 系统调用只经 runtime 平台适配层（不开放用户 FFI）。
@@ -770,9 +772,9 @@ kovenc [--message-format=human|json] test --workspace <project.toml> --member <n
 | 函数 | 合同 |
 |---|---|
 | `fail(message: String): Nothing` | 以 `assertion failed: ` 加 message 调用 error |
-| `assertTrue(condition: Boolean, message: String): Unit`、`assertFalse(condition: Boolean, message: String): Unit` | 条件与期望不符时调用 fail |
-| `assertEquals(expected: T, actual: T): Unit` | Int、Long、Boolean、Char、String 各一具体重载；不等时显示 expected 与 actual |
-| `fun <T : Equatable> assertEqualValues(expected: T, actual: T, message: String): Unit` | 值不等时以给定消息失败 |
+| `assertTrue(condition: Boolean, message: String): Unit`、`assertFalse(condition: Boolean, message: String): Unit`、`assertTrue(condition: Boolean): Unit`、`assertFalse(condition: Boolean): Unit` | 条件与期望不符时调用 fail；无消息重载使用 `"expected true"` / `"expected false"` |
+| `assertEquals(expected: T, actual: T): Unit`、`assertNotEquals(unexpected: T, actual: T): Unit` | Int、Long、Boolean、Char、String 各一具体重载；失败时显示 expected/unexpected 与 actual |
+| `fun <T : Equatable> assertEqualValues(expected: T, actual: T, message: String): Unit`、`fun <T : Equatable> assertNotEqualValues(unexpected: T, actual: T, message: String): Unit` | 相等性判定与预期不符时以给定消息失败 |
 | `fun <T : Display> assertDisplayEquals(expected: String, actual: T): Unit` | 比较显示文本，失配时显示期望文本与实际文本 |
 | `fun <T> assertNull(actual: T?): Unit` | 非空时调用 `fail("expected null")` |
 | `fun <T> assertNotNull(actual: T?): Unit` | 为空时调用 `fail("expected non-null")` |
