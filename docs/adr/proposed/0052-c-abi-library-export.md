@@ -300,3 +300,18 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - 新增 `crates/lang-cli/tests/c_library_v09_contract_cli.rs`（1 项端到端测试），在 C11 `-Wall -Wextra -Werror -Wpedantic` 下验证生成头文件中的可空切片回调契约注释（`Unicode`、`bool bytes must be 0/1` 与 `FlagChar`）及共享库往返；同时回归通过 `c_library_v08_callback_nullable_slice_cli` 与 `c_library_v08_combined_header_cpp17_cli`。
 3. **SSA 边界确认**：
    - `CallableView` 在 SSA verifier 中被显式禁止作为 `InlineNullable` 内部类型（`CallableViewSlotKind::NullableInner`），因此可空回调参数（`((...) -> ...)?`）在零前端/零 verifier 变更约束下不纳入 v0.9。
+
+---
+
+## C ABI v1.0 演进（进行中，零前端变更）
+
+基于 `feature/c-abi-v09`（`16c4ae596`）继续推进，v1.0 聚焦测试有效性加固、公共测试 helper 去重、`c_abi_classify.rs` 瘦身与 Linux ELF CI 门禁修复：
+
+1. **补齐 PR #1049 审阅的 3 项 P2 测试有效性修复（`0ebf3791c`）**：
+   - 补回此前未随 #1049 squash-merge 合入 `main` 的 `7e54bd2d8`：运行时中止断言校验 `SIGABRT` 与精确 `AbortMessage::Text` `stderr`（同步修复 `bad_utf8_cb` 未遵守两阶段 `cap=0` 探测协议导致的假阳性）；未对齐指针探测改为 `_Alignas(T)` 基址加确定偏移；跨 ELF/Mach-O 使用 `BTreeSet` 精确比对完整导出符号白名单。
+2. **抽取共享测试辅助模块（`0d9353599`）**：
+   - 新增 `crates/lang-cli/tests/support/c_library.rs`（`exported_global_symbols` + `assert_aborted_with`），将 `c_library_cli.rs` 与 7 个 `c_library_v08_*.rs` 切换复用（净减 247 行）。
+3. **Linux ELF CI 门禁修复（`098456311`）**：
+   - 同步 `.github/workflows/c-abi-linux-elf.yml` 修复（枚举 `--test c_library_*` 并断言每个目标均执行非零测试，消除此前 `--tests c_library_` 误按函数名过滤导致 13 个 v0.8 目标 `running 0 tests` 的问题）。
+4. **模块拆分（`bf7fe8a5c`）**：
+   - 将 `c_abi_classify.rs` 中的可空与非空切片参数分类逻辑统一抽离至 `crates/lang-codegen/src/c_abi_classify_slice.rs`（151 行），`c_abi_classify.rs` 收敛至 **698 行**（由 837 行下降）。
