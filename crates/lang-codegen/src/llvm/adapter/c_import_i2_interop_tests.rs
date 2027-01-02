@@ -62,6 +62,9 @@ enum PtrContractError {
     NullForNonNullable {
         slot: &'static str,
     },
+    AddressOverflow {
+        slot: &'static str,
+    },
     RetainedWithoutRawPtr {
         slot: &'static str,
     },
@@ -75,8 +78,8 @@ fn ranges_overlap(a: &BorrowedPtrArg, b: &BorrowedPtrArg) -> bool {
     if a.addr == 0 || b.addr == 0 || a.len_bytes == 0 || b.len_bytes == 0 {
         return false;
     }
-    let a_end = a.addr.saturating_add(a.len_bytes);
-    let b_end = b.addr.saturating_add(b.len_bytes);
+    let a_end = a.addr.checked_add(a.len_bytes).expect("validated range");
+    let b_end = b.addr.checked_add(b.len_bytes).expect("validated range");
     a.addr < b_end && b.addr < a_end
 }
 
@@ -84,6 +87,9 @@ fn validate_borrowed_ptr_call(args: &[BorrowedPtrArg]) -> Result<(), PtrContract
     for arg in args {
         if arg.addr == 0 && !(arg.allow_null_when_empty && arg.len_bytes == 0) {
             return Err(PtrContractError::NullForNonNullable { slot: arg.slot });
+        }
+        if arg.addr != 0 && arg.addr.checked_add(arg.len_bytes).is_none() {
+            return Err(PtrContractError::AddressOverflow { slot: arg.slot });
         }
         if arg.retained_after_call && !arg.explicit_raw_ptr {
             return Err(PtrContractError::RetainedWithoutRawPtr { slot: arg.slot });
@@ -233,6 +239,20 @@ fn i2_raw_ptr_aliasing_and_null_safety_contract_check() {
             explicit_raw_ptr: false,
         }]),
         Err(PtrContractError::RetainedWithoutRawPtr { slot: "saved" })
+    );
+
+    // Address-space wraparound is rejected instead of silently clamped.
+    assert_eq!(
+        validate_borrowed_ptr_call(&[BorrowedPtrArg {
+            slot: "overflow",
+            addr: usize::MAX - 4,
+            len_bytes: 16,
+            mutable: false,
+            allow_null_when_empty: false,
+            retained_after_call: false,
+            explicit_raw_ptr: false,
+        }]),
+        Err(PtrContractError::AddressOverflow { slot: "overflow" })
     );
 
     // Retained pointer explicitly typed as RawPtr is allowed by the contract gate.
