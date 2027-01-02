@@ -180,6 +180,8 @@ pub enum FileOperation {
     StreamInfo,
     /// SPEC-1594：`streamIsTerminal(stream)` 宿主 isatty，返回 1 或 0。
     StreamIsTerminal,
+    /// SYS-TERM：`streamTerminalSize(stream)` 宿主 ioctl(TIOCGWINSZ)，成功打包 (rows << 32) | cols，非终端返回 0，失败返回负分类码。
+    StreamTerminalSize,
     /// SPEC-1597：`streamWaitReadable(stream)` 对继承的标准流 poll(POLLIN) 直到可读、挂断或错误；
     /// 返回 0，poll 失败返回负分类码。只授权给 file 源。
     StreamWaitReadable,
@@ -202,7 +204,7 @@ pub enum FileOperation {
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -226,6 +228,7 @@ impl FileOperation {
         Self::StdinReadBytes,
         Self::StreamInfo,
         Self::StreamIsTerminal,
+        Self::StreamTerminalSize,
         Self::StreamWaitReadable,
         Self::EnvironmentRead,
         Self::Metadata,
@@ -261,6 +264,7 @@ impl FileOperation {
             Self::StdinReadBytes => "stdinReadBytes",
             Self::StreamInfo => "streamInfo",
             Self::StreamIsTerminal => "streamIsTerminal",
+            Self::StreamTerminalSize => "streamTerminalSize",
             Self::StreamWaitReadable => "streamWaitReadable",
             Self::EnvironmentRead => "environmentRead",
             Self::Metadata => "fileMetadata",
@@ -387,6 +391,7 @@ impl StandardPrimitiveKind {
             Self::File(
                 FileOperation::StdinReadBytes
                 | FileOperation::StreamInfo
+                | FileOperation::StreamTerminalSize
                 | FileOperation::ProcessInvocationName
                 | FileOperation::ProcessCurrentDirectory,
             ) => (&[B(Int)], B(Long)),
@@ -499,7 +504,11 @@ impl StandardPrimitiveKind {
                 | FileOperation::ProcessInvocationName
                 | FileOperation::ProcessCurrentDirectory,
             ) => environment.primitive_sources.environment == Some(source),
-            Self::File(FileOperation::StreamInfo | FileOperation::StreamIsTerminal) => {
+            Self::File(
+                FileOperation::StreamInfo
+                | FileOperation::StreamIsTerminal
+                | FileOperation::StreamTerminalSize,
+            ) => {
                 let sources = environment.primitive_sources;
                 [sources.file, sources.stdout, sources.stderr].contains(&Some(source))
             }

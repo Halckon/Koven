@@ -89,6 +89,7 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) read_chunk: FunctionValue<'ctx>,
     pub(in crate::llvm) stream_info: FunctionValue<'ctx>,
     pub(in crate::llvm) stream_is_terminal: FunctionValue<'ctx>,
+    pub(in crate::llvm) stream_terminal_size: FunctionValue<'ctx>,
     /// SPEC-1597：标准流的可读就绪等待（见 [`ready`]）。
     pub(in crate::llvm) stream_wait_readable: FunctionValue<'ctx>,
     pub(in crate::llvm) environment_read: FunctionValue<'ctx>,
@@ -167,6 +168,7 @@ impl<'ctx> FileRuntime<'ctx> {
             errno: declare(llvm, ERRNO_ACCESSOR, pointer.fn_type(&[], false))?,
         };
         let stream_is_terminal = natives.define_stream_is_terminal(llvm)?;
+        let stream_terminal_size = natives.define_stream_terminal_size(llvm)?;
         Ok(Self {
             load: natives.define_load(llvm)?,
             size: natives.define_size(llvm)?,
@@ -190,6 +192,7 @@ impl<'ctx> FileRuntime<'ctx> {
             read_chunk: natives.define_read_chunk(llvm)?,
             stream_info: natives.define_stream_info(llvm, stream_is_terminal)?,
             stream_is_terminal,
+            stream_terminal_size,
             stream_wait_readable: natives.define_stream_wait_readable(llvm)?,
             environment_read: natives.define_environment_read(llvm)?,
             metadata: natives.define_metadata(llvm)?,

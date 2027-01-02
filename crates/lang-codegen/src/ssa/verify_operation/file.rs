@@ -71,6 +71,7 @@ pub(super) fn file_call_contract(
         FileCall::StdinReadBytes { limit } => value_is(limit, false),
         FileCall::StreamInfo { stream }
         | FileCall::StreamIsTerminal { stream }
+        | FileCall::StreamTerminalSize { stream }
         | FileCall::StreamWaitReadable { stream } => value_is(stream, false),
         // SPEC-1595：follow／all 为 Koven Int；元数据只借用 `FileHandle`。
         FileCall::Metadata { follow, .. } => value_is(follow, false),

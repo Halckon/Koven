@@ -349,6 +349,9 @@ mod io_stderr;
 mod io_stdin;
 #[path = "native_cli/io_stdout.rs"]
 mod io_stdout;
+#[cfg(unix)]
+#[path = "native_cli/io_terminal_size.rs"]
+mod io_terminal_size;
 #[path = "native_cli/literal_operand.rs"]
 mod literal_operand;
 #[path = "native_cli/macos_leaks.rs"]

@@ -106,6 +106,10 @@ pub(crate) enum FileCall<L, V> {
     StreamIsTerminal {
         stream: V,
     },
+    /// SYS-TERM：`streamTerminalSize(stream)`：宿主 ioctl(TIOCGWINSZ)，返回打包尺寸、0 或负分类码。
+    StreamTerminalSize {
+        stream: V,
+    },
     /// SPEC-1597：`streamWaitReadable(stream)`：poll(POLLIN) 直到可读、挂断或错误；返回 0 或负分类码。
     StreamWaitReadable {
         stream: V,
@@ -223,6 +227,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::StreamIsTerminal { stream } => FileCall::StreamIsTerminal {
                 stream: value(stream)?,
             },
+            Self::StreamTerminalSize { stream } => FileCall::StreamTerminalSize {
+                stream: value(stream)?,
+            },
             Self::StreamWaitReadable { stream } => FileCall::StreamWaitReadable {
                 stream: value(stream)?,
             },
@@ -312,6 +319,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::StdinReadBytes { limit } => vec![limit],
             Self::StreamInfo { stream }
             | Self::StreamIsTerminal { stream }
+            | Self::StreamTerminalSize { stream }
             | Self::StreamWaitReadable { stream } => vec![stream],
             Self::InvocationName { unused } | Self::CurrentDirectory { unused } => vec![unused],
             Self::LoadedSize { handle } | Self::Release { handle } => vec![handle],
@@ -361,6 +369,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::StdinReadBytes { .. } => "file.stdin_read_bytes ",
             Self::StreamInfo { .. } => "file.stream_info ",
             Self::StreamIsTerminal { .. } => "file.stream_is_terminal ",
+            Self::StreamTerminalSize { .. } => "file.stream_terminal_size ",
             Self::StreamWaitReadable { .. } => "file.stream_wait_readable ",
             Self::EnvironmentRead { .. } => "system.environment_read ",
             Self::Metadata { .. } => "file.metadata ",
@@ -390,6 +399,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 | Self::SourceRead { .. }
                 | Self::StdinReadBytes { .. }
                 | Self::StreamInfo { .. }
+                | Self::StreamTerminalSize { .. }
                 | Self::EnvironmentRead { .. }
                 | Self::Metadata { .. }
                 | Self::HandleMetadata { .. }

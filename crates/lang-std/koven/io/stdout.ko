@@ -83,4 +83,15 @@ public object stdout {
     public fun info(): Result<StreamInfo, IoError> = stdoutInfo()
 
     public fun isTerminal(): Boolean = streamIsTerminal(1) != 0
+
+    public fun terminalSize(): Result<TerminalSize?, IoError> {
+        val packed = streamTerminalSize(1)
+        if (packed == 0L) { return Ok(null) }
+        if (packed < 0L) {
+            return Err(IoError(IoErrorKind.Other, "stdout.terminalSize", null, "could not query terminal size", stdoutInfoReason(packed)))
+        }
+        val rows = (packed / 4294967296L).toInt()
+        val columns = (packed % 4294967296L).toInt()
+        return Ok(TerminalSize(rows, columns))
+    }
 }
