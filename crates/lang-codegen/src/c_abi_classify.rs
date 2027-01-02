@@ -477,18 +477,11 @@ fn classify_c_fn_abi_with_registries(
                 Some(SsaTypeKind::HeapOwner { boxed: false, .. })
             )
         {
-            if is_exclusive_loan {
+            if !is_shared_loan && !is_exclusive_loan {
                 return Err(CAbiError::UnsupportedParameter {
                     export_name: export_name.to_owned(),
                     index,
-                    reason: "inout nullable opaque handle parameters are excluded from C ABI",
-                });
-            }
-            if !is_shared_loan {
-                return Err(CAbiError::UnsupportedParameter {
-                    export_name: export_name.to_owned(),
-                    index,
-                    reason: "by-value consuming nullable opaque handle parameters are excluded from C ABI; pass borrowed",
+                    reason: "by-value consuming nullable opaque handle parameters are excluded from C ABI; pass borrowed or inout",
                 });
             }
             let handle_index = match handles.register(module, *inner) {
@@ -502,18 +495,29 @@ fn classify_c_fn_abi_with_registries(
                     });
                 }
             };
+            let (passing, slot_kind) = if is_exclusive_loan {
+                (
+                    CParamPassing::NullableOpaqueHandleInOutPtr(handle_index),
+                    CSlotKind::MutableHandlePtr(handle_index),
+                )
+            } else {
+                (
+                    CParamPassing::NullableOpaqueHandlePtr(handle_index),
+                    CSlotKind::ConstHandlePtr(handle_index),
+                )
+            };
             let physical_index = next_physical_index;
             next_physical_index += 1;
             parameters.push(CParamPlan {
                 logical_index: index,
                 name: format!("arg{index}"),
                 ty: None,
-                passing: CParamPassing::NullableOpaqueHandlePtr(handle_index),
+                passing,
                 extension: CArgExtension::None,
                 physical_slots: vec![CPhysicalSlot {
                     logical_index: index,
                     physical_index,
-                    kind: CSlotKind::ConstHandlePtr(handle_index),
+                    kind: slot_kind,
                     extension: CArgExtension::None,
                 }],
                 internal_shared_slot: true,

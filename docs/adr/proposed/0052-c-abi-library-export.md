@@ -321,3 +321,6 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - 入口校验 `val` 与 `present` 均非空；`present == false` 时不解引用 `val` 直接写入零初始化 `null`；`present == true` 时读取并按需执行 `Boolean` `i8 != 0 -> i1` 规范化或 `Char` Unicode 校验（含嵌套 POD 字段）。
    - 返回时按左到右顺序写回 `0/1` 至 `*present`，仅当输出 `present == true` 时写入 `*val`（为 `false` 时保持 `*val` 不变）。
    - 新增 `crates/lang-codegen/src/llvm/adapter/c_library_lowering_inout_opt.rs` 与端到端测试 `crates/lang-cli/tests/c_library_v10_inout_nullable_cli.rs`（覆盖 C11/C++17 `-Wall -Wextra -Werror -Wpedantic`、`Boolean`/`Char`/`Point?`/`FlagChar?`、5 项 `SIGABRT` 中止探针与共享库导出白名单），并更新既有 `c_abi_v03_tests` / `c_abi_v04_tests` / `c_library_v04_nullable_pod_cli` 断言。
+6. **支持 `inout h: T?` 可空不透明句柄参数（零前端变更）**：
+   - C 侧签名：`Koven_T **argN`（`NullableOpaqueHandleInOutPtr`，复用 `MutableHandlePtr` 槽位；外层 `argN == NULL` 运行时中止，`*argN == NULL` 表示输入或输出为 `null`）。
+   - 新增端到端测试 `crates/lang-cli/tests/c_library_v10_inout_nullable_handle_cli.rs`，覆盖 `NULL -> NULL`、`NULL -> live`、`live -> live`、`live -> NULL`、外层 `NULL` `SIGABRT` 探针、C11/C++17 `-Wall -Wextra -Werror -Wpedantic` 与共享库精确导出白名单。

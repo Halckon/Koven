@@ -180,7 +180,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     | CParamPassing::PodStructInOutPtr(_)
                     | CParamPassing::OpaqueHandlePtr(_)
                     | CParamPassing::NullableOpaqueHandlePtr(_)
-                    | CParamPassing::OpaqueHandleInOutPtr(_) => {
+                    | CParamPassing::OpaqueHandleInOutPtr(_)
+                    | CParamPassing::NullableOpaqueHandleInOutPtr(_) => {
                         let ssa_ty = param.ssa_type.ok_or_else(|| {
                             LlvmAdapterError::Build("missing SSA slot type".into())
                         })?;
@@ -809,7 +810,12 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         builder.build_store(slot, raw_ptr)?;
                         call_args.push(slot.into());
                     }
-                    CParamPassing::OpaqueHandleInOutPtr(_) => {
+                    CParamPassing::OpaqueHandleInOutPtr(_)
+                    | CParamPassing::NullableOpaqueHandleInOutPtr(_) => {
+                        let nullable = matches!(
+                            param.passing,
+                            CParamPassing::NullableOpaqueHandleInOutPtr(_)
+                        );
                         let pp = wrapper
                             .get_nth_param(phys_arg_idx)
                             .expect("inout handle")
@@ -822,6 +828,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             pp,
                             slot,
                             &param.name,
+                            nullable,
                         )?);
                         inout_writebacks.push((
                             pp,

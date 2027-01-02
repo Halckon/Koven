@@ -302,8 +302,10 @@ pub enum CParamPassing {
     OpaqueHandlePtr(usize),
     /// Borrowed nullable opaque handle (`const Koven_T *argN`, `NULL` = `null`) for `h: T?`.
     NullableOpaqueHandlePtr(usize),
-    /// Exclusive non-null opaque handle (`Koven_T *argN`) for `inout h: T`.
+    /// Exclusive non-null opaque handle (`Koven_T **argN`, `*argN` non-null) for `inout h: T`.
     OpaqueHandleInOutPtr(usize),
+    /// Exclusive nullable opaque handle (`Koven_T **argN`, `argN` non-null, `*argN` may be `NULL`) for `inout h: T?`.
+    NullableOpaqueHandleInOutPtr(usize),
     /// Read-only synchronous borrowed callback (`ret (*argN_fn)(..., void *user_data), void *argN_data`).
     CallbackFn(usize),
 }

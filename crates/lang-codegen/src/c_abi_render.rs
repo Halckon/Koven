@@ -297,6 +297,12 @@ impl CFnAbiPlan {
                         param.name, opaque_handles[idx].c_typedef
                     ));
                 }
+                CParamPassing::NullableOpaqueHandleInOutPtr(idx) => {
+                    notes.push(format!(
+                        "{} non-null inout nullable {}** (*arg may be NULL)",
+                        param.name, opaque_handles[idx].c_typedef
+                    ));
+                }
                 CParamPassing::CallbackFn(idx) => {
                     let cb = &callbacks[idx];
                     let mut flags: Vec<String> = Vec::new();
@@ -603,7 +609,8 @@ impl CFnAbiPlan {
                     let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
                     format!("const {} *{name}", opaque_handles[idx].c_typedef)
                 }
-                CParamPassing::OpaqueHandleInOutPtr(idx) => {
+                CParamPassing::OpaqueHandleInOutPtr(idx)
+                | CParamPassing::NullableOpaqueHandleInOutPtr(idx) => {
                     let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
                     format!("{} **{name}", opaque_handles[idx].c_typedef)
                 }

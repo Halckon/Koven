@@ -75,7 +75,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 | CParamPassing::NullablePodStructPtr(_)
                 | CParamPassing::OpaqueHandlePtr(_)
                 | CParamPassing::NullableOpaqueHandlePtr(_)
-                | CParamPassing::OpaqueHandleInOutPtr(_) => {
+                | CParamPassing::OpaqueHandleInOutPtr(_)
+                | CParamPassing::NullableOpaqueHandleInOutPtr(_) => {
                     param_types.push(ptr_type.into());
                 }
                 CParamPassing::StringView
@@ -170,7 +171,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 | CParamPassing::NullablePodStructPtr(_)
                 | CParamPassing::OpaqueHandlePtr(_)
                 | CParamPassing::NullableOpaqueHandlePtr(_)
-                | CParamPassing::OpaqueHandleInOutPtr(_) => {
+                | CParamPassing::OpaqueHandleInOutPtr(_)
+                | CParamPassing::NullableOpaqueHandleInOutPtr(_) => {
                     if let Some(llvm_param) = wrapper.get_nth_param(phys_idx) {
                         llvm_param.set_name(&param.name);
                     }
