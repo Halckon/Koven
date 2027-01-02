@@ -3,7 +3,12 @@
 //! - Single exported function borrows `const Koven_Account *` and mutates `Koven_AuditLog **`
 //! - Verifies exact shared-library exported symbol whitelist via `nm`.
 
+#[path = "support/c_library.rs"]
+mod c_library_support;
+
+use c_library_support::exported_global_symbols;
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -215,50 +220,23 @@ fn cli_v05_multiple_opaque_handles_and_symbol_whitelist() {
         "so"
     };
     let shared_lib = dist.join(format!("libv05_multi_handle.{shared_ext}"));
-    let nm_args: &[&str] = if cfg!(target_os = "macos") {
-        &["-gU", "-j"]
-    } else {
-        &["-D", "--defined-only", "--format=posix"]
-    };
-    if let Ok(nm_out) = Command::new("nm").args(nm_args).arg(&shared_lib).output() {
-        assert!(
-            nm_out.status.success(),
-            "nm failed for {}:\n{}",
-            shared_lib.display(),
-            String::from_utf8_lossy(&nm_out.stderr)
-        );
-        let stdout = String::from_utf8_lossy(&nm_out.stdout);
-        let mut exported: Vec<String> = stdout
-            .lines()
-            .filter_map(|line| {
-                let mut parts = line.split_whitespace();
-                let raw = parts.next()?;
-                if !cfg!(target_os = "macos") && parts.next() != Some("T") {
-                    return None;
-                }
-                let no_ver = raw.split('@').next().unwrap_or(raw);
-                let normalized = if cfg!(target_os = "macos") {
-                    no_ver.strip_prefix('_').unwrap_or(no_ver)
-                } else {
-                    no_ver
-                };
-                (!normalized.is_empty()).then(|| normalized.to_owned())
-            })
-            .collect();
-        exported.sort();
-        exported.dedup();
-        assert_eq!(
-            exported,
-            vec![
-                "Account_free",
-                "AuditLog_free",
-                "c_deposit",
-                "c_last_snapshot",
-                "c_new_account",
-                "c_new_audit_log",
-                "c_snapshot",
-            ],
-            "unexpected exported symbol set:\n{stdout}"
-        );
-    }
+    let exported = exported_global_symbols(&shared_lib);
+    let expected: BTreeSet<String> = [
+        "Account_free",
+        "AuditLog_free",
+        "c_deposit",
+        "c_last_snapshot",
+        "c_new_account",
+        "c_new_audit_log",
+        "c_snapshot",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    assert_eq!(
+        exported,
+        expected,
+        "unexpected exported symbol set for {}: {exported:?}",
+        shared_lib.display()
+    );
 }
