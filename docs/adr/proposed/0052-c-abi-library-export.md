@@ -267,3 +267,10 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - `c_library_v08_callback_nullable_slice_cli`（C11 与 C++17 回调接收 `List<Int>?` 与 `List<Point>?`）。
    - `c_library_v08_callback_opt_str_to_opt_str_cli`（`(String?) -> String?` 回调往返、`0/1/2` 状态码、UTF-8 与非法 UTF-8 中止）。
    - `c_library_v08_opt_str_multi_and_pod_cli`（多 `String?` 参数混用 `inout String`、`PodStructOut` 与 `OpaqueHandleOut`）。
+6. **可空切片契约注释补齐与压力/边界矩阵（新增 4 项 CLI 测试 + 1 项单测）**：
+   - `c_abi_render.rs` 补齐 `NullableScalarSliceView`（`Char` Unicode / `Bool` `0/1` 字节约束）与 `NullablePodStructSliceView`（嵌套 `Char`/`Bool` 字段组合）的头文件契约注释。
+   - `crates/lang-codegen/src/c_abi_v08_tests.rs` 扩展至 5 项单测，断言上述契约注释与 `has_char_input()`。
+   - `c_library_v08_nullable_slice_concurrency_cli`（4 线程 × 500 轮 `pthread` 压测，混用 `List<Int>?`、`List<Point>?`、`String?`、`inout String` 与 `List<Int>?` 回调）。
+   - `c_library_v08_nullable_slice_inout_matrix_cli`（多可空切片 + `String?` 混用 `inout String`、`PodStructOut`、`NullableStringBuffer` `0/1/2/3` 状态位掩码与 `nm -gU` 导出白名单）。
+   - `c_library_v08_nullable_slice_abort_edges_cli`（CLI 拒绝 `inout String?` / `inout List<Int>?` / `inout List<P>?`，以及 `0x110000` / `0xDC00` / `bool 0xff` / `Pair` 未对齐中止探针）。
+   - `c_library_v08_nullable_pod_bool_char_slice_cli`（C11 与 C++17 下 `List<FlagChar>?` 嵌套 `Boolean`+`Char` 字段校验及非法字段中止探针）。
