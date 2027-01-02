@@ -7,9 +7,15 @@ on:
     paths:
       - 'crates/lang-codegen/src/c_abi*.rs'
       - 'crates/lang-codegen/src/llvm/adapter/c_library_*.rs'
+      - 'crates/lang-codegen/src/llvm/adapter/module_lowering.rs'
+      - 'crates/lang-codegen/src/llvm/runtime.rs'
+      - 'crates/lang-codegen/src/native/c_library.rs'
+      - 'crates/lang-codegen/src/ssa/unit_lower/c_library.rs'
       - 'crates/lang-cli/src/c_library_command*.rs'
       - 'crates/lang-cli/src/linker/c_library.rs'
+      - 'crates/lang-cli/src/unit_build/c_library.rs'
       - 'crates/lang-cli/tests/c_library_*.rs'
+      - 'crates/lang-cli/tests/support/c_library.rs'
       - '.github/workflows/c-abi-linux-elf.yml'
   push:
     branches:
@@ -17,9 +23,15 @@ on:
     paths:
       - 'crates/lang-codegen/src/c_abi*.rs'
       - 'crates/lang-codegen/src/llvm/adapter/c_library_*.rs'
+      - 'crates/lang-codegen/src/llvm/adapter/module_lowering.rs'
+      - 'crates/lang-codegen/src/llvm/runtime.rs'
+      - 'crates/lang-codegen/src/native/c_library.rs'
+      - 'crates/lang-codegen/src/ssa/unit_lower/c_library.rs'
       - 'crates/lang-cli/src/c_library_command*.rs'
       - 'crates/lang-cli/src/linker/c_library.rs'
+      - 'crates/lang-cli/src/unit_build/c_library.rs'
       - 'crates/lang-cli/tests/c_library_*.rs'
+      - 'crates/lang-cli/tests/support/c_library.rs'
       - '.github/workflows/c-abi-linux-elf.yml'
   workflow_dispatch:
 
@@ -106,3 +118,63 @@ jobs:
           exports="$(nm -D --defined-only "$so" | awk '{print $3}' | sed 's/@@.*$//' | grep -E '^(demo_public_add|internalHelper)$' | sort -u)"
           printf 'Matched dynamic exports:\n%s\n' "$exports"
           test "$exports" = "demo_public_add"
+      - name: Run C11 ASan/UBSan host harness against ELF .so (host & libc boundary)
+        run: |
+          set -euo pipefail
+          # Coverage note: ASan/UBSan instruments the C host harness and malloc/free interceptors.
+          # Koven-generated LLVM IR inside the .so is NOT itself ASan/UBSan-instrumented.
+          work="$RUNNER_TEMP/koven-elf-san-check"
+          rm -rf "$work"
+          mkdir -p "$work/dist"
+          cat > "$work/san.ko" <<'EOF'
+          class Counter(var n: Int)
+          fun makeCounter(init: Int): Counter = Counter(init)
+          fun bumpOpt(inout c: Counter?, delta: Int, clear: Boolean): Int {
+              if (clear) { c = null; return -1 }
+              if (c == null) { c = Counter(delta); return delta }
+              c.n = c.n + delta
+              return c.n
+          }
+          fun echoOpt(s: String?, inout buf: String): String? {
+              if (s == null) { return null }
+              buf = s + ""
+              return s + ""
+          }
+          fun applyCb(x: Int, f: (Int) -> Int): Int = f(x)
+          EOF
+          cargo run --locked -p lang-cli -- build "$work/san.ko"             --lib-kind shared             --lib-name koven_elf_san             --out-dir "$work/dist"             --export makeCounter:c_make_counter             --export bumpOpt:c_bump_opt             --export echoOpt:c_echo_opt             --export applyCb:c_apply_cb
+          cat > "$work/host.c" <<'EOF'
+          #include "koven_elf_san.h"
+          #include <stdint.h>
+          #include <stdio.h>
+          #include <string.h>
+          static int32_t add_ten(int32_t x, void *ud) {
+              return x + *(int32_t *)ud;
+          }
+          int main(void) {
+              Koven_Counter *h = NULL;
+              if (c_bump_opt(&h, 10, false) != 10 || h == NULL) return 1;
+              if (c_bump_opt(&h, 5, false) != 15) return 2;
+              if (c_bump_opt(&h, 0, true) != -1 || h != NULL) return 3;
+              Koven_Counter *owned = c_make_counter(7);
+              Counter_free(owned);
+              Counter_free(NULL);
+              uint8_t io[32] = "hi";
+              size_t io_len = 2;
+              uint8_t out[32];
+              size_t out_len = 99;
+              if (c_echo_opt(NULL, 999, false, io, sizeof(io), &io_len, out, sizeof(out), &out_len) != 2) return 4;
+              if (out_len != 99) return 5;
+              const char *msg = "hello";
+              if (c_echo_opt((const uint8_t *)msg, 5, true, io, sizeof(io), &io_len, out, sizeof(out), &out_len) != 0) return 6;
+              if (io_len != 5 || out_len != 5 || memcmp(out, "hello", 5) != 0) return 7;
+              if (c_echo_opt(NULL, 0, true, io, sizeof(io), &io_len, out, sizeof(out), &out_len) != 0) return 8;
+              if (out_len != 0) return 9;
+              int32_t bias = 10;
+              if (c_apply_cb(32, add_ten, &bias) != 42) return 10;
+              printf("elf_asan_ubsan_host ok\n");
+              return 0;
+          }
+          EOF
+          cc -std=c11 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined             -Wall -Wextra -Werror -Wpedantic             -I "$work/dist" "$work/host.c"             -L "$work/dist" -lkoven_elf_san -Wl,-rpath,"$work/dist"             -o "$work/host"
+          ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 "$work/host"
