@@ -4,6 +4,10 @@
 pub(crate) use module_lowering::abort;
 #[allow(unused_imports)]
 pub(crate) use module_lowering::borrowed_generate;
+#[cfg(test)]
+mod c_import_i1;
+#[cfg(test)]
+mod c_import_i1_tests;
 mod c_library_lowering;
 pub(crate) mod call;
 mod capture_slot;
