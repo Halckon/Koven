@@ -61,3 +61,37 @@ public fun <T, E> assertErr(actual: Result<T, E>): Unit {
         is Err -> return
     }
 }
+
+public fun assertNotEquals(unexpected: Int, actual: Int): Unit {
+    if (unexpected == actual) { fail("unexpected equal Int: ${actual}") }
+}
+
+public fun assertNotEquals(unexpected: String, actual: String): Unit {
+    if (unexpected == actual) { fail("unexpected equal String: ${actual}") }
+}
+
+public fun assertNotEquals(unexpected: Long, actual: Long): Unit {
+    if (unexpected == actual) { fail("unexpected equal Long: ${actual}") }
+}
+
+public fun assertNotEquals(unexpected: Boolean, actual: Boolean): Unit {
+    if (unexpected == actual) {
+        if (actual) { fail("unexpected true") } else { fail("unexpected false") }
+    }
+}
+
+public fun assertNotEquals(unexpected: Char, actual: Char): Unit {
+    if (unexpected == actual) { fail("unexpected equal Char: ${actual}") }
+}
+
+public fun assertTrue(condition: Boolean): Unit {
+    if (!condition) { fail("expected true") }
+}
+
+public fun assertFalse(condition: Boolean): Unit {
+    if (condition) { fail("expected false") }
+}
+
+public fun <T : Equatable> assertNotEqualValues(unexpected: T, actual: T, message: String): Unit {
+    if (unexpected == actual) { fail(message) }
+}
