@@ -38,12 +38,16 @@ mod ready;
 mod ready_tests;
 mod sink;
 mod source;
+mod spin_lock;
+#[cfg(test)]
+mod sync_tests;
 mod time;
 #[cfg(test)]
 mod write_tests;
 
 pub(crate) use process_exit::EXIT_MARKER_VARIABLE;
 pub(in crate::llvm) use process_info::{PROCESS_ARGC, PROCESS_ARGV};
+pub(in crate::llvm) use raw_mode::RAW_EMERGENCY_RESTORE;
 
 const NOT_FOUND: i32 = -1;
 const PERMISSION_DENIED: i32 = -2;
@@ -211,6 +215,8 @@ impl<'ctx> FileRuntime<'ctx> {
         let lift_pipe_fds = natives.define_lift_pipe_fds(llvm)?;
         let process_output = natives.define_process_output(llvm, buf_append, lift_pipe_fds)?;
         let unpack_cstrs = natives.define_unpack_cstrs(llvm)?;
+        // 先于 process_exit 定义：`exitProcess` 在 `_exit` 前调用它恢复原始模式。
+        natives.define_stream_raw_emergency_restore(llvm)?;
         Ok(Self {
             load: natives.define_load(llvm)?,
             size: natives.define_size(llvm)?,

@@ -278,6 +278,7 @@ fun main(): Unit {
         is Ok -> error("missingCwd: expected Err")
         is Err -> {
             if (missingCwd.error.kind != IoErrorKind.NotFound) { error("missingCwd: expected NotFound") }
+            if (missingCwd.error.description != "program or working directory not found") { error("missingCwd: bad description") }
         }
     }
 
@@ -378,4 +379,83 @@ fun main(): Unit {{
     assert!(child.success(), "closed-stdio child failed: {child:?}");
     let recorded = fs::read_to_string(&out_file).unwrap();
     assert_eq!(recorded, "4:4:0|4:4:0");
+}
+
+/// 另一线程捕获输出期间启动的子进程不得继承那次捕获的管道端：管道两端都带 close-on-exec，
+/// 否则持有写端的无关子进程会让捕获方等不到 EOF。被捕获的子进程先创建就绪文件再等待主线程的
+/// 放行文件，所以列出描述符时那次捕获的管道必然仍然打开；列表经 `/dev/fd` 取得，Linux 与 macOS 同用。
+#[cfg(unix)]
+#[test]
+fn capture_pipes_are_not_inherited_by_a_concurrent_child_in_both_entries() {
+    let directory = TestDirectory::create();
+    let ready = directory.join("capture-ready");
+    let release = directory.join("capture-release");
+    let source = format!(
+        r#"
+import koven.system.Process
+import koven.io.File
+import koven.concurrent.thread
+import koven.time.sleep
+import koven.time.milliseconds
+
+fun slowCapture(): Int {{
+    val script = "touch '{ready}'; while [ ! -e '{release}' ]; do sleep 0.01; done; printf done"
+    val r = Process.output("/bin/sh", arrayOf<String>("-c", script), 64)
+    when (r) {{
+        is Ok -> return r.success.stdout.size
+        is Err -> {{
+            println("capture failed: " + r.error.toString())
+            return -1
+        }}
+    }}
+}}
+
+fun exists(path: String): Boolean {{
+    val found = File.metadata(path)
+    when (found) {{
+        is Ok -> return true
+        is Err -> return false
+    }}
+}}
+
+fun clear(path: String): Boolean {{
+    val removed = File.remove(path)
+    when (removed) {{
+        is Ok -> return true
+        is Err -> return false
+    }}
+}}
+
+fun main(): Unit {{
+    // 两种入口先后运行同一程序：先清掉上一次留下的握手文件。
+    val clearedReady = clear("{ready}")
+    val clearedRelease = clear("{release}")
+    val worker = thread(move {{ slowCapture() }})
+    var waited = 0
+    while (!exists("{ready}") && waited < 2000) {{
+        sleep(5.milliseconds)
+        waited = waited + 1
+    }}
+    println("ready " + exists("{ready}").toString())
+    val listing = Process.output(
+        "/bin/sh",
+        arrayOf<String>("-c", "for f in /dev/fd/*; do n=\${{f##*/}}; if [ \"$n\" -ge 3 ] && [ -p \"$f\" ]; then echo $n; fi; done"),
+        4096
+    )
+    when (listing) {{
+        is Ok -> println("inherited[" + listing.success.stdout.size.toString() + "]")
+        is Err -> println("listing failed")
+    }}
+    val released = File.writeText("{release}", "go")
+    when (released) {{
+        is Ok -> println("released")
+        is Err -> println("release failed")
+    }}
+    println("worker " + worker.join().toString())
+}}
+"#,
+        ready = ready.display(),
+        release = release.display(),
+    );
+    assert_both_native_entries(&source, b"ready true\ninherited[0]\nreleased\nworker 4\n");
 }

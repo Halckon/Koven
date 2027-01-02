@@ -67,11 +67,24 @@ impl<'ctx> AbortHelpers<'ctx> {
         write: FunctionValue<'ctx>,
         abort: FunctionValue<'ctx>,
         threads: bool,
+        restore_terminal: Option<&str>,
     ) -> Result<Self, LlvmAdapterError> {
         let pointer = context.ptr_type(AddressSpace::default());
         let i64_type = context.i64_type();
         let write_bytes = define_write_bytes(context, llvm, size_type, write)?;
         let write_decimal = define_write_decimal(context, llvm, size_type, write_bytes)?;
+        // SYS-TERM: a report written while stdin is in raw mode first restores the terminal, so the
+        // message and the shell afterwards are not left in raw mode. The file runtime, defined after
+        // these helpers, gives the declared helper its body.
+        let restore = restore_terminal.map(|name| {
+            llvm.get_function(name).unwrap_or_else(|| {
+                llvm.add_function(
+                    name,
+                    context.void_type().fn_type(&[], false),
+                    Some(Linkage::Internal),
+                )
+            })
+        });
         // A module without threads keeps the plain sequence: write, then abort.
         let (begin, terminate) = if threads {
             let (begin, end) = turns::define(context, llvm, abort)?;
@@ -99,6 +112,9 @@ impl<'ctx> AbortHelpers<'ctx> {
             builder.position_at_end(context.append_basic_block(report, "entry"));
             if let Some(begin) = begin {
                 call(&builder, begin, &[])?;
+            }
+            if let Some(restore) = restore {
+                call(&builder, restore, &[])?;
             }
             let parameter = |index| report.get_nth_param(index).expect("abort report parameter");
             write_text(&builder, size_type, write_bytes, "abort: ", "abort.prefix")?;
@@ -136,6 +152,9 @@ impl<'ctx> AbortHelpers<'ctx> {
             builder.position_at_end(context.append_basic_block(report_index, "entry"));
             if let Some(begin) = begin {
                 call(&builder, begin, &[])?;
+            }
+            if let Some(restore) = restore {
+                call(&builder, restore, &[])?;
             }
             let parameter = |index| {
                 report_index
@@ -375,13 +394,24 @@ pub(in crate::llvm::runtime) fn emit_unreported_abort<'ctx>(
     llvm: &LlvmModule<'ctx>,
     builder: &Builder<'ctx>,
 ) -> Result<(), LlvmAdapterError> {
+    // 与有报告的 abort 同序：先取 abort 轮次（线程模块），再写回终端，最后结束。
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let restore = llvm.get_function(super::file::RAW_EMERGENCY_RESTORE);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let restore: Option<FunctionValue<'ctx>> = None;
     if let (Some(begin), Some(end)) = (
         llvm.get_function(turns::BEGIN),
         llvm.get_function(turns::END),
     ) {
         call(builder, begin, &[])?;
+        if let Some(restore) = restore {
+            call(builder, restore, &[])?;
+        }
         call(builder, end, &[])?;
     } else {
+        if let Some(restore) = restore {
+            call(builder, restore, &[])?;
+        }
         let abort = declare(llvm, "abort", context.void_type().fn_type(&[], false))?;
         call(builder, abort, &[])?;
     }

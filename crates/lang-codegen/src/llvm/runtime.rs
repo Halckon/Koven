@@ -154,6 +154,7 @@ impl<'ctx> RuntimeAbi<'ctx> {
                 write,
                 abort,
                 requirements.needs_threads,
+                requirements.terminal_restore(),
             )?),
             _ => None,
         };

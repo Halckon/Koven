@@ -10,6 +10,9 @@ pub(super) const INITIAL_CAPTURE_BYTES: u64 = 256;
 pub(super) const FILE_ACTIONS_BYTES: u64 = 128;
 pub(super) const POLLFD_ALIGN: u32 = std::mem::align_of::<libc::pollfd>() as u32;
 pub(super) const NFDS_BITS: u32 = (std::mem::size_of::<libc::nfds_t>() * 8) as u32;
+/// macOS 建管道与启动子进程共用的锁（见 [`Natives::define_cloexec_pipe`]）。
+#[cfg(not(target_os = "linux"))]
+const SPAWN_LOCK: &str = "koven.system.spawn_lock";
 
 impl<'ctx> Natives<'ctx> {
     /// 写入小端 `i32` 到 `buf[offset..offset + 4)`。
@@ -57,6 +60,148 @@ impl<'ctx> Natives<'ctx> {
         b.build_unconditional_branch(fail_block)?;
         b.position_at_end(next);
         Ok(())
+    }
+
+    /// 内部辅助：`i32 koven.system.cloexec_pipe(ptr fds)`，返回值与 errno 同 `pipe`。
+    ///
+    /// 两端都带 close-on-exec：另一线程同时启动的子进程不会继承本次捕获的管道端，否则那个子进程
+    /// 持有写端时读端等不到 EOF。Linux 用 `pipe2(O_CLOEXEC)` 原子设置。macOS 没有 `pipe2`：
+    /// 持 [`SPAWN_LOCK`] 建管道并 `fcntl(F_SETFD, FD_CLOEXEC)`，Koven 的每次启动也持同一把锁
+    /// （见 [`Self::define_spawnp`]），所以不会有 Koven 子进程落在两步之间；`fcntl` 失败时关闭两端、
+    /// 保留其 errno 并返回 -1。写端经 `posix_spawn_file_actions_adddup2` 放到子进程的 1／2 时，
+    /// `dup2` 得到的新描述符不带该标志，子进程照常继承。
+    pub(super) fn define_cloexec_pipe(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        const NAME: &str = "koven.system.cloexec_pipe";
+        if let Some(function) = llvm.get_function(NAME) {
+            return Ok(function);
+        }
+        let (int, pointer) = (self.int, self.pointer);
+        let function = self.function(llvm, NAME, int.fn_type(&[pointer.into()], false));
+        let fds = function.get_nth_param(0).expect("fds").into_pointer_value();
+        let b = &self.context.create_builder();
+        b.position_at_end(self.context.append_basic_block(function, "entry"));
+        #[cfg(target_os = "linux")]
+        {
+            let pipe2 = declare(
+                llvm,
+                "pipe2",
+                int.fn_type(&[pointer.into(), int.into()], false),
+            )?;
+            let rc = self
+                .call(
+                    b,
+                    pipe2,
+                    &[fds.into(), self.constant(libc::O_CLOEXEC).into()],
+                    "pipe2",
+                )?
+                .into_int_value();
+            b.build_return(Some(&rc))?;
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let pipe = declare(llvm, "pipe", int.fn_type(&[pointer.into()], false))?;
+            let fcntl = declare(llvm, "fcntl", int.fn_type(&[int.into(), int.into()], true))?;
+            let (lock, unlock) = self.define_spin_lock(llvm, SPAWN_LOCK)?;
+            b.build_call(lock, &[], "")?;
+            let rc = self.call(b, pipe, &[fds.into()], "pipe")?.into_int_value();
+            let made = self.context.append_basic_block(function, "made");
+            let failed = self.context.append_basic_block(function, "failed");
+            b.build_conditional_branch(
+                b.build_int_compare(IntPredicate::EQ, rc, int.const_zero(), "pipe_ok")?,
+                made,
+                failed,
+            )?;
+            b.position_at_end(failed);
+            b.build_call(unlock, &[], "")?;
+            b.build_return(Some(&rc))?;
+
+            b.position_at_end(made);
+            let end = |index: u64| -> Result<IntValue<'ctx>, LlvmAdapterError> {
+                // SAFETY: the caller passes at least two i32 slots.
+                let slot = unsafe {
+                    b.build_in_bounds_gep(int, fds, &[int.const_int(index, false)], "pipe_end")?
+                };
+                Ok(b.build_load(int, slot, "pipe_fd")?.into_int_value())
+            };
+            let (read_end, write_end) = (end(0)?, end(1)?);
+            let mut next = made;
+            let cleanup = self.context.append_basic_block(function, "cloexec_failed");
+            for (index, fd) in [read_end, write_end].into_iter().enumerate() {
+                b.position_at_end(next);
+                let set = self
+                    .call(
+                        b,
+                        fcntl,
+                        &[
+                            fd.into(),
+                            self.constant(libc::F_SETFD).into(),
+                            self.constant(libc::FD_CLOEXEC).into(),
+                        ],
+                        "cloexec",
+                    )?
+                    .into_int_value();
+                next = self
+                    .context
+                    .append_basic_block(function, &format!("cloexec_{index}_ok"));
+                b.build_conditional_branch(
+                    b.build_int_compare(IntPredicate::SLT, set, int.const_zero(), "cloexec_err")?,
+                    cleanup,
+                    next,
+                )?;
+            }
+            b.position_at_end(next);
+            b.build_call(unlock, &[], "")?;
+            b.build_return(Some(&int.const_zero()))?;
+
+            // 设置失败：关闭两端，把 fcntl 的 errno 留给调用者。
+            b.position_at_end(cleanup);
+            let errno = self.errno_value(b)?;
+            self.call_void(b, self.close, &[read_end.into()])?;
+            self.call_void(b, self.close, &[write_end.into()])?;
+            let address = self
+                .call(b, self.errno, &[], "errno_address")?
+                .into_pointer_value();
+            b.build_store(address, errno)?;
+            b.build_call(unlock, &[], "")?;
+            b.build_return(Some(&self.constant(-1)))?;
+        }
+        Ok(function)
+    }
+
+    /// 内部辅助：`i32 koven.system.spawnp(...)`，参数与返回值同 `posix_spawnp`。
+    /// macOS 上持 [`SPAWN_LOCK`] 启动，与 [`Self::define_cloexec_pipe`] 的两步互斥；Linux 直接转调。
+    pub(super) fn define_spawnp(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        const NAME: &str = "koven.system.spawnp";
+        if let Some(function) = llvm.get_function(NAME) {
+            return Ok(function);
+        }
+        let (int, pointer) = (self.int, self.pointer);
+        let ty = int.fn_type(&[pointer.into(); 6], false);
+        let posix_spawnp = declare(llvm, "posix_spawnp", ty)?;
+        let function = self.function(llvm, NAME, ty);
+        let b = &self.context.create_builder();
+        b.position_at_end(self.context.append_basic_block(function, "entry"));
+        let arguments: Vec<BasicMetadataValueEnum<'ctx>> = function
+            .get_param_iter()
+            .map(|parameter| parameter.into())
+            .collect();
+        #[cfg(not(target_os = "linux"))]
+        let (lock, unlock) = self.define_spin_lock(llvm, SPAWN_LOCK)?;
+        #[cfg(not(target_os = "linux"))]
+        b.build_call(lock, &[], "")?;
+        let rc = self
+            .call(b, posix_spawnp, &arguments, "spawn_rc")?
+            .into_int_value();
+        #[cfg(not(target_os = "linux"))]
+        b.build_call(unlock, &[], "")?;
+        b.build_return(Some(&rc))?;
+        Ok(function)
     }
 
     /// 内部辅助：`i32 koven.system.buf_append(ptr buf_slot, ptr len_slot, ptr cap_slot, ptr chunk, i64 n)`。

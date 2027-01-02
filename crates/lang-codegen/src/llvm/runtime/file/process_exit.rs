@@ -5,6 +5,7 @@
 //! `kovenc test` 需要在不读用户输出、不看退出码的前提下区分主动退出：监督器为每个测试设置
 //! 环境变量 [`EXIT_MARKER_VARIABLE`] 为其私有临时目录中的路径，helper 退出前创建该文件。
 //! 变量不存在（普通 `run` 与 build 产物）时不触碰文件系统；创建失败也照常退出。
+//! 处于 `stdin.withRawMode` 作用域内时，`_exit` 前先恢复进入原始模式之前的终端设置。
 
 use super::*;
 
@@ -64,6 +65,10 @@ impl<'ctx> Natives<'ctx> {
         b.build_unconditional_branch(leave)?;
 
         b.position_at_end(leave);
+        // SYS-TERM：在原始模式作用域内退出时先恢复终端（见 raw_mode）。
+        if let Some(restore) = llvm.get_function(super::raw_mode::RAW_EMERGENCY_RESTORE) {
+            b.build_call(restore, &[], "")?;
+        }
         b.build_call(exit, &[status.into()], "")?;
         b.build_unreachable()?;
         Ok(function)

@@ -120,7 +120,11 @@ private fun hasEmbeddedNul(text: String): Boolean {
     return false
 }
 
-private fun processFailure(code: Int, own operation: String): IoError {
+private fun processFailure(code: Int, own operation: String): IoError = processFailureIn(code, operation, false)
+
+// 指定 cwd 时宿主对找不到程序与找不到工作目录报同一个 ENOENT，描述不替调用者猜是哪一个。
+private fun processFailureIn(code: Int, own operation: String, withCwd: Boolean): IoError {
+    if (code == -1 && withCwd) { return IoError(IoErrorKind.NotFound, operation, null, "program or working directory not found", IoErrorReason.NotFound) }
     if (code == -1) { return IoError(IoErrorKind.NotFound, operation, null, "program not found", IoErrorReason.NotFound) }
     if (code == -2) { return IoError(IoErrorKind.PermissionDenied, operation, null, "permission denied", IoErrorReason.Unspecified) }
     if (code == -3) { return IoError(IoErrorKind.LimitExceeded, operation, null, "host limit exceeded", IoErrorReason.Unspecified) }
@@ -243,7 +247,7 @@ public object Process {
         val bytes = packProcessSpawn(program, args, cwd, env)
         val raw = processStatusWith(bytes)
         if (raw < 0) {
-            return Err(processFailure(raw, "Process.statusWith"))
+            return Err(processFailureIn(raw, "Process.statusWith", cwd != null))
         }
         return Ok(decodeExitStatus(raw))
     }
@@ -278,7 +282,7 @@ public object Process {
         val bytes = packProcessSpawn(program, args, cwd, env)
         val handle = processOutputWith(bytes, maxBytes)
         if (handle < 0L) {
-            return Err(processFailure(handle.toInt(), "Process.outputWith"))
+            return Err(processFailureIn(handle.toInt(), "Process.outputWith", cwd != null))
         }
         val rawStatus = readProcessI32Le(handle, 0)
         val stdoutLen = readProcessI32Le(handle, 4)

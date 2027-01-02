@@ -27,7 +27,7 @@ impl<'ctx> Natives<'ctx> {
         let i8 = self.context.i8_type();
         let i16 = self.context.i16_type();
 
-        let pipe = declare(llvm, "pipe", int.fn_type(&[pointer.into()], false))?;
+        let pipe = self.define_cloexec_pipe(llvm)?;
         let fcntl = declare(llvm, "fcntl", int.fn_type(&[int.into(), int.into()], true))?;
         let nfds = if NFDS_BITS == 64 { self.long } else { int };
         let poll = declare(
@@ -41,21 +41,7 @@ impl<'ctx> Natives<'ctx> {
             "posix_spawn_file_actions_destroy",
             int.fn_type(&[pointer.into()], false),
         )?;
-        let posix_spawnp = declare(
-            llvm,
-            "posix_spawnp",
-            int.fn_type(
-                &[
-                    pointer.into(),
-                    pointer.into(),
-                    pointer.into(),
-                    pointer.into(),
-                    pointer.into(),
-                    pointer.into(),
-                ],
-                false,
-            ),
-        )?;
+        let posix_spawnp = self.define_spawnp(llvm)?;
         let waitpid = declare(
             llvm,
             "waitpid",

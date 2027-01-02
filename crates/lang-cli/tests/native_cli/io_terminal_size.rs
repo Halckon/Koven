@@ -328,3 +328,295 @@ fn raw_mode_primitives_are_private_to_the_standard_library() {
         assert!(stderr.contains("error[L0164]"), "{name}: {stderr}");
     }
 }
+
+const RAW_MODE_EXIT_PROGRAM: &str = r#"
+import koven.io.stdin
+import koven.io.stdout
+import koven.system.exitProcess
+import koven.system.getenv
+
+fun leave(): Int {
+    val mode = getenv("KOVEN_RAW_LEAVE")
+    when (mode) {
+        is Ok -> {
+            val leaving = mode.success ?: "exit"
+            if (leaving == "abort") { error("left raw mode by abort") }
+        }
+        is Err -> error("getenv failed")
+    }
+    exitProcess(3)
+}
+
+fun main(): Unit {
+    val left = stdin.withRawMode({ leave() })
+    println("unreachable")
+}
+"#;
+
+#[test]
+fn raw_mode_is_restored_when_the_block_exits_or_aborts_in_both_entries() {
+    use std::os::fd::AsRawFd;
+
+    let directory = TestDirectory::create();
+    let entries = build_both_entries(&directory, RAW_MODE_EXIT_PROGRAM);
+    for (label, executable) in &entries {
+        for (leave, code) in [("exit", Some(3)), ("abort", None)] {
+            let (_master, slave) = open_pty(24, 80);
+            let before = get_termios(slave.as_raw_fd());
+            let out = Command::new(executable)
+                .env("KOVEN_RAW_LEAVE", leave)
+                .stdin(Stdio::from(fs::File::from(slave.try_clone().unwrap())))
+                .output()
+                .unwrap();
+            assert!(out.stdout.is_empty(), "{label} {leave}: {out:?}");
+            if let Some(code) = code {
+                assert_eq!(out.status.code(), Some(code), "{label} {leave}: {out:?}");
+            } else {
+                use std::os::unix::process::ExitStatusExt;
+                assert_eq!(out.status.signal(), Some(libc::SIGABRT), "{label}: {out:?}");
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert!(
+                    stderr.starts_with("abort: left raw mode by abort\n"),
+                    "{label}: {stderr}"
+                );
+            }
+            let after = get_termios(slave.as_raw_fd());
+            let lflag_mask = !libc::PENDIN;
+            assert_eq!(
+                after.c_lflag & lflag_mask,
+                before.c_lflag & lflag_mask,
+                "{label} {leave}: c_lflag left in raw mode"
+            );
+            assert_eq!(after.c_iflag, before.c_iflag, "{label} {leave}: c_iflag");
+            assert_eq!(after.c_oflag, before.c_oflag, "{label} {leave}: c_oflag");
+        }
+    }
+}
+
+const RAW_MODE_THREAD_PROGRAM: &str = r#"
+import koven.io.stdin
+import koven.system.exitProcess
+import koven.system.getenv
+import koven.concurrent.thread
+
+fun inner(): Int {
+    val mode = getenv("KOVEN_RAW_THREAD")
+    when (mode) {
+        is Ok -> {
+            val chosen = mode.success ?: "nested"
+            if (chosen == "exit") { exitProcess(5) }
+        }
+        is Err -> error("getenv failed")
+    }
+    val nested = stdin.withRawMode({ 2 })
+    when (nested) {
+        is Ok -> return nested.success
+        is Err -> return -1
+    }
+}
+
+fun main(): Unit {
+    val outer = stdin.withRawMode({ thread(move { inner() }).join() })
+    when (outer) {
+        is Ok -> exitProcess(outer.success)
+        is Err -> exitProcess(9)
+    }
+}
+"#;
+
+/// 其他线程在原始模式作用域内进入同一终端的作用域，或直接结束进程：最后一个作用域结束或进程结束时
+/// 都写回进入前的设置。
+#[test]
+fn raw_mode_scopes_across_threads_restore_once_in_both_entries() {
+    use std::os::fd::AsRawFd;
+
+    let directory = TestDirectory::create();
+    let entries = build_both_entries(&directory, RAW_MODE_THREAD_PROGRAM);
+    for (label, executable) in &entries {
+        for (mode, code) in [("nested", 2), ("exit", 5)] {
+            let (_master, slave) = open_pty(24, 80);
+            let before = get_termios(slave.as_raw_fd());
+            let out = Command::new(executable)
+                .env("KOVEN_RAW_THREAD", mode)
+                .stdin(Stdio::from(fs::File::from(slave.try_clone().unwrap())))
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(code), "{label} {mode}: {out:?}");
+            let after = get_termios(slave.as_raw_fd());
+            let lflag_mask = !libc::PENDIN;
+            assert_eq!(
+                after.c_lflag & lflag_mask,
+                before.c_lflag & lflag_mask,
+                "{label} {mode}: c_lflag"
+            );
+            assert_eq!(after.c_iflag, before.c_iflag, "{label} {mode}: c_iflag");
+            assert_eq!(after.c_oflag, before.c_oflag, "{label} {mode}: c_oflag");
+        }
+    }
+}
+
+const RAW_MODE_TOGGLE_EXIT_PROGRAM: &str = r#"
+import koven.io.stdin
+import koven.system.exitProcess
+import koven.concurrent.thread
+import koven.time.sleep
+import koven.time.milliseconds
+
+fun toggle(): Int {
+    var rounds = 0
+    while (true) {
+        val scope = stdin.withRawMode({ rounds })
+        when (scope) {
+            is Ok -> rounds = rounds + 1
+            is Err -> return -1
+        }
+    }
+    return rounds
+}
+
+fun main(): Unit {
+    val toggler = thread(move { toggle() })
+    sleep(20.milliseconds)
+    exitProcess(7)
+}
+"#;
+
+/// 另一线程不停进入与退出原始模式时主线程结束进程：紧急写回取同一把锁后不再释放，所以进程结束前
+/// 对终端的最后一次变更是写回，不论结束落在对方切换的哪个阶段。重复多次以覆盖不同交错。
+#[test]
+fn exiting_while_another_thread_switches_raw_mode_leaves_the_terminal_restored_in_both_entries() {
+    use std::os::fd::AsRawFd;
+
+    let directory = TestDirectory::create();
+    let entries = build_both_entries(&directory, RAW_MODE_TOGGLE_EXIT_PROGRAM);
+    for (label, executable) in &entries {
+        for round in 0..25 {
+            let (_master, slave) = open_pty(24, 80);
+            let before = get_termios(slave.as_raw_fd());
+            let out = Command::new(executable)
+                .stdin(Stdio::from(fs::File::from(slave.try_clone().unwrap())))
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(7), "{label} round {round}: {out:?}");
+            let after = get_termios(slave.as_raw_fd());
+            let lflag_mask = !libc::PENDIN;
+            assert_eq!(
+                after.c_lflag & lflag_mask,
+                before.c_lflag & lflag_mask,
+                "{label} round {round}: c_lflag left raw"
+            );
+            assert_eq!(
+                after.c_iflag, before.c_iflag,
+                "{label} round {round}: c_iflag"
+            );
+            assert_eq!(
+                after.c_oflag, before.c_oflag,
+                "{label} round {round}: c_oflag"
+            );
+        }
+    }
+}
+
+const RAW_MODE_DOUBLE_ABORT_PROGRAM: &str = r#"
+import koven.io.stdin
+import koven.concurrent.thread
+import koven.time.sleep
+import koven.time.milliseconds
+
+fun fail(label: String): Int {
+    sleep(5.milliseconds)
+    error("abort from " + label)
+}
+
+fun toggle(): Int {
+    var rounds = 0
+    while (true) {
+        val scope = stdin.withRawMode({ rounds })
+        when (scope) {
+            is Ok -> rounds = rounds + 1
+            is Err -> return rounds
+        }
+    }
+    return rounds
+}
+
+fun both(): Int {
+    val toggler = thread(move { toggle() })
+    val first = thread(move { fail("first") })
+    val second = thread(move { fail("second") })
+    return first.join() + second.join() + toggler.join()
+}
+
+fun main(): Unit {
+    val outcome = stdin.withRawMode({ both() })
+    println("unreachable")
+}
+"#;
+
+/// 两个线程在原始模式作用域内同时 abort，另一线程还在不停切换原始模式：报告按轮次排队，进程
+/// 以 SIGABRT 结束（不卡在终端锁上），终端已写回。重复多次以覆盖不同交错。
+#[test]
+fn two_threads_aborting_in_raw_mode_terminate_and_restore_in_both_entries() {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::ExitStatusExt;
+    use std::time::{Duration, Instant};
+
+    let directory = TestDirectory::create();
+    let entries = build_both_entries(&directory, RAW_MODE_DOUBLE_ABORT_PROGRAM);
+    for (label, executable) in &entries {
+        for round in 0..15 {
+            let (_master, slave) = open_pty(24, 80);
+            let before = get_termios(slave.as_raw_fd());
+            let mut child = Command::new(executable)
+                .stdin(Stdio::from(fs::File::from(slave.try_clone().unwrap())))
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let start = Instant::now();
+            let status = loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    break status;
+                }
+                if start.elapsed() > Duration::from_secs(20) {
+                    child.kill().unwrap();
+                    let _ = child.wait();
+                    panic!("{label} round {round}: process did not terminate");
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            let mut stderr = String::new();
+            child
+                .stderr
+                .take()
+                .unwrap()
+                .read_to_string(&mut stderr)
+                .unwrap();
+            assert_eq!(
+                status.signal(),
+                Some(libc::SIGABRT),
+                "{label} round {round}: {stderr}"
+            );
+            assert!(
+                stderr.contains("abort: abort from "),
+                "{label} round {round}: {stderr}"
+            );
+            let after = get_termios(slave.as_raw_fd());
+            let lflag_mask = !libc::PENDIN;
+            assert_eq!(
+                after.c_lflag & lflag_mask,
+                before.c_lflag & lflag_mask,
+                "{label} round {round}: c_lflag left raw"
+            );
+            assert_eq!(
+                after.c_iflag, before.c_iflag,
+                "{label} round {round}: c_iflag"
+            );
+            assert_eq!(
+                after.c_oflag, before.c_oflag,
+                "{label} round {round}: c_oflag"
+            );
+        }
+    }
+}

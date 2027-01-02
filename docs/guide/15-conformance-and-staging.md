@@ -1,8 +1,8 @@
-# Koven v0.110：一致性、Phase 与实施边界
+# Koven v0.111：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.110） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.111） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.110 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.111 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -703,3 +703,10 @@ v0.109 继承 v0.108，不新增语法、关键字、诊断码与 IoErrorKind ca
 
 - **IO 错误原因与可等待标准输入**（[SPEC-1597](../archive/specs/1597-io-s4a-error-reasons-and-awaitable-stdin.md)）：在 `koven.io` 增加[错误原因](13-program-runtime-standard-library.md#同步-io-与资源责任) `IoErrorReason`、`IoError` 的第五个公开字段 `reason` 与[非阻塞标准输入的等待读取](13-program-runtime-standard-library.md#文件读取流-filesource-与标准输入原始字节) `stdin.awaitBytes`。`IoError` 的普通构造器由 4 参改为 5 参，既有分类、穷尽 `when`、错误优先顺序与 `toString()` 不变。Phase 2 按可信标准源定型；Phase 4/5 在文件与标准流 runtime 中为 ENOTDIR、ELOOP、ENAMETOOLONG、EAGAIN／EWOULDBLOCK、EBADF 分出独立内部码，并把标准输入的可读等待降低为一次 poll。FileSource 的等待读取、等待超时与取消、readLine 的等待版本、公开 errno 或描述符、删除、改名、排他创建与同句柄定位、sync、截断不在本版。
 - **进程调用名与工作目录**（[SPEC-1600](../archive/specs/1600-process-invocation-name-and-current-directory.md)）：在 `koven.system` 增加[进程调用名与工作目录](13-program-runtime-standard-library.md#进程调用名与工作目录)：`invocationName` 与 `currentDirectory`；`main(args)` 仍不含 argv[0]，入口前的 UTF-8 预检与 operational failure 不变。Phase 2 按可信标准源定型，两者与 `getenv` 同源按需加载并带上 `koven.io`；Phase 4/5 把查询降低为文件 runtime helper，只有调用 `invocationName` 的程序由 native wrapper 记录宿主 argc／argv，工作目录以增长缓冲调用 getcwd。可执行文件路径、修改工作目录或环境、pid 等其他进程信息、子进程与终端模式不在本版。
+
+## v0.111 启用边界
+
+v0.111 继承 v0.110，不新增语法、关键字、诊断码与 IoErrorKind case，补录已随标准库并入的两项系统能力并修正其资源与恢复缺口（[SPEC-1601](../archive/specs/1601-process-and-terminal-contract.md)）：
+
+- **子进程**：在 `koven.system` 增加[子进程](13-program-runtime-standard-library.md#子进程-process) `Process.status`、`output`、`statusWith`、`outputWith` 与 `ExitStatus`、`ProcessOutput`。Phase 2 按可信标准源定型，与 `getenv` 同源按需加载；Phase 4/5 以 posix_spawnp 启动、poll 同时排空两条捕获管道，管道两端带 close-on-exec（macOS 建管道与启动子进程互斥）。向子进程写入标准输入、流式句柄、超时、终止与进程组不在本版。
+- **终端尺寸与原始模式**：在 `koven.io` 增加 `TerminalSize`、三条标准流的 `terminalSize()` 与[作用域原始模式](13-program-runtime-standard-library.md#标准流信息与环境变量) `stdin.withRawMode`。Phase 4/5 以 TIOCGWINSZ 与 tcgetattr／cfmakeraw／tcsetattr 实现；runtime 以进程级锁、计数与静态保存区管理作用域，`exitProcess` 与 abort 报告前在同一把锁内置一次性终止标志并写回，此后不再切换终端。外部信号时的恢复、带超时读取、尺寸变化通知与逐项终端标志不在本版。
