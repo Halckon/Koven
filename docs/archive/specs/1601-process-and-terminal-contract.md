@@ -43,13 +43,21 @@
 
 | # | 缺陷（实测） | 修正 |
 |---|---|---|
-| F1 | 捕获管道用 `pipe()` 建立，不带 close-on-exec：另一线程在捕获期间启动的子进程继承管道端，持有写端时捕获方等不到 EOF。三个线程循环运行 `sleep 1` 时，1500 次快速捕获中有 1 次等满约 1 秒 | 新内部 helper `koven.system.cloexec_pipe`：Linux `pipe2(O_CLOEXEC)`，macOS `pipe` 后立即 `fcntl(F_SETFD, FD_CLOEXEC)`；`dup2` 到子进程 1／2 的描述符不带该标志，照常继承 |
-| F2 | `stdin.withRawMode` 的 block 内调用 `exitProcess` 或发生 abort 时，终端停留在原始模式（PTY 实测 `-icanon -echo`），abort 报告也以原始模式输出 | 最外层进入时把保存缓冲登记到 internal 全局 `koven.stream.raw_saved`，对应写回时清除；`koven.stream.raw_emergency_restore` 在全局非空时写回。`exitProcess` 在 `_exit` 前、abort 报告在写出前（线程模块在取得 abort 轮次后）调用 |
+| F1 | 捕获管道用 `pipe()` 建立，不带 close-on-exec：另一线程在捕获期间启动的子进程继承管道端，持有写端时捕获方等不到 EOF。三个线程循环运行 `sleep 1` 时，1500 次快速捕获中有 1 次等满约 1 秒 | 新内部 helper `koven.system.cloexec_pipe`：Linux `pipe2(O_CLOEXEC)`；macOS 持进程级锁 `koven.system.spawn_lock` 建管道并 `fcntl(F_SETFD, FD_CLOEXEC)`，Koven 的每次启动经 `koven.system.spawnp` 持同一把锁，`fcntl` 失败时关闭两端并返回其 errno；`dup2` 到子进程 1／2 的描述符不带该标志，照常继承 |
+| F2 | `stdin.withRawMode` 的 block 内调用 `exitProcess` 或发生 abort 时，终端停留在原始模式（PTY 实测 `-icanon -echo`），abort 报告也以原始模式输出 | 原始模式改按进程计数：进程级自旋锁 `koven.stream.raw_lock` 保护深度、静态保存区（从不释放）与登记标志；第一个进入的作用域（不论线程）保存设置、先登记再切换，最后一个结束的作用域写回，写回成功后才清除登记，失败保留登记。`koven.stream.raw_emergency_restore` 不取锁，以 acquire 读登记后写回保存区；`exitProcess` 在 `_exit` 前、abort 报告在写出前（线程模块在取得 abort 轮次后）调用 |
 | F3 | 指定 cwd 而目录不存在时，错误描述为 `"program not found"`，宿主对二者报同一个 ENOENT | `statusWith`／`outputWith` 指定 cwd 时描述改为 `"program or working directory not found"`；kind 与 reason 不变 |
+
+## 私审修正（head `227e3661`）
+
+| # | 私审意见 | 处理 |
+|---|---|---|
+| P1 | 登记全局无同步：普通恢复先清登记再写回并释放缓冲，其他线程此时 exit／abort 会漏恢复或读到已释放数据；两个线程同时进入都会认定自己是最外层 | 改为上表 F2 的加锁计数：保存区静态分配、从不释放；清除登记在写回成功之后；同时进入的作用域共用一次切换 |
+| P2 | macOS 先 `pipe` 再两次 `fcntl`，并发启动可能落在间隙；`fcntl` 失败被忽略 | 上表 F1：建管道与启动互斥，失败时清理并返回真实错误 |
+| P2 | 并发测试以固定 sleep 等待，可能假通过，且只在 Linux 运行 | 改为就绪与放行文件握手：被捕获的子进程建立就绪文件后等待放行，列描述符期间那次捕获必然仍在进行；描述符经 `/dev/fd` 列出，Linux 与 macOS 同用。把 Linux 的 `O_CLOEXEC` 临时去掉时该测试报告继承了 4 个管道端 |
 
 ## 实现
 
-- **runtime**：`process_pipes.rs` 新增 `define_cloexec_pipe`，`process_output.rs`、`process_spawn_output.rs` 改用它；`raw_mode.rs` 新增登记全局与 `define_stream_raw_emergency_restore`；
+- **runtime**：新模块 `spin_lock.rs`（cmpxchg 自旋锁与原子读写）；`process_pipes.rs` 新增 `define_cloexec_pipe` 与 `define_spawnp`，四处启动改经后者，两处捕获改用前者；`raw_mode.rs` 改为加锁计数、静态保存区与 `define_stream_raw_emergency_restore`；
   `process_exit.rs` 在 `_exit` 前调用；`abort.rs` 的两个报告 helper 与无报告 abort 在有文件 runtime 时先调用（`RuntimeRequirements::terminal_restore` 给出 helper 名，文件 runtime 随后补函数体）。
 - **标准源**：`environment.ko` 的启动失败描述按是否指定 cwd 区分。
 - **规范**：Guide 13 新增「子进程 `Process`」，在标准流信息一节补入终端尺寸与原始模式；Guide 02 更新 `koven.system` 的按需加载名称；Guide 15 新增 v0.110 启用边界。
@@ -60,7 +68,8 @@
 
 | 场景 | 覆盖 | 位置 |
 |---|---|---|
-| 另一线程捕获期间（子进程 `sleep 1`）主线程启动的子进程列出自身 3 号以上描述符 | 为空（修正前列出对方的管道读端）；对方照常读到 4 字节 | `capture_pipes_are_not_inherited_by_a_concurrent_child_in_both_entries`（Linux） |
+| 另一线程的捕获子进程已就绪、尚未放行时，主线程启动的子进程经 `/dev/fd` 列出自身 3 号以上的管道 | 为空（去掉 close-on-exec 时列出 4 个）；放行后对方照常读到 4 字节 | `capture_pipes_are_not_inherited_by_a_concurrent_child_in_both_entries`（Linux、macOS） |
+| PTY 上主线程作用域内另一线程再进入并返回，或在作用域内 `exitProcess(5)` | 退出码 2／5，三组标志与进入前一致 | `raw_mode_scopes_across_threads_restore_once_in_both_entries` |
 | PTY 上 block 内 `exitProcess(3)` 与 abort | 退出码 3／SIGABRT，`c_lflag`、`c_iflag`、`c_oflag` 与进入前一致，abort 报告完整 | `raw_mode_is_restored_when_the_block_exits_or_aborts_in_both_entries` |
 | 指定不存在的 cwd | NotFound，描述 `program or working directory not found` | `process_with_cwd_and_env_runs_and_validates_in_both_entries` |
 | #1052 既有 17 个 sys／终端测试 | 不变通过 | `sys_process`、`io_terminal_size`、`sys_invocation` |

@@ -234,21 +234,7 @@ impl<'ctx> Natives<'ctx> {
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
         let (int, size, pointer) = (self.int, self.size, self.pointer);
         let i8 = self.context.i8_type();
-        let posix_spawnp = declare(
-            llvm,
-            "posix_spawnp",
-            int.fn_type(
-                &[
-                    pointer.into(),
-                    pointer.into(),
-                    pointer.into(),
-                    pointer.into(),
-                    pointer.into(),
-                    pointer.into(),
-                ],
-                false,
-            ),
-        )?;
+        let posix_spawnp = self.define_spawnp(llvm)?;
         let waitpid = declare(
             llvm,
             "waitpid",

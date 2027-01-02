@@ -36,6 +36,7 @@ mod ready;
 mod ready_tests;
 mod sink;
 mod source;
+mod spin_lock;
 mod time;
 #[cfg(test)]
 mod write_tests;

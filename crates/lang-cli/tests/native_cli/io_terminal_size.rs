@@ -392,3 +392,65 @@ fn raw_mode_is_restored_when_the_block_exits_or_aborts_in_both_entries() {
         }
     }
 }
+
+const RAW_MODE_THREAD_PROGRAM: &str = r#"
+import koven.io.stdin
+import koven.system.exitProcess
+import koven.system.getenv
+import koven.concurrent.thread
+
+fun inner(): Int {
+    val mode = getenv("KOVEN_RAW_THREAD")
+    when (mode) {
+        is Ok -> {
+            val chosen = mode.success ?: "nested"
+            if (chosen == "exit") { exitProcess(5) }
+        }
+        is Err -> error("getenv failed")
+    }
+    val nested = stdin.withRawMode({ 2 })
+    when (nested) {
+        is Ok -> return nested.success
+        is Err -> return -1
+    }
+}
+
+fun main(): Unit {
+    val outer = stdin.withRawMode({ thread(move { inner() }).join() })
+    when (outer) {
+        is Ok -> exitProcess(outer.success)
+        is Err -> exitProcess(9)
+    }
+}
+"#;
+
+/// 其他线程在原始模式作用域内进入同一终端的作用域，或直接结束进程：最后一个作用域结束或进程结束时
+/// 都写回进入前的设置。
+#[test]
+fn raw_mode_scopes_across_threads_restore_once_in_both_entries() {
+    use std::os::fd::AsRawFd;
+
+    let directory = TestDirectory::create();
+    let entries = build_both_entries(&directory, RAW_MODE_THREAD_PROGRAM);
+    for (label, executable) in &entries {
+        for (mode, code) in [("nested", 2), ("exit", 5)] {
+            let (_master, slave) = open_pty(24, 80);
+            let before = get_termios(slave.as_raw_fd());
+            let out = Command::new(executable)
+                .env("KOVEN_RAW_THREAD", mode)
+                .stdin(Stdio::from(fs::File::from(slave.try_clone().unwrap())))
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(code), "{label} {mode}: {out:?}");
+            let after = get_termios(slave.as_raw_fd());
+            let lflag_mask = !libc::PENDIN;
+            assert_eq!(
+                after.c_lflag & lflag_mask,
+                before.c_lflag & lflag_mask,
+                "{label} {mode}: c_lflag"
+            );
+            assert_eq!(after.c_iflag, before.c_iflag, "{label} {mode}: c_iflag");
+            assert_eq!(after.c_oflag, before.c_oflag, "{label} {mode}: c_oflag");
+        }
+    }
+}
