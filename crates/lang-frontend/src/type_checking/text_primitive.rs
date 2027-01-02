@@ -174,6 +174,11 @@ pub enum FileOperation {
     /// SPEC-1594：`fileSourceRead(handle, maxBytes)` 共享借用凭据，一次宿主读取（EINTR 重试）到与 `Load`
     /// 相同布局的句柄；EOF 返回 -7，失败返回负分类码。调用方保证 `maxBytes > 0`。
     SourceRead,
+    /// STD-B2：`fileSourceReadAt(handle, offset, maxBytes)` 共享借用凭据，使用 pread 在指定偏移读取一次，
+    /// 不修改顺序读偏移；EOF 返回 -7，失败返回负分类码。调用方保证 `offset >= 0 && maxBytes > 0`。
+    SourceReadAt,
+    /// STD-B2：`fileSinkSync(handle)` 共享借用凭据，对同一写描述符调用 fsync（EINTR 重试），返回 0 或负分类码。
+    SinkSync,
     /// SPEC-1594：`stdinReadBytes(maxBytes)` 与 `SourceRead` 相同，读取继承的标准输入。
     StdinReadBytes,
     /// SPEC-1594：`streamInfo(stream)` 对标准流（0 stdin、1 stdout、2 stderr）做一次 fstat，打包为同布局句柄。
@@ -202,7 +207,7 @@ pub enum FileOperation {
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 32] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -233,6 +238,8 @@ impl FileOperation {
         Self::DirectoryCreate,
         Self::ProcessInvocationName,
         Self::ProcessCurrentDirectory,
+        Self::SourceReadAt,
+        Self::SinkSync,
     ];
 
     /// 宿主原语名；只在授权的对应标准源内可调用。
@@ -258,6 +265,8 @@ impl FileOperation {
             Self::Close => "fileClose",
             Self::SourceOpen => "fileSourceOpen",
             Self::SourceRead => "fileSourceRead",
+            Self::SourceReadAt => "fileSourceReadAt",
+            Self::SinkSync => "fileSinkSync",
             Self::StdinReadBytes => "stdinReadBytes",
             Self::StreamInfo => "streamInfo",
             Self::StreamIsTerminal => "streamIsTerminal",
@@ -384,6 +393,8 @@ impl StandardPrimitiveKind {
                 (&[B(String)], B(Long))
             }
             Self::File(FileOperation::SourceRead) => (&[FileHandle, B(Int)], B(Long)),
+            Self::File(FileOperation::SourceReadAt) => (&[FileHandle, B(Long), B(Int)], B(Long)),
+            Self::File(FileOperation::SinkSync) => (&[FileHandle], B(Int)),
             Self::File(
                 FileOperation::StdinReadBytes
                 | FileOperation::StreamInfo

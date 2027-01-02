@@ -94,6 +94,16 @@ pub(crate) enum FileCall<L, V> {
         handle: L,
         limit: V,
     },
+    /// STD-B2：`fileSourceReadAt(handle, offset, maxBytes)`：借用凭据在指定偏移 pread 一次，不改顺序偏移。
+    SourceReadAt {
+        handle: L,
+        offset: V,
+        limit: V,
+    },
+    /// STD-B2：`fileSinkSync(handle)`：借用凭据对同一描述符 fsync，返回 0 或负分类码。
+    SinkSync {
+        handle: L,
+    },
     /// SPEC-1594：`stdinReadBytes(maxBytes)`：读一次标准输入到同布局句柄，EOF 为 -7。
     StdinReadBytes {
         limit: V,
@@ -214,6 +224,18 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 handle: loan(handle)?,
                 limit: value(limit)?,
             },
+            Self::SourceReadAt {
+                handle,
+                offset,
+                limit,
+            } => FileCall::SourceReadAt {
+                handle: loan(handle)?,
+                offset: value(offset)?,
+                limit: value(limit)?,
+            },
+            Self::SinkSync { handle } => FileCall::SinkSync {
+                handle: loan(handle)?,
+            },
             Self::StdinReadBytes { limit } => FileCall::StdinReadBytes {
                 limit: value(limit)?,
             },
@@ -280,6 +302,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
         match self {
             Self::SinkWrite { handle, .. }
             | Self::SourceRead { handle, .. }
+            | Self::SourceReadAt { handle, .. }
+            | Self::SinkSync { handle }
             | Self::HandleMetadata { handle } => Some(handle),
             _ => None,
         }
@@ -310,6 +334,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::DirectoryLoad { limit, .. }
             | Self::SourceRead { limit, .. }
             | Self::StdinReadBytes { limit } => vec![limit],
+            Self::SourceReadAt { offset, limit, .. } => vec![offset, limit],
+            Self::SinkSync { .. } => vec![],
             Self::StreamInfo { stream }
             | Self::StreamIsTerminal { stream }
             | Self::StreamWaitReadable { stream } => vec![stream],
@@ -358,6 +384,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::Close { .. } => "file.close ",
             Self::SourceOpen { .. } => "file.source_open ",
             Self::SourceRead { .. } => "file.source_read ",
+            Self::SourceReadAt { .. } => "file.source_read_at ",
+            Self::SinkSync { .. } => "file.sink_sync ",
             Self::StdinReadBytes { .. } => "file.stdin_read_bytes ",
             Self::StreamInfo { .. } => "file.stream_info ",
             Self::StreamIsTerminal { .. } => "file.stream_is_terminal ",
@@ -388,6 +416,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 | Self::SinkOpen { .. }
                 | Self::SourceOpen { .. }
                 | Self::SourceRead { .. }
+                | Self::SourceReadAt { .. }
                 | Self::StdinReadBytes { .. }
                 | Self::StreamInfo { .. }
                 | Self::EnvironmentRead { .. }

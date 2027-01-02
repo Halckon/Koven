@@ -340,6 +340,8 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::Close
                     | FileOperation::SourceOpen
                     | FileOperation::SourceRead
+                    | FileOperation::SourceReadAt
+                    | FileOperation::SinkSync
                     | FileOperation::StdinReadBytes
                     | FileOperation::StreamInfo
                     | FileOperation::StreamIsTerminal
@@ -455,6 +457,9 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         // SPEC-1600：进程调用名与当前工作目录原语追加在末尾。
         FileOperation::ProcessInvocationName,
         FileOperation::ProcessCurrentDirectory,
+        // STD-B2：同句柄定位读与同步原语追加在末尾，保持既有符号编号稳定。
+        FileOperation::SourceReadAt,
+        FileOperation::SinkSync,
     ] {
         let symbol = names
             .declare_function(operation.primitive_name())
