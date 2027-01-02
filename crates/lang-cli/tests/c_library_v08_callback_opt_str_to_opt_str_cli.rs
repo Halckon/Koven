@@ -49,33 +49,9 @@ fn run_kovenc(args: &[&str]) -> Output {
         .expect("spawn kovenc")
 }
 
-fn assert_aborted_with(output: &Output, label: &str, expected_stderr: &str) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        assert_eq!(
-            output.status.signal(),
-            Some(6),
-            "expected SIGABRT for {label}, got status={:?}, stderr={}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    #[cfg(not(unix))]
-    {
-        assert!(
-            !output.status.success(),
-            "expected abort for {label}, got status={:?}, stderr={}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains(expected_stderr),
-        "expected stderr containing {expected_stderr:?} for {label}, got:\n{stderr}"
-    );
-}
+#[path = "support/c_library.rs"]
+mod c_library_support;
+use c_library_support::assert_aborted_with;
 
 const SOURCE_KO: &str = r#"
 fun mapOptStr(s: String?, cb: (String?) -> String?): String? {
