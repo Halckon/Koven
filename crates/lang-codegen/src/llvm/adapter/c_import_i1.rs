@@ -107,21 +107,30 @@ pub(super) fn validate_i1_import_plans(plans: &[CCallSitePlan]) -> Result<(), CI
     Ok(())
 }
 
-/// Emits a verified LLVM object declaring each validated external C symbol and defining
-/// thin test-harness shims `koven_i1_call_<symbol>` that invoke them via C ABI.
-pub(super) fn emit_c_import_i1_object(
+/// Builds and verifies the LLVM IR module for a validated slice of `CCallSitePlan` records,
+/// returning the textual IR for cross-target ABI attribute inspection (`signext` / `zeroext`).
+pub(super) fn emit_c_import_i1_ir(
+    target: crate::c_abi::CTarget,
     plans: &[CCallSitePlan],
-    object_path: &Path,
-) -> Result<(), LlvmAdapterError> {
+) -> Result<String, LlvmAdapterError> {
     validate_i1_import_plans(plans)
         .map_err(|err| LlvmAdapterError::Build(format!("invalid I1 C import plan: {err:?}")))?;
-
-    let (triple, target_machine) = native_target_machine()?;
     let context = Context::create();
+    let module = build_i1_module(&context, target.triple(), None, plans)?;
+    Ok(module.print_to_string().to_string())
+}
+
+fn build_i1_module<'ctx>(
+    context: &'ctx Context,
+    triple_str: &str,
+    data_layout: Option<inkwell::data_layout::DataLayout>,
+    plans: &[CCallSitePlan],
+) -> Result<inkwell::module::Module<'ctx>, LlvmAdapterError> {
     let module = context.create_module("koven_c_import_i1");
-    module.set_triple(&triple);
-    let target_data = target_machine.get_target_data();
-    module.set_data_layout(&target_data.get_data_layout());
+    module.set_triple(&inkwell::targets::TargetTriple::create(triple_str));
+    if let Some(layout) = data_layout {
+        module.set_data_layout(&layout);
+    }
 
     let builder = context.create_builder();
     for plan in plans {
@@ -129,7 +138,7 @@ pub(super) fn emit_c_import_i1_object(
             .physical_arguments
             .iter()
             .map(|slot| match slot.kind {
-                CSlotKind::Scalar(scalar) => c_scalar_basic_type(&context, scalar).into(),
+                CSlotKind::Scalar(scalar) => c_scalar_basic_type(context, scalar).into(),
                 _ => unreachable!("validated as Scalar"),
             })
             .collect();
@@ -137,7 +146,7 @@ pub(super) fn emit_c_import_i1_object(
         let fn_type = match plan.result {
             CResultPlan::Void => context.void_type().fn_type(&param_types, false),
             CResultPlan::Direct { ty, .. } => {
-                c_scalar_basic_type(&context, ty).fn_type(&param_types, false)
+                c_scalar_basic_type(context, ty).fn_type(&param_types, false)
             }
             _ => unreachable!("validated as Void or Direct"),
         };
@@ -148,12 +157,12 @@ pub(super) fn emit_c_import_i1_object(
 
         for (idx, slot) in plan.physical_arguments.iter().enumerate() {
             let loc = AttributeLoc::Param(idx as u32);
-            apply_ext_attr(&context, ext_fn, loc, slot.extension);
-            apply_ext_attr(&context, shim_fn, loc, slot.extension);
+            apply_ext_attr(context, ext_fn, loc, slot.extension);
+            apply_ext_attr(context, shim_fn, loc, slot.extension);
         }
         if let CResultPlan::Direct { extension, .. } = plan.result {
-            apply_ext_attr(&context, ext_fn, AttributeLoc::Return, extension);
-            apply_ext_attr(&context, shim_fn, AttributeLoc::Return, extension);
+            apply_ext_attr(context, ext_fn, AttributeLoc::Return, extension);
+            apply_ext_attr(context, shim_fn, AttributeLoc::Return, extension);
         }
 
         let entry = context.append_basic_block(shim_fn, "entry");
@@ -183,6 +192,28 @@ pub(super) fn emit_c_import_i1_object(
     module
         .verify()
         .map_err(|err| LlvmAdapterError::Build(err.to_string()))?;
+    Ok(module)
+}
+
+/// Emits a verified LLVM object declaring each validated external C symbol and defining
+/// thin test-harness shims `koven_i1_call_<symbol>` that invoke them via C ABI.
+pub(super) fn emit_c_import_i1_object(
+    plans: &[CCallSitePlan],
+    object_path: &Path,
+) -> Result<(), LlvmAdapterError> {
+    validate_i1_import_plans(plans)
+        .map_err(|err| LlvmAdapterError::Build(format!("invalid I1 C import plan: {err:?}")))?;
+
+    let (triple, target_machine) = native_target_machine()?;
+    let context = Context::create();
+    let target_data = target_machine.get_target_data();
+    let triple_str = triple.as_str().to_string_lossy();
+    let module = build_i1_module(
+        &context,
+        &triple_str,
+        Some(target_data.get_data_layout()),
+        plans,
+    )?;
 
     let buffer = target_machine
         .write_to_memory_buffer(&module, FileType::Object)

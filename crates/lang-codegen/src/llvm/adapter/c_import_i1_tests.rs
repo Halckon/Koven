@@ -325,4 +325,368 @@ int main(void) {
         link_stderr.contains("c_definitely_missing_i1_sym"),
         "expected missing symbol name in linker stderr, got:\n{link_stderr}"
     );
+    let parsed = crate::c_abi::CImportLinkError::from_linker_stderr(
+        target,
+        &["c_definitely_missing_i1_sym", "c_noop"],
+        &link_stderr,
+    )
+    .expect("structured missing-symbol diagnostic");
+    assert_eq!(
+        parsed.missing_symbols,
+        vec!["c_definitely_missing_i1_sym".to_owned()]
+    );
+}
+
+#[test]
+fn c_import_plan_validates_target_duplicates_reserved_symbols_and_linker_stderr() {
+    use crate::c_abi::{CImportFnPlan, CImportLinkError, CImportPlan, CImportPlanError};
+
+    let darwin = CTarget::Aarch64AppleDarwin;
+    let linux = CTarget::X86_64LinuxGnu;
+
+    assert_eq!(
+        CImportPlan {
+            target: darwin,
+            functions: vec![],
+        }
+        .to_call_site_plans(),
+        Err(CImportPlanError::EmptyImports)
+    );
+
+    assert_eq!(
+        CImportPlan {
+            target: darwin,
+            functions: vec![CImportFnPlan::new(linux, "c_foo", vec![], None)],
+        }
+        .to_call_site_plans(),
+        Err(CImportPlanError::TargetMismatch {
+            symbol: "c_foo".to_owned(),
+            expected: darwin,
+            actual: linux,
+        })
+    );
+
+    assert_eq!(
+        CImportPlan {
+            target: linux,
+            functions: vec![
+                CImportFnPlan::new(linux, "c_dup", vec![], None),
+                CImportFnPlan::new(linux, "c_dup", vec![CScalarType::Int32], None),
+            ],
+        }
+        .to_call_site_plans(),
+        Err(CImportPlanError::DuplicateSymbol("c_dup".to_owned()))
+    );
+
+    for reserved in [
+        "main",
+        "malloc",
+        "free",
+        "koven_init",
+        "__reserved",
+        "_Private",
+    ] {
+        assert!(
+            matches!(
+                CImportPlan {
+                    target: linux,
+                    functions: vec![CImportFnPlan::new(linux, reserved, vec![], None)],
+                }
+                .to_call_site_plans(),
+                Err(CImportPlanError::InvalidSymbol { .. })
+            ),
+            "expected reserved symbol `{reserved}` to be rejected"
+        );
+    }
+
+    let ld64_err = "Undefined symbols for architecture arm64:\n  \"_c_missing_a\", referenced from:\n      _main in driver.o\n";
+    let parsed_darwin =
+        CImportLinkError::from_linker_stderr(darwin, &["c_missing_a", "c_present"], ld64_err)
+            .expect("parse ld64 undefined symbol");
+    assert_eq!(
+        parsed_darwin.missing_symbols,
+        vec!["c_missing_a".to_owned()]
+    );
+
+    let gnu_ld_err =
+        "/usr/bin/ld: driver.o: in function `main':\nundefined reference to `c_missing_b'\n";
+    let parsed_linux =
+        CImportLinkError::from_linker_stderr(linux, &["c_missing_b", "c_present"], gnu_ld_err)
+            .expect("parse gnu ld undefined reference");
+    assert_eq!(parsed_linux.missing_symbols, vec!["c_missing_b".to_owned()]);
+
+    assert_eq!(
+        CImportLinkError::from_linker_stderr(linux, &["c_present"], "warning: unused variable\n"),
+        None
+    );
+}
+
+#[test]
+fn i1_cross_target_ir_emits_exact_signext_and_zeroext_attributes() {
+    use crate::c_abi::{CImportFnPlan, CImportPlan};
+
+    use super::c_import_i1::emit_c_import_i1_ir;
+
+    for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
+        let plans = CImportPlan {
+            target,
+            functions: vec![
+                CImportFnPlan::new(
+                    target,
+                    "c_id_i8",
+                    vec![CScalarType::Int8],
+                    Some(CScalarType::Int8),
+                ),
+                CImportFnPlan::new(
+                    target,
+                    "c_id_u8",
+                    vec![CScalarType::Uint8],
+                    Some(CScalarType::Uint8),
+                ),
+                CImportFnPlan::new(
+                    target,
+                    "c_id_i16",
+                    vec![CScalarType::Int16],
+                    Some(CScalarType::Int16),
+                ),
+                CImportFnPlan::new(
+                    target,
+                    "c_id_u16",
+                    vec![CScalarType::Uint16],
+                    Some(CScalarType::Uint16),
+                ),
+                CImportFnPlan::new(
+                    target,
+                    "c_id_bool",
+                    vec![CScalarType::Bool],
+                    Some(CScalarType::Bool),
+                ),
+                CImportFnPlan::new(
+                    target,
+                    "c_id_i64",
+                    vec![CScalarType::Int64],
+                    Some(CScalarType::Int64),
+                ),
+            ],
+        }
+        .to_call_site_plans()
+        .expect("valid import plan");
+
+        let ir = emit_c_import_i1_ir(target, &plans).expect("emit target IR");
+        assert!(
+            ir.contains(&format!("target triple = \"{}\"", target.triple())),
+            "missing target triple in IR:\n{ir}"
+        );
+        for expected in [
+            "declare signext i8 @c_id_i8(i8 signext)",
+            "declare zeroext i8 @c_id_u8(i8 zeroext)",
+            "declare signext i16 @c_id_i16(i16 signext)",
+            "declare zeroext i16 @c_id_u16(i16 zeroext)",
+            "declare zeroext i1 @c_id_bool(i1 zeroext)",
+            "declare i64 @c_id_i64(i64)",
+        ] {
+            assert!(
+                ir.contains(expected),
+                "target {target:?} IR missing `{expected}`:\n{ir}"
+            );
+        }
+    }
+}
+
+#[test]
+fn i1_all_twelve_scalars_extreme_value_round_trip() {
+    use crate::c_abi::{CImportFnPlan, CImportPlan};
+
+    let target = CTarget::host().expect("supported host");
+    let dir = TempDir::create("extremes");
+
+    let plans = CImportPlan {
+        target,
+        functions: vec![
+            CImportFnPlan::new(
+                target,
+                "rt_bool",
+                vec![CScalarType::Bool],
+                Some(CScalarType::Bool),
+            ),
+            CImportFnPlan::new(
+                target,
+                "rt_i8",
+                vec![CScalarType::Int8],
+                Some(CScalarType::Int8),
+            ),
+            CImportFnPlan::new(
+                target,
+                "rt_u8",
+                vec![CScalarType::Uint8],
+                Some(CScalarType::Uint8),
+            ),
+            CImportFnPlan::new(
+                target,
+                "rt_i16",
+                vec![CScalarType::Int16],
+                Some(CScalarType::Int16),
+            ),
+            CImportFnPlan::new(
+                target,
+                "rt_u16",
+                vec![CScalarType::Uint16],
+                Some(CScalarType::Uint16),
+            ),
+            CImportFnPlan::new(
+                target,
+                "rt_i32",
+                vec![CScalarType::Int32],
+                Some(CScalarType::Int32),
+            ),
+            CImportFnPlan::new(
+                target,
+                "rt_u32",
+                vec![CScalarType::Uint32],
+                Some(CScalarType::Uint32),
+            ),
+            CImportFnPlan::new(
+                target,
+                "rt_i64",
+                vec![CScalarType::Int64],
+                Some(CScalarType::Int64),
+            ),
+            CImportFnPlan::new(
+                target,
+                "rt_u64",
+                vec![CScalarType::Uint64],
+                Some(CScalarType::Uint64),
+            ),
+            CImportFnPlan::new(
+                target,
+                "rt_f32",
+                vec![CScalarType::Float32],
+                Some(CScalarType::Float32),
+            ),
+            CImportFnPlan::new(
+                target,
+                "rt_f64",
+                vec![CScalarType::Float64],
+                Some(CScalarType::Float64),
+            ),
+            CImportFnPlan::new(
+                target,
+                "rt_char",
+                vec![CScalarType::Char],
+                Some(CScalarType::Char),
+            ),
+        ],
+    }
+    .to_call_site_plans()
+    .expect("valid 12-scalar import plan");
+
+    let import_obj = dir.path().join("extremes_i1.o");
+    emit_c_import_i1_object(&plans, &import_obj).expect("emit extremes object");
+
+    let fixture_c = dir.path().join("extremes_fixture.c");
+    fs::write(
+        &fixture_c,
+        r#"
+#include <stdbool.h>
+#include <stdint.h>
+bool rt_bool(bool x) { return x; }
+int8_t rt_i8(int8_t x) { return x; }
+uint8_t rt_u8(uint8_t x) { return x; }
+int16_t rt_i16(int16_t x) { return x; }
+uint16_t rt_u16(uint16_t x) { return x; }
+int32_t rt_i32(int32_t x) { return x; }
+uint32_t rt_u32(uint32_t x) { return x; }
+int64_t rt_i64(int64_t x) { return x; }
+uint64_t rt_u64(uint64_t x) { return x; }
+float rt_f32(float x) { return x; }
+double rt_f64(double x) { return x; }
+uint32_t rt_char(uint32_t x) { return x; }
+"#,
+    )
+    .expect("write extremes_fixture.c");
+
+    let fixture_obj = dir.path().join("extremes_fixture.o");
+    let cc_fix = Command::new("cc")
+        .args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-c"])
+        .arg(&fixture_c)
+        .arg("-o")
+        .arg(&fixture_obj)
+        .output()
+        .expect("compile extremes fixture");
+    assert!(
+        cc_fix.status.success(),
+        "extremes fixture compile failed:\n{}",
+        String::from_utf8_lossy(&cc_fix.stderr)
+    );
+
+    let driver_c = dir.path().join("extremes_driver.c");
+    fs::write(
+        &driver_c,
+        r#"
+#include <float.h>
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+
+extern bool koven_i1_call_rt_bool(bool x);
+extern int8_t koven_i1_call_rt_i8(int8_t x);
+extern uint8_t koven_i1_call_rt_u8(uint8_t x);
+extern int16_t koven_i1_call_rt_i16(int16_t x);
+extern uint16_t koven_i1_call_rt_u16(uint16_t x);
+extern int32_t koven_i1_call_rt_i32(int32_t x);
+extern uint32_t koven_i1_call_rt_u32(uint32_t x);
+extern int64_t koven_i1_call_rt_i64(int64_t x);
+extern uint64_t koven_i1_call_rt_u64(uint64_t x);
+extern float koven_i1_call_rt_f32(float x);
+extern double koven_i1_call_rt_f64(double x);
+extern uint32_t koven_i1_call_rt_char(uint32_t x);
+
+int main(void) {
+    if (koven_i1_call_rt_bool(false) != false) return 1;
+    if (koven_i1_call_rt_bool(true) != true) return 2;
+    if (koven_i1_call_rt_i8(INT8_MIN) != INT8_MIN) return 3;
+    if (koven_i1_call_rt_i8(INT8_MAX) != INT8_MAX) return 4;
+    if (koven_i1_call_rt_u8(UINT8_MAX) != UINT8_MAX) return 5;
+    if (koven_i1_call_rt_i16(INT16_MIN) != INT16_MIN) return 6;
+    if (koven_i1_call_rt_i16(INT16_MAX) != INT16_MAX) return 7;
+    if (koven_i1_call_rt_u16(UINT16_MAX) != UINT16_MAX) return 8;
+    if (koven_i1_call_rt_i32(INT32_MIN) != INT32_MIN) return 9;
+    if (koven_i1_call_rt_i32(INT32_MAX) != INT32_MAX) return 10;
+    if (koven_i1_call_rt_u32(UINT32_MAX) != UINT32_MAX) return 11;
+    if (koven_i1_call_rt_i64(INT64_MIN) != INT64_MIN) return 12;
+    if (koven_i1_call_rt_i64(INT64_MAX) != INT64_MAX) return 13;
+    if (koven_i1_call_rt_u64(UINT64_MAX) != UINT64_MAX) return 14;
+    if (koven_i1_call_rt_f32(FLT_MIN) != FLT_MIN) return 15;
+    if (koven_i1_call_rt_f64(DBL_MAX) != DBL_MAX) return 16;
+    if (koven_i1_call_rt_char(0x10FFFFu) != 0x10FFFFu) return 17;
+    printf("i1_extremes ok\n");
+    return 0;
+}
+"#,
+    )
+    .expect("write extremes_driver.c");
+
+    let exe = dir.path().join("extremes_driver");
+    let link = Command::new("cc")
+        .args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"])
+        .arg(&driver_c)
+        .arg(&import_obj)
+        .arg(&fixture_obj)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("link extremes driver");
+    assert!(
+        link.status.success(),
+        "extremes link failed:\n{}",
+        String::from_utf8_lossy(&link.stderr)
+    );
+
+    let run = Command::new(&exe).output().expect("run extremes driver");
+    assert_eq!(run.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "i1_extremes ok"
+    );
 }
