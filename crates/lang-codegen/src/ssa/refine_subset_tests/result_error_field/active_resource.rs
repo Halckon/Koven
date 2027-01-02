@@ -439,8 +439,20 @@ fn assert_active_paths(f: &Function, subject: EntityId, call: &Instruction, end:
                         unreachable!()
                     };
                     for (tag, constant) in [(left, right), (right, left)] {
-                        if f.instructions.iter().any(|row|row.results.as_slice().first().is_some_and(|&v|same(EntityId::Value(tag),v)) && matches!(row.operation,Operation::TaggedDiscriminant{owner} if same_carrier(f,owner,subject))) {
-                            if let Some(variant)=f.instructions.iter().find_map(|row|match row.operation {Operation::Constant(ScalarConstant::Integer(value)) if (0..=1).contains(&value) && row.results.as_slice().first().is_some_and(|&v|same(EntityId::Value(constant),v))=>Some(value),_=>None}) {let bit=1u8<<variant; t &=bit; n &= !bit;}
+                        if f.instructions.iter().any(|row| {
+                            row.results.as_slice().first().is_some_and(|&v| same(EntityId::Value(tag), v))
+                                && matches!(row.operation, Operation::TaggedDiscriminant { owner } if same_carrier(f, owner, subject))
+                        })
+                            && let Some(variant) = f.instructions.iter().find_map(|row| match row.operation {
+                                Operation::Constant(ScalarConstant::Integer(value))
+                                    if (0..=1).contains(&value)
+                                        && row.results.as_slice().first().is_some_and(|&v| same(EntityId::Value(constant), v)) => Some(value),
+                                _ => None,
+                            })
+                        {
+                            let bit = 1u8 << variant;
+                            t &= bit;
+                            n &= !bit;
                         }
                     }
                 }
