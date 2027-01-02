@@ -39,7 +39,7 @@
 | D4 | 保留 #1052 的内部码（-19 ESPIPE、-20 EEXIST、-21..-26）与改名错误 `path` 为 to | 已在 main | 本线原先的默认（path 为 from）不再采用，避免改动已合入的公开行为 |
 | D5 | `FileMapping` 不可伪造、无宿主地址 | 审查修复（P1） | #1052 的 `FileMapping(slot: Long, path)` 可由用户代码构造，`FileMapping(4096L, "x").size()` 使进程 SIGSEGV；改为 `FileMapping(handle: FileHandle, length: Long, path)`，描述符由私有释放凭据持有（析构或 close 至多关闭一次，也不再泄漏），切片以 pread 读满，不调用 mmap（交接清单 §4「不引入 mmap」），外部截断返回 Other 而非 SIGBUS；公开方法与签名不变 |
 | D6 | 目录创建已存在为 AlreadyExists，读流与映射打开目录为 IsDirectory | 审查修复 | 与 `File.create`、`File.readText` 等同类失败的原因一致 |
-| D7 | `readAt` 的 offset 接近 Long 上限时按可表示范围截短，offset 为上限时返回 null | 审查修复 | #1052 此时把宿主 EINVAL 报为 Other |
+| D7 | `readAt` 的 offset 接近 Long 上限时 runtime 把读取长度截到可表示范围内再询问宿主（offset 为上限时以 0 字节询问） | 审查修复 | #1052 此时把宿主 EINVAL 报为 Other；不可定位对象仍先报 NotSeekable，可定位对象在上限处为 null（#1059 私审 P2） |
 | D8 | 删除与改名 EINTR 重试 | 审查修复 | 与 sync、pread 一致 |
 | D9 | 不提供目录删除、递归、复制、权限参数、跨文件系统移动、同句柄定位写、截断与 seek | 推荐 B1-6、B2-2 | EXDEV 为 Other/CrossDevice |
 
@@ -72,8 +72,8 @@
 
 ### 5.1 仓库内测试（Linux 本地；macOS 由 CI）
 
-- [x] runtime 驱动 `mutate_tests`（unlink、rename、不替换改名、fstatat、fsync、pread 改名为注入桩）：删除 EINTR 重试、Linux 目录 -21、注入 EPERM 时复核为目录才报 -21、EISDIR 与 EACCES 不复核；替换改名 EINTR 重试、ENOTEMPTY 与 EEXIST 为 -25、EXDEV 为 -24；不替换改名核对 syscall 号、AT_FDCWD 与标志，已存在 -20 且不动目标、目录放行且不调用 stat、ENOSYS 等为 -27 且不回退、EINVAL 为 -28；sync EINTR 重试、ENOSPC -22、EBADF -18；定位读不移动位置、短读原样交付、EOF -7、ESPIPE 与真实管道 -19；映射切片逐字节短读也读满、变短为 -7、EINTR 重试、已关闭为 -18；排他创建已存在与悬空链接为 -20。
-- [x] `native_cli`：`io_mapping` 新增用户代码伪造 `FileMapping` 编译失败两例；`io_read_at_sync` 新增 Long 上限两例为 null；`io_error_reasons` 的目录创建已存在与读流打开目录改为新原因；其余 #1052 与既有 `io_`、`std_errors`、`sys_`、`environment` 回归不退化。
+- [x] runtime 驱动 `mutate_tests`（unlink、rename、不替换改名、fstatat、fsync、pread 改名为注入桩）：删除 EINTR 重试、Linux 目录 -21、注入 EPERM 时复核为目录才报 -21、EISDIR 与 EACCES 不复核；替换改名 EINTR 重试、ENOTEMPTY 与 EEXIST 为 -25、EXDEV 为 -24；不替换改名核对 syscall 号、AT_FDCWD 与标志，已存在 -20 且不动目标、目录放行且不调用 stat、ENOSYS 等为 -27 且不回退、EINVAL 为 -28；sync EINTR 重试、ENOSPC -22、EBADF -18；定位读不移动位置、短读原样交付、EOF -7、ESPIPE 与真实管道 -19，offset 为上限时以 0 字节询问宿主、近上限时截短请求长度，管道在上限处仍为 -19；映射切片逐字节短读也读满、变短为 -7、EINTR 重试、已关闭为 -18；排他创建已存在与悬空链接为 -20。
+- [x] `native_cli`：`io_mapping` 新增用户代码伪造 `FileMapping` 编译失败两例（核对 L0121 与「expected FileHandle, found Long」诊断）与未 close 的映射重复 3000 次、前后 `/dev/fd` 条目数不变；`io_read_at_sync` 新增普通文件 Long 上限两例为 null、FIFO 同样两例仍为 NotSeekable；`io_error_reasons` 的目录创建已存在与读流打开目录改为新原因；其余 #1052 与既有 `io_`、`std_errors`、`sys_`、`environment` 回归不退化。
 
 ### 5.2 真实程序（Koven-Benchmarks PR #2 头 `aa8a263`，Linux x86_64）
 
@@ -112,6 +112,6 @@
 Linux x86_64（root），基于 main `ea8f96a89`。macOS ARM64 只由 CI 覆盖（含 `renamex_np` 与目录 EPERM 的真实路径）。
 
 - 审查前 main：`native_cli` io/std_errors/sys_other 100/100，file runtime 7/7；探针发现 D5–D7。
-- 修复后：`mutate_tests` 1/1 与 file runtime 8/8；`native_cli` 的 `io_`、`std_errors`、`sys_`、`environment` 121/121（含伪造两例、Long 上限两例、映射后截短一例）；codegen 文件与 verifier 198/198；frontend lib 1389/1389；clippy 无告警；check_docs 与 test_check_docs 41/41 通过。
+- 修复后：`mutate_tests` 1/1 与 file runtime 8/8；`native_cli` 的 `io_`、`std_errors`、`sys_`、`environment` 全部通过（见 PR #1059，含伪造、Long 上限、析构与映射后截短用例）；codegen 文件与 verifier 198/198；frontend lib 1389/1389；clippy 无告警；check_docs 与 test_check_docs 41/41 通过。
 - 真实程序（修复后 release 编译器）：WAL 四组七代段数与 beanstalkd 一致；bbolt 8 条输出与改前逐字节一致、冲突 20 例均拒绝；pigz 冲突 20 例拒绝、`gzip_checks.py` 28 项冲突与 11 项直接通过；xsv 31/31、11/11、51/51、分块（20/20、14/14）与 68 MB 索引计数一致。
 - 真实程序：见 §5.2；收据与补丁在项目文件 `koven/reviews/2027-01-01-io-s4b-acceptance/`（不在本仓库）。

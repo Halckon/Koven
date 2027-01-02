@@ -34,6 +34,7 @@ static int exclusive_eintr, exclusive_fail, exclusive_calls;
 static int sync_eintr, sync_fail, sync_calls, sync_fd;
 static int pread_eintr, pread_fail, pread_calls, pread_short;
 static int64_t pread_offset;
+static size_t pread_count;
 
 int test_unlink(const char *path) {
     unlink_calls++;
@@ -100,6 +101,7 @@ int test_fsync(int fd) {
 ssize_t test_pread(int fd, void *buffer, size_t count, off_t offset) {
     pread_calls++;
     pread_offset = offset;
+    pread_count = count;
     if (pread_eintr) { pread_eintr--; errno = EINTR; return -1; }
     if (pread_fail) { errno = pread_fail; pread_fail = 0; return -1; }
     if (pread_short && count > 1) { count = 1; }
@@ -224,6 +226,11 @@ static void check_read_at(void) {
     assert(chunk->size == 1 && chunk->data[0] == '0');
     free(chunk->data); free(chunk);
     pread_fail = ESPIPE; assert(read_at(fd, 0, 1) == -19);
+    /* offset + 长度截到 Long 上限之内；offset 为上限时以 0 字节询问宿主（EOF），不自行返回。 */
+    pread_calls = 0;
+    assert(read_at(fd, INT64_MAX, 4) == -7 && pread_calls == 1 && pread_count == 0 && pread_offset == INT64_MAX);
+    assert(read_at(fd, INT64_MAX - 2, 100) == -7 && pread_count == 2);
+    pread_fail = ESPIPE; assert(read_at(fd, INT64_MAX, 4) == -19);
     /* FileMapping 切片：读满请求字节，短读继续，打开后变短报 EOF（-7），不移动偏移。 */
     pread_short = 1; pread_calls = 0;
     got = read_slice(fd, 3, 4);
@@ -246,6 +253,7 @@ static void check_read_at(void) {
     int pipes[2];
     assert(pipe(pipes) == 0 && write(pipes[1], "p", 1) == 1);
     assert(read_at(pipes[0], 0, 1) == -19);
+    assert(read_at(pipes[0], INT64_MAX, 4) == -19);
     close(pipes[0]); close(pipes[1]);
     unlink("data");
 }

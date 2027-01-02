@@ -254,9 +254,17 @@ fun main(args: Array<String>) {
 #[test]
 fn file_mapping_cannot_be_forged_from_user_code() {
     let directory = TestDirectory::create();
-    for (name, body) in [
-        ("forge_slot.ko", "val m = FileMapping(4096L, \"x\")"),
-        ("forge_three.ko", "val m = FileMapping(4096L, 0L, \"x\")"),
+    for (name, body, diagnostic) in [
+        (
+            "forge_slot.ko",
+            "val m = FileMapping(4096L, \"x\")",
+            "error[L0121]",
+        ),
+        (
+            "forge_three.ko",
+            "val m = FileMapping(4096L, 0L, \"x\")",
+            "expected FileHandle, found Long",
+        ),
     ] {
         let source = directory.join(name);
         fs::write(
@@ -265,6 +273,68 @@ fn file_mapping_cannot_be_forged_from_user_code() {
         )
         .unwrap();
         let checked = run([OsStr::new("check"), source.as_os_str()]);
+        let stderr = String::from_utf8_lossy(&checked.stderr);
         assert_eq!(checked.status.code(), Some(1), "{name}: {checked:?}");
+        assert!(stderr.contains(diagnostic), "{name}: {stderr}");
+    }
+}
+
+/// SPEC-1598：未显式 close 的 FileMapping 在作用域结束时由析构关闭描述符。重复打开远多于默认的
+/// 描述符上限（Linux 1024、macOS 256），并在前后比较 `/dev/fd` 的条目数；任何一次泄漏都会
+/// 先让打开失败，或让条目数增长。
+#[test]
+fn file_mapping_drop_closes_its_descriptor_in_both_entries() {
+    let directory = TestDirectory::create();
+    let data = directory.join("data.bin");
+    fs::write(&data, b"hello world").unwrap();
+    let data = data.to_str().expect("UTF-8 path");
+    let source = format!(
+        r#"
+import koven.io.Directory
+import koven.io.File
+
+fun openCount(): Int {{
+    val entries = Directory.list("/dev/fd", 100000)
+    return when (entries) {{
+        is Ok -> entries.success.size
+        is Err -> -1
+    }}
+}}
+
+fun touch(index: Int): Boolean {{
+    val mapped = File.mapping("{data}")
+    return when (mapped) {{
+        is Ok -> {{
+            val slice = mapped.success.readSlice((index % 11).toLong(), 0)
+            slice is Ok
+        }}
+        is Err -> false
+    }}
+}}
+
+fun main() {{
+    val before = openCount()
+    var index = 0
+    var failed = 0
+    while (index < 3000) {{
+        if (!touch(index)) {{ failed = failed + 1 }}
+        index = index + 1
+    }}
+    val after = openCount()
+    println("failed " + failed.toString())
+    println(if (before > 0 && before == after) "descriptors stable" else "descriptors " + before.toString() + " -> " + after.toString())
+}}
+"#
+    );
+    for (label, executable) in build_both_entries(&directory, &source) {
+        let output = Command::new(&executable)
+            .output()
+            .expect("program must start");
+        assert!(output.status.success(), "{label}: {output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "failed 0\ndescriptors stable\n",
+            "{label}"
+        );
     }
 }

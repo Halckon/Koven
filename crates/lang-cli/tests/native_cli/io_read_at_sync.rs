@@ -327,7 +327,8 @@ fun main() {
     );
 }
 
-/// 在 FIFO（不可定位句柄）上调用 readAt 返回 Other + IoErrorReason.NotSeekable。
+/// 在 FIFO（不可定位句柄）上调用 readAt 返回 Other + IoErrorReason.NotSeekable；offset 接近或等于 Long 上限时
+/// 仍询问宿主，不可定位优先于上限处的 EOF（普通文件的正控见第一个用例）。
 #[test]
 fn file_source_read_at_on_fifo_reports_not_seekable_in_both_entries() {
     for_both_entries(
@@ -335,6 +336,8 @@ fn file_source_read_at_on_fifo_reports_not_seekable_in_both_entries() {
 fun exercise(path: String): Result<Unit, IoError> {
     val source = File.source(path)?
     println(chunkText(source.readAt(0L, 4)))
+    println(chunkText(source.readAt(9223372036854775807L, 4)))
+    println(chunkText(source.readAt(9223372036854775800L, 100)))
     println(unitText(source.close()))
     return Ok(Unit)
 }
@@ -359,7 +362,8 @@ fun main() {
             writer.join().unwrap();
             output
         },
-        "FileSource.readAt Other NotSeekable\nok\n",
+        "FileSource.readAt Other NotSeekable\nFileSource.readAt Other NotSeekable\n\
+         FileSource.readAt Other NotSeekable\nok\n",
         "",
     );
 }
