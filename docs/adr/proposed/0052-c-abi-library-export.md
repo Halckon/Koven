@@ -295,5 +295,7 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - 在 `c_abi_classify.rs` 中抽离 `finalize_export_plan`，消除 `plan_c_library_exports_by_id_with_meta` 与 `plan_c_library_exports` 之间重复的 POD / 句柄符号碰撞校验逻辑。
    - 在 `c_abi_render.rs` 中抽离 `pod_slice_constraint_suffix`，复用 POD 切片约束后缀，并在回调参数 `CCallbackParamKind::NullableScalarSliceView` / `NullablePodStructSliceView` 的 `/* Contract: ... */` 注释中补齐 `Unicode`、`bool bytes must be 0/1` 与 POD 类型名。
    - 新增 `crates/lang-codegen/src/c_abi_v09_tests.rs`（2 项单测），覆盖上述回调契约注释及 `finalize_export_plan` POD/导出名碰撞检测；`lang-codegen --lib c_abi` 增至 **67 项全通过**。
+   - 拆分 `crates/lang-codegen/src/c_abi_tests.rs`（954 行 → 510 行），将目标三元组、12 标量对称性、条件 `<stdbool.h>` 与 `StringView` 单测拆至 `crates/lang-codegen/src/c_abi_tests_extra.rs`（449 行）。
+   - 新增 `crates/lang-cli/tests/c_library_v09_contract_cli.rs`（1 项端到端测试），在 C11 `-Wall -Wextra -Werror -Wpedantic` 下验证生成头文件中的可空切片回调契约注释（`Unicode`、`bool bytes must be 0/1` 与 `FlagChar`）及共享库往返；同时回归通过 `c_library_v08_callback_nullable_slice_cli` 与 `c_library_v08_combined_header_cpp17_cli`。
 3. **SSA 边界确认**：
    - `CallableView` 在 SSA verifier 中被显式禁止作为 `InlineNullable` 内部类型（`CallableViewSlotKind::NullableInner`），因此可空回调参数（`((...) -> ...)?`）在零前端/零 verifier 变更约束下不纳入 v0.9。
