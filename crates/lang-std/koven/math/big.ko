@@ -270,7 +270,7 @@ public value class BigDecimal(private val negative: Boolean, private val limbs: 
             }
             val scale = if (dot < 0) 0 else bytes.size - dot - 1
             if (scale > maxScale()) {
-                return Err(MathError.LimitExceeded)
+                return Err(MathError.InvalidScale)
             }
             // 系数数字 = 去掉小数点后的全部数字；先数有效位再分配。
             var digits = MutableList<UByte>()

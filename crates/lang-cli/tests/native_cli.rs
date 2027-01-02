@@ -378,6 +378,8 @@ mod macos_leaks;
 mod math;
 #[path = "native_cli/math_big.rs"]
 mod math_big;
+#[path = "native_cli/math_ops.rs"]
+mod math_ops;
 #[path = "native_cli/nested_field_assignment.rs"]
 mod nested_field_assignment;
 #[path = "native_cli/net_ipv6_preflight.rs"]
@@ -530,12 +532,16 @@ mod process_exit;
 mod subjectless_when_narrowing;
 #[path = "native_cli/text_field_reads.rs"]
 mod text_field_reads;
+#[path = "native_cli/text_ops.rs"]
+mod text_ops;
 #[path = "native_cli/thread_frontend.rs"]
 mod thread_frontend;
 #[path = "native_cli/thread_native.rs"]
 mod thread_native;
 #[path = "native_cli/time_and_math_props.rs"]
 mod time_and_math_props;
+#[path = "native_cli/time_ops.rs"]
+mod time_ops;
 
 use build_entry_count::assert_build_entry_count;
 use std::{
@@ -664,48 +670,6 @@ fn conventional_main_builds_and_runs_without_an_entry_option() {
     assert_eq!(ignored.status.code(), Some(0), "{ignored:?}");
     assert_eq!(ignored.stdout, b"Hello, World!\n");
     assert!(ignored.stderr.is_empty(), "{ignored:?}");
-}
-
-#[test]
-fn conventional_main_builds_and_runs_intrinsic_rc_owners() {
-    let directory = TestDirectory::create();
-    let source = directory.join("shared.ko");
-    let executable = directory.join("shared");
-    fs::write(
-        &source,
-        "value class Point(val x: Int)\n\
-         fun main(): Unit {\n\
-             val first = Rc(Point(41))\n\
-             val second = first.share()\n\
-             val third = second.share()\n\
-             val number = Rc(41)\n\
-             val copied = number.value\n\
-             if (copied != 41) { error(\"bad shared payload\") }\n\
-             println(\"shared\")\n\
-         }\n",
-    )
-    .expect("source write");
-
-    let built = run([
-        OsStr::new("build"),
-        source.as_os_str(),
-        OsStr::new("-o"),
-        executable.as_os_str(),
-    ]);
-    assert_eq!(built.status.code(), Some(0), "{built:?}");
-    assert!(built.stdout.is_empty());
-    assert!(built.stderr.is_empty());
-    let launched = Command::new(&executable)
-        .output()
-        .expect("executable launch");
-    assert_eq!(launched.status.code(), Some(0), "{launched:?}");
-    assert_eq!(launched.stdout, b"shared\n");
-    assert!(launched.stderr.is_empty());
-
-    let executed = run([OsStr::new("run"), source.as_os_str()]);
-    assert_eq!(executed.status.code(), Some(0), "{executed:?}");
-    assert_eq!(executed.stdout, b"shared\n");
-    assert!(executed.stderr.is_empty());
 }
 
 #[test]
@@ -972,6 +936,9 @@ fn assert_both_native_streams_with_child_timeout(
 
 #[path = "native_cli/string_clone.rs"]
 mod string_clone;
+
+#[path = "native_cli/conventional_main_rc_owners.rs"]
+mod conventional_main_rc_owners;
 
 #[path = "native_cli/v1_indexed_shared_member_1498.rs"]
 mod v1_indexed_shared_member_1498;
