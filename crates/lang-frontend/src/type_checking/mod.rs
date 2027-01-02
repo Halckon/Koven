@@ -350,6 +350,10 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::StreamWaitReadable
                     | FileOperation::ProcessInvocationName
                     | FileOperation::ProcessCurrentDirectory
+                    | FileOperation::MappingOpen
+                    | FileOperation::MappingSize
+                    | FileOperation::MappingReadSlice
+                    | FileOperation::MappingClose
             )
         })
         .map(|operation| {
@@ -455,6 +459,11 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         // SPEC-1600：进程调用名与当前工作目录原语追加在末尾。
         FileOperation::ProcessInvocationName,
         FileOperation::ProcessCurrentDirectory,
+        // STD-MAP：只读 FileMapping 原语追加在末尾。
+        FileOperation::MappingOpen,
+        FileOperation::MappingSize,
+        FileOperation::MappingReadSlice,
+        FileOperation::MappingClose,
     ] {
         let symbol = names
             .declare_function(operation.primitive_name())

@@ -137,6 +137,24 @@ pub(crate) enum FileCall<L, V> {
     CurrentDirectory {
         unused: V,
     },
+    /// STD-MAP：`fileMappingOpen(path)`：只读 `PROT_READ | MAP_PRIVATE` 打开并映射普通文件。
+    MappingOpen {
+        path: L,
+    },
+    /// STD-MAP：`fileMappingSize(slot)`：返回映射文件字节数（Long）。
+    MappingSize {
+        slot: V,
+    },
+    /// STD-MAP：`fileMappingReadSlice(slot, offset, count)`：有界复制一段映射字节到同布局句柄（Long）。
+    MappingReadSlice {
+        slot: V,
+        offset: V,
+        count: V,
+    },
+    /// STD-MAP：`fileMappingClose(slot)`：解除映射并释放控制块，返回 0 或负分类码。
+    MappingClose {
+        slot: V,
+    },
 }
 
 impl<L: Copy, V: Copy> FileCall<L, V> {
@@ -244,6 +262,18 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::CurrentDirectory { unused } => FileCall::CurrentDirectory {
                 unused: value(unused)?,
             },
+            Self::MappingOpen { path } => FileCall::MappingOpen { path: loan(path)? },
+            Self::MappingSize { slot } => FileCall::MappingSize { slot: value(slot)? },
+            Self::MappingReadSlice {
+                slot,
+                offset,
+                count,
+            } => FileCall::MappingReadSlice {
+                slot: value(slot)?,
+                offset: value(offset)?,
+                count: value(count)?,
+            },
+            Self::MappingClose { slot } => FileCall::MappingClose { slot: value(slot)? },
         })
     }
 
@@ -260,7 +290,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::SourceOpen { path }
             | Self::Metadata { path, .. }
             | Self::DirectoryCreate { path, .. }
-            | Self::EnvironmentRead { name: path } => Some(path),
+            | Self::EnvironmentRead { name: path }
+            | Self::MappingOpen { path } => Some(path),
             _ => None,
         }
     }
@@ -325,13 +356,20 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::DirectoryCreate { all, .. } => vec![all],
             Self::Adopt { descriptor } => vec![descriptor],
             Self::Close { handle } => vec![handle],
+            Self::MappingSize { slot } | Self::MappingClose { slot } => vec![slot],
+            Self::MappingReadSlice {
+                slot,
+                offset,
+                count,
+            } => vec![slot, offset, count],
             Self::Write { .. }
             | Self::Sync { .. }
             | Self::DirectorySync { .. }
             | Self::SinkWrite { .. }
             | Self::SourceOpen { .. }
             | Self::HandleMetadata { .. }
-            | Self::EnvironmentRead { .. } => Vec::new(),
+            | Self::EnvironmentRead { .. }
+            | Self::MappingOpen { .. } => Vec::new(),
         }
     }
 
@@ -368,6 +406,10 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::DirectoryCreate { .. } => "file.directory_create ",
             Self::InvocationName { .. } => "system.invocation_name ",
             Self::CurrentDirectory { .. } => "system.current_directory ",
+            Self::MappingOpen { .. } => "file.mapping_open ",
+            Self::MappingSize { .. } => "file.mapping_size ",
+            Self::MappingReadSlice { .. } => "file.mapping_read_slice ",
+            Self::MappingClose { .. } => "file.mapping_close ",
         }
     }
 
@@ -395,6 +437,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 | Self::HandleMetadata { .. }
                 | Self::InvocationName { .. }
                 | Self::CurrentDirectory { .. }
+                | Self::MappingOpen { .. }
+                | Self::MappingSize { .. }
+                | Self::MappingReadSlice { .. }
         )
     }
 

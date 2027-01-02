@@ -198,11 +198,19 @@ pub enum FileOperation {
     /// SPEC-1600：`processCurrentDirectory(unused)` 以 getcwd 读取当前工作目录到同布局句柄，
     /// 失败返回负分类码；不要求记录 argc／argv。只授权给 environment 源。
     ProcessCurrentDirectory,
+    /// STD-MAP：`fileMappingOpen(path)` 以只读 `PROT_READ | MAP_PRIVATE` 打开并映射普通文件。
+    MappingOpen,
+    /// STD-MAP：`fileMappingSize(slot)` 返回映射文件字节数。
+    MappingSize,
+    /// STD-MAP：`fileMappingReadSlice(slot, offset, count)` 有界复制一段映射字节到同布局句柄。
+    MappingReadSlice,
+    /// STD-MAP：`fileMappingClose(slot)` 解除映射并释放控制块。
+    MappingClose,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 34] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -233,6 +241,10 @@ impl FileOperation {
         Self::DirectoryCreate,
         Self::ProcessInvocationName,
         Self::ProcessCurrentDirectory,
+        Self::MappingOpen,
+        Self::MappingSize,
+        Self::MappingReadSlice,
+        Self::MappingClose,
     ];
 
     /// 宿主原语名；只在授权的对应标准源内可调用。
@@ -268,6 +280,10 @@ impl FileOperation {
             Self::DirectoryCreate => "directoryCreate",
             Self::ProcessInvocationName => "processInvocationName",
             Self::ProcessCurrentDirectory => "processCurrentDirectory",
+            Self::MappingOpen => "fileMappingOpen",
+            Self::MappingSize => "fileMappingSize",
+            Self::MappingReadSlice => "fileMappingReadSlice",
+            Self::MappingClose => "fileMappingClose",
         }
     }
 }
@@ -396,6 +412,10 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::Metadata) => (&[B(String), B(Int)], B(Long)),
             Self::File(FileOperation::HandleMetadata) => (&[FileHandle], B(Long)),
             Self::File(FileOperation::DirectoryCreate) => (&[B(String), B(Int)], B(Int)),
+            Self::File(FileOperation::MappingOpen) => (&[B(String)], B(Long)),
+            Self::File(FileOperation::MappingSize) => (&[B(Long)], B(Long)),
+            Self::File(FileOperation::MappingReadSlice) => (&[B(Long), B(Long), B(Int)], B(Long)),
+            Self::File(FileOperation::MappingClose) => (&[B(Long)], B(Int)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset | Self::StdoutWriteBytes | Self::StderrWriteBytes => {

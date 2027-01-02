@@ -339,6 +339,9 @@ mod io_file_sink;
 #[path = "native_cli/io_file_source.rs"]
 mod io_file_source;
 #[cfg(unix)]
+#[path = "native_cli/io_mapping.rs"]
+mod io_mapping;
+#[cfg(unix)]
 #[path = "native_cli/io_metadata.rs"]
 mod io_metadata;
 #[path = "native_cli/io_path.rs"]

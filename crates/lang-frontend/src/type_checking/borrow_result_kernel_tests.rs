@@ -113,7 +113,11 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
             | FileOperation::HandleMetadata
             // SPEC-1600：进程信息同样产出打包句柄。
             | FileOperation::ProcessInvocationName
-            | FileOperation::ProcessCurrentDirectory => BuiltinType::Long,
+            | FileOperation::ProcessCurrentDirectory
+            // STD-MAP：打开、长度与切片读取产出 Long（控制块/字节数/打包句柄）。
+            | FileOperation::MappingOpen
+            | FileOperation::MappingSize
+            | FileOperation::MappingReadSlice => BuiltinType::Long,
             _ => BuiltinType::Int,
         };
         assert!(matches!(result, B(builtin) if builtin == expected));

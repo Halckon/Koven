@@ -80,6 +80,14 @@ pub(super) fn file_call_contract(
         FileCall::InvocationName { unused } | FileCall::CurrentDirectory { unused } => {
             value_is(unused, false)
         }
+        // STD-MAP：只读 FileMapping 原语。
+        FileCall::MappingOpen { .. } => true,
+        FileCall::MappingSize { slot } | FileCall::MappingClose { slot } => value_is(slot, true),
+        FileCall::MappingReadSlice {
+            slot,
+            offset,
+            count,
+        } => value_is(slot, true) && value_is(offset, true) && value_is(count, false),
     };
     let path = call
         .path()
