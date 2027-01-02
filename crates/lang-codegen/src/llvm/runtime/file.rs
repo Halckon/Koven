@@ -18,6 +18,9 @@ use super::*;
 
 mod directory;
 mod metadata;
+mod mutation;
+#[cfg(test)]
+mod mutation_tests;
 mod persistence;
 mod process_exit;
 mod process_info;
@@ -52,6 +55,10 @@ const NAME_TOO_LONG: i32 = -16;
 pub(in crate::llvm) const WOULD_BLOCK: i32 = -17;
 /// EBADF：句柄本身不可用于该操作（已关闭、或方向不符，如读只写端）。
 const BAD_HANDLE: i32 = -18;
+/// SPEC-1598：EEXIST，目标已存在；对外分类仍是 Other，原因 AlreadyExists。
+const ALREADY_EXISTS: i32 = -19;
+/// SPEC-1598：ESPIPE，对象不可定位（管道、FIFO 等）；对外分类仍是 Other，原因 NotSeekable。
+const NOT_SEEKABLE: i32 = -20;
 /// 分配失败；调用点据此 Abort（见 `adapter/instruction/file.rs`）。
 pub(in crate::llvm) const ALLOCATION_FAILED: i32 = -6;
 /// 读取缓冲的初始容量；随后按需倍增，不按上限一次性分配。
@@ -99,6 +106,11 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     /// SPEC-1600：当前工作目录；调用名只在程序查询它时定义（见 [`process_info`]）。
     pub(in crate::llvm) current_directory: FunctionValue<'ctx>,
     invocation_name: Option<FunctionValue<'ctx>>,
+    /// SPEC-1598：按路径删除与改名、同一句柄的定位读与 sync（见 [`mutation`]、[`source`]）。
+    pub(in crate::llvm) remove: FunctionValue<'ctx>,
+    pub(in crate::llvm) rename: FunctionValue<'ctx>,
+    pub(in crate::llvm) read_at: FunctionValue<'ctx>,
+    pub(in crate::llvm) handle_sync: FunctionValue<'ctx>,
 }
 
 /// 构造 helper 时共享的类型与 libc 声明。
@@ -199,6 +211,10 @@ impl<'ctx> FileRuntime<'ctx> {
             invocation_name: process_arguments
                 .then(|| natives.define_invocation_name(llvm))
                 .transpose()?,
+            remove: natives.define_remove(llvm)?,
+            rename: natives.define_rename(llvm)?,
+            read_at: natives.define_read_at(llvm)?,
+            handle_sync: natives.define_handle_sync(llvm)?,
         })
     }
 }
@@ -252,6 +268,7 @@ impl<'ctx> Natives<'ctx> {
     /// 宿主 errno 到负分类码；未列出的原因（EISDIR、ENOSPC、EIO 等）均为 Other。
     /// SPEC-1597：ENOTDIR、ELOOP、ENAMETOOLONG、EAGAIN／EWOULDBLOCK、EBADF 各有独立的码，
     /// Koven 侧据此补充原因，粗分类与 SPEC-0926 的表一致（ENOTDIR 仍是 NotFound，其余仍是 Other）。
+    /// SPEC-1598：EEXIST、ESPIPE 同样各有独立的码，仍归 Other。
     fn classify(
         &self,
         b: &Builder<'ctx>,
@@ -292,6 +309,8 @@ impl<'ctx> Natives<'ctx> {
                 NOT_DIRECTORY,
                 "not_directory_status",
             ),
+            (is(libc::EEXIST, "eexist")?, ALREADY_EXISTS, "exists_status"),
+            (is(libc::ESPIPE, "espipe")?, NOT_SEEKABLE, "seek_status"),
             (is(libc::ENOENT, "enoent")?, NOT_FOUND, "status"),
         ];
         let mut status = self.constant(OTHER);

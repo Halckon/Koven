@@ -160,8 +160,8 @@ pub enum FileOperation {
     Sync,
     /// Synchronize an existing directory's entries.
     DirectorySync,
-    /// SPEC-1593：`fileSinkOpen(path, append)` 以写方式打开（`append` 非零时追加，否则截断），
-    /// 返回非负描述符或负分类码；失败时不留下描述符。
+    /// SPEC-1593：`fileSinkOpen(path, mode)` 以写方式打开（`mode` 为 1 追加，SPEC-1598 的 2 排他创建，
+    /// 其余截断），返回非负描述符或负分类码；失败时不留下描述符。
     SinkOpen,
     /// SPEC-1593：`fileAdopt(fd)` 把 `SinkOpen` 刚返回的非负描述符收为 `FileHandle`，不做系统调用。
     Adopt,
@@ -198,11 +198,21 @@ pub enum FileOperation {
     /// SPEC-1600：`processCurrentDirectory(unused)` 以 getcwd 读取当前工作目录到同布局句柄，
     /// 失败返回负分类码；不要求记录 argc／argv。只授权给 environment 源。
     ProcessCurrentDirectory,
+    /// SPEC-1598：`fileRemove(path)` 删除一个非目录条目（末段链接删链接本身），返回 0 或负分类码。
+    Remove,
+    /// SPEC-1598：`fileRename(from, to, replace)` 原子改名；`replace` 为 0 时目标已存在即失败，
+    /// 不回退为非原子实现。返回 0 或负分类码。
+    Rename,
+    /// SPEC-1598：`fileSourceReadAt(handle, offset, maxBytes)` 共享借用凭据，从 `offset` 一次宿主定位读
+    /// 到与 `Load` 相同布局的句柄，不移动读取位置；EOF 返回 -7。调用方保证 `offset ≥ 0`、`maxBytes > 0`。
+    SourceReadAt,
+    /// SPEC-1598：`fileHandleSync(handle)` 共享借用凭据，对同一描述符 fsync，返回 0 或负分类码。
+    HandleSync,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 34] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -233,6 +243,10 @@ impl FileOperation {
         Self::DirectoryCreate,
         Self::ProcessInvocationName,
         Self::ProcessCurrentDirectory,
+        Self::Remove,
+        Self::Rename,
+        Self::SourceReadAt,
+        Self::HandleSync,
     ];
 
     /// 宿主原语名；只在授权的对应标准源内可调用。
@@ -268,6 +282,10 @@ impl FileOperation {
             Self::DirectoryCreate => "directoryCreate",
             Self::ProcessInvocationName => "processInvocationName",
             Self::ProcessCurrentDirectory => "processCurrentDirectory",
+            Self::Remove => "fileRemove",
+            Self::Rename => "fileRename",
+            Self::SourceReadAt => "fileSourceReadAt",
+            Self::HandleSync => "fileHandleSync",
         }
     }
 }
@@ -396,6 +414,10 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::Metadata) => (&[B(String), B(Int)], B(Long)),
             Self::File(FileOperation::HandleMetadata) => (&[FileHandle], B(Long)),
             Self::File(FileOperation::DirectoryCreate) => (&[B(String), B(Int)], B(Int)),
+            Self::File(FileOperation::Remove) => (&[B(String)], B(Int)),
+            Self::File(FileOperation::Rename) => (&[B(String), B(String), B(Int)], B(Int)),
+            Self::File(FileOperation::SourceReadAt) => (&[FileHandle, B(Long), B(Int)], B(Long)),
+            Self::File(FileOperation::HandleSync) => (&[FileHandle], B(Int)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset | Self::StdoutWriteBytes | Self::StderrWriteBytes => {

@@ -203,6 +203,51 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             // SPEC-1600：调用名 helper 只在入口记录 argc／argv 时定义；占位实参不传给宿主。
             FileCall::InvocationName { .. } => (files.invocation_name()?, Vec::new()),
             FileCall::CurrentDirectory { .. } => (files.current_directory, Vec::new()),
+            // SPEC-1598：删除与改名传 String 视图；定位读与同句柄 sync 只读出凭据里的描述符。
+            FileCall::Remove { path } => {
+                let view = self.string_view(EntityId::Loan(path))?;
+                (
+                    files.remove,
+                    vec![view.bytes().into(), view.length().into()],
+                )
+            }
+            FileCall::Rename {
+                path,
+                target,
+                replace,
+            } => {
+                let from = self.string_view(EntityId::Loan(path))?;
+                let to = self.string_view(EntityId::Loan(target))?;
+                (
+                    files.rename,
+                    vec![
+                        from.bytes().into(),
+                        from.length().into(),
+                        to.bytes().into(),
+                        to.length().into(),
+                        self.int_value(replace)?.into(),
+                    ],
+                )
+            }
+            FileCall::SourceReadAt {
+                handle,
+                offset,
+                limit,
+            } => {
+                let descriptor = self.loaned_descriptor(handle, &name)?;
+                (
+                    files.read_at,
+                    vec![
+                        descriptor.into(),
+                        self.int_value(offset)?.into(),
+                        self.int_value(limit)?.into(),
+                    ],
+                )
+            }
+            FileCall::HandleSync { handle } => {
+                let descriptor = self.loaned_descriptor(handle, &name)?;
+                (files.handle_sync, vec![descriptor.into()])
+            }
             FileCall::Adopt { .. } => {
                 return Err(LlvmAdapterError::Build("file.adopt lowered twice".into()));
             }
@@ -228,6 +273,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 | FileCall::DirectoryCreate { .. }
                 | FileCall::InvocationName { .. }
                 | FileCall::CurrentDirectory { .. }
+                | FileCall::Remove { .. }
+                | FileCall::Rename { .. }
+                | FileCall::SourceReadAt { .. }
         ) {
             self.abort_on_file_allocation_failure(value, &name)?;
         }

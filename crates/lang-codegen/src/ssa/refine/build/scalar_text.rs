@@ -732,6 +732,18 @@ impl Builder<'_, '_> {
                 path: *path,
                 all: self.text_index_slot(*all, span)?,
             },
+            (FileOperation::Remove, [path]) => FileCall::Remove { path: *path },
+            (FileOperation::Rename, [path, target, replace]) => FileCall::Rename {
+                path: *path,
+                target: *target,
+                replace: self.text_index_slot(*replace, span)?,
+            },
+            (FileOperation::SourceReadAt, [handle, offset, limit]) => FileCall::SourceReadAt {
+                handle: *handle,
+                offset: self.text_index_slot(*offset, span)?,
+                limit: self.text_index_slot(*limit, span)?,
+            },
+            (FileOperation::HandleSync, [handle]) => FileCall::HandleSync { handle: *handle },
             _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
         })
     }

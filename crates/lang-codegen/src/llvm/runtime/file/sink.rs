@@ -1,7 +1,8 @@
 //! SPEC-1593：`koven.io.FileSink` 的宿主 helper（Guide 13 文件输出流）。
 //!
-//! - `i64 koven.file.sink_open(ptr path, i64 path_length, i32 append)`：以
-//!   `O_WRONLY｜O_CREAT｜O_CLOEXEC` 加 `O_APPEND`（`append` 非零）或 `O_TRUNC` 打开，新文件 0666
+//! - `i64 koven.file.sink_open(ptr path, i64 path_length, i32 mode)`：以
+//!   `O_WRONLY｜O_CREAT｜O_CLOEXEC` 加 `O_APPEND`（`mode` 为 1）、`O_EXCL`（`mode` 为 2，SPEC-1598 排他
+//!   创建，已存在含悬空链接时报 EEXIST）或 `O_TRUNC`（其余）打开，新文件 0666
 //!   受 umask 约束；阻塞打开（FIFO 等到读者），EINTR 重试。成功返回非负描述符，失败返回负分类码
 //!   且不留下描述符；路径复制分配失败返回 [`ALLOCATION_FAILED`]。
 //! - `i32 koven.file.sink_write(i64 fd, ptr data, i64 length)`：复用描述符 write-all helper，
@@ -30,13 +31,15 @@ impl<'ctx> Natives<'ctx> {
             .get_nth_param(1)
             .expect("path length")
             .into_int_value();
-        let append = function.get_nth_param(2).expect("append").into_int_value();
+        let mode = function.get_nth_param(2).expect("mode").into_int_value();
         let b = &self.context.create_builder();
         let block = |name| self.context.append_basic_block(function, name);
         let entry = block("entry");
         let out_of_memory = block("out_of_memory");
         let appending = block("appending");
         let truncating = block("truncating");
+        let creating = block("creating");
+        let not_appending = block("not_appending");
         b.position_at_end(entry);
         let ret = |b: &Builder<'ctx>, status: IntValue<'ctx>| -> Result<(), LlvmAdapterError> {
             let wide = b.build_int_s_extend(status, long, "status_long")?;
@@ -44,11 +47,17 @@ impl<'ctx> Natives<'ctx> {
             Ok(())
         };
         let c_path = self.c_path(b, function, path, path_length, out_of_memory)?;
-        let selected = b.build_int_compare(IntPredicate::NE, append, int.const_zero(), "append")?;
-        b.build_conditional_branch(selected, appending, truncating)?;
+        let selected =
+            b.build_int_compare(IntPredicate::EQ, mode, int.const_int(1, false), "append")?;
+        b.build_conditional_branch(selected, appending, not_appending)?;
+        b.position_at_end(not_appending);
+        let exclusive =
+            b.build_int_compare(IntPredicate::EQ, mode, int.const_int(2, false), "create")?;
+        b.build_conditional_branch(exclusive, creating, truncating)?;
         for (start, flags) in [
             (appending, libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND),
             (truncating, libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC),
+            (creating, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL),
         ] {
             b.position_at_end(start);
             let descriptor = self.open_path(b, function, c_path, flags, &ret)?;

@@ -137,6 +137,26 @@ pub(crate) enum FileCall<L, V> {
     CurrentDirectory {
         unused: V,
     },
+    /// SPEC-1598：`fileRemove(path)`：unlink 一个非目录条目，返回 0 或负分类码。
+    Remove {
+        path: L,
+    },
+    /// SPEC-1598：`fileRename(from, to, replace)`：两条 String 路径借用；原子改名，返回 0 或负分类码。
+    Rename {
+        path: L,
+        target: L,
+        replace: V,
+    },
+    /// SPEC-1598：`fileSourceReadAt(handle, offset, maxBytes)`：借用凭据 pread 到同布局句柄，EOF 为 -7。
+    SourceReadAt {
+        handle: L,
+        offset: V,
+        limit: V,
+    },
+    /// SPEC-1598：`fileHandleSync(handle)`：借用凭据 fsync，返回 0 或负分类码。
+    HandleSync {
+        handle: L,
+    },
 }
 
 impl<L: Copy, V: Copy> FileCall<L, V> {
@@ -244,6 +264,28 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::CurrentDirectory { unused } => FileCall::CurrentDirectory {
                 unused: value(unused)?,
             },
+            Self::Remove { path } => FileCall::Remove { path: loan(path)? },
+            Self::Rename {
+                path,
+                target,
+                replace,
+            } => FileCall::Rename {
+                path: loan(path)?,
+                target: loan(target)?,
+                replace: value(replace)?,
+            },
+            Self::SourceReadAt {
+                handle,
+                offset,
+                limit,
+            } => FileCall::SourceReadAt {
+                handle: loan(handle)?,
+                offset: value(offset)?,
+                limit: value(limit)?,
+            },
+            Self::HandleSync { handle } => FileCall::HandleSync {
+                handle: loan(handle)?,
+            },
         })
     }
 
@@ -260,7 +302,17 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::SourceOpen { path }
             | Self::Metadata { path, .. }
             | Self::DirectoryCreate { path, .. }
+            | Self::Remove { path }
+            | Self::Rename { path, .. }
             | Self::EnvironmentRead { name: path } => Some(path),
+            _ => None,
+        }
+    }
+
+    /// SPEC-1598：第二条被读取的 String 路径借用（只有 `Rename` 的目标）。
+    pub(crate) const fn target_path(self) -> Option<L> {
+        match self {
+            Self::Rename { target, .. } => Some(target),
             _ => None,
         }
     }
@@ -280,15 +332,18 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
         match self {
             Self::SinkWrite { handle, .. }
             | Self::SourceRead { handle, .. }
-            | Self::HandleMetadata { handle } => Some(handle),
+            | Self::HandleMetadata { handle }
+            | Self::SourceReadAt { handle, .. }
+            | Self::HandleSync { handle } => Some(handle),
             _ => None,
         }
     }
 
-    /// 按 path、bytes、凭据的顺序列出全部借用操作数。
+    /// 按 path、目标 path、bytes、凭据的顺序列出全部借用操作数。
     pub(crate) fn loans(self) -> Vec<L> {
         self.path()
             .into_iter()
+            .chain(self.target_path())
             .chain(self.bytes())
             .chain(self.handle_loan())
             .collect()
@@ -323,6 +378,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::SinkOpen { append, .. } => vec![append],
             Self::Metadata { follow, .. } => vec![follow],
             Self::DirectoryCreate { all, .. } => vec![all],
+            Self::Rename { replace, .. } => vec![replace],
+            Self::SourceReadAt { offset, limit, .. } => vec![offset, limit],
             Self::Adopt { descriptor } => vec![descriptor],
             Self::Close { handle } => vec![handle],
             Self::Write { .. }
@@ -331,6 +388,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::SinkWrite { .. }
             | Self::SourceOpen { .. }
             | Self::HandleMetadata { .. }
+            | Self::Remove { .. }
+            | Self::HandleSync { .. }
             | Self::EnvironmentRead { .. } => Vec::new(),
         }
     }
@@ -368,6 +427,10 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::DirectoryCreate { .. } => "file.directory_create ",
             Self::InvocationName { .. } => "system.invocation_name ",
             Self::CurrentDirectory { .. } => "system.current_directory ",
+            Self::Remove { .. } => "file.remove ",
+            Self::Rename { .. } => "file.rename ",
+            Self::SourceReadAt { .. } => "file.source_read_at ",
+            Self::HandleSync { .. } => "file.handle_sync ",
         }
     }
 
@@ -395,6 +458,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 | Self::HandleMetadata { .. }
                 | Self::InvocationName { .. }
                 | Self::CurrentDirectory { .. }
+                | Self::SourceReadAt { .. }
         )
     }
 

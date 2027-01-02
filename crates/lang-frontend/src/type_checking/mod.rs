@@ -350,6 +350,10 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::StreamWaitReadable
                     | FileOperation::ProcessInvocationName
                     | FileOperation::ProcessCurrentDirectory
+                    | FileOperation::Remove
+                    | FileOperation::Rename
+                    | FileOperation::SourceReadAt
+                    | FileOperation::HandleSync
             )
         })
         .map(|operation| {
@@ -455,6 +459,11 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         // SPEC-1600：进程调用名与当前工作目录原语追加在末尾。
         FileOperation::ProcessInvocationName,
         FileOperation::ProcessCurrentDirectory,
+        // SPEC-1598：删除、改名、定位读与同句柄 sync 追加在末尾。
+        FileOperation::Remove,
+        FileOperation::Rename,
+        FileOperation::SourceReadAt,
+        FileOperation::HandleSync,
     ] {
         let symbol = names
             .declare_function(operation.primitive_name())

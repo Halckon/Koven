@@ -1,8 +1,8 @@
-# Koven v0.109：一致性、Phase 与实施边界
+# Koven v0.110：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.109） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.110） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.109 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.110 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -689,6 +689,13 @@ v0.108 继承 v0.107，不新增语法、关键字与诊断码，只在 `koven.i
 `File.isSameFile`、`FileSource.metadata()`、`FileSink.metadata()`、`FileMetadata` 与 `Directory.create`、`Directory.createAll`（[SPEC-1595](../archive/specs/1595-io-s3-file-metadata-and-directories.md)）。Phase 2 按可信标准源与成员签名定型，
 `koven.io` 不因修改时间依赖 `koven.time` 或 `koven.math`；Phase 3 按既有共享借用规则检查读写流的 `metadata()`；Phase 4/5 把 stat、lstat、fstat、mkdir 与逐级创建降低为文件 runtime helper，
 修改时间在 128 位整数上换算后检查 Long 范围。权限位、所有者、访问与创建时间、新的 IoErrorKind case、失败回滚、同句柄 sync、定位、截断、改名与删除不在本版。
+
+## v0.110 启用边界
+
+v0.110 继承 v0.109，不新增语法、关键字、诊断码与 IoErrorKind case，只在 `koven.io` 增加[删除、改名与排他创建](13-program-runtime-standard-library.md#文件元数据与目录创建) `File.remove`、`File.rename`、`File.create`，
+[同一句柄](13-program-runtime-standard-library.md#文件读取流-filesource-与标准输入原始字节)的 `FileSource.readAt` 与 `FileSink.sync`，以及 `IoErrorReason` 的 `AlreadyExists`、`NotSeekable`（[SPEC-1598](../archive/specs/1598-io-s4b-path-mutation-and-handle-io.md)）；目录创建遇到已存在对象的原因由 Unspecified 改为 AlreadyExists。
+Phase 2 按可信标准源定型；Phase 4/5 在文件 runtime 中加入 unlink、原子改名（Linux 经 syscall 调用 renameat2，macOS renamex_np，不支持时明确失败）、pread、fsync 与排他打开，并为 EEXIST、ESPIPE 分出独立内部码。
+目录删除、递归删除、复制、链接创建、跨文件系统移动、同句柄定位写、截断与 seek 不在本版。
 
 ## v0.109 启用边界
 

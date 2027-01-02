@@ -12,6 +12,8 @@ package koven.io
 // SPEC-1595：-12 表示单级创建遇到已存在的对象，-13 表示逐级创建遇到已存在但不是目录的对象。
 // SPEC-1597：宿主原因另有独立的码，粗分类不变：-14 ENOTDIR（仍归 NotFound）；-15 ELOOP、-16 ENAMETOOLONG、
 // -17 EAGAIN／EWOULDBLOCK、-18 EBADF（仍归 Other）。
+// SPEC-1598：-19 EEXIST、-20 ESPIPE（仍归 Other，原因 AlreadyExists／NotSeekable）；改名另有 -21 宿主不支持
+// 不替换改名、-22 不替换改名遇到 EINVAL、-23 目标是非空目录（均归 Other，原因 Unspecified）。
 
 private fun completeFileOperation(): Unit {}
 
@@ -53,6 +55,8 @@ private fun hostReason(status: Int): IoErrorReason {
     if (status == -16) { return IoErrorReason.NameTooLong }
     if (status == -17) { return IoErrorReason.WouldBlock }
     if (status == -18) { return IoErrorReason.BadHandle }
+    if (status == -19 || status == -12 || status == -13) { return IoErrorReason.AlreadyExists }
+    if (status == -20) { return IoErrorReason.NotSeekable }
     return IoErrorReason.Unspecified
 }
 
@@ -62,6 +66,11 @@ private fun hostOtherDescription(status: Int, own fallback: String): String {
     if (status == -16) { return "file name too long" }
     if (status == -17) { return "resource temporarily unavailable" }
     if (status == -18) { return "handle cannot be used for this operation" }
+    if (status == -19) { return "already exists" }
+    if (status == -20) { return "handle is not seekable" }
+    if (status == -21) { return "the host cannot rename without replacing on this file system" }
+    if (status == -22) { return "rename without replacing is unsupported here, or the destination is inside the source" }
+    if (status == -23) { return "destination is a non-empty directory" }
     return fallback
 }
 
@@ -148,6 +157,47 @@ public object File {
         return Ok(FileSink(fileAdopt(fd), path.clone()))
     }
 
+    // SPEC-1598：排他创建，返回 Ok 之前已真实创建并打开；已存在（含悬空链接）即失败，原因 AlreadyExists，
+    // 失败不留下文件。
+    public fun create(path: String): Result<FileSink, IoError> {
+        if (fileHasNul(path)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.create", path.clone(), "path contains NUL", IoErrorReason.Unspecified))
+        }
+        val fd = fileSinkOpen(path, 2)
+        if (fd < 0L) {
+            return Err(fileStatusError(fd.toInt(), "File.create", path))
+        }
+        return Ok(FileSink(fileAdopt(fd), path.clone()))
+    }
+
+    // SPEC-1598：删除一个非目录条目；末段是链接时删链接本身。目录一律拒绝（Other，"path is a directory"）。
+    public fun remove(path: String): Result<Unit, IoError> {
+        if (fileHasNul(path)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.remove", path.clone(), "path contains NUL", IoErrorReason.Unspecified))
+        }
+        val status = fileRemove(path)
+        if (status == 0) { return Ok(completeFileOperation()) }
+        if (status == -11) {
+            return Err(IoError(IoErrorKind.Other, "File.remove", path.clone(), "path is a directory", IoErrorReason.Unspecified))
+        }
+        return Err(fileStatusError(status, "File.remove", path))
+    }
+
+    // SPEC-1598：宿主原子改名，目录照宿主语义放行，不预先检查。replace = false 时目标已存在即失败
+    // （原因 AlreadyExists）；宿主或文件系统不支持不替换改名时明确失败，不回退。错误的 path 是 from。
+    public fun rename(from: String, to: String, replace: Boolean): Result<Unit, IoError> {
+        if (fileHasNul(from)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.rename", from.clone(), "path contains NUL", IoErrorReason.Unspecified))
+        }
+        if (fileHasNul(to)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.rename", to.clone(), "path contains NUL", IoErrorReason.Unspecified))
+        }
+        val mode = if (replace) 1 else 0
+        val status = fileRename(from, to, mode)
+        if (status == 0) { return Ok(completeFileOperation()) }
+        return Err(fileStatusError(status, "File.rename", from))
+    }
+
     // SPEC-1594：返回 Ok 之前已真实只读打开；目录在返回前拒绝。
     public fun source(path: String): Result<FileSource, IoError> {
         if (fileHasNul(path)) {
@@ -227,6 +277,31 @@ public value class FileSource(private val handle: FileHandle, private val path: 
         return Ok(loadedChunk(chunk))
     }
 
+    // SPEC-1598：从 offset 一次宿主定位读（pread），不移动 read 的读取位置。offset 或 maxBytes 为负
+    // InvalidInput；maxBytes 为 0 返回空数组，不调用宿主；offset 处或之后没有字节返回 null；
+    // offset + maxBytes 超出 Long 时按能表示的范围截短。
+    // 不可定位的对象（管道、FIFO 等）报 Other，原因 NotSeekable。
+    public fun readAt(offset: Long, maxBytes: Int): Result<Array<UByte>?, IoError> {
+        if (offset < 0L) {
+            return Err(IoError(IoErrorKind.InvalidInput, "FileSource.readAt", this.path.clone(), "offset is negative", IoErrorReason.Unspecified))
+        }
+        if (maxBytes < 0) {
+            return Err(IoError(IoErrorKind.InvalidInput, "FileSource.readAt", this.path.clone(), "maxBytes is negative", IoErrorReason.Unspecified))
+        }
+        if (maxBytes == 0) { return Ok(emptyChunk()) }
+        // 读取范围不越过 Long 上限：宿主对 offset + count 溢出报 EINVAL，这里按能读到的字节截短。
+        var limit = maxBytes
+        val room = 9223372036854775807L - offset
+        if (room < limit.toLong()) { limit = room.toInt() }
+        if (limit == 0) { return Ok(null) }
+        val chunk = fileSourceReadAt(this.handle, offset, limit)
+        if (chunk == -7L) { return Ok(null) }
+        if (chunk < 0L) {
+            return Err(fileStatusError(chunk.toInt(), "FileSource.readAt", this.path))
+        }
+        return Ok(loadedChunk(chunk))
+    }
+
     // SPEC-1595：fstat 打开时的同一描述符；只读借用，不移动读取位置，不按路径重新查找。
     public fun metadata(): Result<FileMetadata, IoError> =
         handleMetadata(fileHandleMetadata(this.handle), "FileSource.metadata", this.path)
@@ -263,6 +338,14 @@ public value class FileSink(private val handle: FileHandle, private val path: St
 
     // 没有库缓冲：直接成功，不调用宿主，不承诺持久化。
     public fun flush(): Result<Unit, IoError> = Ok(completeFileOperation())
+
+    // SPEC-1598：对打开时的同一描述符 fsync；打开后路径被改名或替换也同步正在写的对象。
+    // 不同步父目录，不承诺掉电语义。
+    public fun sync(): Result<Unit, IoError> {
+        val status = fileHandleSync(this.handle)
+        if (status == 0) { return Ok(completeFileOperation()) }
+        return Err(fileStatusError(status, "FileSink.sync", this.path))
+    }
 
     // SPEC-1595：fstat 打开时的同一描述符；大小是宿主已看到的状态。
     public fun metadata(): Result<FileMetadata, IoError> =
@@ -499,10 +582,10 @@ private fun directoryCreated(path: String, all: Int, own operation: String): Res
     val status = directoryCreate(path, all)
     if (status == 0) { return Ok(completeFileOperation()) }
     if (status == -12) {
-        return Err(IoError(IoErrorKind.Other, operation, path.clone(), "already exists", IoErrorReason.Unspecified))
+        return Err(IoError(IoErrorKind.Other, operation, path.clone(), "already exists", hostReason(status)))
     }
     if (status == -13) {
-        return Err(IoError(IoErrorKind.Other, operation, path.clone(), "already exists and is not a directory", IoErrorReason.Unspecified))
+        return Err(IoError(IoErrorKind.Other, operation, path.clone(), "already exists and is not a directory", hostReason(status)))
     }
     return Err(fileStatusError(status, operation, path))
 }

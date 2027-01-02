@@ -11,7 +11,8 @@ public enum class IoErrorKind {
 }
 
 // SPEC-1597：宿主失败的稳定原因，补充 IoErrorKind，不替代它。库自身的检查（NUL、负上限、超过 maxBytes、
-// 已存在等）与未单列的宿主原因均为 Unspecified。后续版本可能增加 case，穷尽 when 应保留 else 分支。
+// 等）与未单列的宿主原因均为 Unspecified。后续版本可能增加 case，穷尽 when 应保留 else 分支。
+// SPEC-1598：AlreadyExists（EEXIST 与目录创建遇到已存在的对象）、NotSeekable（ESPIPE）同样只补充原因，仍归 Other。
 public enum class IoErrorReason {
     Unspecified,
     NotFound,
@@ -19,7 +20,9 @@ public enum class IoErrorReason {
     LinkLoop,
     NameTooLong,
     WouldBlock,
-    BadHandle
+    BadHandle,
+    AlreadyExists,
+    NotSeekable
 }
 
 public class IoError(

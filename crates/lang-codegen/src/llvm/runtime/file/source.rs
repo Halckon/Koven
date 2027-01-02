@@ -7,6 +7,8 @@
 //!   （单次不超过 [`CHUNK_LIMIT`]）的一次宿主 `read`，EINTR 重试；读到字节时返回与 `load` 同布局的
 //!   句柄 `{ i64 size, ptr data }`，EOF 返回 [`END_OF_INPUT`]，失败返回负分类码。不关闭描述符、
 //!   不预读、不循环读满：短读按原样交付。
+//! - `i64 koven.file.read_at(i64 fd, i64 offset, i32 limit)`（SPEC-1598）：同 `read_chunk`，但以
+//!   `pread` 从 `offset` 读取，不移动共享读取位置；调用方保证 `offset ≥ 0`。不可定位的对象报 -20。
 //! - `i64 koven.stream.info(i32 fd)`：对继承的标准流 `fstat` 一次，打包为同布局句柄：
 //!
 //! ```text
@@ -165,14 +167,54 @@ impl<'ctx> Natives<'ctx> {
         &self,
         llvm: &LlvmModule<'ctx>,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
-        let (int, long, size) = (self.int, self.long, self.size);
-        let function = self.function(
+        self.define_chunk_reader(llvm, None)
+    }
+
+    /// SPEC-1598：`FileSource.readAt` 的 `pread`；不移动共享读取位置，ESPIPE 报 -20。
+    pub(super) fn define_read_at(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        let (int, long, size, pointer) = (self.int, self.long, self.size, self.pointer);
+        let pread = declare(
             llvm,
-            "koven.file.read_chunk",
-            long.fn_type(&[long.into(), int.into()], false),
-        );
+            "pread",
+            size.fn_type(
+                &[int.into(), pointer.into(), size.into(), long.into()],
+                false,
+            ),
+        )?;
+        self.define_chunk_reader(llvm, Some(pread))
+    }
+
+    /// `read_chunk(fd, limit)` 与 `read_at(fd, offset, limit)` 共用的单次分块读取。
+    fn define_chunk_reader(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+        positioned: Option<FunctionValue<'ctx>>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        let (int, long, size) = (self.int, self.long, self.size);
+        let function = match positioned {
+            None => self.function(
+                llvm,
+                "koven.file.read_chunk",
+                long.fn_type(&[long.into(), int.into()], false),
+            ),
+            Some(_) => self.function(
+                llvm,
+                "koven.file.read_at",
+                long.fn_type(&[long.into(), long.into(), int.into()], false),
+            ),
+        };
         let descriptor = function.get_nth_param(0).expect("fd").into_int_value();
-        let limit = function.get_nth_param(1).expect("limit").into_int_value();
+        let (offset, limit) = match positioned {
+            None => (None, function.get_nth_param(1).expect("limit")),
+            Some(_) => (
+                Some(function.get_nth_param(1).expect("offset").into_int_value()),
+                function.get_nth_param(2).expect("limit"),
+            ),
+        };
+        let limit = limit.into_int_value();
         let b = &self.context.create_builder();
         let block = |name| self.context.append_basic_block(function, name);
         let entry = block("entry");
@@ -207,14 +249,26 @@ impl<'ctx> Natives<'ctx> {
         self.return_status(b, self.constant(ALLOCATION_FAILED))?;
 
         b.position_at_end(attempt);
-        let count = self
-            .call(
+        let count = match (positioned, offset) {
+            (Some(pread), Some(offset)) => self.call(
+                b,
+                pread,
+                &[
+                    descriptor.into(),
+                    buffer.into(),
+                    capacity.into(),
+                    offset.into(),
+                ],
+                "count",
+            )?,
+            _ => self.call(
                 b,
                 self.read,
                 &[descriptor.into(), buffer.into(), capacity.into()],
                 "count",
-            )?
-            .into_int_value();
+            )?,
+        }
+        .into_int_value();
         let positive =
             b.build_int_compare(IntPredicate::SGT, count, size.const_zero(), "positive")?;
         b.build_conditional_branch(positive, got, no_progress)?;

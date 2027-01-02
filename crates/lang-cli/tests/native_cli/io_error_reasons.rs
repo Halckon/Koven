@@ -17,7 +17,7 @@ use std::{
 
 use super::{TestDirectory, net_timeout::build_both_entries};
 
-const PRELUDE: &str = r#"
+pub(super) const PRELUDE: &str = r#"
 import koven.io.Directory
 import koven.io.File
 import koven.io.IoError
@@ -46,6 +46,8 @@ fun reasonName(reason: IoErrorReason): String = when (reason) {
     IoErrorReason.NameTooLong -> "NameTooLong"
     IoErrorReason.WouldBlock -> "WouldBlock"
     IoErrorReason.BadHandle -> "BadHandle"
+    IoErrorReason.AlreadyExists -> "AlreadyExists"
+    IoErrorReason.NotSeekable -> "NotSeekable"
 }
 
 fun describe(err: IoError): String = err.operation + " " + kindName(err.kind) + " " + reasonName(err.reason)
@@ -61,7 +63,7 @@ fun chunkText(result: Result<Array<UByte>?, IoError>): String = when (result) {
 }
 "#;
 
-fn program(root: &Path, body: &str) -> String {
+pub(super) fn program(root: &Path, body: &str) -> String {
     let root = root.to_str().expect("UTF-8 test directory");
     format!("{PRELUDE}\nconst val ROOT: String = \"{root}\"\n{body}")
 }
@@ -182,7 +184,7 @@ fun main() {
          File.source Other NameTooLong | Directory.list Other NameTooLong\n\
          dir: File.readText Other Unspecified | ok | ok | File.source Other Unspecified | ok\n\
          File.writeText NotFound NotADirectory\n\
-         Directory.createAll Other Unspecified\n\
+         Directory.createAll Other AlreadyExists\n\
          Directory.create NotFound NotADirectory\n\
          File.sync Other LinkLoop\n",
         "",
@@ -210,7 +212,7 @@ fun main() {
         plain,
         0,
         "File.writeText InvalidInput Unspecified\nFile.readBytes LimitExceeded Unspecified\n\
-         Directory.create Other Unspecified\nmanual Other WouldBlock manual: message\n",
+         Directory.create Other AlreadyExists\nmanual Other WouldBlock manual: message\n",
         "",
     );
 }

@@ -80,10 +80,21 @@ pub(super) fn file_call_contract(
         FileCall::InvocationName { unused } | FileCall::CurrentDirectory { unused } => {
             value_is(unused, false)
         }
+        // SPEC-1598：replace 为 Koven Int，offset 为 Long，上限为 Koven Int；句柄原语只借用 `FileHandle`。
+        FileCall::Remove { .. } => true,
+        FileCall::Rename { replace, .. } => value_is(replace, false),
+        FileCall::SourceReadAt {
+            handle,
+            offset,
+            limit,
+        } => shared_handle(handle) && value_is(offset, true) && value_is(limit, false),
+        FileCall::HandleSync { handle } => shared_handle(handle),
     };
     let path = call
         .path()
-        .is_none_or(|path| shared_string_loan_type(module, function, path).is_some());
+        .into_iter()
+        .chain(call.target_path())
+        .all(|path| shared_string_loan_type(module, function, path).is_some());
     let result = single_value_result(results).is_some_and(|ty| {
         if call.returns_file_handle() {
             is_file_handle(ty)

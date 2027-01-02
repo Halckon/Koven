@@ -73,7 +73,7 @@ pub(super) fn apply(
         }
         // SPEC-0926：路径按 String view 读取，写入字节与 Utf8ErrorOffset 同为活跃 loan。
         Operation::File(call) => {
-            if let Some(path) = call.path() {
+            for path in call.path().into_iter().chain(call.target_path()) {
                 require_string_view(
                     module,
                     function,

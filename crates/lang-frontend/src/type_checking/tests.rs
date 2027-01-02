@@ -138,6 +138,11 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
         // SPEC-1600：进程调用名与当前工作目录原语。
         "processInvocationName",
         "processCurrentDirectory",
+        // SPEC-1598：删除、改名、定位读与同句柄 sync。
+        "fileRemove",
+        "fileRename",
+        "fileSourceReadAt",
+        "fileHandleSync",
     ]);
     let actual = first_names
         .symbols()
