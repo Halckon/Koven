@@ -15,6 +15,8 @@ mod c_import_i1_tests;
 #[cfg(test)]
 mod c_import_i2;
 #[cfg(test)]
+mod c_import_i2_edge_tests;
+#[cfg(test)]
 mod c_import_i2_tests;
 mod c_library_lowering;
 pub(crate) mod call;
