@@ -397,7 +397,7 @@ pub(crate) fn classify_callback_signature(
             CCallbackParamKind::OpaqueHandle(handle_idx)
         } else {
             return Err(Err(
-                "callback parameters currently support fixed-width integers, Boolean, Char, Float, Double, nullable scalars, String views, read-only scalar slices, read-only POD value class slices, POD value classes, nullable POD value classes, and borrowed opaque handles",
+                "callback parameters currently support fixed-width integers, Boolean, Char, Float, Double, nullable scalars, String views, nullable String views, read-only scalar slices, nullable scalar slices, read-only POD value class slices, nullable POD value class slices, POD value classes, nullable POD value classes, borrowed opaque handles, and nullable borrowed opaque handles",
             ));
         };
         params.push(CCallbackParam {

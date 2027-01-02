@@ -564,3 +564,127 @@ fn nullable_slice_contract_notes_cover_char_and_bool_constraints() {
         "{header}"
     );
 }
+
+#[test]
+fn combined_v08_plan_renders_clean_headers_and_symbol_scripts_across_targets() {
+    use crate::ssa::model::{Ownership, SequentialContainerKind};
+
+    let mut program = Program::default();
+    let module_id = program.add_module("v08_combined_targets");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let f64_ty = module.intern_type(SsaTypeKind::Float64);
+    let str_ty = module.add_string_owner_type();
+    let opt_str_ty = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: str_ty,
+        niche: true,
+    });
+    let list_i32 = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: i32_ty,
+    });
+    let opt_list_i32 = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: list_i32,
+        niche: true,
+    });
+    let vec2_ty = module.intern_type(SsaTypeKind::Aggregate {
+        name: "Vec2".to_owned(),
+        fields: vec![f64_ty, f64_ty],
+        ownership: Ownership::Copyable,
+    });
+    let list_vec2 = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: vec2_ty,
+    });
+    let opt_list_vec2 = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: list_vec2,
+        niche: true,
+    });
+    let cb_ty = module.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: opt_str_ty,
+                },
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: opt_list_i32,
+                },
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: opt_list_vec2,
+                },
+            ],
+            returns: vec![i32_ty],
+            never_returns: false,
+        },
+    });
+
+    let f_id = module
+        .add_function("eval_all", vec![i32_ty], dummy_origin())
+        .expect("eval_all");
+    let f = module.function_mut(f_id).expect("f");
+    let entry = f
+        .add_block(
+            vec![
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: opt_str_ty,
+                },
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: opt_list_i32,
+                },
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: opt_list_vec2,
+                },
+                EntityType::Value(cb_ty),
+            ],
+            dummy_origin(),
+        )
+        .expect("entry");
+    f.set_terminator(
+        entry,
+        TerminatorKind::Return { values: vec![] },
+        dummy_origin(),
+    )
+    .expect("term");
+
+    for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
+        let plan = plan_c_library_exports(
+            target,
+            module,
+            &[CExportSpec::renamed("eval_all", "c_eval_all")],
+        )
+        .expect("combined v0.8 plan");
+        assert!(plan.has_nullable_string_view());
+        assert!(plan.has_nullable_scalar_slice_view());
+        assert!(plan.has_nullable_pod_slice_view());
+        assert!(plan.uses_stddef());
+        assert!(plan.uses_bool());
+        assert!(plan.needs_runtime_abort());
+        assert!(plan.needs_empty_string_sentinel());
+        assert_eq!(plan.min_sentinel_alignment(), 8);
+
+        let header = plan.render_c_header("KOVEN_V08_COMBINED_H");
+        assert!(header.contains("const uint8_t *arg0_ptr, size_t arg0_len, bool arg0_present"));
+        assert!(header.contains("const int32_t *arg1_ptr, size_t arg1_len, bool arg1_present"));
+        assert!(header.contains("const Vec2 *arg2_ptr, size_t arg2_len, bool arg2_present"));
+        assert!(
+            header.contains(
+                "int32_t (*arg3_fn)(const uint8_t *, size_t, bool, const int32_t *, size_t, bool, const Vec2 *, size_t, bool, void *user_data)"
+            ),
+            "{header}"
+        );
+        let script = match target {
+            CTarget::X86_64LinuxGnu => plan.render_elf_version_script("KOVEN_V08"),
+            CTarget::Aarch64AppleDarwin => plan.render_macho_exported_symbols_list(),
+        };
+        assert!(script.contains("c_eval_all"), "{script}");
+    }
+}
