@@ -95,3 +95,136 @@ fn process_status_primitive_is_private_to_the_standard_library() {
     assert_eq!(checked.status.code(), Some(1), "{checked:?}");
     assert!(stderr.contains("error[L0164]"), "{stderr}");
 }
+
+#[test]
+fn process_output_captures_streams_handles_binary_limits_and_errors() {
+    let source = r#"
+import koven.system.Process
+import koven.system.ProcessOutput
+import koven.system.ExitStatus
+import koven.io.IoError
+import koven.io.IoErrorKind
+
+fun main(): Unit {
+    val args = arrayOf<String>("-c", "printf out; printf err >&2")
+    val result = Process.output("/bin/sh", args, 64)
+    when (result) {
+        is Ok -> {
+            val code = result.success.status.code ?: -1
+            if (code != 0) { error("out: bad code") }
+            if (!result.success.status.isSuccess()) { error("out: expected success") }
+            if (result.success.stdout.size != 3) { error("out: bad stdout len") }
+            if (result.success.stdout[0].toInt() != 111 || result.success.stdout[1].toInt() != 117 || result.success.stdout[2].toInt() != 116) {
+                error("out: bad stdout bytes")
+            }
+            if (result.success.stderr.size != 3) { error("out: bad stderr len") }
+            if (result.success.stderr[0].toInt() != 101 || result.success.stderr[1].toInt() != 114 || result.success.stderr[2].toInt() != 114) {
+                error("out: bad stderr bytes")
+            }
+        }
+        is Err -> error("out: unexpected err " + result.error.description)
+    }
+
+    val binArgs = arrayOf<String>("-c", "printf '\\000\\377\\001'")
+    val binResult = Process.output("/bin/sh", binArgs, 16)
+    when (binResult) {
+        is Ok -> {
+            if (binResult.success.stdout.size != 3) { error("bin: bad len") }
+            if (binResult.success.stdout[0].toInt() != 0 || binResult.success.stdout[1].toInt() != 255 || binResult.success.stdout[2].toInt() != 1) {
+                error("bin: bad bytes")
+            }
+            if (binResult.success.stderr.size != 0) { error("bin: expected empty stderr") }
+        }
+        is Err -> error("bin: unexpected err " + binResult.error.description)
+    }
+
+    val failArgs = arrayOf<String>("-c", "printf fail >&2; exit 23")
+    val failResult = Process.output("/bin/sh", failArgs, 64)
+    when (failResult) {
+        is Ok -> {
+            val code = failResult.success.status.code ?: -1
+            if (code != 23) { error("fail: bad code") }
+            if (failResult.success.status.isSuccess()) { error("fail: must not be success") }
+            if (failResult.success.stdout.size != 0) { error("fail: expected empty stdout") }
+            if (failResult.success.stderr.size != 4) { error("fail: bad stderr len") }
+        }
+        is Err -> error("fail: unexpected err " + failResult.error.description)
+    }
+
+    val sigArgs = arrayOf<String>("-c", "printf hi; kill -TERM $$")
+    val sigResult = Process.output("/bin/sh", sigArgs, 64)
+    when (sigResult) {
+        is Ok -> {
+            if (sigResult.success.status.code != null) { error("sig: expected null code") }
+            val sig = sigResult.success.status.signal ?: -1
+            if (sig != 15) { error("sig: expected 15") }
+        }
+        is Err -> error("sig: unexpected err " + sigResult.error.description)
+    }
+
+    // 并发写大输出超过 maxBytes：必须返回 LimitExceeded 且不死锁。
+    val overArgs = arrayOf<String>("-c", "yes 0123456789 | head -n 500")
+    val overResult = Process.output("/bin/sh", overArgs, 128)
+    when (overResult) {
+        is Ok -> error("over: expected LimitExceeded")
+        is Err -> {
+            if (overResult.error.kind != IoErrorKind.LimitExceeded) { error("over: expected LimitExceeded") }
+        }
+    }
+
+    val negArgs = arrayOf<String>()
+    val negResult = Process.output("/usr/bin/true", negArgs, -1)
+    when (negResult) {
+        is Ok -> error("neg: expected Err")
+        is Err -> {
+            if (negResult.error.kind != IoErrorKind.InvalidInput) { error("neg: expected InvalidInput") }
+        }
+    }
+
+    val emptyArgs = arrayOf<String>()
+    val emptyResult = Process.output("", emptyArgs, 16)
+    when (emptyResult) {
+        is Ok -> error("empty: expected Err")
+        is Err -> {
+            if (emptyResult.error.kind != IoErrorKind.InvalidInput) { error("empty: expected InvalidInput") }
+        }
+    }
+
+    val nulArgs = arrayOf<String>("a\0b")
+    val nulResult = Process.output("/bin/sh", nulArgs, 16)
+    when (nulResult) {
+        is Ok -> error("nul: expected Err")
+        is Err -> {
+            if (nulResult.error.kind != IoErrorKind.InvalidInput) { error("nul: expected InvalidInput") }
+        }
+    }
+
+    val missingArgs = arrayOf<String>()
+    val missingResult = Process.output("/nonexistent/koven-no-such-program-xyz", missingArgs, 16)
+    when (missingResult) {
+        is Ok -> error("missing: expected Err")
+        is Err -> {
+            if (missingResult.error.kind != IoErrorKind.NotFound) { error("missing: expected NotFound") }
+        }
+    }
+
+    println("sys_process_output ok")
+}
+"#;
+    assert_both_native_entries(source, b"sys_process_output ok\n");
+}
+
+#[test]
+fn process_output_primitive_is_private_to_the_standard_library() {
+    let directory = TestDirectory::create();
+    let source = directory.join("private_proc_output.ko");
+    fs::write(
+        &source,
+        "import koven.system.Process\nfun main(): Unit { val bytes = arrayOf<UByte>(0u); val r = processOutput(1, bytes, 16) }\n",
+    )
+    .unwrap();
+    let checked = run([OsStr::new("check"), source.as_os_str()]);
+    let stderr = String::from_utf8_lossy(&checked.stderr);
+    assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+    assert!(stderr.contains("error[L0164]"), "{stderr}");
+}

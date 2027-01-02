@@ -358,6 +358,7 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::Rename
                     | FileOperation::Create
                     | FileOperation::ProcessStatus
+                    | FileOperation::ProcessOutput
             )
         })
         .map(|operation| {
@@ -472,8 +473,9 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         FileOperation::Remove,
         FileOperation::Rename,
         FileOperation::Create,
-        // SYS-PROC：子进程退出状态原语追加在末尾。
+        // SYS-PROC：子进程退出状态与有界输出捕获原语追加在末尾。
         FileOperation::ProcessStatus,
+        FileOperation::ProcessOutput,
     ] {
         let symbol = names
             .declare_function(operation.primitive_name())

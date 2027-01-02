@@ -86,6 +86,7 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
                     | FileOperation::WriteAt
                     | FileOperation::SinkWrite
                     | FileOperation::ProcessStatus
+                    | FileOperation::ProcessOutput
             )
         );
         // SPEC-1593：只有 `fileAdopt` 产出 `FileHandle`，只有 `fileClose` 消费它。
@@ -120,7 +121,8 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
             | FileOperation::HandleMetadata
             // SPEC-1600：进程信息同样产出打包句柄。
             | FileOperation::ProcessInvocationName
-            | FileOperation::ProcessCurrentDirectory => BuiltinType::Long,
+            | FileOperation::ProcessCurrentDirectory
+            | FileOperation::ProcessOutput => BuiltinType::Long,
             _ => BuiltinType::Int,
         };
         assert!(matches!(result, B(builtin) if builtin == expected));

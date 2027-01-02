@@ -216,11 +216,15 @@ pub enum FileOperation {
     /// SYS-PROC：`processStatus(argc, packed)` 以 posix_spawnp + waitpid 运行子进程（继承标准流），
     /// 返回 0..255 退出码、`1024 + sig` 信号码或负分类码。只授权给 environment 源。
     ProcessStatus,
+    /// SYS-PROC：`processOutput(argc, packed, maxBytes)` 以 posix_spawnp + poll 双管道捕获
+    /// stdout/stderr 到同布局句柄（12 字节头 + stdout + stderr），总字节超过 maxBytes 返回 -4。
+    /// 只授权给 environment 源。
+    ProcessOutput,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 39] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -259,6 +263,7 @@ impl FileOperation {
         Self::Rename,
         Self::Create,
         Self::ProcessStatus,
+        Self::ProcessOutput,
     ];
 
     /// 宿主原语名；只在授权的对应标准源内可调用。
@@ -302,6 +307,7 @@ impl FileOperation {
             Self::Rename => "fileRename",
             Self::Create => "fileCreate",
             Self::ProcessStatus => "processStatus",
+            Self::ProcessOutput => "processOutput",
         }
     }
 }
@@ -439,6 +445,7 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::Rename) => (&[B(String), B(String), B(Int)], B(Int)),
             Self::File(FileOperation::Create) => (&[B(String)], B(Long)),
             Self::File(FileOperation::ProcessStatus) => (&[B(Int), Bytes], B(Int)),
+            Self::File(FileOperation::ProcessOutput) => (&[B(Int), Bytes, B(Int)], B(Long)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset | Self::StdoutWriteBytes | Self::StderrWriteBytes => {
@@ -541,7 +548,8 @@ impl StandardPrimitiveKind {
                 FileOperation::EnvironmentRead
                 | FileOperation::ProcessInvocationName
                 | FileOperation::ProcessCurrentDirectory
-                | FileOperation::ProcessStatus,
+                | FileOperation::ProcessStatus
+                | FileOperation::ProcessOutput,
             ) => environment.primitive_sources.environment == Some(source),
             Self::File(
                 FileOperation::StreamInfo

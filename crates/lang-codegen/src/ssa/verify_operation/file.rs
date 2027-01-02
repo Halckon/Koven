@@ -97,6 +97,15 @@ pub(super) fn file_call_contract(
         FileCall::ProcessStatus { argc, packed } => {
             value_is(argc, false) && integer::shared_byte_array(module, function, packed)
         }
+        FileCall::ProcessOutput {
+            argc,
+            packed,
+            limit,
+        } => {
+            value_is(argc, false)
+                && value_is(limit, false)
+                && integer::shared_byte_array(module, function, packed)
+        }
     };
     let path = call
         .path()
