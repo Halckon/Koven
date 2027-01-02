@@ -124,6 +124,15 @@ pub(crate) enum FileCall<L, V> {
     StreamTerminalSize {
         stream: V,
     },
+    /// SYS-TERM 第 2 步：`streamRawEnter(stream)`：保存 termios 并切换原始模式，返回正句柄或负状态码。
+    StreamRawEnter {
+        stream: V,
+    },
+    /// SYS-TERM 第 2 步：`streamRawRestore(stream, saved)`：恢复 termios 并释放保存缓冲，返回 0 或负状态码。
+    StreamRawRestore {
+        stream: V,
+        saved: V,
+    },
     /// SPEC-1597：`streamWaitReadable(stream)`：poll(POLLIN) 直到可读、挂断或错误；返回 0 或负分类码。
     StreamWaitReadable {
         stream: V,
@@ -283,6 +292,13 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::StreamTerminalSize { stream } => FileCall::StreamTerminalSize {
                 stream: value(stream)?,
             },
+            Self::StreamRawEnter { stream } => FileCall::StreamRawEnter {
+                stream: value(stream)?,
+            },
+            Self::StreamRawRestore { stream, saved } => FileCall::StreamRawRestore {
+                stream: value(stream)?,
+                saved: value(saved)?,
+            },
             Self::StreamWaitReadable { stream } => FileCall::StreamWaitReadable {
                 stream: value(stream)?,
             },
@@ -408,7 +424,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::StreamInfo { stream }
             | Self::StreamIsTerminal { stream }
             | Self::StreamTerminalSize { stream }
+            | Self::StreamRawEnter { stream }
             | Self::StreamWaitReadable { stream } => vec![stream],
+            Self::StreamRawRestore { stream, saved } => vec![stream, saved],
             Self::InvocationName { unused } | Self::CurrentDirectory { unused } => vec![unused],
             Self::ProcessStatus { argc, .. } => vec![argc],
             Self::ProcessOutput { argc, limit, .. } => vec![argc, limit],
@@ -467,6 +485,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::StreamInfo { .. } => "file.stream_info ",
             Self::StreamIsTerminal { .. } => "file.stream_is_terminal ",
             Self::StreamTerminalSize { .. } => "file.stream_terminal_size ",
+            Self::StreamRawEnter { .. } => "file.stream_raw_enter ",
+            Self::StreamRawRestore { .. } => "file.stream_raw_restore ",
             Self::StreamWaitReadable { .. } => "file.stream_wait_readable ",
             Self::EnvironmentRead { .. } => "system.environment_read ",
             Self::Metadata { .. } => "file.metadata ",
@@ -504,6 +524,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 | Self::StdinReadBytes { .. }
                 | Self::StreamInfo { .. }
                 | Self::StreamTerminalSize { .. }
+                | Self::StreamRawEnter { .. }
                 | Self::EnvironmentRead { .. }
                 | Self::Metadata { .. }
                 | Self::HandleMetadata { .. }

@@ -189,6 +189,10 @@ pub enum FileOperation {
     StreamIsTerminal,
     /// SYS-TERM：`streamTerminalSize(stream)` 宿主 ioctl(TIOCGWINSZ)，成功打包 (rows << 32) | cols，非终端返回 0，失败返回负分类码。
     StreamTerminalSize,
+    /// SYS-TERM 第 2 步：`streamRawEnter(stream)` 保存 termios 并进入原始模式，返回正句柄或负状态码。
+    StreamRawEnter,
+    /// SYS-TERM 第 2 步：`streamRawRestore(stream, saved)` 恢复 termios 并释放保存缓冲，返回 0 或负状态码。
+    StreamRawRestore,
     /// SPEC-1597：`streamWaitReadable(stream)` 对继承的标准流 poll(POLLIN) 直到可读、挂断或错误；
     /// 返回 0，poll 失败返回负分类码。只授权给 file 源。
     StreamWaitReadable,
@@ -224,7 +228,7 @@ pub enum FileOperation {
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 41] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -250,6 +254,8 @@ impl FileOperation {
         Self::StreamInfo,
         Self::StreamIsTerminal,
         Self::StreamTerminalSize,
+        Self::StreamRawEnter,
+        Self::StreamRawRestore,
         Self::StreamWaitReadable,
         Self::EnvironmentRead,
         Self::Metadata,
@@ -296,6 +302,8 @@ impl FileOperation {
             Self::StreamInfo => "streamInfo",
             Self::StreamIsTerminal => "streamIsTerminal",
             Self::StreamTerminalSize => "streamTerminalSize",
+            Self::StreamRawEnter => "streamRawEnter",
+            Self::StreamRawRestore => "streamRawRestore",
             Self::StreamWaitReadable => "streamWaitReadable",
             Self::EnvironmentRead => "environmentRead",
             Self::Metadata => "fileMetadata",
@@ -432,12 +440,14 @@ impl StandardPrimitiveKind {
                 FileOperation::StdinReadBytes
                 | FileOperation::StreamInfo
                 | FileOperation::StreamTerminalSize
+                | FileOperation::StreamRawEnter
                 | FileOperation::ProcessInvocationName
                 | FileOperation::ProcessCurrentDirectory,
             ) => (&[B(Int)], B(Long)),
             Self::File(FileOperation::StreamIsTerminal | FileOperation::StreamWaitReadable) => {
                 (&[B(Int)], B(Int))
             }
+            Self::File(FileOperation::StreamRawRestore) => (&[B(Int), B(Long)], B(Int)),
             Self::File(FileOperation::Metadata) => (&[B(String), B(Int)], B(Long)),
             Self::File(FileOperation::HandleMetadata) => (&[FileHandle], B(Long)),
             Self::File(FileOperation::DirectoryCreate) => (&[B(String), B(Int)], B(Int)),
