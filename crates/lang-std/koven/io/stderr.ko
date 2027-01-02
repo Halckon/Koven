@@ -47,6 +47,12 @@ private fun stderrInfoReason(status: Long): IoErrorReason {
     if (status == -16L) { return IoErrorReason.NameTooLong }
     if (status == -17L) { return IoErrorReason.WouldBlock }
     if (status == -18L) { return IoErrorReason.BadHandle }
+    if (status == -21L) { return IoErrorReason.IsDirectory }
+    if (status == -22L) { return IoErrorReason.NoSpace }
+    if (status == -23L) { return IoErrorReason.ReadOnlyFilesystem }
+    if (status == -24L) { return IoErrorReason.CrossDevice }
+    if (status == -25L) { return IoErrorReason.DirectoryNotEmpty }
+    if (status == -26L) { return IoErrorReason.BrokenPipe }
     return IoErrorReason.Unspecified
 }
 

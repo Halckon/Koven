@@ -53,6 +53,12 @@ private fun hostReason(status: Int): IoErrorReason {
     if (status == -16) { return IoErrorReason.NameTooLong }
     if (status == -17) { return IoErrorReason.WouldBlock }
     if (status == -18) { return IoErrorReason.BadHandle }
+    if (status == -21) { return IoErrorReason.IsDirectory }
+    if (status == -22) { return IoErrorReason.NoSpace }
+    if (status == -23) { return IoErrorReason.ReadOnlyFilesystem }
+    if (status == -24) { return IoErrorReason.CrossDevice }
+    if (status == -25) { return IoErrorReason.DirectoryNotEmpty }
+    if (status == -26) { return IoErrorReason.BrokenPipe }
     return IoErrorReason.Unspecified
 }
 
@@ -62,6 +68,12 @@ private fun hostOtherDescription(status: Int, own fallback: String): String {
     if (status == -16) { return "file name too long" }
     if (status == -17) { return "resource temporarily unavailable" }
     if (status == -18) { return "handle cannot be used for this operation" }
+    if (status == -21) { return "path is a directory" }
+    if (status == -22) { return "no space left on device" }
+    if (status == -23) { return "read-only file system" }
+    if (status == -24) { return "cross-device link" }
+    if (status == -25) { return "directory not empty" }
+    if (status == -26) { return "broken pipe" }
     return fallback
 }
 

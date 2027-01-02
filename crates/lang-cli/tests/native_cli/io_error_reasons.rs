@@ -20,6 +20,7 @@ use super::{TestDirectory, net_timeout::build_both_entries};
 const PRELUDE: &str = r#"
 import koven.io.Directory
 import koven.io.File
+import koven.io.FileSink
 import koven.io.IoError
 import koven.io.IoErrorKind
 import koven.io.IoErrorReason
@@ -46,6 +47,12 @@ fun reasonName(reason: IoErrorReason): String = when (reason) {
     IoErrorReason.NameTooLong -> "NameTooLong"
     IoErrorReason.WouldBlock -> "WouldBlock"
     IoErrorReason.BadHandle -> "BadHandle"
+    IoErrorReason.IsDirectory -> "IsDirectory"
+    IoErrorReason.NoSpace -> "NoSpace"
+    IoErrorReason.ReadOnlyFilesystem -> "ReadOnlyFilesystem"
+    IoErrorReason.CrossDevice -> "CrossDevice"
+    IoErrorReason.DirectoryNotEmpty -> "DirectoryNotEmpty"
+    IoErrorReason.BrokenPipe -> "BrokenPipe"
 }
 
 fun describe(err: IoError): String = err.operation + " " + kindName(err.kind) + " " + reasonName(err.reason)
@@ -180,7 +187,7 @@ fun main() {
          Directory.list Other LinkLoop\n\
          long-link: File.readText Other NameTooLong | File.metadata Other NameTooLong | ok | \
          File.source Other NameTooLong | Directory.list Other NameTooLong\n\
-         dir: File.readText Other Unspecified | ok | ok | File.source Other Unspecified | ok\n\
+         dir: File.readText Other IsDirectory | ok | ok | File.source Other Unspecified | ok\n\
          File.writeText NotFound NotADirectory\n\
          Directory.createAll Other Unspecified\n\
          Directory.create NotFound NotADirectory\n\
@@ -634,4 +641,27 @@ fun main() {
             );
         }
     }
+}
+
+/// 对目录调用 File.writeText 与 File.sink 应返回 Other/IsDirectory。
+#[test]
+fn directory_write_and_sink_report_is_directory_reason_in_both_entries() {
+    for_both_entries(
+        r#"
+fun sinkText(result: Result<FileSink, IoError>): String = when (result) {
+    is Ok -> "ok"
+    is Err -> describe(result.error)
+}
+
+fun main() {
+    println(unitText(File.writeText(ROOT + "/dir", "x")))
+    println(sinkText(File.sink(ROOT + "/dir", false)))
+}
+"#,
+        |data| fs::create_dir(data.join("dir")).unwrap(),
+        plain,
+        0,
+        "File.writeText Other IsDirectory\nFile.sink Other IsDirectory\n",
+        "",
+    );
 }

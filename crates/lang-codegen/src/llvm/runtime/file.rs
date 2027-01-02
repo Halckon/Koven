@@ -52,6 +52,13 @@ const NAME_TOO_LONG: i32 = -16;
 pub(in crate::llvm) const WOULD_BLOCK: i32 = -17;
 /// EBADF：句柄本身不可用于该操作（已关闭、或方向不符，如读只写端）。
 const BAD_HANDLE: i32 = -18;
+/// STD-ERR：补充稳定宿主原因码（使用 -21..-26 避免与 STD-B2 的 -19、STD-B1 的 -20 冲突）。
+const IS_DIRECTORY: i32 = -21;
+const NO_SPACE: i32 = -22;
+const READ_ONLY_FS: i32 = -23;
+const CROSS_DEVICE: i32 = -24;
+const DIRECTORY_NOT_EMPTY: i32 = -25;
+const BROKEN_PIPE: i32 = -26;
 /// 分配失败；调用点据此 Abort（见 `adapter/instruction/file.rs`）。
 pub(in crate::llvm) const ALLOCATION_FAILED: i32 = -6;
 /// 读取缓冲的初始容量；随后按需倍增，不按上限一次性分配。
@@ -281,6 +288,16 @@ impl<'ctx> Natives<'ctx> {
             (denied, PERMISSION_DENIED, "denied_status"),
             (blocked, WOULD_BLOCK, "blocked_status"),
             (is(libc::EBADF, "ebadf")?, BAD_HANDLE, "bad_handle_status"),
+            (is(libc::EISDIR, "eisdir")?, IS_DIRECTORY, "is_dir_status"),
+            (is(libc::ENOSPC, "enospc")?, NO_SPACE, "no_space_status"),
+            (is(libc::EROFS, "erofs")?, READ_ONLY_FS, "rofs_status"),
+            (is(libc::EXDEV, "exdev")?, CROSS_DEVICE, "exdev_status"),
+            (
+                is(libc::ENOTEMPTY, "enotempty")?,
+                DIRECTORY_NOT_EMPTY,
+                "not_empty_status",
+            ),
+            (is(libc::EPIPE, "epipe")?, BROKEN_PIPE, "broken_pipe_status"),
             (is(libc::ELOOP, "eloop")?, LINK_LOOP, "loop_status"),
             (
                 is(libc::ENAMETOOLONG, "enametoolong")?,
