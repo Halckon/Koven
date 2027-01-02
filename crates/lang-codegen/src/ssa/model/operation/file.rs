@@ -147,6 +147,20 @@ pub(crate) enum FileCall<L, V> {
     CurrentDirectory {
         unused: V,
     },
+    /// STD-B1：`fileRemove(path)`：unlink，返回 0 或负分类码。
+    Remove {
+        path: L,
+    },
+    /// STD-B1：`fileRename(from, to, replace)`：原子重命名，返回 0 或负分类码。
+    Rename {
+        from: L,
+        to: L,
+        replace: V,
+    },
+    /// STD-B1：`fileCreate(path)`：独占新建文件，返回非负描述符或负分类码（Long）。
+    Create {
+        path: L,
+    },
 }
 
 impl<L: Copy, V: Copy> FileCall<L, V> {
@@ -266,6 +280,13 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::CurrentDirectory { unused } => FileCall::CurrentDirectory {
                 unused: value(unused)?,
             },
+            Self::Remove { path } => FileCall::Remove { path: loan(path)? },
+            Self::Rename { from, to, replace } => FileCall::Rename {
+                from: loan(from)?,
+                to: loan(to)?,
+                replace: value(replace)?,
+            },
+            Self::Create { path } => FileCall::Create { path: loan(path)? },
         })
     }
 
@@ -282,6 +303,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::SourceOpen { path }
             | Self::Metadata { path, .. }
             | Self::DirectoryCreate { path, .. }
+            | Self::Remove { path }
+            | Self::Rename { from: path, .. }
+            | Self::Create { path }
             | Self::EnvironmentRead { name: path } => Some(path),
             _ => None,
         }
@@ -309,10 +333,15 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
         }
     }
 
-    /// 按 path、bytes、凭据的顺序列出全部借用操作数。
+    /// 按 path（及 rename 的目标路径）、bytes、凭据的顺序列出全部借用操作数。
     pub(crate) fn loans(self) -> Vec<L> {
+        let extra = match self {
+            Self::Rename { to, .. } => Some(to),
+            _ => None,
+        };
         self.path()
             .into_iter()
+            .chain(extra)
             .chain(self.bytes())
             .chain(self.handle_loan())
             .collect()
@@ -349,6 +378,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::SinkOpen { append, .. } => vec![append],
             Self::Metadata { follow, .. } => vec![follow],
             Self::DirectoryCreate { all, .. } => vec![all],
+            Self::Rename { replace, .. } => vec![replace],
             Self::Adopt { descriptor } => vec![descriptor],
             Self::Close { handle } => vec![handle],
             Self::Write { .. }
@@ -357,6 +387,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::SinkWrite { .. }
             | Self::SourceOpen { .. }
             | Self::HandleMetadata { .. }
+            | Self::Remove { .. }
+            | Self::Create { .. }
             | Self::EnvironmentRead { .. } => Vec::new(),
         }
     }
@@ -396,6 +428,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::DirectoryCreate { .. } => "file.directory_create ",
             Self::InvocationName { .. } => "system.invocation_name ",
             Self::CurrentDirectory { .. } => "system.current_directory ",
+            Self::Remove { .. } => "file.remove ",
+            Self::Rename { .. } => "file.rename ",
+            Self::Create { .. } => "file.create ",
         }
     }
 
@@ -424,6 +459,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 | Self::HandleMetadata { .. }
                 | Self::InvocationName { .. }
                 | Self::CurrentDirectory { .. }
+                | Self::Create { .. }
         )
     }
 

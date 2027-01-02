@@ -81,6 +81,10 @@ pub(super) fn file_call_contract(
         // SPEC-1595：follow／all 为 Koven Int；元数据只借用 `FileHandle`。
         FileCall::Metadata { follow, .. } => value_is(follow, false),
         FileCall::DirectoryCreate { all, .. } => value_is(all, false),
+        FileCall::Remove { .. } | FileCall::Create { .. } => true,
+        FileCall::Rename { to, replace, .. } => {
+            shared_string_loan_type(module, function, to).is_some() && value_is(replace, false)
+        }
         FileCall::HandleMetadata { handle } => shared_handle(handle),
         // SPEC-1600：占位实参为 Koven Int。
         FileCall::InvocationName { unused } | FileCall::CurrentDirectory { unused } => {

@@ -48,6 +48,7 @@ fun reasonName(reason: IoErrorReason): String = when (reason) {
     IoErrorReason.WouldBlock -> "WouldBlock"
     IoErrorReason.BadHandle -> "BadHandle"
     IoErrorReason.NotSeekable -> "NotSeekable"
+    IoErrorReason.AlreadyExists -> "AlreadyExists"
     IoErrorReason.IsDirectory -> "IsDirectory"
     IoErrorReason.NoSpace -> "NoSpace"
     IoErrorReason.ReadOnlyFilesystem -> "ReadOnlyFilesystem"

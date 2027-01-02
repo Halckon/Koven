@@ -141,6 +141,10 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
         // STD-B2：同句柄定位读与同步原语。
         "fileSourceReadAt",
         "fileSinkSync",
+        // STD-B1：文件删除、重命名与独占创建原语。
+        "fileRemove",
+        "fileRename",
+        "fileCreate",
     ]);
     let actual = first_names
         .symbols()

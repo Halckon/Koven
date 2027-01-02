@@ -18,6 +18,7 @@ use super::*;
 
 mod directory;
 mod metadata;
+mod mutate;
 mod persistence;
 mod process_exit;
 mod process_info;
@@ -54,6 +55,8 @@ pub(in crate::llvm) const WOULD_BLOCK: i32 = -17;
 const BAD_HANDLE: i32 = -18;
 /// ESPIPE：句柄不支持定位读（如管道、FIFO、套接字）。
 const NOT_SEEKABLE: i32 = -19;
+/// STD-B1：EEXIST：目标路径已存在（使用 -20 避免与 STD-B2 的 -19 NotSeekable 冲突）。
+const ALREADY_EXISTS: i32 = -20;
 /// STD-ERR：补充稳定宿主原因码（使用 -21..-26 避免与 STD-B2 的 -19、STD-B1 的 -20 冲突）。
 const IS_DIRECTORY: i32 = -21;
 const NO_SPACE: i32 = -22;
@@ -109,6 +112,10 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) directory_create: FunctionValue<'ctx>,
     /// SPEC-1600：当前工作目录；调用名只在程序查询它时定义（见 [`process_info`]）。
     pub(in crate::llvm) current_directory: FunctionValue<'ctx>,
+    /// STD-B1：文件移除、原子重命名与独占创建（见 [`mutate`]）。
+    pub(in crate::llvm) remove: FunctionValue<'ctx>,
+    pub(in crate::llvm) rename: FunctionValue<'ctx>,
+    pub(in crate::llvm) create: FunctionValue<'ctx>,
     invocation_name: Option<FunctionValue<'ctx>>,
 }
 
@@ -209,6 +216,9 @@ impl<'ctx> FileRuntime<'ctx> {
             handle_metadata: natives.define_handle_metadata(llvm)?,
             directory_create: natives.define_directory_create(llvm)?,
             current_directory: natives.define_current_directory(llvm)?,
+            remove: natives.define_remove(llvm)?,
+            rename: natives.define_rename(llvm)?,
+            create: natives.define_create(llvm)?,
             invocation_name: process_arguments
                 .then(|| natives.define_invocation_name(llvm))
                 .transpose()?,
@@ -298,6 +308,11 @@ impl<'ctx> Natives<'ctx> {
                 is(libc::ESPIPE, "espipe")?,
                 NOT_SEEKABLE,
                 "not_seekable_status",
+            ),
+            (
+                is(libc::EEXIST, "eexist")?,
+                ALREADY_EXISTS,
+                "already_exists_status",
             ),
             (is(libc::EISDIR, "eisdir")?, IS_DIRECTORY, "is_dir_status"),
             (is(libc::ENOSPC, "enospc")?, NO_SPACE, "no_space_status"),

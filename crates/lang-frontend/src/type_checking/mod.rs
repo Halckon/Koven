@@ -352,6 +352,9 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::StreamWaitReadable
                     | FileOperation::ProcessInvocationName
                     | FileOperation::ProcessCurrentDirectory
+                    | FileOperation::Remove
+                    | FileOperation::Rename
+                    | FileOperation::Create
             )
         })
         .map(|operation| {
@@ -460,6 +463,10 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         // STD-B2：同句柄定位读与同步原语追加在末尾，保持既有符号编号稳定。
         FileOperation::SourceReadAt,
         FileOperation::SinkSync,
+        // STD-B1：文件删除、重命名与独占创建原语。
+        FileOperation::Remove,
+        FileOperation::Rename,
+        FileOperation::Create,
     ] {
         let symbol = names
             .declare_function(operation.primitive_name())

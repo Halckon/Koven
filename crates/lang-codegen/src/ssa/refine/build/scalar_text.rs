@@ -738,6 +738,13 @@ impl Builder<'_, '_> {
                 path: *path,
                 all: self.text_index_slot(*all, span)?,
             },
+            (FileOperation::Remove, [path]) => FileCall::Remove { path: *path },
+            (FileOperation::Rename, [from, to, replace]) => FileCall::Rename {
+                from: *from,
+                to: *to,
+                replace: self.text_index_slot(*replace, span)?,
+            },
+            (FileOperation::Create, [path]) => FileCall::Create { path: *path },
             _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
         })
     }

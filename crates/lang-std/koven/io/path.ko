@@ -21,6 +21,7 @@ public enum class IoErrorReason {
     WouldBlock,
     BadHandle,
     NotSeekable,
+    AlreadyExists,
     IsDirectory,
     NoSpace,
     ReadOnlyFilesystem,

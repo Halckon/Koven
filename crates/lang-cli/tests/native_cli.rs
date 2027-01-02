@@ -336,6 +336,9 @@ mod io_file;
 #[path = "native_cli/io_file_id.rs"]
 mod io_file_id;
 #[cfg(unix)]
+#[path = "native_cli/io_file_mutate.rs"]
+mod io_file_mutate;
+#[cfg(unix)]
 #[path = "native_cli/io_file_sink.rs"]
 mod io_file_sink;
 #[cfg(unix)]

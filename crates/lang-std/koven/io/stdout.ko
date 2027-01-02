@@ -48,6 +48,7 @@ private fun stdoutInfoReason(status: Long): IoErrorReason {
     if (status == -17L) { return IoErrorReason.WouldBlock }
     if (status == -18L) { return IoErrorReason.BadHandle }
     if (status == -19L) { return IoErrorReason.NotSeekable }
+    if (status == -20L) { return IoErrorReason.AlreadyExists }
     if (status == -21L) { return IoErrorReason.IsDirectory }
     if (status == -22L) { return IoErrorReason.NoSpace }
     if (status == -23L) { return IoErrorReason.ReadOnlyFilesystem }
