@@ -93,7 +93,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     param_types.push(size_type.into());
                     param_types.push(ptr_type.into());
                 }
-                CParamPassing::NullableStringView => {
+                CParamPassing::NullableStringView
+                | CParamPassing::NullableScalarSliceView
+                | CParamPassing::NullablePodStructSliceView(_) => {
                     param_types.push(ptr_type.into());
                     param_types.push(size_type.into());
                     param_types.push(self.context.bool_type().into());
@@ -198,7 +200,9 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     }
                     phys_idx += 2;
                 }
-                CParamPassing::NullableStringView => {
+                CParamPassing::NullableStringView
+                | CParamPassing::NullableScalarSliceView
+                | CParamPassing::NullablePodStructSliceView(_) => {
                     for (offset, suffix) in [(0, "ptr"), (1, "len"), (2, "present")] {
                         if let Some(p) = wrapper.get_nth_param(phys_idx + offset) {
                             p.set_name(&format!("{}_{suffix}", param.name));

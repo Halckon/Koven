@@ -176,6 +176,7 @@ impl CLibraryExportPlan {
                             | CParamPassing::PodStructInOutPtr(idx)
                             | CParamPassing::NullablePodStructPtr(idx)
                             | CParamPassing::PodStructSliceView(idx)
+                            | CParamPassing::NullablePodStructSliceView(idx)
                             if self.pod_structs[idx].has_char_field(&self.pod_structs)
                     )
             })
@@ -204,6 +205,17 @@ impl CLibraryExportPlan {
         })
     }
 
+    /// Returns true if any exported signature contains a read-only `NullableScalarSliceView` parameter.
+    #[must_use]
+    pub fn has_nullable_scalar_slice_view(&self) -> bool {
+        self.exports.iter().any(|export| {
+            export
+                .parameters
+                .iter()
+                .any(|param| param.passing == CParamPassing::NullableScalarSliceView)
+        })
+    }
+
     /// Returns true if any exported signature contains a read-only `PodStructSliceView` parameter.
     #[must_use]
     pub fn has_pod_slice_view(&self) -> bool {
@@ -215,6 +227,17 @@ impl CLibraryExportPlan {
         })
     }
 
+    /// Returns true if any exported signature contains a read-only `NullablePodStructSliceView` parameter.
+    #[must_use]
+    pub fn has_nullable_pod_slice_view(&self) -> bool {
+        self.exports.iter().any(|export| {
+            export
+                .parameters
+                .iter()
+                .any(|param| matches!(param.passing, CParamPassing::NullablePodStructSliceView(_)))
+        })
+    }
+
     /// Returns the minimum alignment (in bytes) required for the empty view sentinel.
     #[must_use]
     pub fn min_sentinel_alignment(&self) -> u32 {
@@ -222,8 +245,11 @@ impl CLibraryExportPlan {
             .iter()
             .flat_map(|export| export.parameters.iter())
             .filter_map(|param| match param.passing {
-                CParamPassing::ScalarSliceView => param.ty.map(|ty| ty.alignment() as u32),
-                CParamPassing::PodStructSliceView(idx) => {
+                CParamPassing::ScalarSliceView | CParamPassing::NullableScalarSliceView => {
+                    param.ty.map(|ty| ty.alignment() as u32)
+                }
+                CParamPassing::PodStructSliceView(idx)
+                | CParamPassing::NullablePodStructSliceView(idx) => {
                     let (_, align) = self.pod_structs[idx].layout(&self.pod_structs);
                     Some(align as u32)
                 }
@@ -268,6 +294,8 @@ impl CLibraryExportPlan {
             || self.has_char_input()
             || self.has_nullable_scalar_return()
             || self.has_scalar_slice_view()
+            || self.has_nullable_scalar_slice_view()
+            || self.has_nullable_pod_slice_view()
             || self.has_pod_struct()
             || self.has_opaque_handle()
             || self.has_callback()
@@ -280,7 +308,9 @@ impl CLibraryExportPlan {
             || self.has_nullable_string_view()
             || self.has_inout_string()
             || self.has_scalar_slice_view()
+            || self.has_nullable_scalar_slice_view()
             || self.has_pod_slice_view()
+            || self.has_nullable_pod_slice_view()
             || self.callbacks.iter().any(|cb| cb.ret_string.is_some())
     }
 
@@ -292,7 +322,9 @@ impl CLibraryExportPlan {
             || self.has_inout_string()
             || self.has_string_buffer_return()
             || self.has_scalar_slice_view()
+            || self.has_nullable_scalar_slice_view()
             || self.has_pod_slice_view()
+            || self.has_nullable_pod_slice_view()
             || self.callbacks.iter().any(CCallbackSignature::needs_stddef)
     }
 
@@ -303,6 +335,8 @@ impl CLibraryExportPlan {
             .iter()
             .any(|pod| pod.has_bool_field(&self.pod_structs))
             || self.has_nullable_string_view()
+            || self.has_nullable_scalar_slice_view()
+            || self.has_nullable_pod_slice_view()
             || self.callbacks.iter().any(CCallbackSignature::needs_stdbool)
             || self.exports.iter().any(|export| {
                 export

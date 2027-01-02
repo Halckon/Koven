@@ -213,3 +213,253 @@ fn classifier_accepts_nullable_string_view_callback_param_and_rejects_by_value()
         "{err}"
     );
 }
+
+#[test]
+fn classifier_accepts_nullable_slice_view_params_and_rejects_inout() {
+    use crate::ssa::model::{Ownership, SequentialContainerKind};
+
+    let mut program = Program::default();
+    let module_id = program.add_module("v08_opt_slice_param");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let f64_ty = module.intern_type(SsaTypeKind::Float64);
+    let list_i32_ty = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: i32_ty,
+    });
+    let opt_list_i32_ty = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: list_i32_ty,
+        niche: true,
+    });
+    let point_ty = module.intern_type(SsaTypeKind::Aggregate {
+        name: "Point".to_owned(),
+        fields: vec![f64_ty, f64_ty],
+        ownership: Ownership::Copyable,
+    });
+    let list_point_ty = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::List,
+        element: point_ty,
+    });
+    let opt_list_point_ty = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: list_point_ty,
+        niche: true,
+    });
+
+    let fn_scalar = module
+        .add_function("opt_sum_i32", vec![i32_ty], dummy_origin())
+        .expect("opt_sum_i32");
+    {
+        let f = module.function_mut(fn_scalar).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: opt_list_i32_ty,
+                }],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let fn_pod = module
+        .add_function("opt_point_count", vec![i32_ty], dummy_origin())
+        .expect("opt_point_count");
+    {
+        let f = module.function_mut(fn_pod).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: opt_list_point_ty,
+                }],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[
+            CExportSpec::renamed("opt_sum_i32", "c_opt_sum_i32"),
+            CExportSpec::renamed("opt_point_count", "c_opt_point_count"),
+        ],
+    )
+    .expect("nullable slice view params should be accepted");
+    assert!(plan.has_nullable_scalar_slice_view());
+    assert!(plan.has_nullable_pod_slice_view());
+    assert!(plan.uses_stddef());
+    assert!(plan.uses_bool());
+    assert!(plan.needs_runtime_abort());
+    assert!(plan.needs_empty_string_sentinel());
+    assert_eq!(plan.min_sentinel_alignment(), 8);
+    assert_eq!(
+        plan.exports[0].parameters[0].passing,
+        CParamPassing::NullableScalarSliceView
+    );
+    assert_eq!(
+        plan.exports[1].parameters[0].passing,
+        CParamPassing::NullablePodStructSliceView(0)
+    );
+    let header = plan.render_c_header("KOVEN_V08_OPT_SLICE_H");
+    assert!(
+        header.contains(
+            "KOVEN_API int32_t c_opt_sum_i32(const int32_t *arg0_ptr, size_t arg0_len, bool arg0_present);"
+        ),
+        "{header}"
+    );
+    assert!(
+        header.contains(
+            "KOVEN_API int32_t c_opt_point_count(const Point *arg0_ptr, size_t arg0_len, bool arg0_present);"
+        ),
+        "{header}"
+    );
+
+    let fn_bad = module
+        .add_function("inout_opt_slice", vec![i32_ty], dummy_origin())
+        .expect("inout_opt_slice");
+    {
+        let f = module.function_mut(fn_bad).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Exclusive,
+                    target: opt_list_i32_ty,
+                }],
+                dummy_origin(),
+            )
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+    let err = plan_c_library_exports(
+        CTarget::X86_64LinuxGnu,
+        module,
+        &[CExportSpec::same_name("inout_opt_slice")],
+    )
+    .expect_err("inout nullable slice param must be rejected");
+    assert!(
+        err.to_string()
+            .contains("inout nullable sequence parameters"),
+        "{err}"
+    );
+}
+
+#[test]
+fn classifier_accepts_nullable_slice_view_callback_params_and_rejects_by_value() {
+    use crate::ssa::model::SequentialContainerKind;
+
+    let mut program = Program::default();
+    let module_id = program.add_module("v08_cb_opt_slice");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let char_ty = module.intern_type(SsaTypeKind::Char);
+    let list_char_ty = module.intern_type(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::Array,
+        element: char_ty,
+    });
+    let opt_list_char_ty = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: list_char_ty,
+        niche: true,
+    });
+
+    let cb_ok = module.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: opt_list_char_ty,
+            }],
+            returns: vec![i32_ty],
+            never_returns: false,
+        },
+    });
+    let fn_ok = module
+        .add_function("with_opt_char_slice_cb", vec![i32_ty], dummy_origin())
+        .expect("with_opt_char_slice_cb");
+    {
+        let f = module.function_mut(fn_ok).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(cb_ok)], dummy_origin())
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+    let plan = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[CExportSpec::same_name("with_opt_char_slice_cb")],
+    )
+    .expect("callback nullable slice param should be accepted");
+    assert_eq!(
+        plan.callbacks[0].params[0].kind,
+        CCallbackParamKind::NullableScalarSliceView(CScalarType::Char)
+    );
+    assert!(plan.callbacks[0].needs_stddef());
+    assert!(plan.callbacks[0].needs_stdbool());
+    assert!(plan.callbacks[0].needs_unicode_check());
+    let header = plan.render_c_header("KOVEN_V08_CB_OPT_SLICE_H");
+    assert!(
+        header.contains("int32_t (*arg0_fn)(const uint32_t *, size_t, bool, void *user_data)"),
+        "{header}"
+    );
+
+    let cb_bad = module.intern_type(SsaTypeKind::CallableView {
+        signature: CallableSignature {
+            parameters: vec![EntityType::Value(opt_list_char_ty)],
+            returns: vec![i32_ty],
+            never_returns: false,
+        },
+    });
+    let fn_bad = module
+        .add_function("with_bad_opt_slice_cb", vec![i32_ty], dummy_origin())
+        .expect("with_bad_opt_slice_cb");
+    {
+        let f = module.function_mut(fn_bad).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(cb_bad)], dummy_origin())
+            .expect("entry");
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+    }
+    let err = plan_c_library_exports(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        &[CExportSpec::same_name("with_bad_opt_slice_cb")],
+    )
+    .expect_err("by-value nullable slice callback param must be rejected");
+    assert!(
+        err.to_string()
+            .contains("nullable callback sequence parameters"),
+        "{err}"
+    );
+}

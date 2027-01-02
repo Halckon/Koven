@@ -30,8 +30,12 @@ pub enum CCallbackParamKind {
     NullableStringView,
     /// Read-only scalar sequence view (`List<T>` / `Array<T>`) expanded to `(const T *, size_t)`.
     ScalarSliceView(CScalarType),
+    /// Nullable read-only scalar sequence view (`List<T>?` / `Array<T>?`) expanded to `(const T *, size_t, bool)`.
+    NullableScalarSliceView(CScalarType),
     /// Read-only POD value class sequence view (`List<S>` / `Array<S>`) expanded to `(const S *, size_t)`.
     PodStructSliceView(usize),
+    /// Nullable read-only POD value class sequence view (`List<S>?` / `Array<S>?`) expanded to `(const S *, size_t, bool)`.
+    NullablePodStructSliceView(usize),
     /// Read-only POD value class struct passed as `const S *`.
     PodStruct(usize),
     /// Nullable POD value class struct (`S?`) passed as `const S *` (`NULL` = `null`).
@@ -95,6 +99,8 @@ impl CCallbackSignature {
                         | CCallbackParamKind::NullableScalar(CScalarType::Bool)
                         | CCallbackParamKind::ScalarSliceView(CScalarType::Bool)
                         | CCallbackParamKind::NullableStringView
+                        | CCallbackParamKind::NullableScalarSliceView(_)
+                        | CCallbackParamKind::NullablePodStructSliceView(_)
                 )
             })
     }
@@ -108,7 +114,9 @@ impl CCallbackSignature {
                     CCallbackParamKind::StringView
                         | CCallbackParamKind::NullableStringView
                         | CCallbackParamKind::ScalarSliceView(_)
+                        | CCallbackParamKind::NullableScalarSliceView(_)
                         | CCallbackParamKind::PodStructSliceView(_)
+                        | CCallbackParamKind::NullablePodStructSliceView(_)
                 )
             })
     }
@@ -126,6 +134,7 @@ impl CCallbackSignature {
                     CCallbackParamKind::Scalar(CScalarType::Char)
                         | CCallbackParamKind::NullableScalar(CScalarType::Char)
                         | CCallbackParamKind::ScalarSliceView(CScalarType::Char)
+                        | CCallbackParamKind::NullableScalarSliceView(CScalarType::Char)
                 )
             })
     }
@@ -173,8 +182,14 @@ impl CCallbackSignature {
                 CCallbackParamKind::ScalarSliceView(ty) => {
                     format!("const {} *, size_t", ty.c_type_name())
                 }
+                CCallbackParamKind::NullableScalarSliceView(ty) => {
+                    format!("const {} *, size_t, bool", ty.c_type_name())
+                }
                 CCallbackParamKind::PodStructSliceView(idx) => {
                     format!("const {} *, size_t", pod_structs[idx].name)
+                }
+                CCallbackParamKind::NullablePodStructSliceView(idx) => {
+                    format!("const {} *, size_t, bool", pod_structs[idx].name)
                 }
                 CCallbackParamKind::PodStruct(idx) | CCallbackParamKind::NullablePodStruct(idx) => {
                     format!("const {} *", pod_structs[idx].name)
@@ -266,6 +281,37 @@ pub(crate) fn classify_callback_signature(
                 ));
             }
             CCallbackParamKind::NullableStringView
+        } else if let SsaTypeKind::InlineNullable { inner, niche: true } = kind
+            && let Some(SsaTypeKind::SequentialContainer {
+                kind: container_kind,
+                element,
+            }) = module.type_kind(*inner)
+        {
+            if is_loan
+                && matches!(
+                    container_kind,
+                    SequentialContainerKind::Array | SequentialContainerKind::List
+                )
+            {
+                let elem_kind = module.type_kind(*element);
+                if let Some(scalar) = elem_kind
+                    .and_then(CScalarType::from_ssa_kind)
+                    .filter(|s| s.is_slice_view_element())
+                {
+                    CCallbackParamKind::NullableScalarSliceView(scalar)
+                } else if matches!(elem_kind, Some(SsaTypeKind::Aggregate { .. })) {
+                    let struct_idx = pods.register(module, *element)?;
+                    CCallbackParamKind::NullablePodStructSliceView(struct_idx)
+                } else {
+                    return Err(Err(
+                        "nullable callback sequence parameters currently support read-only List<T>? / Array<T>? of scalar types or POD value classes",
+                    ));
+                }
+            } else {
+                return Err(Err(
+                    "nullable callback sequence parameters currently support read-only List<T>? / Array<T>? of scalar types or POD value classes",
+                ));
+            }
         } else if let SsaTypeKind::NullableHandle { inner }
         | SsaTypeKind::InlineNullable { inner, niche: true } = kind
             && matches!(

@@ -166,6 +166,12 @@ impl CFnAbiPlan {
                         notes.push(format!("{} aligned slice (NULL+0 allowed)", param.name));
                     }
                 }
+                CParamPassing::NullableScalarSliceView => {
+                    notes.push(format!(
+                        "{} nullable aligned slice (present=false => null; present=true allows NULL+0)",
+                        param.name
+                    ));
+                }
                 CParamPassing::PodStructConstPtr(idx) => {
                     let s = &pod_structs[idx];
                     let tag = pod_contract_tag(pod_structs, idx);
@@ -201,6 +207,13 @@ impl CFnAbiPlan {
                             param.name, s.name
                         )),
                     }
+                }
+                CParamPassing::NullablePodStructSliceView(idx) => {
+                    let s = &pod_structs[idx];
+                    notes.push(format!(
+                        "{} nullable aligned {} slice (present=false => null; present=true allows NULL+0)",
+                        param.name, s.name
+                    ));
                 }
                 CParamPassing::OpaqueHandlePtr(idx) => {
                     notes.push(format!(
@@ -271,6 +284,13 @@ impl CFnAbiPlan {
                             super::CCallbackParamKind::NullableStringView => {
                                 flags.push(format!(
                                     "arg{c_arg_idx} nullable UTF-8 view (present=false => null)"
+                                ));
+                                c_arg_idx += 3;
+                            }
+                            super::CCallbackParamKind::NullableScalarSliceView(_)
+                            | super::CCallbackParamKind::NullablePodStructSliceView(_) => {
+                                flags.push(format!(
+                                    "arg{c_arg_idx} nullable slice view (present=false => null)"
                                 ));
                                 c_arg_idx += 3;
                             }
@@ -443,6 +463,19 @@ impl CFnAbiPlan {
                         param.ty.expect("slice scalar param").c_type_name()
                     )
                 }
+                CParamPassing::NullableScalarSliceView => {
+                    let (ptr_name, len_name) =
+                        fresh_c_slice_names(&param.name, &typedef_names, &mut used_names);
+                    let present_name = fresh_c_param_name(
+                        &format!("{}_present", param.name),
+                        &typedef_names,
+                        &mut used_names,
+                    );
+                    format!(
+                        "const {} *{ptr_name}, size_t {len_name}, bool {present_name}",
+                        param.ty.expect("nullable slice scalar param").c_type_name()
+                    )
+                }
                 CParamPassing::PodStructConstPtr(idx)
                 | CParamPassing::NullablePodStructPtr(idx) => {
                     let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
@@ -457,6 +490,19 @@ impl CFnAbiPlan {
                         fresh_c_slice_names(&param.name, &typedef_names, &mut used_names);
                     format!(
                         "const {} *{ptr_name}, size_t {len_name}",
+                        pod_structs[idx].name
+                    )
+                }
+                CParamPassing::NullablePodStructSliceView(idx) => {
+                    let (ptr_name, len_name) =
+                        fresh_c_slice_names(&param.name, &typedef_names, &mut used_names);
+                    let present_name = fresh_c_param_name(
+                        &format!("{}_present", param.name),
+                        &typedef_names,
+                        &mut used_names,
+                    );
+                    format!(
+                        "const {} *{ptr_name}, size_t {len_name}, bool {present_name}",
                         pod_structs[idx].name
                     )
                 }

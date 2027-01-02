@@ -282,6 +282,8 @@ pub enum CParamPassing {
     InOutStringBuffer,
     /// Read-only numeric scalar sequence view (`const T *argN_ptr, size_t argN_len`) for `List<T>` / `Array<T>`.
     ScalarSliceView,
+    /// Nullable read-only scalar sequence view (`const T *argN_ptr, size_t argN_len, bool argN_present`) for `List<T>?` / `Array<T>?`.
+    NullableScalarSliceView,
     /// Read-only non-null pointer to POD struct (`const S *argN`) indexed into `pod_structs`.
     PodStructConstPtr(usize),
     /// Exclusive non-null pointer to POD struct (`S *argN`) for `inout x: S`.
@@ -290,6 +292,8 @@ pub enum CParamPassing {
     NullablePodStructPtr(usize),
     /// Read-only POD struct sequence view (`const S *argN_ptr, size_t argN_len`) for `List<S>` / `Array<S>`.
     PodStructSliceView(usize),
+    /// Nullable read-only POD struct sequence view (`const S *argN_ptr, size_t argN_len, bool argN_present`) for `List<S>?` / `Array<S>?`.
+    NullablePodStructSliceView(usize),
     /// Borrowed non-null opaque handle (`const Koven_T *argN`) for `h: T`.
     OpaqueHandlePtr(usize),
     /// Borrowed nullable opaque handle (`const Koven_T *argN`, `NULL` = `null`) for `h: T?`.
