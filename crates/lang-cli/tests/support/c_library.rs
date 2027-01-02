@@ -29,10 +29,11 @@ fn parse_nm_defined_symbols(stdout: &str, filter_elf_crt: bool) -> BTreeSet<Stri
             name.split("@@").next().unwrap_or(name)
         };
         if filter_elf_crt
-            && matches!(
-                normalized,
-                "__bss_start" | "_edata" | "_end" | "_init" | "_fini"
-            )
+            && ((sym_type == "A" && normalized == "KOVEN_ABI_0_1")
+                || matches!(
+                    normalized,
+                    "__bss_start" | "_edata" | "_end" | "_init" | "_fini"
+                ))
         {
             continue;
         }
