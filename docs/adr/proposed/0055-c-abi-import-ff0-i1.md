@@ -1,6 +1,6 @@
-# ADR-0055：Koven 调用 C ABI 导入路线（I0 / FF0 合同与 I1/I2 私有原型）
+# ADR-0055：Koven 调用 C ABI 导入路线（I0 / FF0 合同与 I1/I2/I3 私有原型）
 
-> **性质**：架构决策记录 · **状态**：proposed · **读取时机**：评估 Koven 主动调用外部 C 函数（FF0–FF4）、复用 `CCallSitePlan` / `ReverseImport` 或设计 I1/I2/FF1 边界时 · **唯一真源**：本 ADR 记录 I0/FF0 的 J22 合同复审、现有代码缺口对账与 I1/I2 私有后端原型边界；不启用任何 V1 公开 `extern` / `RawPtr` / `unsafe` 语法
+> **性质**：架构决策记录 · **状态**：proposed · **读取时机**：评估 Koven 主动调用外部 C 函数（FF0–FF4）、复用 `CCallSitePlan` / `ReverseImport` 或设计 I1/I2/I3/FF1 边界时 · **唯一真源**：本 ADR 记录 I0/FF0 的 J22 合同复审、现有代码缺口对账与 I1/I2/I3 私有后端原型边界；不启用任何 V1 公开 `extern` / `RawPtr` / `unsafe` 语法
 
 ## 状态
 
@@ -59,19 +59,20 @@ I1 严格限定为**私有后端证据**（不改 parser、类型检查、SSA ve
 - 显式 C 字符串（`const char *`）与不透明指针返回（`void *`）：不自动假定 Koven `free` 语义；
 - 无捕获回调（`CallbackWithUserData`）：强制以 `(fn_ptr, void *user_data)` 成对降级，符合 J22 第 3 条。
 
-### 5. 已验证回执（仅 macOS arm64 宿主与双目标 IR；Linux ELF 待堆叠 PR CI 实跑）
+### 5. 已验证回执（仅 macOS arm64 宿主与双目标 IR；Linux ELF 由 PR CI 实跑）
 
-- `cargo test -p lang-codegen --lib c_import_i`：**19/19** 通过（I1 11 项 + I2 8 项；I1/I2 已复用共享的 `apply_ext_attr` / `apply_ext_attr_to_call_site`，并在双目标实际 `call` 指令上校验 `signext`/`zeroext` 参数与返回属性，含 `i8`/`i16`/`i1`）。
+- `cargo test -p lang-codegen --lib c_import_i`：**24/24** 通过（I1 11 项 + I2 8 项 + I3 5 项；I1/I2/I3 已统一复用 `apply_ext_attr` / `apply_ext_attr_to_call_site`，并在双目标实际 `call` 指令上校验 `signext`/`zeroext` 参数与返回属性，含 `i8`/`i16`/`i1`）。
+- I3（`c_import_i3.rs`、`c_import_i3_tests.rs`、`c_import_i3_status_tests.rs`，仅 `#[cfg(test)]`）已将发射前校验收口至 `validate_i3_plan`：拒绝标量 `nullable`、未标注 `explicit_raw_ptr` 的跨调用留存（J22 #2）、缺少或签名不匹配的显式 C 释放符号，并实测 `Borrowed` / `OwnedByCAllocator` 返回所有权、回调状态码错误传播及 `g_live == 0` 零泄漏生命周期。
 - `cargo clippy -p lang-codegen --lib --tests -- -D warnings`：0 警告。
 - `python3 scripts/check_docs.py`：通过（编号为 ADR-0055，已避开 accepted ADR-0053）。
-- `.github/workflows/c-abi-linux-elf.yml`：已覆盖 `c_import_i*.rs` 触发路径、`feature/c-abi-import-*` 堆叠 PR 目标分支与 `cargo test --locked -p lang-codegen --lib c_import_i` 步骤，并在动态符号白名单中仅排除版本节点 `A KOVEN_ABI_0_1`；**尚未在 Linux ELF runner 取得本 HEAD 的通过回执**。
+- `.github/workflows/c-abi-linux-elf.yml`：已覆盖 `c_import_i*.rs` 触发路径、`feature/c-abi-import-*` 目标分支与 `cargo test --locked -p lang-codegen --lib c_import_i` 步骤，并在动态符号白名单中仅排除版本节点 `A KOVEN_ABI_0_1`；**I3 当前 HEAD 尚未取得 Linux ELF runner 通过回执**。
 
 ### 6. FF0–FF1 缺口与验收清单
 
 | 验收项 | 当前状态 | 现有证据（仅 `#[cfg(test)]`） | 进入 FF1 前的剩余阻塞项 |
 | --- | --- | --- | --- |
 | J22 #1：外部调用一律 `unsafe` | 未实现（前端未开） | 文档合同（§1） | U0/U1/AT1：`unsafe` 块、特权包 gating 与 verifier 检查 |
-| J22 #2：借用指针仅调用期有效、留存须显式 `RawPtr` | 后端调用已测；契约校验为独立模型 | `c_import_i2_tests.rs`、`c_import_i2_pod_tests.rs`；`c_import_i2_interop_tests.rs` 中的 `validate_borrowed_ptr_call` 为独立契约模型（未接入 I2 声明验证或发射） | 前端 `RawPtr` 类型、统一计划凭据与拒绝路径、borrow/loan 冲突检查 |
+| J22 #2：借用指针仅调用期有效、留存须显式 `RawPtr` | I3 发射前闸门已验证；aliasing 为独立模型 | `c_import_i3.rs`（`validate_i3_plan` 发射前拒绝未标注留存、显式 `Borrowed`/`OwnedByCAllocator`）、`c_import_i3_tests.rs`、`c_import_i3_status_tests.rs`；`c_import_i2_interop_tests.rs` 中 `validate_borrowed_ptr_call` 仍为独立契约模型 | 前端 `RawPtr` 类型、完整 aliasing/loan 冲突检查与释放责任建模 |
 | J22 #3：无捕获 C 回调 + 显式 `void *user_data` | 后端原型已验证 | `c_import_i1_boundary_tests.rs`、`c_import_i2_tests.rs`、`c_import_i2_edge_tests.rs`、`c_import_i2_interop_tests.rs` | 前端闭包捕获检查与 C ABI 函数指针类型语法 |
 | J22 #4：`String` / C 字符串显式转换 | 后端原型已验证 | `c_abi_import_cstr.rs`、`c_import_i1_boundary_tests.rs`（拒绝内部 `\0`、`NULL`、未终止与非法 UTF-8） | 公开标准库显式转换 API |
 | J22 #5：`abort` 跨 C 帧直接终止不展开 | 宿主已验证 | `c_import_i2_edge_tests.rs`（`SIGABRT` 无展开） | 需 Linux ELF CI 实跑确认（已接入 workflow） |
