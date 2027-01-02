@@ -278,6 +278,7 @@ fun main(): Unit {
         is Ok -> error("missingCwd: expected Err")
         is Err -> {
             if (missingCwd.error.kind != IoErrorKind.NotFound) { error("missingCwd: expected NotFound") }
+            if (missingCwd.error.description != "program or working directory not found") { error("missingCwd: bad description") }
         }
     }
 
@@ -378,4 +379,41 @@ fun main(): Unit {{
     assert!(child.success(), "closed-stdio child failed: {child:?}");
     let recorded = fs::read_to_string(&out_file).unwrap();
     assert_eq!(recorded, "4:4:0|4:4:0");
+}
+
+/// 另一线程捕获输出期间启动的子进程不得继承那次捕获的管道端：管道两端都带 close-on-exec，
+/// 否则持有写端的无关子进程会让捕获方等不到 EOF（Linux 用 /proc 观察子进程的描述符）。
+#[cfg(target_os = "linux")]
+#[test]
+fn capture_pipes_are_not_inherited_by_a_concurrent_child_in_both_entries() {
+    let source = r#"
+import koven.system.Process
+import koven.concurrent.thread
+import koven.time.sleep
+import koven.time.milliseconds
+
+fun slowCapture(): Int {
+    val r = Process.output("/bin/sh", arrayOf<String>("-c", "sleep 1; printf done"), 64)
+    when (r) {
+        is Ok -> return r.success.stdout.size
+        is Err -> return -1
+    }
+}
+
+fun main(): Unit {
+    val worker = thread(move { slowCapture() })
+    sleep(300.milliseconds)
+    val listing = Process.output(
+        "/bin/sh",
+        arrayOf<String>("-c", "for f in /proc/self/fd/*; do n=\${f##*/}; if [ $n -ge 3 ]; then readlink $f; fi; done 2>/dev/null"),
+        4096
+    )
+    when (listing) {
+        is Ok -> println("inherited[" + listing.success.stdout.size.toString() + "]")
+        is Err -> println("listing failed")
+    }
+    println("worker " + worker.join().toString())
+}
+"#;
+    assert_both_native_entries(source, b"inherited[0]\nworker 4\n");
 }

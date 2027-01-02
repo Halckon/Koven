@@ -6,12 +6,34 @@
 //!   （Koven 侧映射为 `InvalidInput`）；其余失败返回 `classify(errno)`；分配失败返回 [`ALLOCATION_FAILED`]。
 //! - `i32 koven.stream.raw_restore(i32 fd, i64 saved)`：用 `tcsetattr(fd, TCSANOW, saved)` 恢复并
 //!   `free(saved)`。成功返回 0，失败返回 `classify(errno)`。
+//! - 最外层进入时把保存缓冲登记到 internal 全局 [`RAW_SAVED`]，对应的恢复时清除；
+//!   `void koven.stream.raw_emergency_restore()` 在全局非空时 `tcsetattr(0, TCSANOW, saved)`。
+//!   `exitProcess` 的 `_exit` 之前与 abort 报告写出之前调用它，块内主动退出或中止时终端不再停在原始模式。
 
 use super::*;
 
 const TERMIOS_BYTES: u64 = std::mem::size_of::<libc::termios>() as u64;
 const TERMIOS_ALIGN: u32 = std::mem::align_of::<libc::termios>() as u32;
 const NOT_TERMINAL: i32 = -10;
+/// 最外层原始模式的保存缓冲；不在原始模式时为 null。
+pub(super) const RAW_SAVED: &str = "koven.stream.raw_saved";
+/// 进程结束前恢复终端的 helper；abort 报告在文件 runtime 之前定义，先按此名声明。
+pub(crate) const RAW_EMERGENCY_RESTORE: &str = "koven.stream.raw_emergency_restore";
+
+/// 取得或创建 [`RAW_SAVED`] 全局。
+fn raw_saved_global<'ctx>(
+    context: &'ctx inkwell::context::Context,
+    llvm: &LlvmModule<'ctx>,
+) -> inkwell::values::GlobalValue<'ctx> {
+    if let Some(global) = llvm.get_global(RAW_SAVED) {
+        return global;
+    }
+    let pointer = context.ptr_type(inkwell::AddressSpace::default());
+    let global = llvm.add_global(pointer, None, RAW_SAVED);
+    global.set_linkage(Linkage::Internal);
+    global.set_initializer(&pointer.const_null());
+    global
+}
 
 impl<'ctx> Natives<'ctx> {
     pub(super) fn define_stream_raw_enter(
@@ -162,6 +184,15 @@ impl<'ctx> Natives<'ctx> {
         self.return_status(b, set_status)?;
 
         b.position_at_end(ok);
+        let registry = raw_saved_global(self.context, llvm).as_pointer_value();
+        let outer = b
+            .build_load(pointer, registry, "outer_saved")?
+            .into_pointer_value();
+        let first = b.build_is_null(outer, "outermost")?;
+        let keep = b
+            .build_select(first, saved, outer, "registered")?
+            .into_pointer_value();
+        b.build_store(registry, keep)?;
         let token = b.build_ptr_to_int(saved, long, "saved_token")?;
         b.build_return(Some(&token))?;
         Ok(function)
@@ -202,6 +233,16 @@ impl<'ctx> Natives<'ctx> {
 
         b.position_at_end(restore);
         let saved = b.build_int_to_ptr(token, pointer, "saved_ptr")?;
+        // 恢复最外层后不再需要紧急恢复；嵌套层的恢复不动登记。
+        let registry = raw_saved_global(self.context, llvm).as_pointer_value();
+        let outer = b
+            .build_load(pointer, registry, "outer_saved")?
+            .into_pointer_value();
+        let leaving = b.build_int_compare(IntPredicate::EQ, outer, saved, "leaving_outermost")?;
+        let kept = b
+            .build_select(leaving, pointer.const_null(), outer, "registered")?
+            .into_pointer_value();
+        b.build_store(registry, kept)?;
         let rc = self
             .call(
                 b,
@@ -225,6 +266,56 @@ impl<'ctx> Natives<'ctx> {
         b.position_at_end(ok);
         self.call_void(b, self.free, &[saved.into()])?;
         b.build_return(Some(&int.const_zero()))?;
+        Ok(function)
+    }
+
+    /// `void koven.stream.raw_emergency_restore()`：进程即将结束时尽力恢复最外层原始模式之前的
+    /// termios；不释放缓冲、不报告失败。abort 报告可能已先声明同名函数，此处补上函数体。
+    pub(super) fn define_stream_raw_emergency_restore(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        let (int, pointer) = (self.int, self.pointer);
+        let void = self.context.void_type();
+        let tcsetattr = declare(
+            llvm,
+            "tcsetattr",
+            int.fn_type(&[int.into(), int.into(), pointer.into()], false),
+        )?;
+        let function = llvm.get_function(RAW_EMERGENCY_RESTORE).unwrap_or_else(|| {
+            llvm.add_function(
+                RAW_EMERGENCY_RESTORE,
+                void.fn_type(&[], false),
+                Some(Linkage::Internal),
+            )
+        });
+        if function.get_first_basic_block().is_some() {
+            return Ok(function);
+        }
+        let b = &self.context.create_builder();
+        let entry = self.context.append_basic_block(function, "entry");
+        let restore = self.context.append_basic_block(function, "restore");
+        let done = self.context.append_basic_block(function, "done");
+        b.position_at_end(entry);
+        let registry = raw_saved_global(self.context, llvm).as_pointer_value();
+        let saved = b
+            .build_load(pointer, registry, "saved")?
+            .into_pointer_value();
+        b.build_conditional_branch(b.build_is_null(saved, "cooked")?, done, restore)?;
+        b.position_at_end(restore);
+        self.call(
+            b,
+            tcsetattr,
+            &[
+                int.const_zero().into(),
+                self.constant(libc::TCSANOW).into(),
+                saved.into(),
+            ],
+            "tcsetattr_emergency",
+        )?;
+        b.build_unconditional_branch(done)?;
+        b.position_at_end(done);
+        b.build_return(None)?;
         Ok(function)
     }
 }

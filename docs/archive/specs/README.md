@@ -2,6 +2,7 @@
 
 - [SPEC-1597：IO-S4A 稳定错误原因与可等待的标准输入](1597-io-s4a-error-reasons-and-awaitable-stdin.md)。
 - [SPEC-1600：进程调用名与当前工作目录（SYS-02）](1600-process-invocation-name-and-current-directory.md)。
+- [SPEC-1601：子进程、终端尺寸与原始模式的合同补录与修正（SYS-PROC、SYS-TERM）](1601-process-and-terminal-contract.md)。
 - [SPEC-1595：IO-S3 文件元数据与目录创建](1595-io-s3-file-metadata-and-directories.md)。
 - [SPEC-1594：文件读取流 `FileSource` 与宿主信息](1594-file-source-and-host-info.md)。
 - [SPEC-1593：文件输出流 `FileSink`](1593-file-sink.md)。

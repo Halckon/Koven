@@ -23,7 +23,8 @@ fn println_and_concurrent_abort_helpers_follow_the_output_contract() {
         None,
     );
     let abort = llvm.add_function("abort", context.void_type().fn_type(&[], false), None);
-    abort::AbortHelpers::define(&context, &llvm, size, write, abort, true).expect("abort helpers");
+    abort::AbortHelpers::define(&context, &llvm, size, write, abort, true, None)
+        .expect("abort helpers");
     stdout_write::define_println_write(&context, &llvm, size).expect("println helper");
     for (name, exported) in [
         ("koven.println.write", "println_write"),

@@ -29,6 +29,15 @@ pub(super) struct RuntimeRequirements {
 }
 
 impl RuntimeRequirements {
+    /// SYS-TERM：有文件 runtime 时，abort 报告先调用的终端恢复 helper 名（文件 runtime 定义其函数体）。
+    pub(super) fn terminal_restore(&self) -> Option<&'static str> {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if self.needs_file {
+            return Some(super::file::RAW_EMERGENCY_RESTORE);
+        }
+        None
+    }
+
     pub(super) fn collect(
         module: &Module,
         native_entry: Option<NativeEntryPlan>,

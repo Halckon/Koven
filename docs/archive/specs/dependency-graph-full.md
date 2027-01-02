@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1319 份）"]
+subgraph Garchive["已完成（archive，1320 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1328,6 +1328,7 @@ subgraph Garchive["已完成（archive，1319 份）"]
   S1595["S1595<br/>IO-S3 文件元数据与目录创建"]
   S1597["S1597<br/>IO-S4A 稳定错误原因与可等待的标准输入"]
   S1600["S1600<br/>进程调用名与当前工作目录（SYS-02）"]
+  S1601["S1601<br/>子进程、终端尺寸与原始模式的合同补录与修正（SYS-PROC、SYS-TERM）"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -4479,6 +4480,7 @@ S1595 --> S1597
 | SPEC-1595 | archive | [1595-io-s3-file-metadata-and-directories.md](1595-io-s3-file-metadata-and-directories.md) |
 | SPEC-1597 | archive | [1597-io-s4a-error-reasons-and-awaitable-stdin.md](1597-io-s4a-error-reasons-and-awaitable-stdin.md) |
 | SPEC-1600 | archive | [1600-process-invocation-name-and-current-directory.md](1600-process-invocation-name-and-current-directory.md) |
+| SPEC-1601 | archive | [1601-process-and-terminal-contract.md](1601-process-and-terminal-contract.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1335 | active | [1335-e5-third-layered-review.md](../../specs/active/1335-e5-third-layered-review.md) |

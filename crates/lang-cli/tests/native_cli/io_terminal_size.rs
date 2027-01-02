@@ -328,3 +328,67 @@ fn raw_mode_primitives_are_private_to_the_standard_library() {
         assert!(stderr.contains("error[L0164]"), "{name}: {stderr}");
     }
 }
+
+const RAW_MODE_EXIT_PROGRAM: &str = r#"
+import koven.io.stdin
+import koven.io.stdout
+import koven.system.exitProcess
+import koven.system.getenv
+
+fun leave(): Int {
+    val mode = getenv("KOVEN_RAW_LEAVE")
+    when (mode) {
+        is Ok -> {
+            val leaving = mode.success ?: "exit"
+            if (leaving == "abort") { error("left raw mode by abort") }
+        }
+        is Err -> error("getenv failed")
+    }
+    exitProcess(3)
+}
+
+fun main(): Unit {
+    val left = stdin.withRawMode({ leave() })
+    println("unreachable")
+}
+"#;
+
+#[test]
+fn raw_mode_is_restored_when_the_block_exits_or_aborts_in_both_entries() {
+    use std::os::fd::AsRawFd;
+
+    let directory = TestDirectory::create();
+    let entries = build_both_entries(&directory, RAW_MODE_EXIT_PROGRAM);
+    for (label, executable) in &entries {
+        for (leave, code) in [("exit", Some(3)), ("abort", None)] {
+            let (_master, slave) = open_pty(24, 80);
+            let before = get_termios(slave.as_raw_fd());
+            let out = Command::new(executable)
+                .env("KOVEN_RAW_LEAVE", leave)
+                .stdin(Stdio::from(fs::File::from(slave.try_clone().unwrap())))
+                .output()
+                .unwrap();
+            assert!(out.stdout.is_empty(), "{label} {leave}: {out:?}");
+            if let Some(code) = code {
+                assert_eq!(out.status.code(), Some(code), "{label} {leave}: {out:?}");
+            } else {
+                use std::os::unix::process::ExitStatusExt;
+                assert_eq!(out.status.signal(), Some(libc::SIGABRT), "{label}: {out:?}");
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert!(
+                    stderr.starts_with("abort: left raw mode by abort\n"),
+                    "{label}: {stderr}"
+                );
+            }
+            let after = get_termios(slave.as_raw_fd());
+            let lflag_mask = !libc::PENDIN;
+            assert_eq!(
+                after.c_lflag & lflag_mask,
+                before.c_lflag & lflag_mask,
+                "{label} {leave}: c_lflag left in raw mode"
+            );
+            assert_eq!(after.c_iflag, before.c_iflag, "{label} {leave}: c_iflag");
+            assert_eq!(after.c_oflag, before.c_oflag, "{label} {leave}: c_oflag");
+        }
+    }
+}

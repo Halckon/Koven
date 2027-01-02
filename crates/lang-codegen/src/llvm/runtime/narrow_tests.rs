@@ -27,7 +27,7 @@ fn narrow_target_checks_physical_buffer_and_logical_length_bridge() {
         None,
     );
     let abort_helpers =
-        super::abort::AbortHelpers::define(&context, &llvm, size_type, write, abort, false)
+        super::abort::AbortHelpers::define(&context, &llvm, size_type, write, abort, false, None)
             .expect("abort helpers");
     let runtime = RuntimeAbi {
         context: &context,

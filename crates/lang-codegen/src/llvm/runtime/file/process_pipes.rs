@@ -59,6 +59,80 @@ impl<'ctx> Natives<'ctx> {
         Ok(())
     }
 
+    /// 内部辅助：`i32 koven.system.cloexec_pipe(ptr fds)`，返回值与 errno 同 `pipe`。
+    ///
+    /// 两端都带 close-on-exec：另一线程同时启动的子进程不会继承本次捕获的管道端，否则那个子进程
+    /// 持有写端时读端等不到 EOF。Linux 用 `pipe2(O_CLOEXEC)` 原子设置；macOS 没有 `pipe2`，
+    /// 建管道后立即 `fcntl(F_SETFD, FD_CLOEXEC)`。写端经 `posix_spawn_file_actions_adddup2`
+    /// 放到子进程的 1／2 时，`dup2` 得到的新描述符不带该标志，子进程照常继承。
+    pub(super) fn define_cloexec_pipe(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        const NAME: &str = "koven.system.cloexec_pipe";
+        if let Some(function) = llvm.get_function(NAME) {
+            return Ok(function);
+        }
+        let (int, pointer) = (self.int, self.pointer);
+        let function = self.function(llvm, NAME, int.fn_type(&[pointer.into()], false));
+        let fds = function.get_nth_param(0).expect("fds").into_pointer_value();
+        let b = &self.context.create_builder();
+        b.position_at_end(self.context.append_basic_block(function, "entry"));
+        #[cfg(target_os = "linux")]
+        {
+            let pipe2 = declare(
+                llvm,
+                "pipe2",
+                int.fn_type(&[pointer.into(), int.into()], false),
+            )?;
+            let rc = self
+                .call(
+                    b,
+                    pipe2,
+                    &[fds.into(), self.constant(libc::O_CLOEXEC).into()],
+                    "pipe2",
+                )?
+                .into_int_value();
+            b.build_return(Some(&rc))?;
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let pipe = declare(llvm, "pipe", int.fn_type(&[pointer.into()], false))?;
+            let fcntl = declare(llvm, "fcntl", int.fn_type(&[int.into(), int.into()], true))?;
+            let rc = self.call(b, pipe, &[fds.into()], "pipe")?.into_int_value();
+            let made = self.context.append_basic_block(function, "made");
+            let failed = self.context.append_basic_block(function, "failed");
+            b.build_conditional_branch(
+                b.build_int_compare(IntPredicate::EQ, rc, int.const_zero(), "pipe_ok")?,
+                made,
+                failed,
+            )?;
+            b.position_at_end(failed);
+            b.build_return(Some(&rc))?;
+            b.position_at_end(made);
+            for index in 0..2u64 {
+                // SAFETY: the caller passes at least two i32 slots.
+                let slot = unsafe {
+                    b.build_in_bounds_gep(int, fds, &[int.const_int(index, false)], "pipe_end")?
+                };
+                let fd = b.build_load(int, slot, "pipe_fd")?.into_int_value();
+                // 新建描述符上的 F_SETFD 不会失败；即使失败也只退回到旧的继承行为。
+                self.call(
+                    b,
+                    fcntl,
+                    &[
+                        fd.into(),
+                        self.constant(libc::F_SETFD).into(),
+                        self.constant(libc::FD_CLOEXEC).into(),
+                    ],
+                    "cloexec",
+                )?;
+            }
+            b.build_return(Some(&int.const_zero()))?;
+        }
+        Ok(function)
+    }
+
     /// 内部辅助：`i32 koven.system.buf_append(ptr buf_slot, ptr len_slot, ptr cap_slot, ptr chunk, i64 n)`。
     /// 成功返回 0，分配失败返回 `ALLOCATION_FAILED`。
     pub(super) fn define_buf_append(
