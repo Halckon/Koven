@@ -626,6 +626,9 @@ mod handle;
 #[path = "c_abi_import.rs"]
 mod import;
 #[cfg(test)]
+#[path = "c_abi_import_cstr.rs"]
+mod import_cstr;
+#[cfg(test)]
 #[path = "c_abi_import_link.rs"]
 mod import_link;
 #[path = "c_abi_plan.rs"]
@@ -646,6 +649,10 @@ pub use handle::COpaqueHandleDef;
 pub(crate) use handle::extract_opaque_handle_metadata;
 #[cfg(test)]
 pub(crate) use import::{CImportFnPlan, CImportLinkError, CImportPlan, CImportPlanError};
+#[cfg(test)]
+pub(crate) use import_cstr::{
+    CImportCStringError, decode_explicit_c_string, encode_explicit_c_string,
+};
 #[cfg(test)]
 pub(crate) use import_link::{CLinkInput, CLinkInputError, render_c_import_linker_args};
 pub use plan::CLibraryExportPlan;

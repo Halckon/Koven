@@ -9,6 +9,8 @@ mod c_import_i1;
 #[cfg(test)]
 mod c_import_i1_abi_tests;
 #[cfg(test)]
+mod c_import_i1_boundary_tests;
+#[cfg(test)]
 mod c_import_i1_tests;
 mod c_library_lowering;
 pub(crate) mod call;
