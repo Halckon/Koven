@@ -139,6 +139,12 @@ impl CFnAbiPlan {
                 CParamPassing::StringView => {
                     notes.push(format!("{} UTF-8 view (NULL+0 allowed)", param.name));
                 }
+                CParamPassing::NullableStringView => {
+                    notes.push(format!(
+                        "{} nullable UTF-8 view (present=false => null; present=true allows NULL+0)",
+                        param.name
+                    ));
+                }
                 CParamPassing::InOutStringBuffer => {
                     notes.push(format!(
                         "{} caller-buffered inout UTF-8 string (len non-null, *len<=cap, NULL+0 allowed)",
@@ -158,6 +164,24 @@ impl CFnAbiPlan {
                         ));
                     } else {
                         notes.push(format!("{} aligned slice (NULL+0 allowed)", param.name));
+                    }
+                }
+                CParamPassing::NullableScalarSliceView => {
+                    if param.ty == Some(super::CScalarType::Char) {
+                        notes.push(format!(
+                            "{} nullable aligned Unicode scalar slice (present=false => null; present=true allows NULL+0)",
+                            param.name
+                        ));
+                    } else if param.ty == Some(super::CScalarType::Bool) {
+                        notes.push(format!(
+                            "{} nullable aligned bool slice (present=false => null; present=true allows NULL+0; bytes must be 0/1)",
+                            param.name
+                        ));
+                    } else {
+                        notes.push(format!(
+                            "{} nullable aligned slice (present=false => null; present=true allows NULL+0)",
+                            param.name
+                        ));
                     }
                 }
                 CParamPassing::PodStructConstPtr(idx) => {
@@ -192,6 +216,27 @@ impl CFnAbiPlan {
                         )),
                         (false, false) => notes.push(format!(
                             "{} aligned {} slice (NULL+0 allowed)",
+                            param.name, s.name
+                        )),
+                    }
+                }
+                CParamPassing::NullablePodStructSliceView(idx) => {
+                    let s = &pod_structs[idx];
+                    match (s.has_char_field(pod_structs), s.has_bool_field(pod_structs)) {
+                        (true, true) => notes.push(format!(
+                            "{} nullable aligned {} slice (present=false => null; present=true allows NULL+0, Unicode, bool bytes must be 0/1)",
+                            param.name, s.name
+                        )),
+                        (true, false) => notes.push(format!(
+                            "{} nullable aligned {} slice (present=false => null; present=true allows NULL+0, Unicode)",
+                            param.name, s.name
+                        )),
+                        (false, true) => notes.push(format!(
+                            "{} nullable aligned {} slice (present=false => null; present=true allows NULL+0, bool bytes must be 0/1)",
+                            param.name, s.name
+                        )),
+                        (false, false) => notes.push(format!(
+                            "{} nullable aligned {} slice (present=false => null; present=true allows NULL+0)",
                             param.name, s.name
                         )),
                     }
@@ -261,6 +306,19 @@ impl CFnAbiPlan {
                                     opaque_handles[h].c_typedef
                                 ));
                                 c_arg_idx += 1;
+                            }
+                            super::CCallbackParamKind::NullableStringView => {
+                                flags.push(format!(
+                                    "arg{c_arg_idx} nullable UTF-8 view (present=false => null)"
+                                ));
+                                c_arg_idx += 3;
+                            }
+                            super::CCallbackParamKind::NullableScalarSliceView(_)
+                            | super::CCallbackParamKind::NullablePodStructSliceView(_) => {
+                                flags.push(format!(
+                                    "arg{c_arg_idx} nullable slice view (present=false => null)"
+                                ));
+                                c_arg_idx += 3;
                             }
                             super::CCallbackParamKind::StringView
                             | super::CCallbackParamKind::ScalarSliceView(_)
@@ -408,6 +466,16 @@ impl CFnAbiPlan {
                         fresh_c_slice_names(&param.name, &typedef_names, &mut used_names);
                     format!("const uint8_t *{ptr_name}, size_t {len_name}")
                 }
+                CParamPassing::NullableStringView => {
+                    let (ptr_name, len_name) =
+                        fresh_c_slice_names(&param.name, &typedef_names, &mut used_names);
+                    let present_name = fresh_c_param_name(
+                        &format!("{}_present", param.name),
+                        &typedef_names,
+                        &mut used_names,
+                    );
+                    format!("const uint8_t *{ptr_name}, size_t {len_name}, bool {present_name}")
+                }
                 CParamPassing::InOutStringBuffer => {
                     let (ptr_name, cap_name, len_name) =
                         fresh_c_inout_string_names(&param.name, &typedef_names, &mut used_names);
@@ -419,6 +487,19 @@ impl CFnAbiPlan {
                     format!(
                         "const {} *{ptr_name}, size_t {len_name}",
                         param.ty.expect("slice scalar param").c_type_name()
+                    )
+                }
+                CParamPassing::NullableScalarSliceView => {
+                    let (ptr_name, len_name) =
+                        fresh_c_slice_names(&param.name, &typedef_names, &mut used_names);
+                    let present_name = fresh_c_param_name(
+                        &format!("{}_present", param.name),
+                        &typedef_names,
+                        &mut used_names,
+                    );
+                    format!(
+                        "const {} *{ptr_name}, size_t {len_name}, bool {present_name}",
+                        param.ty.expect("nullable slice scalar param").c_type_name()
                     )
                 }
                 CParamPassing::PodStructConstPtr(idx)
@@ -435,6 +516,19 @@ impl CFnAbiPlan {
                         fresh_c_slice_names(&param.name, &typedef_names, &mut used_names);
                     format!(
                         "const {} *{ptr_name}, size_t {len_name}",
+                        pod_structs[idx].name
+                    )
+                }
+                CParamPassing::NullablePodStructSliceView(idx) => {
+                    let (ptr_name, len_name) =
+                        fresh_c_slice_names(&param.name, &typedef_names, &mut used_names);
+                    let present_name = fresh_c_param_name(
+                        &format!("{}_present", param.name),
+                        &typedef_names,
+                        &mut used_names,
+                    );
+                    format!(
+                        "const {} *{ptr_name}, size_t {len_name}, bool {present_name}",
                         pod_structs[idx].name
                     )
                 }

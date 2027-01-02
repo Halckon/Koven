@@ -165,6 +165,54 @@ fn classify_c_fn_abi_with_registries(
             });
             continue;
         }
+        if let SsaTypeKind::InlineNullable { inner, niche: true } = kind
+            && matches!(module.type_kind(*inner), Some(SsaTypeKind::StringOwner))
+        {
+            if is_exclusive_loan {
+                return Err(CAbiError::UnsupportedParameter {
+                    export_name: export_name.to_owned(),
+                    index,
+                    reason: "inout nullable String parameters are excluded from C ABI",
+                });
+            }
+            if !is_shared_loan {
+                return Err(CAbiError::UnsupportedParameter {
+                    export_name: export_name.to_owned(),
+                    index,
+                    reason: "by-value consuming nullable String parameters are excluded from C ABI; pass borrowed",
+                });
+            }
+            let ptr_slot = CPhysicalSlot {
+                logical_index: index,
+                physical_index: next_physical_index,
+                kind: CSlotKind::ConstBytePtr,
+                extension: CArgExtension::None,
+            };
+            let len_slot = CPhysicalSlot {
+                logical_index: index,
+                physical_index: next_physical_index + 1,
+                kind: CSlotKind::SizeT,
+                extension: CArgExtension::None,
+            };
+            let present_slot = CPhysicalSlot {
+                logical_index: index,
+                physical_index: next_physical_index + 2,
+                kind: CSlotKind::Scalar(CScalarType::Bool),
+                extension: CArgExtension::for_scalar(target, CScalarType::Bool),
+            };
+            next_physical_index += 3;
+            parameters.push(CParamPlan {
+                logical_index: index,
+                name: format!("arg{index}"),
+                ty: None,
+                passing: CParamPassing::NullableStringView,
+                extension: CArgExtension::None,
+                physical_slots: vec![ptr_slot, len_slot, present_slot],
+                internal_shared_slot: true,
+                ssa_type: Some(ty_id),
+            });
+            continue;
+        }
         if matches!(kind, SsaTypeKind::StringOwner) && is_exclusive_loan {
             let ptr_slot = CPhysicalSlot {
                 logical_index: index,
@@ -196,6 +244,111 @@ fn classify_c_fn_abi_with_registries(
                 ssa_type: Some(ty_id),
             });
             continue;
+        }
+        if let SsaTypeKind::InlineNullable { inner, niche: true } = kind
+            && let Some(SsaTypeKind::SequentialContainer {
+                kind: container_kind,
+                element,
+            }) = module.type_kind(*inner)
+        {
+            if is_exclusive_loan {
+                return Err(CAbiError::UnsupportedParameter {
+                    export_name: export_name.to_owned(),
+                    index,
+                    reason: "inout nullable sequence parameters are excluded from C ABI",
+                });
+            }
+            if is_shared_loan
+                && matches!(
+                    container_kind,
+                    SequentialContainerKind::Array | SequentialContainerKind::List
+                )
+            {
+                let elem_kind = module.type_kind(*element);
+                if let Some(scalar) = elem_kind
+                    .and_then(CScalarType::from_ssa_kind)
+                    .filter(|s| s.is_slice_view_element())
+                {
+                    let ptr_slot = CPhysicalSlot {
+                        logical_index: index,
+                        physical_index: next_physical_index,
+                        kind: CSlotKind::ConstScalarPtr(scalar),
+                        extension: CArgExtension::None,
+                    };
+                    let len_slot = CPhysicalSlot {
+                        logical_index: index,
+                        physical_index: next_physical_index + 1,
+                        kind: CSlotKind::SizeT,
+                        extension: CArgExtension::None,
+                    };
+                    let present_slot = CPhysicalSlot {
+                        logical_index: index,
+                        physical_index: next_physical_index + 2,
+                        kind: CSlotKind::Scalar(CScalarType::Bool),
+                        extension: CArgExtension::for_scalar(target, CScalarType::Bool),
+                    };
+                    next_physical_index += 3;
+                    parameters.push(CParamPlan {
+                        logical_index: index,
+                        name: format!("arg{index}"),
+                        ty: Some(scalar),
+                        passing: CParamPassing::NullableScalarSliceView,
+                        extension: CArgExtension::None,
+                        physical_slots: vec![ptr_slot, len_slot, present_slot],
+                        internal_shared_slot: true,
+                        ssa_type: Some(ty_id),
+                    });
+                    continue;
+                }
+                if matches!(elem_kind, Some(SsaTypeKind::Aggregate { .. })) {
+                    let struct_index = match pods.register(module, *element) {
+                        Ok(idx) => idx,
+                        Err(Ok(err)) => return Err(err),
+                        Err(Err(reason)) => {
+                            return Err(CAbiError::UnsupportedParameter {
+                                export_name: export_name.to_owned(),
+                                index,
+                                reason,
+                            });
+                        }
+                    };
+                    let ptr_slot = CPhysicalSlot {
+                        logical_index: index,
+                        physical_index: next_physical_index,
+                        kind: CSlotKind::ConstStructPtr(struct_index),
+                        extension: CArgExtension::None,
+                    };
+                    let len_slot = CPhysicalSlot {
+                        logical_index: index,
+                        physical_index: next_physical_index + 1,
+                        kind: CSlotKind::SizeT,
+                        extension: CArgExtension::None,
+                    };
+                    let present_slot = CPhysicalSlot {
+                        logical_index: index,
+                        physical_index: next_physical_index + 2,
+                        kind: CSlotKind::Scalar(CScalarType::Bool),
+                        extension: CArgExtension::for_scalar(target, CScalarType::Bool),
+                    };
+                    next_physical_index += 3;
+                    parameters.push(CParamPlan {
+                        logical_index: index,
+                        name: format!("arg{index}"),
+                        ty: None,
+                        passing: CParamPassing::NullablePodStructSliceView(struct_index),
+                        extension: CArgExtension::None,
+                        physical_slots: vec![ptr_slot, len_slot, present_slot],
+                        internal_shared_slot: true,
+                        ssa_type: Some(ty_id),
+                    });
+                    continue;
+                }
+            }
+            return Err(CAbiError::UnsupportedParameter {
+                export_name: export_name.to_owned(),
+                index,
+                reason: "only read-only List<T>? / Array<T>? of scalar types (excluding MutableList) or POD value classes are supported",
+            });
         }
         if let SsaTypeKind::SequentialContainer {
             kind: container_kind,

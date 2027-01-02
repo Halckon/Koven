@@ -161,9 +161,12 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         param_slots.push(Some(slot));
                     }
                     CParamPassing::StringView
+                    | CParamPassing::NullableStringView
                     | CParamPassing::InOutStringBuffer
                     | CParamPassing::ScalarSliceView
+                    | CParamPassing::NullableScalarSliceView
                     | CParamPassing::PodStructSliceView(_)
+                    | CParamPassing::NullablePodStructSliceView(_)
                     | CParamPassing::PodStructInOutPtr(_)
                     | CParamPassing::OpaqueHandlePtr(_)
                     | CParamPassing::NullableOpaqueHandlePtr(_)
@@ -353,6 +356,31 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         )?;
                         call_args.push(arg);
                     }
+                    CParamPassing::NullableStringView => {
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper NullableStringView ptr parameter")
+                            .into_pointer_value();
+                        let len = wrapper
+                            .get_nth_param(phys_arg_idx + 1)
+                            .expect("wrapper NullableStringView len parameter")
+                            .into_int_value();
+                        let present = wrapper
+                            .get_nth_param(phys_arg_idx + 2)
+                            .expect("wrapper NullableStringView present parameter")
+                            .into_int_value();
+                        phys_arg_idx += 3;
+                        let slot = param_slots[idx]
+                            .expect("NullableStringView parameter always has an entry stack slot");
+                        let arg = self.lower_nullable_string_view_param(
+                            &builder,
+                            wrapper,
+                            param,
+                            (raw_ptr, len, present),
+                            slot,
+                        )?;
+                        call_args.push(arg);
+                    }
                     CParamPassing::InOutStringBuffer => {
                         let raw_ptr = wrapper
                             .get_nth_param(phys_arg_idx)
@@ -413,6 +441,71 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             (raw_ptr, len),
                             slot,
                             (scalar.size_bytes() as u64, scalar.alignment() as u64, None),
+                        )?;
+                        call_args.push(arg);
+                    }
+                    CParamPassing::NullableScalarSliceView => {
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper NullableScalarSliceView ptr parameter")
+                            .into_pointer_value();
+                        let len = wrapper
+                            .get_nth_param(phys_arg_idx + 1)
+                            .expect("wrapper NullableScalarSliceView len parameter")
+                            .into_int_value();
+                        let present = wrapper
+                            .get_nth_param(phys_arg_idx + 2)
+                            .expect("wrapper NullableScalarSliceView present parameter")
+                            .into_int_value();
+                        phys_arg_idx += 3;
+                        let slot = param_slots[idx].expect(
+                            "NullableScalarSliceView parameter always has an entry stack slot",
+                        );
+                        let scalar = param.ty.ok_or_else(|| {
+                            LlvmAdapterError::Build(
+                                "missing scalar element type for NullableScalarSliceView".into(),
+                            )
+                        })?;
+                        let arg = self.lower_nullable_slice_view_param(
+                            &builder,
+                            wrapper,
+                            param,
+                            (raw_ptr, len, present),
+                            slot,
+                            (scalar.size_bytes() as u64, scalar.alignment() as u64, None),
+                        )?;
+                        call_args.push(arg);
+                    }
+                    CParamPassing::NullablePodStructSliceView(struct_idx) => {
+                        let raw_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper NullablePodStructSliceView ptr parameter")
+                            .into_pointer_value();
+                        let len = wrapper
+                            .get_nth_param(phys_arg_idx + 1)
+                            .expect("wrapper NullablePodStructSliceView len parameter")
+                            .into_int_value();
+                        let present = wrapper
+                            .get_nth_param(phys_arg_idx + 2)
+                            .expect("wrapper NullablePodStructSliceView present parameter")
+                            .into_int_value();
+                        phys_arg_idx += 3;
+                        let slot = param_slots[idx].expect(
+                            "NullablePodStructSliceView parameter always has an entry stack slot",
+                        );
+                        let (elem_size, elem_align) =
+                            export_plan.pod_structs[struct_idx].layout(&export_plan.pod_structs);
+                        let arg = self.lower_nullable_slice_view_param(
+                            &builder,
+                            wrapper,
+                            param,
+                            (raw_ptr, len, present),
+                            slot,
+                            (
+                                elem_size as u64,
+                                elem_align as u64,
+                                Some((&export_plan.pod_structs, struct_idx)),
+                            ),
                         )?;
                         call_args.push(arg);
                     }
