@@ -401,9 +401,9 @@ int main(void) {
     if (!koven_i3_call_c_i3_format_status(200, out, sizeof(out), &out_len)) return 3;
     if (out_len != 10u || strcmp(out, "status=200") != 0) return 4;
 
-    char tiny[6] = {0};
+    char tiny[6] = {'X', 'X', 'X', 'X', 'X', 'X'};
     if (koven_i3_call_c_i3_format_status(200, tiny, sizeof(tiny), &out_len)) return 5;
-    if (out_len != 5u || tiny[5] != '\0') return 6;
+    if (out_len != 5u || tiny[5] != '\0' || strcmp(tiny, "statu") != 0) return 6;
 
     printf("i3_c_import ok\n");
     return 0;
