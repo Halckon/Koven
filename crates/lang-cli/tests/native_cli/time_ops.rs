@@ -52,3 +52,52 @@ fun main(): Unit {
         b"1 -1 0 true\n1500 -1500\n0 0\n-1 999999999\ntrue 1\n2 499999999\n2500\n-1 499999999\n500\n",
     );
 }
+
+#[test]
+fn time_instant_duration_since_handles_long_extremes_without_intermediate_overflow() {
+    assert_both_native_entries(
+        r#"import koven.time.*
+
+fun main(): Unit {
+    val now = systemNow()
+    val half = now.minus(now.epochSeconds.seconds).minus(now.nanosecondsOfSecond.nanoseconds).plus(500.milliseconds)
+    val maxDur = 9223372036854775807L.nanoseconds
+    val minDur = (-9223372036854775807L - 1L).nanoseconds
+
+    val hi = half.plus(maxDur)
+    val lo = half.plus(minDur)
+    println("${hi.durationSince(half) == maxDur} ${half.durationSince(hi).inWholeNanoseconds == -9223372036854775807L}")
+    println("${lo.durationSince(half) == minDur}")
+}
+"#,
+        b"true true\ntrue\n",
+    );
+}
+
+#[test]
+fn time_instant_duration_since_aborts_on_out_of_range_difference() {
+    let directory = TestDirectory::create();
+    let source = directory.join("duration_since_overflow.ko");
+    fs::write(
+        &source,
+        r#"import koven.time.*
+
+fun main(): Unit {
+    val now = systemNow()
+    val epoch = now.minus(now.epochSeconds.seconds).minus(now.nanosecondsOfSecond.nanoseconds)
+    val far = epoch.plus(9223372036L.seconds).plus(900.milliseconds)
+    val d = far.durationSince(epoch)
+    println("${d.inWholeNanoseconds}")
+}
+"#,
+    )
+    .expect("source write");
+
+    let executed = run([OsStr::new("run"), source.as_os_str()]);
+    assert!(!executed.status.success(), "{executed:?}");
+    assert!(
+        String::from_utf8_lossy(&executed.stderr)
+            .contains("Instant.durationSince: duration out of Long range"),
+        "{executed:?}"
+    );
+}

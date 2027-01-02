@@ -1,5 +1,7 @@
 # 标准库缺口调研与后续优先级清单（基于 `origin/main` @ `eb62755ab`）
 
+> **性质**：调研与审计记录 · **状态**：draft · **读取时机**：规划或评审 v0.109 之后与 PR `#1052` 正交的标准库增量时 · **唯一真源**：本页（实现合同以 [Guide 13](../../../guide/13-program-runtime-standard-library.md) 为准）
+
 本清单用于规划 `feature/std-followup` 工作树的后续工作，严格排除正在等待 CI 的 PR `#1052`（`integration/std-all` @ `4be5091a7`）已覆盖项，避免冲突与重复开发。
 
 ## 1. PR `#1052` 已覆盖项（本分支不重复改动）

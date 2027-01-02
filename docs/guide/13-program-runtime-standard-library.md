@@ -534,7 +534,7 @@ String，成功结果是新独立 String，整个操作只处理词法字节。�
 
 `RoundingMode` 为 `Down`（向零）、`Up`（远离零）、`Floor`（向负无穷）、`Ceiling`（向正无穷）、`HalfUp`（恰半远离零）、`HalfEven`（恰半取偶数末位）与 `Unnecessary`（舍去部分非零时返回 Inexact）；舍去部分为零时不进位，恰半由两倍余数与除数精确比较判定。`MathError` 是实现 `Display` 的无载荷 enum class：`InvalidFormat`（`"invalid number format"`，含空串、只有符号、小数点缺一侧、空白、分组符、指数、`NaN`、`Infinity`）、`DivideByZero`（`"division by zero"`）、`InvalidScale`（`"invalid scale"`）、`Inexact`（`"rounding necessary"`）、`OutOfRange`（`"value out of range"`）与 `LimitExceeded`（`"number size limit exceeded"`）。
 
-资源上限：每个值的有效十进制位数不超过 100000，scale 在 0 至 100000。`fromParts`、`rescale`、`divide` 的 scale 实参越界为 InvalidScale；解析或乘法得到的 scale、任一结果的位数，以及 `divide` 放大后超过 200000 位的被除数或除数为 LimitExceeded。检查在分配结果前完成；分配失败仍按现行 Abort 合同终止。`==` 沿用 value class 的结构相等：`BigInt` 即数值相等，`BigDecimal` 同时比较 scale（`1.20 == 1.2` 为 false），按数值判等用 `compareTo`。不提供运算符、科学计数法、有效数字上下文、浮点转换与 128 位原生整数。
+资源上限：每个值的有效十进制位数不超过 100000，scale 在 0 至 100000。`BigDecimal.parse`、`fromParts`、`rescale`、`divide` 的 scale 越界为 InvalidScale；乘法得到的 scale、任一结果的位数，以及 `divide` 放大后超过 200000 位的被除数或除数为 LimitExceeded。检查在分配结果前完成；分配失败仍按现行 Abort 合同终止。`==` 沿用 value class 的结构相等：`BigInt` 即数值相等，`BigDecimal` 同时比较 scale（`1.20 == 1.2` 为 false），按数值判等用 `compareTo`。不提供运算符、科学计数法、有效数字上下文、浮点转换与 128 位原生整数。
 
 #### 时间与时长 `koven.time`
 
@@ -549,10 +549,10 @@ String，成功结果是新独立 String，整个操作只处理词法字节。�
 | `Duration.inWholeNanoseconds/inWholeMicroseconds/inWholeMilliseconds/inWholeSeconds/inWholeMinutes/inWholeHours/inWholeDays: Long` | 只读属性/方法，向零截断返回整数单位值 |
 | `Duration.plus(other: Duration): Duration`、`Duration.minus(other: Duration): Duration` | 纳秒加减，溢出 `Long` 范围 abort |
 | `Duration.compareTo(other: Duration): Int` | 返回 `-1`、`0`、`1` |
-| `Duration.isNegative(): Boolean`、`Duration.absoluteValue: Duration` | `absoluteValue` 在 `Long.MIN_VALUE` 纳秒处溢出 abort |
+| `Duration.isNegative(): Boolean`、`Duration.isZero(): Boolean`、`Duration.isPositive(): Boolean`、`Duration.negate(): Duration`、`Duration.absoluteValue: Duration` | `absoluteValue` 在 `Long.MIN_VALUE` 纳秒处溢出 abort |
 | `value class TimeMark`、`markNow(): TimeMark`、`TimeMark.elapsedNow(): Duration` | 单调时钟；同一进程内两次 `markNow()` 读数不回退；`elapsedNow()` 返回自标记起的非负时长（差值超 `Long` 纳秒上限时 abort）；构造器不向用户公开 |
 | `measureTime(block: () -> Unit): Duration` | `block` 为 Borrow 回调，同步调用一次并返回耗时（可变捕获回调受既有闭包边界约束） |
-| `value class Instant`、`systemNow(): Instant`、`Instant.epochSeconds: Long`、`Instant.nanosecondsOfSecond: Int` | 系统墙钟（自 Unix 纪元 1970-01-01T00:00:00Z 起，`0 <= nanosecondsOfSecond < 1_000_000_000`）；墙钟可随系统校时回退；`Instant` 不提供相减产生 `Duration`（墙钟不得用于超时）；构造器不向用户公开 |
+| `value class Instant`、`systemNow(): Instant`、`Instant.epochSeconds: Long`、`Instant.nanosecondsOfSecond: Int` | 系统墙钟（自 Unix 纪元 1970-01-01T00:00:00Z 起，`0 <= nanosecondsOfSecond < 1_000_000_000`）；墙钟可随系统校时回退；提供 `compareTo(other)`、`plus(duration)`、`minus(duration)` 与 `durationSince(earlier)`（先归一化秒差与纳秒差再做受检乘加，超出 `Long` 纳秒范围 abort；墙钟不得用于单调计时或超时）；构造器不向用户公开 |
 | `sleep(duration: Duration): Unit` | 非正时长立即返回；被宿主信号（EINTR）中断时继续睡足剩余单调时长；返回时单调时钟前进不少于 `duration` |
 
 时钟读取与 `sleep` 系统调用只经 runtime 平台适配层（不开放用户 FFI）。

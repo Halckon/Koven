@@ -16,6 +16,8 @@ fun main(): Unit {
         sb.appendLine()
         sb.appendLine("λ\0🌱")
         println("${sb.isEmpty()} ${sb.isNotEmpty()} ${sb.byteLength()}")
+        val snapshot = sb.toString()
+        println(snapshot)
         sb.clear()
         println("${sb.isEmpty()} ${sb.isNotEmpty()} ${sb.byteLength()}")
         sb.appendLine("ok")
@@ -23,7 +25,7 @@ fun main(): Unit {
     println(built)
 }
 "#,
-        b"true false 0\nfalse true 19\ntrue false 0\nok\n\n",
+        b"true false 0\nfalse true 19\ntrue:false\n\xce\xbb\0\xf0\x9f\x8c\xb1\n\ntrue false 0\nok\n\n",
     );
 }
 

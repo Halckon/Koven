@@ -153,10 +153,24 @@ public value class Instant(
         return shiftInstant(this.epochSeconds, this.nanosecondsOfSecond, -dSec, -dNanos)
     }
 
+    // 墙钟差值（仅用于日历时刻差，不得用于单调计时或超时；单调计时请用 markNow()/TimeMark）。
+    // 先将秒差与纳秒差归一化为同号（或 0），再做受检乘加，避免中间 secDiff * 1e9 提前溢出。
     public fun durationSince(earlier: Instant): Duration {
-        val secDiff = this.epochSeconds - earlier.epochSeconds
-        val nanoDiff = this.nanosecondsOfSecond.toLong() - earlier.nanosecondsOfSecond.toLong()
-        return Duration(secDiff * 1000000000L + nanoDiff)
+        var secDiff = this.epochSeconds.checkedMinus(earlier.epochSeconds)
+            ?: error("Instant.durationSince: duration out of Long range")
+        var nanoDiff = this.nanosecondsOfSecond.toLong() - earlier.nanosecondsOfSecond.toLong()
+        if (secDiff > 0L && nanoDiff < 0L) {
+            secDiff = secDiff - 1L
+            nanoDiff = nanoDiff + 1000000000L
+        } else if (secDiff < 0L && nanoDiff > 0L) {
+            secDiff = secDiff + 1L
+            nanoDiff = nanoDiff - 1000000000L
+        }
+        val secNanos = secDiff.checkedTimes(1000000000L)
+            ?: error("Instant.durationSince: duration out of Long range")
+        val total = secNanos.checkedPlus(nanoDiff)
+            ?: error("Instant.durationSince: duration out of Long range")
+        return Duration(total)
     }
 }
 
