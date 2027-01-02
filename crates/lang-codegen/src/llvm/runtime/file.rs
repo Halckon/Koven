@@ -26,6 +26,7 @@ mod process_info;
 #[cfg(test)]
 mod process_info_tests;
 mod process_output;
+mod process_spawn;
 mod raw_mode;
 mod read_line;
 mod ready;
@@ -123,9 +124,11 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) remove: FunctionValue<'ctx>,
     pub(in crate::llvm) rename: FunctionValue<'ctx>,
     pub(in crate::llvm) create: FunctionValue<'ctx>,
-    /// SYS-PROC：以 posix_spawnp + waitpid 执行子进程（见 [`process_info`]）。
+    /// SYS-PROC：以 posix_spawnp + waitpid 执行子进程（见 [`process_info`]、[`process_output`]、[`process_spawn`]）。
     pub(in crate::llvm) process_status: FunctionValue<'ctx>,
     pub(in crate::llvm) process_output: FunctionValue<'ctx>,
+    pub(in crate::llvm) process_status_with: FunctionValue<'ctx>,
+    pub(in crate::llvm) process_output_with: FunctionValue<'ctx>,
     /// STD-MAP：只读 FileMapping 原语（见 [`mapping`]）。
     pub(in crate::llvm) mapping_open: FunctionValue<'ctx>,
     pub(in crate::llvm) mapping_size: FunctionValue<'ctx>,
@@ -201,6 +204,8 @@ impl<'ctx> FileRuntime<'ctx> {
         };
         let stream_is_terminal = natives.define_stream_is_terminal(llvm)?;
         let stream_terminal_size = natives.define_stream_terminal_size(llvm)?;
+        let process_output = natives.define_process_output(llvm)?;
+        let unpack_cstrs = natives.define_unpack_cstrs(llvm)?;
         Ok(Self {
             load: natives.define_load(llvm)?,
             size: natives.define_size(llvm)?,
@@ -240,7 +245,9 @@ impl<'ctx> FileRuntime<'ctx> {
             rename: natives.define_rename(llvm)?,
             create: natives.define_create(llvm)?,
             process_status: natives.define_process_status(llvm)?,
-            process_output: natives.define_process_output(llvm)?,
+            process_output,
+            process_status_with: natives.define_process_status_with(llvm, unpack_cstrs)?,
+            process_output_with: natives.define_process_output_with(llvm, unpack_cstrs)?,
             mapping_open: natives.define_mapping_open(llvm)?,
             mapping_size: natives.define_mapping_size(llvm)?,
             mapping_read_slice: natives.define_mapping_read_slice(llvm)?,

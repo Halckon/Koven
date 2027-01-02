@@ -108,6 +108,12 @@ pub(super) fn file_call_contract(
                 && value_is(limit, false)
                 && integer::shared_byte_array(module, function, packed)
         }
+        FileCall::ProcessStatusWith { packed } => {
+            integer::shared_byte_array(module, function, packed)
+        }
+        FileCall::ProcessOutputWith { packed, limit } => {
+            value_is(limit, false) && integer::shared_byte_array(module, function, packed)
+        }
         // STD-MAP：只读 FileMapping 原语。
         FileCall::MappingOpen { .. } => true,
         FileCall::MappingSize { slot } | FileCall::MappingClose { slot } => value_is(slot, true),

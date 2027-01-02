@@ -156,6 +156,8 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
         "fileMappingSize",
         "fileMappingReadSlice",
         "fileMappingClose",
+        "processStatusWith",
+        "processOutputWith",
     ]);
     let actual = first_names
         .symbols()

@@ -228,3 +228,99 @@ fn process_output_primitive_is_private_to_the_standard_library() {
     assert_eq!(checked.status.code(), Some(1), "{checked:?}");
     assert!(stderr.contains("error[L0164]"), "{stderr}");
 }
+
+#[test]
+fn process_with_cwd_and_env_runs_and_validates_in_both_entries() {
+    let source = r#"
+import koven.system.Process
+import koven.system.ProcessOutput
+import koven.system.ExitStatus
+import koven.io.IoError
+import koven.io.IoErrorKind
+
+fun main(): Unit {
+    val okCwd = "/tmp"
+    val env = arrayOf<String>("KOVEN_PROC_TEST=hello", "EMPTY=")
+    val shArgs = arrayOf<String>("-c", "printf '%s|%s' \"$(pwd -P)\" \"$KOVEN_PROC_TEST\"")
+    val outResult = Process.outputWith("/bin/sh", shArgs, okCwd, env, 256)
+    when (outResult) {
+        is Ok -> {
+            if (!outResult.success.status.isSuccess()) { error("with: expected success") }
+            if (outResult.success.stdout.size == 0) { error("with: empty stdout") }
+            val n = outResult.success.stdout.size
+            // 结尾必须是 |hello
+            if (n < 6) { error("with: stdout too short") }
+            if (outResult.success.stdout[n - 6].toInt() != 124
+                || outResult.success.stdout[n - 5].toInt() != 104
+                || outResult.success.stdout[n - 4].toInt() != 101
+                || outResult.success.stdout[n - 3].toInt() != 108
+                || outResult.success.stdout[n - 2].toInt() != 108
+                || outResult.success.stdout[n - 1].toInt() != 111
+            ) {
+                error("with: bad env suffix")
+            }
+        }
+        is Err -> error("with: unexpected err " + outResult.error.description)
+    }
+
+    val statusArgs = arrayOf<String>("-c", "test \"$KOVEN_STATUS_KEY\" = ok")
+    val statusEnv = arrayOf<String>("KOVEN_STATUS_KEY=ok")
+    val statusResult = Process.statusWith("/bin/sh", statusArgs, "/tmp", statusEnv)
+    when (statusResult) {
+        is Ok -> {
+            if (!statusResult.success.isSuccess()) { error("statusWith: expected success") }
+        }
+        is Err -> error("statusWith: unexpected err " + statusResult.error.description)
+    }
+
+    val missingCwd = Process.statusWith("/usr/bin/true", arrayOf<String>(), "/nonexistent/koven-no-such-dir-xyz", null)
+    when (missingCwd) {
+        is Ok -> error("missingCwd: expected Err")
+        is Err -> {
+            if (missingCwd.error.kind != IoErrorKind.NotFound) { error("missingCwd: expected NotFound") }
+        }
+    }
+
+    val badEnv = Process.statusWith("/usr/bin/true", arrayOf<String>(), null, arrayOf<String>("NO_EQUALS"))
+    when (badEnv) {
+        is Ok -> error("badEnv: expected Err")
+        is Err -> {
+            if (badEnv.error.kind != IoErrorKind.InvalidInput) { error("badEnv: expected InvalidInput") }
+        }
+    }
+
+    val emptyKeyEnv = Process.outputWith("/usr/bin/true", arrayOf<String>(), null, arrayOf<String>("=val"), 16)
+    when (emptyKeyEnv) {
+        is Ok -> error("emptyKeyEnv: expected Err")
+        is Err -> {
+            if (emptyKeyEnv.error.kind != IoErrorKind.InvalidInput) { error("emptyKeyEnv: expected InvalidInput") }
+        }
+    }
+
+    println("sys_process_with ok")
+}
+"#;
+    assert_both_native_entries(source, b"sys_process_with ok\n");
+}
+
+#[test]
+fn process_with_primitives_are_private_to_the_standard_library() {
+    let directory = TestDirectory::create();
+    for (file, body) in [
+        (
+            "private_status_with.ko",
+            "import koven.system.Process\nfun main(): Unit { val bytes = arrayOf<UByte>(0u); val r = processStatusWith(bytes) }\n",
+        ),
+        (
+            "private_output_with.ko",
+            "import koven.system.Process\nfun main(): Unit { val bytes = arrayOf<UByte>(0u); val r = processOutputWith(bytes, 16) }\n",
+        ),
+    ] {
+        let source = directory.join(file);
+        fs::write(&source, body).unwrap();
+        let checked = run([OsStr::new("check"), source.as_os_str()]);
+        let stderr = String::from_utf8_lossy(&checked.stderr);
+        assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+        assert!(stderr.contains("error[L0164]"), "{stderr}");
+    }
+}

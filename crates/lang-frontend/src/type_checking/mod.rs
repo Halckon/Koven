@@ -361,6 +361,8 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::Create
                     | FileOperation::ProcessStatus
                     | FileOperation::ProcessOutput
+                    | FileOperation::ProcessStatusWith
+                    | FileOperation::ProcessOutputWith
                     | FileOperation::MappingOpen
                     | FileOperation::MappingSize
                     | FileOperation::MappingReadSlice
@@ -489,6 +491,9 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         FileOperation::MappingSize,
         FileOperation::MappingReadSlice,
         FileOperation::MappingClose,
+        // SYS-PROC 第 3 步：支持可选 cwd 与 env 的子进程原语。
+        FileOperation::ProcessStatusWith,
+        FileOperation::ProcessOutputWith,
     ] {
         let symbol = names
             .declare_function(operation.primitive_name())

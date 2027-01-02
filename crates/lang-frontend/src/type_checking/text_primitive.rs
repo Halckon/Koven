@@ -224,6 +224,10 @@ pub enum FileOperation {
     /// stdout/stderr 到同布局句柄（12 字节头 + stdout + stderr），总字节超过 maxBytes 返回 -4。
     /// 只授权给 environment 源。
     ProcessOutput,
+    /// SYS-PROC 第 3 步：`processStatusWith(packed)` 支持可选 cwd 与 env。
+    ProcessStatusWith,
+    /// SYS-PROC 第 3 步：`processOutputWith(packed, maxBytes)` 支持可选 cwd 与 env 并捕获输出。
+    ProcessOutputWith,
     /// STD-MAP：`fileMappingOpen(path)` 以只读 `PROT_READ | MAP_PRIVATE` 打开并映射普通文件。
     MappingOpen,
     /// STD-MAP：`fileMappingSize(slot)` 返回映射文件字节数。
@@ -236,7 +240,7 @@ pub enum FileOperation {
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 47] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -282,6 +286,8 @@ impl FileOperation {
         Self::MappingSize,
         Self::MappingReadSlice,
         Self::MappingClose,
+        Self::ProcessStatusWith,
+        Self::ProcessOutputWith,
     ];
 
     /// 宿主原语名；只在授权的对应标准源内可调用。
@@ -328,6 +334,8 @@ impl FileOperation {
             Self::Create => "fileCreate",
             Self::ProcessStatus => "processStatus",
             Self::ProcessOutput => "processOutput",
+            Self::ProcessStatusWith => "processStatusWith",
+            Self::ProcessOutputWith => "processOutputWith",
             Self::MappingOpen => "fileMappingOpen",
             Self::MappingSize => "fileMappingSize",
             Self::MappingReadSlice => "fileMappingReadSlice",
@@ -472,6 +480,8 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::Create) => (&[B(String)], B(Long)),
             Self::File(FileOperation::ProcessStatus) => (&[B(Int), Bytes], B(Int)),
             Self::File(FileOperation::ProcessOutput) => (&[B(Int), Bytes, B(Int)], B(Long)),
+            Self::File(FileOperation::ProcessStatusWith) => (&[Bytes], B(Int)),
+            Self::File(FileOperation::ProcessOutputWith) => (&[Bytes, B(Int)], B(Long)),
             Self::File(FileOperation::MappingOpen) => (&[B(String)], B(Long)),
             Self::File(FileOperation::MappingSize) => (&[B(Long)], B(Long)),
             Self::File(FileOperation::MappingReadSlice) => (&[B(Long), B(Long), B(Int)], B(Long)),
@@ -579,7 +589,9 @@ impl StandardPrimitiveKind {
                 | FileOperation::ProcessInvocationName
                 | FileOperation::ProcessCurrentDirectory
                 | FileOperation::ProcessStatus
-                | FileOperation::ProcessOutput,
+                | FileOperation::ProcessOutput
+                | FileOperation::ProcessStatusWith
+                | FileOperation::ProcessOutputWith,
             ) => environment.primitive_sources.environment == Some(source),
             Self::File(
                 FileOperation::StreamInfo

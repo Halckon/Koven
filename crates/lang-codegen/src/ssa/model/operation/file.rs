@@ -190,6 +190,15 @@ pub(crate) enum FileCall<L, V> {
         packed: L,
         limit: V,
     },
+    /// SYS-PROC 第 3 步：`processStatusWith(packed)` 支持可选 cwd 与 env。
+    ProcessStatusWith {
+        packed: L,
+    },
+    /// SYS-PROC 第 3 步：`processOutputWith(packed, maxBytes)` 支持可选 cwd 与 env 并捕获输出。
+    ProcessOutputWith {
+        packed: L,
+        limit: V,
+    },
     /// STD-MAP：`fileMappingOpen(path)`：只读 `PROT_READ | MAP_PRIVATE` 打开并映射普通文件。
     MappingOpen {
         path: L,
@@ -358,6 +367,13 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 packed: loan(packed)?,
                 limit: value(limit)?,
             },
+            Self::ProcessStatusWith { packed } => FileCall::ProcessStatusWith {
+                packed: loan(packed)?,
+            },
+            Self::ProcessOutputWith { packed, limit } => FileCall::ProcessOutputWith {
+                packed: loan(packed)?,
+                limit: value(limit)?,
+            },
             Self::MappingOpen { path } => FileCall::MappingOpen { path: loan(path)? },
             Self::MappingSize { slot } => FileCall::MappingSize { slot: value(slot)? },
             Self::MappingReadSlice {
@@ -403,7 +419,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::WriteAt { bytes, .. }
             | Self::SinkWrite { bytes, .. }
             | Self::ProcessStatus { packed: bytes, .. }
-            | Self::ProcessOutput { packed: bytes, .. } => Some(bytes),
+            | Self::ProcessOutput { packed: bytes, .. }
+            | Self::ProcessStatusWith { packed: bytes }
+            | Self::ProcessOutputWith { packed: bytes, .. } => Some(bytes),
             _ => None,
         }
     }
@@ -461,6 +479,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::InvocationName { unused } | Self::CurrentDirectory { unused } => vec![unused],
             Self::ProcessStatus { argc, .. } => vec![argc],
             Self::ProcessOutput { argc, limit, .. } => vec![argc, limit],
+            Self::ProcessStatusWith { .. } => vec![],
+            Self::ProcessOutputWith { limit, .. } => vec![limit],
             Self::LoadedSize { handle } | Self::Release { handle } => vec![handle],
             Self::ProcessExit { status } => vec![status],
             Self::TimeMonotonicNanos { unused } | Self::TimeWallNanos { unused } => vec![unused],
@@ -537,6 +557,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::Create { .. } => "file.create ",
             Self::ProcessStatus { .. } => "system.process_status ",
             Self::ProcessOutput { .. } => "system.process_output ",
+            Self::ProcessStatusWith { .. } => "system.process_status_with ",
+            Self::ProcessOutputWith { .. } => "system.process_output_with ",
             Self::MappingOpen { .. } => "file.mapping_open ",
             Self::MappingSize { .. } => "file.mapping_size ",
             Self::MappingReadSlice { .. } => "file.mapping_read_slice ",
@@ -574,6 +596,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 | Self::CurrentDirectory { .. }
                 | Self::Create { .. }
                 | Self::ProcessOutput { .. }
+                | Self::ProcessOutputWith { .. }
                 | Self::MappingOpen { .. }
                 | Self::MappingSize { .. }
                 | Self::MappingReadSlice { .. }

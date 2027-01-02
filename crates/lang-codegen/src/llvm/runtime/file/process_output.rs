@@ -26,7 +26,7 @@ const NFDS_BITS: u32 = (std::mem::size_of::<libc::nfds_t>() * 8) as u32;
 
 impl<'ctx> Natives<'ctx> {
     /// 写入小端 `i32` 到 `buf[offset..offset + 4)`。
-    fn store_i32_le(
+    pub(super) fn store_i32_le(
         &self,
         b: &Builder<'ctx>,
         buf: PointerValue<'ctx>,

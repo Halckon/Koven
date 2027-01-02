@@ -305,6 +305,27 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     ],
                 )
             }
+            FileCall::ProcessStatusWith { packed } => {
+                let (data, length) = self.byte_array_parts(packed, &name)?;
+                let length = self.builder.build_int_z_extend_or_bit_cast(
+                    length,
+                    self.dependencies.runtime.size_type(),
+                    &format!("{name}.length"),
+                )?;
+                (files.process_status_with, vec![data.into(), length.into()])
+            }
+            FileCall::ProcessOutputWith { packed, limit } => {
+                let (data, length) = self.byte_array_parts(packed, &name)?;
+                let length = self.builder.build_int_z_extend_or_bit_cast(
+                    length,
+                    self.dependencies.runtime.size_type(),
+                    &format!("{name}.length"),
+                )?;
+                (
+                    files.process_output_with,
+                    vec![data.into(), length.into(), self.int_value(limit)?.into()],
+                )
+            }
             // STD-MAP：只读 FileMapping 原语。
             FileCall::MappingOpen { path } => {
                 let view = self.string_view(EntityId::Loan(path))?;

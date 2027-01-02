@@ -746,6 +746,13 @@ impl Builder<'_, '_> {
                 packed: *packed,
                 limit: self.text_index_slot(*limit, span)?,
             },
+            (FileOperation::ProcessStatusWith, [packed]) => {
+                FileCall::ProcessStatusWith { packed: *packed }
+            }
+            (FileOperation::ProcessOutputWith, [packed, limit]) => FileCall::ProcessOutputWith {
+                packed: *packed,
+                limit: self.text_index_slot(*limit, span)?,
+            },
             // SPEC-1595：路径与凭据以 shared loan 借用，follow／all 标志读出为值。
             (FileOperation::Metadata, [path, follow]) => FileCall::Metadata {
                 path: *path,

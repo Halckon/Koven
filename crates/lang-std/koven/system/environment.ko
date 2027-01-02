@@ -215,4 +215,164 @@ public object Process {
         fileRelease(handle)
         return Ok(ProcessOutput(decodeExitStatus(rawStatus), stdout, stderr))
     }
+
+    // 运行子进程，显式指定可选工作目录 cwd 与环境变量列表 env（"KEY=VALUE"），继承标准流。
+    // cwd 为 null 时继承当前工作目录；env 为 null 时继承当前进程环境。
+    public fun statusWith(
+        program: String,
+        args: Array<String>,
+        cwd: String?,
+        env: Array<String>?
+    ): Result<ExitStatus, IoError> {
+        if (textByteLength(program) == 0 || hasEmbeddedNul(program)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "Process.statusWith", null, "invalid program name", IoErrorReason.Unspecified))
+        }
+        var index = 0
+        while (index < args.size) {
+            if (hasEmbeddedNul(args[index])) {
+                return Err(IoError(IoErrorKind.InvalidInput, "Process.statusWith", null, "invalid process argument", IoErrorReason.Unspecified))
+            }
+            index = index + 1
+        }
+        if (cwd != null && hasEmbeddedNul(cwd)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "Process.statusWith", null, "invalid working directory", IoErrorReason.Unspecified))
+        }
+        if (env != null && !validateProcessEnv(env)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "Process.statusWith", null, "invalid environment entry", IoErrorReason.Unspecified))
+        }
+        val bytes = packProcessSpawn(program, args, cwd, env)
+        val raw = processStatusWith(bytes)
+        if (raw < 0) {
+            return Err(processFailure(raw, "Process.statusWith"))
+        }
+        return Ok(decodeExitStatus(raw))
+    }
+
+    // 运行子进程，显式指定可选工作目录 cwd 与环境变量列表 env（"KEY=VALUE"），并发捕获 stdout/stderr。
+    public fun outputWith(
+        program: String,
+        args: Array<String>,
+        cwd: String?,
+        env: Array<String>?,
+        maxBytes: Int
+    ): Result<ProcessOutput, IoError> {
+        if (maxBytes < 0) {
+            return Err(IoError(IoErrorKind.InvalidInput, "Process.outputWith", null, "maxBytes must be non-negative", IoErrorReason.Unspecified))
+        }
+        if (textByteLength(program) == 0 || hasEmbeddedNul(program)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "Process.outputWith", null, "invalid program name", IoErrorReason.Unspecified))
+        }
+        var index = 0
+        while (index < args.size) {
+            if (hasEmbeddedNul(args[index])) {
+                return Err(IoError(IoErrorKind.InvalidInput, "Process.outputWith", null, "invalid process argument", IoErrorReason.Unspecified))
+            }
+            index = index + 1
+        }
+        if (cwd != null && hasEmbeddedNul(cwd)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "Process.outputWith", null, "invalid working directory", IoErrorReason.Unspecified))
+        }
+        if (env != null && !validateProcessEnv(env)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "Process.outputWith", null, "invalid environment entry", IoErrorReason.Unspecified))
+        }
+        val bytes = packProcessSpawn(program, args, cwd, env)
+        val handle = processOutputWith(bytes, maxBytes)
+        if (handle < 0L) {
+            return Err(processFailure(handle.toInt(), "Process.outputWith"))
+        }
+        val rawStatus = readProcessI32Le(handle, 0)
+        val stdoutLen = readProcessI32Le(handle, 4)
+        val stderrLen = readProcessI32Le(handle, 8)
+        val stdout = Array<UByte>(stdoutLen, { offset -> fileLoadedByte(handle, 12 + offset) })
+        val stderr = Array<UByte>(stderrLen, { offset -> fileLoadedByte(handle, 12 + stdoutLen + offset) })
+        fileRelease(handle)
+        return Ok(ProcessOutput(decodeExitStatus(rawStatus), stdout, stderr))
+    }
+}
+
+private fun validateProcessEnv(env: Array<String>): Boolean {
+    var index = 0
+    while (index < env.size) {
+        val length = textByteLength(env[index])
+        var pos = 0
+        var eqPos = -1
+        while (pos < length) {
+            val b = textByteAt(env[index], pos).toInt()
+            if (b == 0) { return false }
+            if (b == 61 && eqPos < 0) { eqPos = pos }
+            pos = pos + 1
+        }
+        if (eqPos <= 0) { return false }
+        index = index + 1
+    }
+    return true
+}
+
+private fun writeProcessI32Le(inout bytes: Array<UByte>, at: Int, value: Int): Unit {
+    var v = value
+    var shift = 0
+    while (shift < 4) {
+        val low = v % 256
+        val byteVal = if (low < 0) { low + 256 } else { low }
+        bytes[at + shift] = byteVal.toUByte()
+        v = (v - byteVal) / 256
+        shift = shift + 1
+    }
+}
+
+private fun appendCStr(inout bytes: Array<UByte>, cursor: Int, text: String): Int {
+    val length = textByteLength(text)
+    var pos = 0
+    while (pos < length) {
+        bytes[cursor + pos] = textByteAt(text, pos)
+        pos = pos + 1
+    }
+    return cursor + length + 1
+}
+
+private fun packProcessSpawn(
+    program: String,
+    args: Array<String>,
+    cwd: String?,
+    env: Array<String>?
+): Array<UByte> {
+    val hasCwd = if (cwd == null) { 0 } else { 1 }
+    val envc = if (env == null) { -1 } else { env.size }
+    var total = 12 + textByteLength(program) + 1
+    var index = 0
+    while (index < args.size) {
+        total = total + textByteLength(args[index]) + 1
+        index = index + 1
+    }
+    if (cwd != null) {
+        total = total + textByteLength(cwd) + 1
+    }
+    if (env != null) {
+        index = 0
+        while (index < env.size) {
+            total = total + textByteLength(env[index]) + 1
+            index = index + 1
+        }
+    }
+    var bytes = Array<UByte>(total, { offset -> 0u })
+    writeProcessI32Le(&bytes, 0, args.size + 1)
+    writeProcessI32Le(&bytes, 4, hasCwd)
+    writeProcessI32Le(&bytes, 8, envc)
+    var cursor = appendCStr(&bytes, 12, program)
+    index = 0
+    while (index < args.size) {
+        cursor = appendCStr(&bytes, cursor, args[index])
+        index = index + 1
+    }
+    if (cwd != null) {
+        cursor = appendCStr(&bytes, cursor, cwd)
+    }
+    if (env != null) {
+        index = 0
+        while (index < env.size) {
+            cursor = appendCStr(&bytes, cursor, env[index])
+            index = index + 1
+        }
+    }
+    return bytes
 }

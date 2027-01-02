@@ -87,6 +87,8 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
                     | FileOperation::SinkWrite
                     | FileOperation::ProcessStatus
                     | FileOperation::ProcessOutput
+                    | FileOperation::ProcessStatusWith
+                    | FileOperation::ProcessOutputWith
             )
         );
         // SPEC-1593：只有 `fileAdopt` 产出 `FileHandle`，只有 `fileClose` 消费它。
@@ -124,6 +126,7 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
             | FileOperation::ProcessInvocationName
             | FileOperation::ProcessCurrentDirectory
             | FileOperation::ProcessOutput
+            | FileOperation::ProcessOutputWith
             // STD-MAP：打开、长度与切片读取产出 Long（控制块/字节数/打包句柄）。
             | FileOperation::MappingOpen
             | FileOperation::MappingSize
