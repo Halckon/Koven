@@ -84,6 +84,12 @@ impl Checker<'_, '_> {
             return false;
         };
         let initializer_id = self.id(initializer);
+        #[cfg(test)]
+        let (scope, point) = (self.inputs.span, node.span());
+        #[cfg(test)]
+        let trace = |stage, accepted| {
+            super::super::route_gate_trace::x03_stage(scope, Some(point), stage, accepted)
+        };
         if self.inputs.typed.expression_falls_through(initializer_id) == Some(false) {
             // The initializer never establishes the binding or its result loan.
             return self.expression(initializer);
@@ -110,6 +116,8 @@ impl Checker<'_, '_> {
             let binding = self.inputs.exact_indexed_borrow_caller()?.caller_binding();
             (binding.initializer() == initializer_id).then_some(binding)
         });
+        #[cfg(test)]
+        trace("local-borrow-binding-found", fact.is_some());
         if let Some(fact) = fact.cloned() {
             return self.local_borrow_binding(fact, initializer);
         }
@@ -135,10 +143,15 @@ impl Checker<'_, '_> {
                             && symbol.symbol() == local.id()
                     })
             });
+        #[cfg(test)]
+        trace("local-symbol", symbol.is_some());
         let Some(symbol) = symbol else {
             return false;
         };
-        let Some(declared) = self.symbol_type(symbol) else {
+        let declared = self.symbol_type(symbol);
+        #[cfg(test)]
+        trace("local-declared-type", declared.is_some());
+        let Some(declared) = declared else {
             return false;
         };
         if super::super::elvis::storage_free_null_local(self.inputs, kind, declared, initializer) {
@@ -164,6 +177,8 @@ impl Checker<'_, '_> {
                 .expression_type(initializer)
                 .is_some_and(|ty| self.nothing(ty)))
             && (take || self.delivered(initializer));
+        #[cfg(test)]
+        trace("local-storage-and-delivery", supported);
         self.migrated |= supported
             && kind == VariableKind::Val
             && self.unused_owned_result_val(statement, symbol, name_span, initializer_id, declared);

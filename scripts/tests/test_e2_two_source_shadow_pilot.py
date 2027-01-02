@@ -1532,8 +1532,26 @@ class Pr463Review2P2RegressionContracts(unittest.TestCase):
             fake_bin.chmod(0o755)
             env_with_empty = {"PATH": os.environ.get("PATH", ""), "CARGO_PKG_AUTHORS": ""}
             env_without = {"PATH": os.environ.get("PATH", "")}
-            snap1 = self.pilot.build_probe_snapshot(executable=fake_bin, cwd=tmp_path, env=env_with_empty, inspect_dylibs=False)
-            snap2 = self.pilot.build_probe_snapshot(executable=fake_bin, cwd=tmp_path, env=env_without, inspect_dylibs=False)
+            # This contract isolates allowlisted environment identity, not host tool discovery.
+            from unittest import mock
+
+            toolchain = {
+                "llvm_prefix": None,
+                "llvm_config_path": "/fixture/llvm-config",
+                "llvm_config_version": "fixture LLVM",
+                "llvm_clang_path": "/fixture/clang",
+                "llvm_clang_version": "fixture clang",
+                "host_linker_driver_path": "/fixture/clang",
+                "host_linker_driver_version": "fixture clang",
+                "path_cc_path": "/fixture/cc",
+                "path_cc_version": "fixture cc",
+            }
+            with mock.patch.object(self.pilot, "resolve_toolchain_commands", return_value=toolchain) as discover:
+                snap1 = self.pilot.build_probe_snapshot(executable=fake_bin, cwd=tmp_path, env=env_with_empty, inspect_dylibs=False)
+                snap2 = self.pilot.build_probe_snapshot(executable=fake_bin, cwd=tmp_path, env=env_without, inspect_dylibs=False)
+            self.assertEqual(discover.call_args_list, [mock.call(env_with_empty), mock.call(env_without)])
+            self.assertEqual(snap1["toolchain"], toolchain)
+            self.assertEqual(snap2["toolchain"], toolchain)
             self.assertIn("CARGO_PKG_AUTHORS", snap1["allowlisted_env"])
             self.assertEqual(snap1["allowlisted_env"]["CARGO_PKG_AUTHORS"], "")
             self.assertNotIn("CARGO_PKG_AUTHORS", snap2["allowlisted_env"])
@@ -1541,6 +1559,7 @@ class Pr463Review2P2RegressionContracts(unittest.TestCase):
                 self.pilot.verify_probe_equivalence(snap1, snap2, host="Linux", config_id="cfg1")
             self.assertEqual(ctx.exception.kind, "environment_mismatch")
             self.assertIn("CARGO_PKG_AUTHORS", ctx.exception.detail)
+            self.assertEqual(ctx.exception.evidence["mismatched_fields"], ["allowlisted_env.CARGO_PKG_AUTHORS"])
 
     def test_r2_p2_5_list_only_markdown_summary_distinguishes_listed_from_executed(self):
         helper = AntiSkipExpectedFailureAndComparisonContracts()

@@ -1,5 +1,6 @@
 //! Exact original V1 p28 companion factory, not a synthesized route witness.
 use super::{UnitSource, observe};
+mod long_probe;
 use crate::ssa::model::{EntityId, LoanKind, Operation, Origin, ScalarConstant, TerminatorKind};
 use lang_frontend::{name_resolution::SymbolKind, parser::Item};
 

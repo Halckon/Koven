@@ -31,12 +31,38 @@ fn the_standard_sources_match_the_cli_unit() {
         .filter_map(|line| line.strip_prefix("const ")?.split_once("_PATH: &str = \""))
         .map(|(name, rest)| (name, rest.trim_end_matches("\";")))
         .collect();
+    // rustfmt 可以把 register 调用拆成多行；只识别真实装配函数内的 let 登记和 display 调用，
+    // 不把注释、字符串或其他辅助函数中的同名片段计入。
+    let append_body = cli
+        .split_once("fn append_demanded_standard_sources(")
+        .expect("CLI 标准源码装配函数")
+        .1
+        .split_once("\nfn ")
+        .expect("标准源码装配函数之后的辅助函数")
+        .0;
     let mut cli_order = Vec::new();
-    for line in cli.lines() {
-        if line.contains("append_builtin_display(") {
+    let mut lines = append_body.lines().map(str::trim);
+    while let Some(line) = lines.next() {
+        if line.starts_with("append_builtin_display(") {
             cli_order.push("koven/core/display.ko");
-        } else if let Some((_, rest)) = line.split_once("register(sources, descriptors.len(), ") {
-            let name = rest.split("_PATH").next().expect("常量名");
+        } else if let Some((binding, rest)) = line
+            .strip_prefix("let ")
+            .and_then(|line| line.split_once(" = register("))
+        {
+            assert!(
+                binding
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            );
+            let mut call = rest.to_owned();
+            while !call.ends_with(")?;") {
+                call.push_str(lines.next().expect("完整登记调用"));
+            }
+            let compact: String = call.split_whitespace().collect();
+            let rest = compact
+                .strip_prefix("sources,descriptors.len(),")
+                .expect("登记调用前两个实参");
+            let (name, _) = rest.split_once("_PATH,").expect("登记的常量名");
             let (_, path) = constants
                 .iter()
                 .find(|(n, _)| *n == name)

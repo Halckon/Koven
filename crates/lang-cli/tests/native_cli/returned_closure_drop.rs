@@ -25,6 +25,29 @@ fn a_returned_closure_keeps_its_resource_until_the_scope_ends() {
     );
 }
 
+/// CL05: the returned callable retains its capture while each invocation delivers a fresh owner.
+#[test]
+#[ignore = "CL05 returned callback fresh Resource result: exact dual-entry probe pending actual verification"]
+fn a_returned_closure_delivers_independent_fresh_resources() {
+    check(
+        r#"fun makeFresh(own r: Res): () -> Res = move { Res(r.id + 10) }
+fun consumeFresh(own result: Res): Unit { println("consume ${result.id}") }
+fun main(): Unit {
+    val f = makeFresh(Res(1))
+    val first = f()
+    val second = f()
+    println("first ${first.id}")
+    println("second ${second.id}")
+    consumeFresh(first)
+    println("between ${second.id}")
+    consumeFresh(second)
+    println("end")
+}
+"#,
+        b"first 11\nsecond 11\nconsume 11\ndrop 11\nbetween 11\nconsume 11\ndrop 11\nend\ndrop 1\n",
+    );
+}
+
 #[test]
 fn a_result_holding_a_closure_keeps_its_resource_until_the_scope_ends() {
     check(

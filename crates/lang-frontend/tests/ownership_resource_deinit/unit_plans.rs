@@ -3,7 +3,8 @@ use super::{NamedDrop, point_text};
 use lang_frontend::{
     lexer::lex,
     name_resolution::{
-        SourceUnitId, SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
+        CompilationUnitNames, SourceUnitId, SourceUnitInput, index_compilation_unit,
+        resolve_compilation_unit_names,
     },
     ownership_checking::{
         CompilationUnitOwnership, DropPoint, OwnershipDeferredReason, UnitDropPoint,
@@ -118,7 +119,7 @@ pub(super) fn inspected_plans(
 
 // Test invalid receiver consumption without constructing an executable cleanup plan.
 pub(super) fn consume_rejection_codes(text: &str) -> [Vec<String>; 2] {
-    inspect_unit_ownership(text, "resource-readonly.ko", |_, _, _, owned| {
+    inspect_unit_ownership(text, "resource-readonly.ko", |_, _, _, _, owned| {
         assert!(owned.drops().is_empty(), "invalid body published drops");
         owned
             .diagnostics()
@@ -136,7 +137,7 @@ pub(super) fn resource_lifetime_deferrals(
     inspect_unit_ownership(
         text,
         "resource-deferred.ko",
-        |sources, parsed, source_unit, owned| {
+        |sources, parsed, source_unit, _, owned| {
             assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
             let deferred = owned
                 .deferred()
@@ -229,7 +230,13 @@ pub(super) fn resource_lifetime_deferrals(
 fn inspect_unit_ownership<T>(
     text: &str,
     source_name: &str,
-    mut inspect: impl FnMut(&SourceMap, &ParsedFile, SourceUnitId, CompilationUnitOwnership) -> T,
+    mut inspect: impl FnMut(
+        &SourceMap,
+        &ParsedFile,
+        SourceUnitId,
+        &CompilationUnitNames,
+        CompilationUnitOwnership,
+    ) -> T,
 ) -> [T; 2] {
     let mut sources = SourceMap::new();
     let source = sources.add_source(source_name, text).unwrap();
@@ -264,7 +271,7 @@ fn inspect_unit_ownership<T>(
         let owned =
             check_compilation_unit_ownership(&sources, &inputs, &names, &type_env, &typed).unwrap();
         assert!(owned.is_compatible_with(&typed));
-        inspect(&sources, &parsed, entry.id(), owned)
+        inspect(&sources, &parsed, entry.id(), names.names(), owned)
     })
 }
 
@@ -381,3 +388,6 @@ fn readonly_deinit_rejection_keeps_exact_diagnostics_in_both_unit_entries() {
         }
     }
 }
+
+#[path = "unit_plans/gds011.rs"]
+mod gds011;

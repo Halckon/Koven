@@ -144,6 +144,7 @@ fn same_offset_cleanup_facts_obey_the_real_scoped_refine_predicate() {
             rotating: None,
             sources: &sources,
             parsed: file,
+            parsed_by_source: None,
             while_scopes: &Default::default(),
             source_unit: unit,
             names: &names,

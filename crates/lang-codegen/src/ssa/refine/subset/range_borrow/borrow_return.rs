@@ -174,15 +174,30 @@ impl Checker<'_, '_> {
             .arguments()
             .iter()
             .any(|m| m.mode() == ParameterMode::Inout)
-            || !matches!(
-                descriptor.target(),
-                UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
-            )
-            || !self
+        {
+            let accepted = self
                 .inputs
-                .source_plan
-                .call_site(self.inputs.source_token, id)
-                .is_some_and(|site| self.inputs.function_ids.contains_key(site.key()))
+                .exact_non_source_inout_borrow_call(id)
+                .is_some_and(|proof| proof.source_loan == source);
+            #[cfg(test)]
+            super::super::super::route_gate_trace::x03_stage(
+                self.inputs.span,
+                Some(node.span()),
+                "exact-caller-proof",
+                accepted,
+            );
+            if !accepted {
+                return false;
+            }
+        }
+        if !matches!(
+            descriptor.target(),
+            UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+        ) || !self
+            .inputs
+            .source_plan
+            .call_site(self.inputs.source_token, id)
+            .is_some_and(|site| self.inputs.function_ids.contains_key(site.key()))
         {
             return false;
         }
@@ -242,7 +257,17 @@ impl Checker<'_, '_> {
             }
         }
         let values: Vec<_> = arguments.iter().map(|a| a.value).collect();
-        self.arguments_with_nested_range(actual, &values, None, nested)
+        #[cfg(test)]
+        let point = node.span();
+        let accepted = self.arguments_with_nested_range(actual, &values, None, nested);
+        #[cfg(test)]
+        super::super::super::route_gate_trace::x03_stage(
+            self.inputs.span,
+            Some(point),
+            "borrow-result-arguments",
+            accepted,
+        );
+        accepted
     }
 
     pub(in crate::ssa::refine::subset) fn borrow_return_body(
