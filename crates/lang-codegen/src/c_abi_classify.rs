@@ -268,11 +268,33 @@ fn classify_c_fn_abi_with_registries(
         }
         if let Some(scalar) = nullable_scalar_from_ssa_kind(module, kind) {
             if is_exclusive_loan {
-                return Err(CAbiError::UnsupportedParameter {
-                    export_name: export_name.to_owned(),
-                    index,
-                    reason: "inout nullable scalar parameters are excluded from C ABI",
+                let val_index = next_physical_index;
+                let present_index = next_physical_index + 1;
+                next_physical_index += 2;
+                parameters.push(CParamPlan {
+                    logical_index: index,
+                    name: format!("arg{index}"),
+                    ty: Some(scalar),
+                    passing: CParamPassing::NullableScalarInOutPtr,
+                    extension: CArgExtension::None,
+                    physical_slots: vec![
+                        CPhysicalSlot {
+                            logical_index: index,
+                            physical_index: val_index,
+                            kind: CSlotKind::MutableScalarPtr(scalar),
+                            extension: CArgExtension::None,
+                        },
+                        CPhysicalSlot {
+                            logical_index: index,
+                            physical_index: present_index,
+                            kind: CSlotKind::MutableBoolPtr,
+                            extension: CArgExtension::None,
+                        },
+                    ],
+                    internal_shared_slot: true,
+                    ssa_type: Some(ty_id),
                 });
+                continue;
             }
             let physical_index = next_physical_index;
             next_physical_index += 1;
@@ -294,13 +316,6 @@ fn classify_c_fn_abi_with_registries(
             continue;
         }
         if let Some(inner_agg_ty) = nullable_aggregate_inner_from_ssa_kind(module, kind) {
-            if is_exclusive_loan {
-                return Err(CAbiError::UnsupportedParameter {
-                    export_name: export_name.to_owned(),
-                    index,
-                    reason: "inout nullable POD struct parameters are excluded from C ABI",
-                });
-            }
             let struct_index = match pods.register(module, inner_agg_ty) {
                 Ok(idx) => idx,
                 Err(Ok(err)) => return Err(err),
@@ -312,6 +327,35 @@ fn classify_c_fn_abi_with_registries(
                     });
                 }
             };
+            if is_exclusive_loan {
+                let val_index = next_physical_index;
+                let present_index = next_physical_index + 1;
+                next_physical_index += 2;
+                parameters.push(CParamPlan {
+                    logical_index: index,
+                    name: format!("arg{index}"),
+                    ty: None,
+                    passing: CParamPassing::NullablePodStructInOutPtr(struct_index),
+                    extension: CArgExtension::None,
+                    physical_slots: vec![
+                        CPhysicalSlot {
+                            logical_index: index,
+                            physical_index: val_index,
+                            kind: CSlotKind::MutableStructPtr(struct_index),
+                            extension: CArgExtension::None,
+                        },
+                        CPhysicalSlot {
+                            logical_index: index,
+                            physical_index: present_index,
+                            kind: CSlotKind::MutableBoolPtr,
+                            extension: CArgExtension::None,
+                        },
+                    ],
+                    internal_shared_slot: true,
+                    ssa_type: Some(ty_id),
+                });
+                continue;
+            }
             let physical_index = next_physical_index;
             next_physical_index += 1;
             parameters.push(CParamPlan {

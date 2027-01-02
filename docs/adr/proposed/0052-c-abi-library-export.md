@@ -316,3 +316,8 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
    - 同步 `.github/workflows/c-abi-linux-elf.yml` 修复（枚举 `--test c_library_*` 并断言每个目标均执行非零测试，消除此前 `--tests c_library_` 误按函数名过滤导致 13 个 v0.8 目标 `running 0 tests` 的问题）。
 4. **模块拆分（`bf7fe8a5c`）**：
    - 将 `c_abi_classify.rs` 中的可空与非空切片参数分类逻辑统一抽离至 `crates/lang-codegen/src/c_abi_classify_slice.rs`（151 行），`c_abi_classify.rs` 收敛至 **698 行**（由 837 行下降）。
+5. **支持 `inout T?` 与 `inout S?` 可空标量/POD 结构体参数（零前端变更）**：
+   - C 侧签名：`T *argN_val, bool *argN_present` / `S *argN_val, bool *argN_present`（`NullableScalarInOutPtr` / `NullablePodStructInOutPtr`）。
+   - 入口校验 `val` 与 `present` 均非空；`present == false` 时不解引用 `val` 直接写入零初始化 `null`；`present == true` 时读取并按需执行 `Boolean` `i8 != 0 -> i1` 规范化或 `Char` Unicode 校验（含嵌套 POD 字段）。
+   - 返回时按左到右顺序写回 `0/1` 至 `*present`，仅当输出 `present == true` 时写入 `*val`（为 `false` 时保持 `*val` 不变）。
+   - 新增 `crates/lang-codegen/src/llvm/adapter/c_library_lowering_inout_opt.rs` 与端到端测试 `crates/lang-cli/tests/c_library_v10_inout_nullable_cli.rs`（覆盖 C11/C++17 `-Wall -Wextra -Werror -Wpedantic`、`Boolean`/`Char`/`Point?`/`FlagChar?`、5 项 `SIGABRT` 中止探针与共享库导出白名单），并更新既有 `c_abi_v03_tests` / `c_abi_v04_tests` / `c_library_v04_nullable_pod_cli` 断言。

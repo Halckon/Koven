@@ -6,6 +6,8 @@ mod cb_helpers;
 mod cb_str_helpers;
 #[path = "c_library_lowering_helpers.rs"]
 mod helpers;
+#[path = "c_library_lowering_inout_opt.rs"]
+mod inout_opt_helpers;
 #[path = "c_library_lowering_inout_str.rs"]
 mod inout_str_helpers;
 #[path = "c_library_lowering_out.rs"]
@@ -169,6 +171,8 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     CParamPassing::StringView
                     | CParamPassing::NullableStringView
                     | CParamPassing::InOutStringBuffer
+                    | CParamPassing::NullableScalarInOutPtr
+                    | CParamPassing::NullablePodStructInOutPtr(_)
                     | CParamPassing::ScalarSliceView
                     | CParamPassing::NullableScalarSliceView
                     | CParamPassing::PodStructSliceView(_)
@@ -329,6 +333,45 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         )?;
                         call_args.push(arg);
                     }
+                    CParamPassing::NullableScalarInOutPtr => {
+                        let val_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper NullableScalarInOutPtr val parameter")
+                            .into_pointer_value();
+                        let present_ptr = wrapper
+                            .get_nth_param(phys_arg_idx + 1)
+                            .expect("wrapper NullableScalarInOutPtr present parameter")
+                            .into_pointer_value();
+                        phys_arg_idx += 2;
+                        let scalar = param.ty.ok_or_else(|| {
+                            LlvmAdapterError::Build(
+                                "missing scalar type for NullableScalarInOutPtr".into(),
+                            )
+                        })?;
+                        let ssa_ty = param.ssa_type.ok_or_else(|| {
+                            LlvmAdapterError::Build(
+                                "missing SSA type for NullableScalarInOutPtr".into(),
+                            )
+                        })?;
+                        let nullable_ty = self.type_map.basic_type(ssa_ty)?;
+                        let slot = param_slots[idx]
+                            .expect("NullableScalarInOutPtr always has an entry stack slot");
+                        let arg = self.lower_nullable_scalar_inout_param(
+                            &builder,
+                            wrapper,
+                            param,
+                            val_ptr,
+                            present_ptr,
+                            slot,
+                        )?;
+                        call_args.push(arg);
+                        inout_writebacks.push((
+                            val_ptr,
+                            slot,
+                            InOutWritebackKind::NullableScalar(nullable_ty, scalar, present_ptr),
+                            &param.name,
+                        ));
+                    }
                     CParamPassing::NullablePodStructPtr(struct_idx) => {
                         let raw_ptr = wrapper
                             .get_nth_param(phys_arg_idx)
@@ -344,6 +387,45 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                             (&export_plan.pod_structs, struct_idx),
                         )?;
                         call_args.push(arg);
+                    }
+                    CParamPassing::NullablePodStructInOutPtr(struct_idx) => {
+                        let val_ptr = wrapper
+                            .get_nth_param(phys_arg_idx)
+                            .expect("wrapper NullablePodStructInOutPtr val parameter")
+                            .into_pointer_value();
+                        let present_ptr = wrapper
+                            .get_nth_param(phys_arg_idx + 1)
+                            .expect("wrapper NullablePodStructInOutPtr present parameter")
+                            .into_pointer_value();
+                        phys_arg_idx += 2;
+                        let ssa_ty = param.ssa_type.ok_or_else(|| {
+                            LlvmAdapterError::Build(
+                                "missing SSA type for NullablePodStructInOutPtr".into(),
+                            )
+                        })?;
+                        let nullable_ty = self.type_map.basic_type(ssa_ty)?;
+                        let slot = param_slots[idx]
+                            .expect("NullablePodStructInOutPtr always has an entry stack slot");
+                        let arg = self.lower_nullable_pod_struct_inout_param(
+                            &builder,
+                            wrapper,
+                            param,
+                            val_ptr,
+                            present_ptr,
+                            slot,
+                            (&export_plan.pod_structs, struct_idx),
+                        )?;
+                        call_args.push(arg);
+                        inout_writebacks.push((
+                            val_ptr,
+                            slot,
+                            InOutWritebackKind::NullablePodStruct(
+                                nullable_ty,
+                                struct_idx,
+                                present_ptr,
+                            ),
+                            &param.name,
+                        ));
                     }
                     CParamPassing::StringView => {
                         let raw_ptr = wrapper

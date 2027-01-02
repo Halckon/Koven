@@ -93,10 +93,26 @@ impl CLibraryExportPlan {
     #[must_use]
     pub fn has_inout_pointer(&self) -> bool {
         self.exports.iter().any(|export| {
-            export
-                .parameters
-                .iter()
-                .any(|param| param.passing == CParamPassing::InOutPointer)
+            export.parameters.iter().any(|param| {
+                matches!(
+                    param.passing,
+                    CParamPassing::InOutPointer | CParamPassing::NullableScalarInOutPtr
+                )
+            })
+        })
+    }
+
+    /// Returns true if any exported signature contains an `inout` nullable scalar or POD parameter.
+    #[must_use]
+    pub fn has_nullable_inout_param(&self) -> bool {
+        self.exports.iter().any(|export| {
+            export.parameters.iter().any(|param| {
+                matches!(
+                    param.passing,
+                    CParamPassing::NullableScalarInOutPtr
+                        | CParamPassing::NullablePodStructInOutPtr(_)
+                )
+            })
         })
     }
 
@@ -175,6 +191,7 @@ impl CLibraryExportPlan {
                         CParamPassing::PodStructConstPtr(idx)
                             | CParamPassing::PodStructInOutPtr(idx)
                             | CParamPassing::NullablePodStructPtr(idx)
+                            | CParamPassing::NullablePodStructInOutPtr(idx)
                             | CParamPassing::PodStructSliceView(idx)
                             | CParamPassing::NullablePodStructSliceView(idx)
                             if self.pod_structs[idx].has_char_field(&self.pod_structs)
@@ -287,6 +304,7 @@ impl CLibraryExportPlan {
     #[must_use]
     pub fn needs_runtime_abort(&self) -> bool {
         self.has_inout_pointer()
+            || self.has_nullable_inout_param()
             || self.has_string_view()
             || self.has_nullable_string_view()
             || self.has_inout_string()
@@ -334,6 +352,7 @@ impl CLibraryExportPlan {
         self.pod_structs
             .iter()
             .any(|pod| pod.has_bool_field(&self.pod_structs))
+            || self.has_nullable_inout_param()
             || self.has_nullable_string_view()
             || self.has_nullable_scalar_slice_view()
             || self.has_nullable_pod_slice_view()

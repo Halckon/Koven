@@ -23,7 +23,9 @@ use super::c_scalar_basic_type;
 
 pub(super) enum InOutWritebackKind<'ctx> {
     Scalar(CScalarType),
+    NullableScalar(BasicTypeEnum<'ctx>, CScalarType, PointerValue<'ctx>),
     PodStruct(BasicTypeEnum<'ctx>, usize),
+    NullablePodStruct(BasicTypeEnum<'ctx>, usize, PointerValue<'ctx>),
     OpaqueHandle,
 }
 
@@ -143,6 +145,29 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     let ptr_ty = self.context.ptr_type(AddressSpace::default());
                     let updated = builder.build_load(ptr_ty, slot, &format!("{name}_out"))?;
                     builder.build_store(c_ptr, updated)?;
+                }
+                InOutWritebackKind::NullableScalar(nullable_ty, scalar, present_ptr) => {
+                    self.emit_nullable_scalar_inout_writeback(
+                        builder,
+                        c_ptr,
+                        present_ptr,
+                        slot,
+                        nullable_ty,
+                        scalar,
+                        name,
+                    )?;
+                }
+                InOutWritebackKind::NullablePodStruct(nullable_ty, struct_idx, present_ptr) => {
+                    self.emit_nullable_pod_inout_writeback(
+                        builder,
+                        pod_structs,
+                        c_ptr,
+                        present_ptr,
+                        slot,
+                        nullable_ty,
+                        struct_idx,
+                        name,
+                    )?;
                 }
             }
         }

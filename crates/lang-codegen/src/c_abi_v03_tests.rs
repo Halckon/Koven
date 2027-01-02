@@ -154,16 +154,27 @@ fn classifier_rejects_exclusive_inout_nullable_scalar() {
         .expect("term");
     }
 
-    let err = plan_c_library_exports(
+    let plan = plan_c_library_exports(
         CTarget::X86_64LinuxGnu,
         module,
         &[CExportSpec::same_name("bad_inout_opt")],
     )
-    .expect_err("exclusive inout nullable scalar should be rejected");
-    assert!(matches!(
-        err,
-        CAbiError::UnsupportedParameter { index: 0, .. }
-    ));
+    .expect("exclusive inout nullable scalar should be accepted in v1.0");
+    assert!(plan.uses_bool());
+    assert!(plan.has_nullable_inout_param());
+    assert!(plan.needs_runtime_abort());
+    let export = &plan.exports[0];
+    assert_eq!(
+        export.parameters[0].passing,
+        CParamPassing::NullableScalarInOutPtr
+    );
+    assert_eq!(export.parameters[0].ty, Some(CScalarType::Int32));
+    assert!(export.parameters[0].internal_shared_slot);
+    let header = plan.render_c_header("KOVEN_V10_INOUT_OPT_H");
+    assert!(
+        header.contains("KOVEN_API void bad_inout_opt(int32_t *arg0_val, bool *arg0_present);"),
+        "{header}"
+    );
 }
 
 #[test]

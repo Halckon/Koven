@@ -274,6 +274,8 @@ pub enum CParamPassing {
     InOutPointer,
     /// Passed by nullable read-only pointer (`const T *argN`, `NULL` = `null`) for `x: T?`.
     NullableScalarPtr,
+    /// Exclusive non-null pointer pair (`T *argN_val, bool *argN_present`) for `inout x: T?`.
+    NullableScalarInOutPtr,
     /// Read-only UTF-8 byte slice (`const uint8_t *argN_ptr, size_t argN_len`) for `s: String`.
     StringView,
     /// Nullable read-only UTF-8 byte slice (`const uint8_t *argN_ptr, size_t argN_len, bool argN_present`) for `s: String?`.
@@ -290,6 +292,8 @@ pub enum CParamPassing {
     PodStructInOutPtr(usize),
     /// Nullable read-only pointer to POD struct (`const S *argN`, `NULL` = `null`) for `x: S?`.
     NullablePodStructPtr(usize),
+    /// Exclusive non-null pointer pair (`S *argN_val, bool *argN_present`) for `inout x: S?`.
+    NullablePodStructInOutPtr(usize),
     /// Read-only POD struct sequence view (`const S *argN_ptr, size_t argN_len`) for `List<S>` / `Array<S>`.
     PodStructSliceView(usize),
     /// Nullable read-only POD struct sequence view (`const S *argN_ptr, size_t argN_len, bool argN_present`) for `List<S>?` / `Array<S>?`.
@@ -311,6 +315,8 @@ pub enum CSlotKind {
     Scalar(CScalarType),
     /// Non-null mutable pointer to scalar (`T *`).
     MutableScalarPtr(CScalarType),
+    /// Non-null mutable pointer to boolean presence flag (`bool *`).
+    MutableBoolPtr,
     /// Nullable read-only pointer to scalar (`const T *`).
     ConstScalarPtr(CScalarType),
     /// Non-null read-only pointer to POD struct (`const S *`).

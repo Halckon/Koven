@@ -57,6 +57,34 @@ fn fresh_c_slice_names(
     }
 }
 
+fn fresh_c_nullable_inout_names(
+    stem: &str,
+    typedef_names: &BTreeSet<&str>,
+    used: &mut BTreeSet<String>,
+) -> (String, String) {
+    let mut suffix = 0usize;
+    loop {
+        let (val_name, present_name) = if suffix == 0 {
+            (format!("{stem}_val"), format!("{stem}_present"))
+        } else {
+            (
+                format!("{stem}_p{suffix}_val"),
+                format!("{stem}_p{suffix}_present"),
+            )
+        };
+        if !typedef_names.contains(val_name.as_str())
+            && !typedef_names.contains(present_name.as_str())
+            && !used.contains(&val_name)
+            && !used.contains(&present_name)
+        {
+            used.insert(val_name.clone());
+            used.insert(present_name.clone());
+            return (val_name, present_name);
+        }
+        suffix += 1;
+    }
+}
+
 fn fresh_c_inout_string_names(
     stem: &str,
     typedef_names: &BTreeSet<&str>,
@@ -146,6 +174,24 @@ impl CFnAbiPlan {
                         notes.push(format!("{} nullable", param.name));
                     }
                 }
+                CParamPassing::NullableScalarInOutPtr => {
+                    if param.ty == Some(super::CScalarType::Char) {
+                        notes.push(format!(
+                            "{} non-null inout nullable Unicode scalar (val/present non-null)",
+                            param.name
+                        ));
+                    } else if param.ty == Some(super::CScalarType::Bool) {
+                        notes.push(format!(
+                            "{} non-null inout nullable (val/present non-null, bool-normalized)",
+                            param.name
+                        ));
+                    } else {
+                        notes.push(format!(
+                            "{} non-null inout nullable (val/present non-null)",
+                            param.name
+                        ));
+                    }
+                }
                 CParamPassing::StringView => {
                     notes.push(format!("{} UTF-8 view (NULL+0 allowed)", param.name));
                 }
@@ -208,6 +254,14 @@ impl CFnAbiPlan {
                     let s = &pod_structs[idx];
                     let tag = pod_contract_tag(pod_structs, idx);
                     notes.push(format!("{} nullable {}*{tag}", param.name, s.name));
+                }
+                CParamPassing::NullablePodStructInOutPtr(idx) => {
+                    let s = &pod_structs[idx];
+                    let tag = pod_contract_tag(pod_structs, idx);
+                    notes.push(format!(
+                        "{} non-null inout nullable {}* (val/present non-null{tag})",
+                        param.name, s.name
+                    ));
                 }
                 CParamPassing::PodStructSliceView(idx) => {
                     let s = &pod_structs[idx];
@@ -457,6 +511,14 @@ impl CFnAbiPlan {
                         param.ty.expect("nullable scalar param").c_type_name()
                     )
                 }
+                CParamPassing::NullableScalarInOutPtr => {
+                    let (val_name, present_name) =
+                        fresh_c_nullable_inout_names(&param.name, &typedef_names, &mut used_names);
+                    format!(
+                        "{} *{val_name}, bool *{present_name}",
+                        param.ty.expect("nullable scalar inout param").c_type_name()
+                    )
+                }
                 CParamPassing::StringView => {
                     let (ptr_name, len_name) =
                         fresh_c_slice_names(&param.name, &typedef_names, &mut used_names);
@@ -506,6 +568,14 @@ impl CFnAbiPlan {
                 CParamPassing::PodStructInOutPtr(idx) => {
                     let name = fresh_c_param_name(&param.name, &typedef_names, &mut used_names);
                     format!("{} *{name}", pod_structs[idx].name)
+                }
+                CParamPassing::NullablePodStructInOutPtr(idx) => {
+                    let (val_name, present_name) =
+                        fresh_c_nullable_inout_names(&param.name, &typedef_names, &mut used_names);
+                    format!(
+                        "{} *{val_name}, bool *{present_name}",
+                        pod_structs[idx].name
+                    )
                 }
                 CParamPassing::PodStructSliceView(idx) => {
                     let (ptr_name, len_name) =
