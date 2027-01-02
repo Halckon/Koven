@@ -44,7 +44,7 @@
 | # | 缺陷（实测） | 修正 |
 |---|---|---|
 | F1 | 捕获管道用 `pipe()` 建立，不带 close-on-exec：另一线程在捕获期间启动的子进程继承管道端，持有写端时捕获方等不到 EOF。三个线程循环运行 `sleep 1` 时，1500 次快速捕获中有 1 次等满约 1 秒 | 新内部 helper `koven.system.cloexec_pipe`：Linux `pipe2(O_CLOEXEC)`；macOS 持进程级锁 `koven.system.spawn_lock` 建管道并 `fcntl(F_SETFD, FD_CLOEXEC)`，Koven 的每次启动经 `koven.system.spawnp` 持同一把锁，`fcntl` 失败时关闭两端并返回其 errno；`dup2` 到子进程 1／2 的描述符不带该标志，照常继承 |
-| F2 | `stdin.withRawMode` 的 block 内调用 `exitProcess` 或发生 abort 时，终端停留在原始模式（PTY 实测 `-icanon -echo`），abort 报告也以原始模式输出 | 原始模式改按进程计数：进程级自旋锁 `koven.stream.raw_lock` 保护深度、静态保存区（从不释放）与登记标志；第一个进入的作用域（不论线程）保存设置、先登记再切换，最后一个结束的作用域写回，写回成功后才清除登记，失败保留登记。`koven.stream.raw_emergency_restore` 取同一把锁写回保存区后不再释放，此后其他线程无法再切换终端，结束前的最后一次终端变更必然是写回；`exitProcess` 在 `_exit` 前、abort 报告在写出前（线程模块在取得 abort 轮次后）调用 |
+| F2 | `stdin.withRawMode` 的 block 内调用 `exitProcess` 或发生 abort 时，终端停留在原始模式（PTY 实测 `-icanon -echo`），abort 报告也以原始模式输出 | 原始模式改按进程计数：进程级自旋锁 `koven.stream.raw_lock` 保护深度、静态保存区（从不释放）与登记标志；第一个进入的作用域（不论线程）保存设置、先登记再切换，最后一个结束的作用域写回，写回成功后才清除登记，失败保留登记。`koven.stream.raw_emergency_restore` 在同一把锁内置一次性终止标志 `koven.stream.raw_final`，首次置位时写回保存区，然后释放锁；此后进入返回失败（Other）、不再切换终端，恢复不再写回，结束前的最后一次终端变更必然是写回，后续 abort 报告照常取锁与排队；`exitProcess` 在 `_exit` 前、abort 报告在写出前（线程模块在取得 abort 轮次后）调用 |
 | F3 | 指定 cwd 而目录不存在时，错误描述为 `"program not found"`，宿主对二者报同一个 ENOENT | `statusWith`／`outputWith` 指定 cwd 时描述改为 `"program or working directory not found"`；kind 与 reason 不变 |
 
 ## 私审修正（head `227e3661`）
@@ -59,8 +59,15 @@
 
 | # | 复审意见 | 处理 |
 |---|---|---|
-| P1 | 紧急写回不持同一把锁，其他线程仍可继续切换，写回与随后的切换交错时进程结束时终端仍在原始模式 | 紧急写回取 `koven.stream.raw_lock` 后写回并一直持锁，进入与恢复的全部终端调用都在锁内；锁内没有 Koven 代码，不会自锁 |
+| P1 | 紧急写回不持同一把锁，其他线程仍可继续切换，写回与随后的切换交错时进程结束时终端仍在原始模式 | 紧急写回取 `koven.stream.raw_lock` 后写回，进入与恢复的全部终端调用都在锁内（第三轮起改为一次性终止标志，见下表） |
 | P2 | 缺「切换过程中退出」的回归；macOS 建管道与启动的互斥未直接验证 | 新增 PTY 测试：另一线程不停进入与退出原始模式时主线程 `exitProcess(7)`，两种入口各 25 轮，终端都已写回；把紧急写回的取锁临时去掉时第 5 轮即留在原始模式。新增 IR 结构测试 `sync_tests.rs`：终端调用都在锁内、紧急写回先取锁且不释放、Linux 管道用 `pipe2(O_CLOEXEC)`、macOS 建管道与 `posix_spawnp` 都在 `spawn_lock` 内（macOS 上运行） |
+
+第三轮复审（head `fc72d9fb`）：
+
+| # | 复审意见 | 处理 |
+|---|---|---|
+| P1 | 紧急写回取锁后永不释放，与 SPEC-1337 的多线程 abort 排队冲突：首个报告交棒后停住仍持锁，第二个报告取不到锁，进程可能永不终止；无报告与有报告 abort 的取锁顺序也不同 | 改为一次性终止状态：锁内置 `raw_final` 并写回后释放锁，进入与恢复持锁先查该标志；无报告 abort 改为与有报告 abort 同序（先取 abort 轮次，再写回，再结束） |
+| 回归 | 补双线程 abort | PTY 测试：原始模式作用域内两个线程同时 abort、另一线程不停切换，两种入口各 15 轮都以 SIGABRT 结束、终端已写回；把锁恢复为永不释放时第 0 轮即卡住 20 秒超时。IR 测试核对有报告与无报告 abort 都是「取轮次 → 写回 → 结束」 |
 
 ## 实现
 
@@ -78,7 +85,8 @@
 | 另一线程的捕获子进程已就绪、尚未放行时，主线程启动的子进程经 `/dev/fd` 列出自身 3 号以上的管道 | 为空（去掉 close-on-exec 时列出 4 个）；放行后对方照常读到 4 字节 | `capture_pipes_are_not_inherited_by_a_concurrent_child_in_both_entries`（Linux、macOS） |
 | PTY 上主线程作用域内另一线程再进入并返回，或在作用域内 `exitProcess(5)` | 退出码 2／5，三组标志与进入前一致 | `raw_mode_scopes_across_threads_restore_once_in_both_entries` |
 | PTY 上另一线程不停切换原始模式时主线程退出，两种入口各 25 轮 | 退出码 7，三组标志与进入前一致 | `exiting_while_another_thread_switches_raw_mode_leaves_the_terminal_restored_in_both_entries` |
-| 同步合同的 IR 结构 | 见上表 P2 | `cargo test -p lang-codegen --lib sync_tests` |
+| 原始模式作用域内两个线程同时 abort、另一线程不停切换，两种入口各 15 轮 | SIGABRT 结束、不卡住，三组标志与进入前一致 | `two_threads_aborting_in_raw_mode_terminate_and_restore_in_both_entries` |
+| 同步合同的 IR 结构 | 终端调用在锁内且在终止标志检查之后；紧急写回锁内置标志再写回；两种 abort 先取轮次；管道与启动的互斥 | `cargo test -p lang-codegen --lib sync_tests` |
 | PTY 上 block 内 `exitProcess(3)` 与 abort | 退出码 3／SIGABRT，`c_lflag`、`c_iflag`、`c_oflag` 与进入前一致，abort 报告完整 | `raw_mode_is_restored_when_the_block_exits_or_aborts_in_both_entries` |
 | 指定不存在的 cwd | NotFound，描述 `program or working directory not found` | `process_with_cwd_and_env_runs_and_validates_in_both_entries` |
 | #1052 既有 17 个 sys／终端测试 | 不变通过 | `sys_process`、`io_terminal_size`、`sys_invocation` |

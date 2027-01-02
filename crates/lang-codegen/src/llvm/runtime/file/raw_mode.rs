@@ -12,14 +12,15 @@
 //! - `i32 koven.stream.raw_restore(i32 fd, i64 token)`：持锁；深度大于 1 时只减一；最后一层
 //!   `tcsetattr(TCSANOW, 保存区)`，成功后才清除登记，失败保留登记（进程结束前仍会重试写回），
 //!   深度都归零。成功返回 0，失败返回 `classify(errno)`。
-//! - `void koven.stream.raw_emergency_restore()`：进程结束前取同一把锁，登记非空时
-//!   `tcsetattr(0, TCSANOW, 保存区)`，然后**不再释放锁**。`exitProcess` 的 `_exit` 之前与 abort 报告
-//!   写出之前调用它。所有终端切换都在锁内，取锁时其他线程的进入或恢复要么已完成、要么尚未开始，
-//!   之后再也拿不到锁，所以进程结束前对终端的最后一次变更必然是这次写回；其他线程随后在锁上
-//!   等待，直到本线程 `_exit` 或 abort 结束进程。
+//! - `void koven.stream.raw_emergency_restore()`：进程结束前调用（`exitProcess` 的 `_exit` 之前、
+//!   abort 报告写出之前）。持锁把一次性的终止标志 [`RAW_FINAL`] 置 1；首次置位时登记非空就
+//!   `tcsetattr(0, TCSANOW, 保存区)`，然后释放锁。此后 `raw_enter` 持锁看到终止标志即返回失败、
+//!   不切换终端，`raw_restore` 不再写回（终端已恢复），所以进程结束前对终端的最后一次变更是这次
+//!   写回；锁只在几个宿主调用期间持有，后续 abort 报告照常取锁、排队并结束进程。
 //!
-//! 锁内只有宿主终端调用、没有 Koven 代码，持锁期间不会发生 abort 或 `exitProcess`，紧急写回不会
-//! 在本线程已持锁时自锁。标准库只对 fd 0 使用这些 helper，紧急写回固定针对 fd 0。
+//! 锁内只有宿主终端调用、没有 Koven 代码，持锁期间不会发生 abort 或 `exitProcess`。线程模块的
+//! abort（有报告与无报告）都先取 abort 轮次再调用紧急写回，取锁顺序一致。
+//! 标准库只对 fd 0 使用这些 helper，紧急写回固定针对 fd 0。
 
 use inkwell::{AtomicOrdering, values::PointerValue};
 
@@ -32,6 +33,9 @@ const RAW_LOCK: &str = "koven.stream.raw_lock";
 const RAW_DEPTH: &str = "koven.stream.raw_depth";
 const RAW_ACTIVE: &str = "koven.stream.raw_active";
 const RAW_SAVED: &str = "koven.stream.raw_saved";
+const RAW_FINAL: &str = "koven.stream.raw_final";
+/// 进程已开始结束：不再切换终端。Koven 侧按 Other 处理。
+const TERMINATING: i32 = -5;
 /// 进程结束前恢复终端的 helper；abort 报告在文件 runtime 之前定义，先按此名声明。
 pub(crate) const RAW_EMERGENCY_RESTORE: &str = "koven.stream.raw_emergency_restore";
 
@@ -74,6 +78,7 @@ impl<'ctx> Natives<'ctx> {
         let (lock, unlock) = self.define_spin_lock(llvm, RAW_LOCK)?;
         let depth = self.zeroed_i32_global(llvm, RAW_DEPTH);
         let active = self.zeroed_i32_global(llvm, RAW_ACTIVE);
+        let terminating = self.zeroed_i32_global(llvm, RAW_FINAL);
         let saved = self.raw_saved(llvm);
         let function = self.function(
             llvm,
@@ -108,6 +113,23 @@ impl<'ctx> Natives<'ctx> {
             .set_alignment(TERMIOS_ALIGN)
             .map_err(|error| LlvmAdapterError::Build(error.to_string()))?;
         b.build_call(lock, &[], "")?;
+        let finished = b
+            .build_load(int, terminating, "terminating")?
+            .into_int_value();
+        let live = block("live");
+        let refused = block("refused");
+        b.build_conditional_branch(
+            b.build_int_compare(IntPredicate::NE, finished, int.const_zero(), "ending")?,
+            refused,
+            live,
+        )?;
+
+        // 进程已开始结束：不再切换终端。
+        b.position_at_end(refused);
+        b.build_call(unlock, &[], "")?;
+        self.return_status(b, self.constant(TERMINATING))?;
+
+        b.position_at_end(live);
         let levels = b.build_load(int, depth, "depth")?.into_int_value();
         let inside = b.build_int_compare(IntPredicate::SGT, levels, int.const_zero(), "inside")?;
         b.build_conditional_branch(inside, nested, first)?;
@@ -222,6 +244,7 @@ impl<'ctx> Natives<'ctx> {
         let (lock, unlock) = self.define_spin_lock(llvm, RAW_LOCK)?;
         let depth = self.zeroed_i32_global(llvm, RAW_DEPTH);
         let active = self.zeroed_i32_global(llvm, RAW_ACTIVE);
+        let terminating = self.zeroed_i32_global(llvm, RAW_FINAL);
         let saved = self.raw_saved(llvm);
         let function = self.function(
             llvm,
@@ -252,6 +275,18 @@ impl<'ctx> Natives<'ctx> {
 
         b.position_at_end(locked);
         b.build_call(lock, &[], "")?;
+        let finished = b
+            .build_load(int, terminating, "terminating")?
+            .into_int_value();
+        let live = block("live");
+        b.build_conditional_branch(
+            b.build_int_compare(IntPredicate::NE, finished, int.const_zero(), "ending")?,
+            unbalanced,
+            live,
+        )?;
+
+        // 进程已开始结束时终端已写回，这里不再写（`unbalanced` 只释放锁并返回 0）。
+        b.position_at_end(live);
         let levels = b.build_load(int, depth, "depth")?.into_int_value();
         let one = int.const_int(1, false);
         let outer = b.build_int_compare(IntPredicate::SGT, levels, one, "outer_scopes")?;
@@ -303,8 +338,8 @@ impl<'ctx> Natives<'ctx> {
         Ok(function)
     }
 
-    /// `void koven.stream.raw_emergency_restore()`：进程即将结束时取锁、写回登记的原始设置并一直
-    /// 持锁；不报告失败。abort 报告可能已先声明同名函数，此处补上函数体。
+    /// `void koven.stream.raw_emergency_restore()`：进程即将结束时持锁置一次性终止标志，首次置位时
+    /// 写回登记的原始设置，然后释放锁；不报告失败。abort 报告可能已先声明同名函数，此处补上函数体。
     pub(super) fn define_stream_raw_emergency_restore(
         &self,
         llvm: &LlvmModule<'ctx>,
@@ -312,8 +347,9 @@ impl<'ctx> Natives<'ctx> {
         let int = self.int;
         let void = self.context.void_type();
         let tcsetattr = self.tcsetattr(llvm)?;
-        let (lock, _) = self.define_spin_lock(llvm, RAW_LOCK)?;
+        let (lock, unlock) = self.define_spin_lock(llvm, RAW_LOCK)?;
         let active = self.zeroed_i32_global(llvm, RAW_ACTIVE);
+        let terminating = self.zeroed_i32_global(llvm, RAW_FINAL);
         let saved = self.raw_saved(llvm);
         let function = llvm.get_function(RAW_EMERGENCY_RESTORE).unwrap_or_else(|| {
             llvm.add_function(
@@ -326,16 +362,30 @@ impl<'ctx> Natives<'ctx> {
             return Ok(function);
         }
         let b = &self.context.create_builder();
-        let entry = self.context.append_basic_block(function, "entry");
-        let restore = self.context.append_basic_block(function, "restore");
-        let done = self.context.append_basic_block(function, "done");
+        let block = |name| self.context.append_basic_block(function, name);
+        let entry = block("entry");
+        let first = block("first");
+        let restore = block("restore");
+        let done = block("done");
         b.position_at_end(entry);
-        // 取锁后不释放：此后任何线程都不能再切换终端。
         b.build_call(lock, &[], "")?;
+        let finished = b
+            .build_load(int, terminating, "terminating")?
+            .into_int_value();
+        b.build_conditional_branch(
+            b.build_int_compare(IntPredicate::NE, finished, int.const_zero(), "already")?,
+            done,
+            first,
+        )?;
+
+        // 第一次：置终止标志，此后锁内不再有人切换终端。
+        b.position_at_end(first);
+        b.build_store(terminating, int.const_int(1, false))?;
         let registered = self.atomic_load_i32(b, active, AtomicOrdering::Acquire, "registered")?;
         let cooked =
             b.build_int_compare(IntPredicate::EQ, registered, int.const_zero(), "cooked")?;
         b.build_conditional_branch(cooked, done, restore)?;
+
         b.position_at_end(restore);
         self.call(
             b,
@@ -348,7 +398,9 @@ impl<'ctx> Natives<'ctx> {
             "tcsetattr_emergency",
         )?;
         b.build_unconditional_branch(done)?;
+
         b.position_at_end(done);
+        b.build_call(unlock, &[], "")?;
         b.build_return(None)?;
         Ok(function)
     }

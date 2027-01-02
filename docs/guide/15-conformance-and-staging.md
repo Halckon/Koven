@@ -702,4 +702,4 @@ v0.109 继承 v0.108，不新增语法、关键字、诊断码与 IoErrorKind ca
 v0.110 继承 v0.109，不新增语法、关键字、诊断码与 IoErrorKind case，补录已随标准库并入的两项系统能力并修正其资源与恢复缺口（[SPEC-1601](../archive/specs/1601-process-and-terminal-contract.md)）：
 
 - **子进程**：在 `koven.system` 增加[子进程](13-program-runtime-standard-library.md#子进程-process) `Process.status`、`output`、`statusWith`、`outputWith` 与 `ExitStatus`、`ProcessOutput`。Phase 2 按可信标准源定型，与 `getenv` 同源按需加载；Phase 4/5 以 posix_spawnp 启动、poll 同时排空两条捕获管道，管道两端带 close-on-exec（macOS 建管道与启动子进程互斥）。向子进程写入标准输入、流式句柄、超时、终止与进程组不在本版。
-- **终端尺寸与原始模式**：在 `koven.io` 增加 `TerminalSize`、三条标准流的 `terminalSize()` 与[作用域原始模式](13-program-runtime-standard-library.md#标准流信息与环境变量) `stdin.withRawMode`。Phase 4/5 以 TIOCGWINSZ 与 tcgetattr／cfmakeraw／tcsetattr 实现；runtime 以进程级锁、计数与静态保存区管理作用域，`exitProcess` 与 abort 报告前取同一把锁写回并不再释放。外部信号时的恢复、带超时读取、尺寸变化通知与逐项终端标志不在本版。
+- **终端尺寸与原始模式**：在 `koven.io` 增加 `TerminalSize`、三条标准流的 `terminalSize()` 与[作用域原始模式](13-program-runtime-standard-library.md#标准流信息与环境变量) `stdin.withRawMode`。Phase 4/5 以 TIOCGWINSZ 与 tcgetattr／cfmakeraw／tcsetattr 实现；runtime 以进程级锁、计数与静态保存区管理作用域，`exitProcess` 与 abort 报告前在同一把锁内置一次性终止标志并写回，此后不再切换终端。外部信号时的恢复、带超时读取、尺寸变化通知与逐项终端标志不在本版。

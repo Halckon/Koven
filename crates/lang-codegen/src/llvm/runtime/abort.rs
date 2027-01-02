@@ -394,17 +394,24 @@ pub(in crate::llvm::runtime) fn emit_unreported_abort<'ctx>(
     llvm: &LlvmModule<'ctx>,
     builder: &Builder<'ctx>,
 ) -> Result<(), LlvmAdapterError> {
+    // 与有报告的 abort 同序：先取 abort 轮次（线程模块），再写回终端，最后结束。
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    if let Some(restore) = llvm.get_function(super::file::RAW_EMERGENCY_RESTORE) {
-        call(builder, restore, &[])?;
-    }
+    let restore = llvm.get_function(super::file::RAW_EMERGENCY_RESTORE);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let restore: Option<FunctionValue<'ctx>> = None;
     if let (Some(begin), Some(end)) = (
         llvm.get_function(turns::BEGIN),
         llvm.get_function(turns::END),
     ) {
         call(builder, begin, &[])?;
+        if let Some(restore) = restore {
+            call(builder, restore, &[])?;
+        }
         call(builder, end, &[])?;
     } else {
+        if let Some(restore) = restore {
+            call(builder, restore, &[])?;
+        }
         let abort = declare(llvm, "abort", context.void_type().fn_type(&[], false))?;
         call(builder, abort, &[])?;
     }

@@ -516,3 +516,107 @@ fn exiting_while_another_thread_switches_raw_mode_leaves_the_terminal_restored_i
         }
     }
 }
+
+const RAW_MODE_DOUBLE_ABORT_PROGRAM: &str = r#"
+import koven.io.stdin
+import koven.concurrent.thread
+import koven.time.sleep
+import koven.time.milliseconds
+
+fun fail(label: String): Int {
+    sleep(5.milliseconds)
+    error("abort from " + label)
+}
+
+fun toggle(): Int {
+    var rounds = 0
+    while (true) {
+        val scope = stdin.withRawMode({ rounds })
+        when (scope) {
+            is Ok -> rounds = rounds + 1
+            is Err -> return rounds
+        }
+    }
+    return rounds
+}
+
+fun both(): Int {
+    val toggler = thread(move { toggle() })
+    val first = thread(move { fail("first") })
+    val second = thread(move { fail("second") })
+    return first.join() + second.join() + toggler.join()
+}
+
+fun main(): Unit {
+    val outcome = stdin.withRawMode({ both() })
+    println("unreachable")
+}
+"#;
+
+/// 两个线程在原始模式作用域内同时 abort，另一线程还在不停切换原始模式：报告按轮次排队，进程
+/// 以 SIGABRT 结束（不卡在终端锁上），终端已写回。重复多次以覆盖不同交错。
+#[test]
+fn two_threads_aborting_in_raw_mode_terminate_and_restore_in_both_entries() {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::ExitStatusExt;
+    use std::time::{Duration, Instant};
+
+    let directory = TestDirectory::create();
+    let entries = build_both_entries(&directory, RAW_MODE_DOUBLE_ABORT_PROGRAM);
+    for (label, executable) in &entries {
+        for round in 0..15 {
+            let (_master, slave) = open_pty(24, 80);
+            let before = get_termios(slave.as_raw_fd());
+            let mut child = Command::new(executable)
+                .stdin(Stdio::from(fs::File::from(slave.try_clone().unwrap())))
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let start = Instant::now();
+            let status = loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    break status;
+                }
+                if start.elapsed() > Duration::from_secs(20) {
+                    child.kill().unwrap();
+                    let _ = child.wait();
+                    panic!("{label} round {round}: process did not terminate");
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            let mut stderr = String::new();
+            child
+                .stderr
+                .take()
+                .unwrap()
+                .read_to_string(&mut stderr)
+                .unwrap();
+            assert_eq!(
+                status.signal(),
+                Some(libc::SIGABRT),
+                "{label} round {round}: {stderr}"
+            );
+            assert!(
+                stderr.contains("abort: abort from "),
+                "{label} round {round}: {stderr}"
+            );
+            let after = get_termios(slave.as_raw_fd());
+            let lflag_mask = !libc::PENDIN;
+            assert_eq!(
+                after.c_lflag & lflag_mask,
+                before.c_lflag & lflag_mask,
+                "{label} round {round}: c_lflag left raw"
+            );
+            assert_eq!(
+                after.c_iflag, before.c_iflag,
+                "{label} round {round}: c_iflag"
+            );
+            assert_eq!(
+                after.c_oflag, before.c_oflag,
+                "{label} round {round}: c_oflag"
+            );
+        }
+    }
+}
