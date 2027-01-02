@@ -720,6 +720,10 @@ impl Builder<'_, '_> {
             (FileOperation::ProcessCurrentDirectory, [unused]) => FileCall::CurrentDirectory {
                 unused: self.text_index_slot(*unused, span)?,
             },
+            (FileOperation::ProcessStatus, [argc, packed]) => FileCall::ProcessStatus {
+                argc: self.text_index_slot(*argc, span)?,
+                packed: *packed,
+            },
             // SPEC-1595：路径与凭据以 shared loan 借用，follow／all 标志读出为值。
             (FileOperation::Metadata, [path, follow]) => FileCall::Metadata {
                 path: *path,

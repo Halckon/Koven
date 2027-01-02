@@ -115,6 +115,9 @@ mod survey_repairs;
 #[cfg(unix)]
 #[path = "native_cli/sys_invocation.rs"]
 mod sys_invocation;
+#[cfg(unix)]
+#[path = "native_cli/sys_process.rs"]
+mod sys_process;
 #[path = "native_cli/tested_fields.rs"]
 mod tested_fields;
 #[path = "native_cli/unit_element_writes.rs"]

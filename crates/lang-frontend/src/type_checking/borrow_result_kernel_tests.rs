@@ -82,7 +82,10 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
             reads_bytes,
             matches!(
                 operation,
-                FileOperation::Write | FileOperation::WriteAt | FileOperation::SinkWrite
+                FileOperation::Write
+                    | FileOperation::WriteAt
+                    | FileOperation::SinkWrite
+                    | FileOperation::ProcessStatus
             )
         );
         // SPEC-1593：只有 `fileAdopt` 产出 `FileHandle`，只有 `fileClose` 消费它。

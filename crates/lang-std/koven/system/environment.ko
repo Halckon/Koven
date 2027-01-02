@@ -74,3 +74,93 @@ public fun currentDirectory(): Result<String, IoError> {
     if (handle < 0L) { return Err(hostFailure(handle, "currentDirectory")) }
     return hostText(handle, "currentDirectory")
 }
+
+// SYS-PROC：子进程退出状态。正常退出时 code 为 0..255、signal 为 null；
+// 被信号终止时 code 为 null、signal 为信号编号。
+public class ExitStatus(public val code: Int?, public val signal: Int?) {
+    public fun isSuccess(): Boolean {
+        val exitCode = this.code
+        if (exitCode == null) { return false }
+        return exitCode == 0
+    }
+}
+
+private fun hasEmbeddedNul(text: String): Boolean {
+    val length = textByteLength(text)
+    val nul: UByte = 0u
+    var index = 0
+    while (index < length) {
+        if (textByteAt(text, index) == nul) { return true }
+        index = index + 1
+    }
+    return false
+}
+
+private fun processFailure(code: Int, own operation: String): IoError {
+    if (code == -1) { return IoError(IoErrorKind.NotFound, operation, null, "program not found", IoErrorReason.NotFound) }
+    if (code == -2) { return IoError(IoErrorKind.PermissionDenied, operation, null, "permission denied", IoErrorReason.Unspecified) }
+    if (code == -3) { return IoError(IoErrorKind.LimitExceeded, operation, null, "host limit exceeded", IoErrorReason.Unspecified) }
+    if (code == -14) { return IoError(IoErrorKind.NotFound, operation, null, "parent path is not a directory", IoErrorReason.NotADirectory) }
+    if (code == -15) { return IoError(IoErrorKind.Other, operation, null, "too many symbolic links", IoErrorReason.LinkLoop) }
+    if (code == -16) { return IoError(IoErrorKind.Other, operation, null, "path name too long", IoErrorReason.NameTooLong) }
+    return IoError(IoErrorKind.Other, operation, null, "process failed", IoErrorReason.Unspecified)
+}
+
+// 在 packed 缓冲中按顺序写入 NUL 结尾的 program 与 args。
+private fun packProcessArgs(program: String, args: Array<String>): Array<UByte> {
+    var total = textByteLength(program) + 1
+    var index = 0
+    while (index < args.size) {
+        total = total + textByteLength(args[index]) + 1
+        index = index + 1
+    }
+    var bytes = Array<UByte>(total, { offset -> 0u })
+    var cursor = 0
+    val programLength = textByteLength(program)
+    var pos = 0
+    while (pos < programLength) {
+        bytes[cursor] = textByteAt(program, pos)
+        cursor = cursor + 1
+        pos = pos + 1
+    }
+    cursor = cursor + 1
+    index = 0
+    while (index < args.size) {
+        val argLength = textByteLength(args[index])
+        pos = 0
+        while (pos < argLength) {
+            bytes[cursor] = textByteAt(args[index], pos)
+            cursor = cursor + 1
+            pos = pos + 1
+        }
+        cursor = cursor + 1
+        index = index + 1
+    }
+    return bytes
+}
+
+// SYS-PROC：运行子进程（继承 stdin/stdout/stderr 与环境变量）并等待其结束。
+// program 为空或 program/args 含内嵌 NUL 时返回 InvalidInput，不调用宿主。
+public object Process {
+    public fun status(program: String, args: Array<String>): Result<ExitStatus, IoError> {
+        if (textByteLength(program) == 0 || hasEmbeddedNul(program)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "Process.status", null, "invalid program name", IoErrorReason.Unspecified))
+        }
+        var index = 0
+        while (index < args.size) {
+            if (hasEmbeddedNul(args[index])) {
+                return Err(IoError(IoErrorKind.InvalidInput, "Process.status", null, "invalid process argument", IoErrorReason.Unspecified))
+            }
+            index = index + 1
+        }
+        val bytes = packProcessArgs(program, args)
+        val raw = processStatus(args.size + 1, bytes)
+        if (raw < 0) {
+            return Err(processFailure(raw, "Process.status"))
+        }
+        if (raw >= 1024) {
+            return Ok(ExitStatus(null, raw - 1024))
+        }
+        return Ok(ExitStatus(raw, null))
+    }
+}

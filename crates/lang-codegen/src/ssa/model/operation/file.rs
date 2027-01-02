@@ -137,6 +137,12 @@ pub(crate) enum FileCall<L, V> {
     CurrentDirectory {
         unused: V,
     },
+    /// SYS-PROC：`processStatus(argc, packed)`：posix_spawnp + waitpid（继承标准流），返回退出码、
+    /// `1024 + sig` 或负分类码（Int）。
+    ProcessStatus {
+        argc: V,
+        packed: L,
+    },
 }
 
 impl<L: Copy, V: Copy> FileCall<L, V> {
@@ -244,6 +250,10 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::CurrentDirectory { unused } => FileCall::CurrentDirectory {
                 unused: value(unused)?,
             },
+            Self::ProcessStatus { argc, packed } => FileCall::ProcessStatus {
+                argc: value(argc)?,
+                packed: loan(packed)?,
+            },
         })
     }
 
@@ -270,7 +280,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
         match self {
             Self::Write { bytes, .. }
             | Self::WriteAt { bytes, .. }
-            | Self::SinkWrite { bytes, .. } => Some(bytes),
+            | Self::SinkWrite { bytes, .. }
+            | Self::ProcessStatus { packed: bytes, .. } => Some(bytes),
             _ => None,
         }
     }
@@ -314,6 +325,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::StreamIsTerminal { stream }
             | Self::StreamWaitReadable { stream } => vec![stream],
             Self::InvocationName { unused } | Self::CurrentDirectory { unused } => vec![unused],
+            Self::ProcessStatus { argc, .. } => vec![argc],
             Self::LoadedSize { handle } | Self::Release { handle } => vec![handle],
             Self::ProcessExit { status } => vec![status],
             Self::TimeMonotonicNanos { unused } | Self::TimeWallNanos { unused } => vec![unused],
@@ -368,6 +380,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::DirectoryCreate { .. } => "file.directory_create ",
             Self::InvocationName { .. } => "system.invocation_name ",
             Self::CurrentDirectory { .. } => "system.current_directory ",
+            Self::ProcessStatus { .. } => "system.process_status ",
         }
     }
 

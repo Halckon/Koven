@@ -198,11 +198,14 @@ pub enum FileOperation {
     /// SPEC-1600：`processCurrentDirectory(unused)` 以 getcwd 读取当前工作目录到同布局句柄，
     /// 失败返回负分类码；不要求记录 argc／argv。只授权给 environment 源。
     ProcessCurrentDirectory,
+    /// SYS-PROC：`processStatus(argc, packed)` 以 posix_spawnp + waitpid 运行子进程（继承标准流），
+    /// 返回 0..255 退出码、`1024 + sig` 信号码或负分类码。只授权给 environment 源。
+    ProcessStatus,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -233,6 +236,7 @@ impl FileOperation {
         Self::DirectoryCreate,
         Self::ProcessInvocationName,
         Self::ProcessCurrentDirectory,
+        Self::ProcessStatus,
     ];
 
     /// 宿主原语名；只在授权的对应标准源内可调用。
@@ -268,6 +272,7 @@ impl FileOperation {
             Self::DirectoryCreate => "directoryCreate",
             Self::ProcessInvocationName => "processInvocationName",
             Self::ProcessCurrentDirectory => "processCurrentDirectory",
+            Self::ProcessStatus => "processStatus",
         }
     }
 }
@@ -396,6 +401,7 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::Metadata) => (&[B(String), B(Int)], B(Long)),
             Self::File(FileOperation::HandleMetadata) => (&[FileHandle], B(Long)),
             Self::File(FileOperation::DirectoryCreate) => (&[B(String), B(Int)], B(Int)),
+            Self::File(FileOperation::ProcessStatus) => (&[B(Int), Bytes], B(Int)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset | Self::StdoutWriteBytes | Self::StderrWriteBytes => {
@@ -497,7 +503,8 @@ impl StandardPrimitiveKind {
             Self::File(
                 FileOperation::EnvironmentRead
                 | FileOperation::ProcessInvocationName
-                | FileOperation::ProcessCurrentDirectory,
+                | FileOperation::ProcessCurrentDirectory
+                | FileOperation::ProcessStatus,
             ) => environment.primitive_sources.environment == Some(source),
             Self::File(FileOperation::StreamInfo | FileOperation::StreamIsTerminal) => {
                 let sources = environment.primitive_sources;

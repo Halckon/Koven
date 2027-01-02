@@ -203,6 +203,19 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             // SPEC-1600：调用名 helper 只在入口记录 argc／argv 时定义；占位实参不传给宿主。
             FileCall::InvocationName { .. } => (files.invocation_name()?, Vec::new()),
             FileCall::CurrentDirectory { .. } => (files.current_directory, Vec::new()),
+            // SYS-PROC：argc 与打包的 NUL 分隔 argv 字节数组。
+            FileCall::ProcessStatus { argc, packed } => {
+                let (data, length) = self.byte_array_parts(packed, &name)?;
+                let length = self.builder.build_int_z_extend_or_bit_cast(
+                    length,
+                    self.dependencies.runtime.size_type(),
+                    &format!("{name}.length"),
+                )?;
+                (
+                    files.process_status,
+                    vec![self.int_value(argc)?.into(), data.into(), length.into()],
+                )
+            }
             FileCall::Adopt { .. } => {
                 return Err(LlvmAdapterError::Build("file.adopt lowered twice".into()));
             }
@@ -228,6 +241,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 | FileCall::DirectoryCreate { .. }
                 | FileCall::InvocationName { .. }
                 | FileCall::CurrentDirectory { .. }
+                | FileCall::ProcessStatus { .. }
         ) {
             self.abort_on_file_allocation_failure(value, &name)?;
         }
