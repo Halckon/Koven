@@ -454,3 +454,65 @@ fn raw_mode_scopes_across_threads_restore_once_in_both_entries() {
         }
     }
 }
+
+const RAW_MODE_TOGGLE_EXIT_PROGRAM: &str = r#"
+import koven.io.stdin
+import koven.system.exitProcess
+import koven.concurrent.thread
+import koven.time.sleep
+import koven.time.milliseconds
+
+fun toggle(): Int {
+    var rounds = 0
+    while (true) {
+        val scope = stdin.withRawMode({ rounds })
+        when (scope) {
+            is Ok -> rounds = rounds + 1
+            is Err -> return -1
+        }
+    }
+    return rounds
+}
+
+fun main(): Unit {
+    val toggler = thread(move { toggle() })
+    sleep(20.milliseconds)
+    exitProcess(7)
+}
+"#;
+
+/// 另一线程不停进入与退出原始模式时主线程结束进程：紧急写回取同一把锁后不再释放，所以进程结束前
+/// 对终端的最后一次变更是写回，不论结束落在对方切换的哪个阶段。重复多次以覆盖不同交错。
+#[test]
+fn exiting_while_another_thread_switches_raw_mode_leaves_the_terminal_restored_in_both_entries() {
+    use std::os::fd::AsRawFd;
+
+    let directory = TestDirectory::create();
+    let entries = build_both_entries(&directory, RAW_MODE_TOGGLE_EXIT_PROGRAM);
+    for (label, executable) in &entries {
+        for round in 0..25 {
+            let (_master, slave) = open_pty(24, 80);
+            let before = get_termios(slave.as_raw_fd());
+            let out = Command::new(executable)
+                .stdin(Stdio::from(fs::File::from(slave.try_clone().unwrap())))
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(7), "{label} round {round}: {out:?}");
+            let after = get_termios(slave.as_raw_fd());
+            let lflag_mask = !libc::PENDIN;
+            assert_eq!(
+                after.c_lflag & lflag_mask,
+                before.c_lflag & lflag_mask,
+                "{label} round {round}: c_lflag left raw"
+            );
+            assert_eq!(
+                after.c_iflag, before.c_iflag,
+                "{label} round {round}: c_iflag"
+            );
+            assert_eq!(
+                after.c_oflag, before.c_oflag,
+                "{label} round {round}: c_oflag"
+            );
+        }
+    }
+}

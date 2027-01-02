@@ -12,11 +12,14 @@
 //! - `i32 koven.stream.raw_restore(i32 fd, i64 token)`：持锁；深度大于 1 时只减一；最后一层
 //!   `tcsetattr(TCSANOW, 保存区)`，成功后才清除登记，失败保留登记（进程结束前仍会重试写回），
 //!   深度都归零。成功返回 0，失败返回 `classify(errno)`。
-//! - `void koven.stream.raw_emergency_restore()`：不取锁，以 acquire 读登记，非空时
-//!   `tcsetattr(0, TCSANOW, 保存区)`。`exitProcess` 的 `_exit` 之前与 abort 报告写出之前调用它；
-//!   保存区从不释放，与其他线程的进入或恢复并发时至多重复写回同一份设置。
+//! - `void koven.stream.raw_emergency_restore()`：进程结束前取同一把锁，登记非空时
+//!   `tcsetattr(0, TCSANOW, 保存区)`，然后**不再释放锁**。`exitProcess` 的 `_exit` 之前与 abort 报告
+//!   写出之前调用它。所有终端切换都在锁内，取锁时其他线程的进入或恢复要么已完成、要么尚未开始，
+//!   之后再也拿不到锁，所以进程结束前对终端的最后一次变更必然是这次写回；其他线程随后在锁上
+//!   等待，直到本线程 `_exit` 或 abort 结束进程。
 //!
-//! 标准库只对 fd 0 使用这些 helper，紧急写回固定针对 fd 0。
+//! 锁内只有宿主终端调用、没有 Koven 代码，持锁期间不会发生 abort 或 `exitProcess`，紧急写回不会
+//! 在本线程已持锁时自锁。标准库只对 fd 0 使用这些 helper，紧急写回固定针对 fd 0。
 
 use inkwell::{AtomicOrdering, values::PointerValue};
 
@@ -300,8 +303,8 @@ impl<'ctx> Natives<'ctx> {
         Ok(function)
     }
 
-    /// `void koven.stream.raw_emergency_restore()`：进程即将结束时尽力写回登记的原始设置；不取锁、
-    /// 不报告失败。abort 报告可能已先声明同名函数，此处补上函数体。
+    /// `void koven.stream.raw_emergency_restore()`：进程即将结束时取锁、写回登记的原始设置并一直
+    /// 持锁；不报告失败。abort 报告可能已先声明同名函数，此处补上函数体。
     pub(super) fn define_stream_raw_emergency_restore(
         &self,
         llvm: &LlvmModule<'ctx>,
@@ -309,6 +312,7 @@ impl<'ctx> Natives<'ctx> {
         let int = self.int;
         let void = self.context.void_type();
         let tcsetattr = self.tcsetattr(llvm)?;
+        let (lock, _) = self.define_spin_lock(llvm, RAW_LOCK)?;
         let active = self.zeroed_i32_global(llvm, RAW_ACTIVE);
         let saved = self.raw_saved(llvm);
         let function = llvm.get_function(RAW_EMERGENCY_RESTORE).unwrap_or_else(|| {
@@ -326,6 +330,8 @@ impl<'ctx> Natives<'ctx> {
         let restore = self.context.append_basic_block(function, "restore");
         let done = self.context.append_basic_block(function, "done");
         b.position_at_end(entry);
+        // 取锁后不释放：此后任何线程都不能再切换终端。
+        b.build_call(lock, &[], "")?;
         let registered = self.atomic_load_i32(b, active, AtomicOrdering::Acquire, "registered")?;
         let cooked =
             b.build_int_compare(IntPredicate::EQ, registered, int.const_zero(), "cooked")?;
