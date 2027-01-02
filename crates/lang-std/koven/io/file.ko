@@ -215,6 +215,28 @@ public object File {
         return Ok(FileSource(fileAdopt(fd), path.clone()))
     }
 
+    // STD-MAP：只读、私有文件映射（PROT_READ | MAP_PRIVATE）；不暴露写回或裸指针。
+    // 注意：V1 不安装全局 SIGBUS 处理器；映射期间底层文件被外部截断或删除属未受控宿主行为。
+    public fun mapping(path: String): Result<FileMapping, IoError> {
+        if (fileHasNul(path)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.mapping", path.clone(), "path contains NUL", IoErrorReason.Unspecified))
+        }
+        val slot = fileMappingOpen(path)
+        if (slot == -11L) {
+            return Err(IoError(IoErrorKind.Other, "File.mapping", path.clone(), "path is a directory", IoErrorReason.Unspecified))
+        }
+        if (slot == -10L) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.mapping", path.clone(), "path is not a regular file", IoErrorReason.Unspecified))
+        }
+        if (slot == -8L) {
+            return Err(IoError(IoErrorKind.Other, "File.mapping", path.clone(), "host reported a negative file size", IoErrorReason.Unspecified))
+        }
+        if (slot < 0L) {
+            return Err(fileStatusError(slot.toInt(), "File.mapping", path))
+        }
+        return Ok(FileMapping(slot, path.clone()))
+    }
+
     // SPEC-1595：stat，跟随末段链接（与便利文件读写一致）。
     public fun metadata(path: String): Result<FileMetadata, IoError> =
         pathMetadata(path, 1, "File.metadata")
@@ -818,4 +840,38 @@ public object Directory {
     // SPEC-1595：逐级创建；已存在的对象跟随链接复核为目录才继续，失败不回滚已建成的上级目录。
     public fun createAll(path: String): Result<Unit, IoError> =
         directoryCreated(path, 1, "Directory.createAll")
+}
+
+// STD-MAP：只读、私有文件映射句柄。显式 close 消费本值并调用 munmap，释放控制块。
+// V1 不安装全局 SIGBUS 处理器；映射期间若底层文件被外部截断或删除，访问缺失页属未受控宿主行为。
+public value class FileMapping(private val slot: Long, private val path: String) {
+    public fun size(): Long = fileMappingSize(this.slot)
+
+    public fun readSlice(offset: Long, count: Int): Result<Array<UByte>, IoError> {
+        if (offset < 0L || count < 0) {
+            return Err(IoError(IoErrorKind.InvalidInput, "FileMapping.readSlice", this.path.clone(), "offset or count is negative", IoErrorReason.Unspecified))
+        }
+        val length = fileMappingSize(this.slot)
+        if (offset > length || count.toLong() > length - offset) {
+            return Err(IoError(IoErrorKind.InvalidInput, "FileMapping.readSlice", this.path.clone(), "slice outside mapping bounds", IoErrorReason.Unspecified))
+        }
+        if (count == 0) { return Ok(emptyChunk()) }
+        val chunk = fileMappingReadSlice(this.slot, offset, count)
+        if (chunk == -10L) {
+            return Err(IoError(IoErrorKind.InvalidInput, "FileMapping.readSlice", this.path.clone(), "slice outside mapping bounds", IoErrorReason.Unspecified))
+        }
+        if (chunk < 0L) {
+            return Err(fileStatusError(chunk.toInt(), "FileMapping.readSlice", this.path))
+        }
+        return Ok(loadedChunk(chunk))
+    }
+
+    public own fun close(): Result<Unit, IoError> {
+        val (slot, path) = this
+        val status = fileMappingClose(slot)
+        if (status < 0) {
+            return Err(fileStatusError(status, "FileMapping.close", path))
+        }
+        return Ok(completeFileOperation())
+    }
 }

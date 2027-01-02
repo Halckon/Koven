@@ -224,11 +224,19 @@ pub enum FileOperation {
     /// stdout/stderr 到同布局句柄（12 字节头 + stdout + stderr），总字节超过 maxBytes 返回 -4。
     /// 只授权给 environment 源。
     ProcessOutput,
+    /// STD-MAP：`fileMappingOpen(path)` 以只读 `PROT_READ | MAP_PRIVATE` 打开并映射普通文件。
+    MappingOpen,
+    /// STD-MAP：`fileMappingSize(slot)` 返回映射文件字节数。
+    MappingSize,
+    /// STD-MAP：`fileMappingReadSlice(slot, offset, count)` 有界复制一段映射字节到同布局句柄。
+    MappingReadSlice,
+    /// STD-MAP：`fileMappingClose(slot)` 解除映射并释放控制块。
+    MappingClose,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 45] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -270,6 +278,10 @@ impl FileOperation {
         Self::Create,
         Self::ProcessStatus,
         Self::ProcessOutput,
+        Self::MappingOpen,
+        Self::MappingSize,
+        Self::MappingReadSlice,
+        Self::MappingClose,
     ];
 
     /// 宿主原语名；只在授权的对应标准源内可调用。
@@ -316,6 +328,10 @@ impl FileOperation {
             Self::Create => "fileCreate",
             Self::ProcessStatus => "processStatus",
             Self::ProcessOutput => "processOutput",
+            Self::MappingOpen => "fileMappingOpen",
+            Self::MappingSize => "fileMappingSize",
+            Self::MappingReadSlice => "fileMappingReadSlice",
+            Self::MappingClose => "fileMappingClose",
         }
     }
 }
@@ -456,6 +472,10 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::Create) => (&[B(String)], B(Long)),
             Self::File(FileOperation::ProcessStatus) => (&[B(Int), Bytes], B(Int)),
             Self::File(FileOperation::ProcessOutput) => (&[B(Int), Bytes, B(Int)], B(Long)),
+            Self::File(FileOperation::MappingOpen) => (&[B(String)], B(Long)),
+            Self::File(FileOperation::MappingSize) => (&[B(Long)], B(Long)),
+            Self::File(FileOperation::MappingReadSlice) => (&[B(Long), B(Long), B(Int)], B(Long)),
+            Self::File(FileOperation::MappingClose) => (&[B(Long)], B(Int)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset | Self::StdoutWriteBytes | Self::StderrWriteBytes => {

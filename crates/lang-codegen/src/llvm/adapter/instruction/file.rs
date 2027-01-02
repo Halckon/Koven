@@ -305,6 +305,32 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     ],
                 )
             }
+            // STD-MAP：只读 FileMapping 原语。
+            FileCall::MappingOpen { path } => {
+                let view = self.string_view(EntityId::Loan(path))?;
+                (
+                    files.mapping_open,
+                    vec![view.bytes().into(), view.length().into()],
+                )
+            }
+            FileCall::MappingSize { slot } => {
+                (files.mapping_size, vec![self.int_value(slot)?.into()])
+            }
+            FileCall::MappingReadSlice {
+                slot,
+                offset,
+                count,
+            } => (
+                files.mapping_read_slice,
+                vec![
+                    self.int_value(slot)?.into(),
+                    self.int_value(offset)?.into(),
+                    self.int_value(count)?.into(),
+                ],
+            ),
+            FileCall::MappingClose { slot } => {
+                (files.mapping_close, vec![self.int_value(slot)?.into()])
+            }
             FileCall::Adopt { .. } => {
                 return Err(LlvmAdapterError::Build("file.adopt lowered twice".into()));
             }
@@ -338,6 +364,8 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 | FileCall::Create { .. }
                 | FileCall::ProcessStatus { .. }
                 | FileCall::ProcessOutput { .. }
+                | FileCall::MappingOpen { .. }
+                | FileCall::MappingReadSlice { .. }
         ) {
             self.abort_on_file_allocation_failure(value, &name)?;
         }

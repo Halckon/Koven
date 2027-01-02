@@ -361,6 +361,10 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::Create
                     | FileOperation::ProcessStatus
                     | FileOperation::ProcessOutput
+                    | FileOperation::MappingOpen
+                    | FileOperation::MappingSize
+                    | FileOperation::MappingReadSlice
+                    | FileOperation::MappingClose
             )
         })
         .map(|operation| {
@@ -480,6 +484,11 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         // SYS-PROC：子进程退出状态与有界输出捕获原语追加在末尾。
         FileOperation::ProcessStatus,
         FileOperation::ProcessOutput,
+        // STD-MAP：只读 FileMapping 原语追加在末尾。
+        FileOperation::MappingOpen,
+        FileOperation::MappingSize,
+        FileOperation::MappingReadSlice,
+        FileOperation::MappingClose,
     ] {
         let symbol = names
             .declare_function(operation.primitive_name())

@@ -17,6 +17,7 @@ use super::stdout_write::{ERRNO_ACCESSOR, declare};
 use super::*;
 
 mod directory;
+mod mapping;
 mod metadata;
 mod mutate;
 mod persistence;
@@ -125,6 +126,11 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     /// SYS-PROC：以 posix_spawnp + waitpid 执行子进程（见 [`process_info`]）。
     pub(in crate::llvm) process_status: FunctionValue<'ctx>,
     pub(in crate::llvm) process_output: FunctionValue<'ctx>,
+    /// STD-MAP：只读 FileMapping 原语（见 [`mapping`]）。
+    pub(in crate::llvm) mapping_open: FunctionValue<'ctx>,
+    pub(in crate::llvm) mapping_size: FunctionValue<'ctx>,
+    pub(in crate::llvm) mapping_read_slice: FunctionValue<'ctx>,
+    pub(in crate::llvm) mapping_close: FunctionValue<'ctx>,
     invocation_name: Option<FunctionValue<'ctx>>,
 }
 
@@ -235,6 +241,10 @@ impl<'ctx> FileRuntime<'ctx> {
             create: natives.define_create(llvm)?,
             process_status: natives.define_process_status(llvm)?,
             process_output: natives.define_process_output(llvm)?,
+            mapping_open: natives.define_mapping_open(llvm)?,
+            mapping_size: natives.define_mapping_size(llvm)?,
+            mapping_read_slice: natives.define_mapping_read_slice(llvm)?,
+            mapping_close: natives.define_mapping_close(llvm)?,
             invocation_name: process_arguments
                 .then(|| natives.define_invocation_name(llvm))
                 .transpose()?,
