@@ -94,6 +94,14 @@ fn sample_i2_fns() -> Vec<CImportI2Fn> {
             ],
             ret: CImportI2Return::Scalar(CScalarType::Int32),
         },
+        CImportI2Fn {
+            symbol_name: "c_i2_check_flag".to_owned(),
+            params: vec![
+                CImportI2Param::ConstScalarPtr(CScalarType::Int32),
+                CImportI2Param::Scalar(CScalarType::Uint8),
+            ],
+            ret: CImportI2Return::Scalar(CScalarType::Bool),
+        },
     ]
 }
 
@@ -127,11 +135,17 @@ fn i2_validator_and_cross_target_ir_enforce_callback_pair_and_scalar_attrs() {
         );
         for expected in [
             "declare i32 @c_i2_read_i32(ptr)",
+            "call i32 @c_i2_read_i32(ptr",
             "declare void @c_i2_inc_inplace(ptr, i8 signext)",
+            "call void @c_i2_inc_inplace(ptr",
+            "i8 signext %1)",
             "declare i64 @c_i2_cstr_len(ptr)",
             "declare ptr @c_i2_static_greeting()",
             "declare ptr @c_i2_copy_opaque(ptr, ptr, i64)",
             "declare i32 @c_i2_apply_cb(i32, ptr, ptr)",
+            "declare zeroext i1 @c_i2_check_flag(ptr, i8 zeroext)",
+            "call zeroext i1 @c_i2_check_flag(ptr",
+            "i8 zeroext %1)",
         ] {
             assert!(
                 ir.contains(expected),
@@ -152,6 +166,7 @@ fn i2_end_to_end_borrowed_ptrs_cstring_and_callback_with_user_data() {
     fs::write(
         &fixture_c,
         r#"
+#include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -166,6 +181,9 @@ void *c_i2_copy_opaque(void *dst, const void *src, uint64_t n) {
 typedef int32_t (*cb_fn)(int32_t, void *);
 int32_t c_i2_apply_cb(int32_t x, cb_fn fn, void *user_data) {
     return fn(x, user_data);
+}
+bool c_i2_check_flag(const int32_t *p, uint8_t mask) {
+    return p != NULL && (((uint32_t)*p & (uint32_t)mask) == (uint32_t)mask);
 }
 "#,
     )
@@ -189,6 +207,7 @@ int32_t c_i2_apply_cb(int32_t x, cb_fn fn, void *user_data) {
     fs::write(
         &driver_c,
         r#"
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -199,6 +218,7 @@ extern uint64_t koven_i2_call_c_i2_cstr_len(const char *s);
 extern const void *koven_i2_call_c_i2_static_greeting(void);
 extern void *koven_i2_call_c_i2_copy_opaque(void *dst, const void *src, uint64_t n);
 extern int32_t koven_i2_call_c_i2_apply_cb(int32_t x, int32_t (*fn)(int32_t, void *), void *ud);
+extern bool koven_i2_call_c_i2_check_flag(const int32_t *p, uint8_t mask);
 
 static int32_t add_bias(int32_t x, void *ud) {
     return x + *(const int32_t *)ud;
@@ -218,6 +238,10 @@ int main(void) {
     if (copied != buf || strcmp(buf, "koven-i2") != 0) return 6;
     int32_t bias = 12;
     if (koven_i2_call_c_i2_apply_cb(30, add_bias, &bias) != 42) return 7;
+    int32_t flags = 0xD0;
+    if (!koven_i2_call_c_i2_check_flag(&flags, 0xC0u)) return 8;
+    if (koven_i2_call_c_i2_check_flag(&flags, 0x20u)) return 9;
+    if (koven_i2_call_c_i2_check_flag(NULL, 0x00u)) return 10;
     printf("i2_c_import ok\n");
     return 0;
 }

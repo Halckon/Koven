@@ -13,7 +13,7 @@ use inkwell::{
     module::Linkage,
     targets::FileType,
     types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum},
-    values::{FunctionValue, ValueKind},
+    values::{CallSiteValue, FunctionValue, ValueKind},
 };
 
 use crate::c_abi::{
@@ -54,7 +54,7 @@ fn c_scalar_basic_type<'ctx>(context: &'ctx Context, scalar: CScalarType) -> Bas
     }
 }
 
-fn apply_ext_attr(
+pub(super) fn apply_ext_attr(
     context: &Context,
     function: FunctionValue<'_>,
     loc: AttributeLoc,
@@ -64,6 +64,20 @@ fn apply_ext_attr(
         let kind = Attribute::get_named_enum_kind_id(name);
         if kind != 0 {
             function.add_attribute(loc, context.create_enum_attribute(kind, 0));
+        }
+    }
+}
+
+pub(super) fn apply_ext_attr_to_call_site(
+    context: &Context,
+    call: CallSiteValue<'_>,
+    loc: AttributeLoc,
+    ext: CArgExtension,
+) {
+    if let Some(name) = ext.llvm_attribute_name() {
+        let kind = Attribute::get_named_enum_kind_id(name);
+        if kind != 0 {
+            call.add_attribute(loc, context.create_enum_attribute(kind, 0));
         }
     }
 }
@@ -169,6 +183,17 @@ fn build_i1_module<'ctx>(
         builder.position_at_end(entry);
         let args: Vec<_> = shim_fn.get_params().into_iter().map(Into::into).collect();
         let call = builder.build_call(ext_fn, &args, "")?;
+        for (idx, slot) in plan.physical_arguments.iter().enumerate() {
+            apply_ext_attr_to_call_site(
+                context,
+                call,
+                AttributeLoc::Param(idx as u32),
+                slot.extension,
+            );
+        }
+        if let CResultPlan::Direct { extension, .. } = plan.result {
+            apply_ext_attr_to_call_site(context, call, AttributeLoc::Return, extension);
+        }
         match plan.result {
             CResultPlan::Void => {
                 builder.build_return(None)?;

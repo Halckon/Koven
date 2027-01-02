@@ -137,11 +137,14 @@ extern void koven_i2_call_c_i2_pod_update(void *raw, int32_t dx, uint8_t new_tag
 
 int main(void) {
     I2Record rec = {10, 2.5, 3u};
-    if (fabs(koven_i2_call_c_i2_pod_score(&rec) - 15.5) > 1e-9) return 1;
-    if (koven_i2_call_c_i2_pod_score(NULL) != -1.0) return 2;
+    double s0 = koven_i2_call_c_i2_pod_score(&rec);
+    if (!isfinite(s0) || s0 != 15.5) return 1;
+    double s_null = koven_i2_call_c_i2_pod_score(NULL);
+    if (!isfinite(s_null) || s_null != -1.0) return 2;
     koven_i2_call_c_i2_pod_update(&rec, 20, 200u);
     if (rec.x != 30 || rec.tag != 200u) return 3;
-    if (fabs(koven_i2_call_c_i2_pod_score(&rec) - 232.5) > 1e-9) return 4;
+    double s1 = koven_i2_call_c_i2_pod_score(&rec);
+    if (!isfinite(s1) || s1 != 232.5) return 4;
     printf("i2_pod ok\n");
     return 0;
 }

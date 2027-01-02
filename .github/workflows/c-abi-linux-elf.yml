@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - main
+      - 'feature/c-abi-import-*'
     paths:
       - 'crates/lang-codegen/src/c_abi*.rs'
       - 'crates/lang-codegen/src/llvm/adapter/c_import_i*.rs'

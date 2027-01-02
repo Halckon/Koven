@@ -8,17 +8,18 @@ use std::{collections::BTreeSet, path::Path};
 
 use inkwell::{
     AddressSpace,
-    attributes::{Attribute, AttributeLoc},
+    attributes::AttributeLoc,
     context::Context,
     module::Linkage,
     targets::{FileType, TargetTriple},
     types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum},
-    values::{FunctionValue, ValueKind},
+    values::ValueKind,
 };
 
 use crate::c_abi::{CArgExtension, CScalarType, CTarget, validate_c_export_symbol_name};
 
 use super::super::{LlvmAdapterError, native_target_machine};
+use super::c_import_i1::{apply_ext_attr, apply_ext_attr_to_call_site};
 
 /// Parameter passing class permitted in the I2 C-import backend prototype.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,20 +98,6 @@ fn c_scalar_basic_type<'ctx>(context: &'ctx Context, scalar: CScalarType) -> Bas
     }
 }
 
-fn apply_ext_attr(
-    context: &Context,
-    function: FunctionValue<'_>,
-    loc: AttributeLoc,
-    ext: CArgExtension,
-) {
-    if let Some(name) = ext.llvm_attribute_name() {
-        let kind = Attribute::get_named_enum_kind_id(name);
-        if kind != 0 {
-            function.add_attribute(loc, context.create_enum_attribute(kind, 0));
-        }
-    }
-}
-
 fn build_i2_module<'ctx>(
     context: &'ctx Context,
     target: CTarget,
@@ -173,7 +160,7 @@ fn build_i2_module<'ctx>(
         let shim_name = format!("koven_i2_call_{}", item.symbol_name);
         let shim_fn = module.add_function(&shim_name, fn_type, Some(Linkage::External));
 
-        for (idx, ext) in param_exts.into_iter().enumerate() {
+        for (idx, ext) in param_exts.iter().copied().enumerate() {
             let loc = AttributeLoc::Param(idx as u32);
             apply_ext_attr(context, ext_fn, loc, ext);
             apply_ext_attr(context, shim_fn, loc, ext);
@@ -185,6 +172,10 @@ fn build_i2_module<'ctx>(
         builder.position_at_end(entry);
         let args: Vec<_> = shim_fn.get_params().into_iter().map(Into::into).collect();
         let call = builder.build_call(ext_fn, &args, "")?;
+        for (idx, ext) in param_exts.into_iter().enumerate() {
+            apply_ext_attr_to_call_site(context, call, AttributeLoc::Param(idx as u32), ext);
+        }
+        apply_ext_attr_to_call_site(context, call, AttributeLoc::Return, ret_ext);
         match item.ret {
             CImportI2Return::Void => {
                 builder.build_return(None)?;
