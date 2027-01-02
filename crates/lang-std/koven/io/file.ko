@@ -53,6 +53,7 @@ private fun hostReason(status: Int): IoErrorReason {
     if (status == -16) { return IoErrorReason.NameTooLong }
     if (status == -17) { return IoErrorReason.WouldBlock }
     if (status == -18) { return IoErrorReason.BadHandle }
+    if (status == -20) { return IoErrorReason.AlreadyExists }
     return IoErrorReason.Unspecified
 }
 
@@ -62,6 +63,7 @@ private fun hostOtherDescription(status: Int, own fallback: String): String {
     if (status == -16) { return "file name too long" }
     if (status == -17) { return "resource temporarily unavailable" }
     if (status == -18) { return "handle cannot be used for this operation" }
+    if (status == -20) { return "file already exists" }
     return fallback
 }
 
@@ -133,6 +135,42 @@ public object File {
     public fun writeText(path: String, text: String): Result<Unit, IoError> {
         val bytes = Array<UByte>(textByteLength(text), { index -> textByteAt(text, index) })
         return fileWriteAll(path, bytes, "File.writeText")
+    }
+
+    // STD-B1：移除文件或符号链接（不递归、不移除目录）。
+    public fun remove(path: String): Result<Unit, IoError> {
+        if (fileHasNul(path)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.remove", path.clone(), "path contains NUL", IoErrorReason.Unspecified))
+        }
+        val status = fileRemove(path)
+        if (status == 0) { return Ok(completeFileOperation()) }
+        return Err(fileStatusError(status, "File.remove", path))
+    }
+
+    // STD-B1：原子重命名；replace = false 时目标已存在报 Other + IoErrorReason.AlreadyExists。
+    public fun rename(from: String, to: String, replace: Boolean): Result<Unit, IoError> {
+        if (fileHasNul(from)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.rename", from.clone(), "path contains NUL", IoErrorReason.Unspecified))
+        }
+        if (fileHasNul(to)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.rename", to.clone(), "path contains NUL", IoErrorReason.Unspecified))
+        }
+        val flag = if (replace) 1 else 0
+        val status = fileRename(from, to, flag)
+        if (status == 0) { return Ok(completeFileOperation()) }
+        return Err(fileStatusError(status, "File.rename", to))
+    }
+
+    // STD-B1：独占新建文件（O_CREAT | O_EXCL | O_WRONLY）；已存在报 Other + IoErrorReason.AlreadyExists。
+    public fun create(path: String): Result<FileSink, IoError> {
+        if (fileHasNul(path)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.create", path.clone(), "path contains NUL", IoErrorReason.Unspecified))
+        }
+        val fd = fileCreate(path)
+        if (fd < 0L) {
+            return Err(fileStatusError(fd.toInt(), "File.create", path))
+        }
+        return Ok(FileSink(fileAdopt(fd), path.clone()))
     }
 
     // SPEC-1593：返回 Ok 之前已真实打开；append = false 创建或截断，true 创建或追加。

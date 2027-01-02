@@ -198,11 +198,17 @@ pub enum FileOperation {
     /// SPEC-1600：`processCurrentDirectory(unused)` 以 getcwd 读取当前工作目录到同布局句柄，
     /// 失败返回负分类码；不要求记录 argc／argv。只授权给 environment 源。
     ProcessCurrentDirectory,
+    /// STD-B1：`fileRemove(path)` 调用宿主 unlink，返回 0 或负分类码。
+    Remove,
+    /// STD-B1：`fileRename(from, to, replace)` 原子重命名（replace 为 0 时拒绝覆盖），返回 0 或负分类码。
+    Rename,
+    /// STD-B1：`fileCreate(path)` 以 O_CREAT | O_EXCL | O_WRONLY 独占新建文件，返回非负描述符或负分类码。
+    Create,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 33] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -233,6 +239,9 @@ impl FileOperation {
         Self::DirectoryCreate,
         Self::ProcessInvocationName,
         Self::ProcessCurrentDirectory,
+        Self::Remove,
+        Self::Rename,
+        Self::Create,
     ];
 
     /// 宿主原语名；只在授权的对应标准源内可调用。
@@ -268,6 +277,9 @@ impl FileOperation {
             Self::DirectoryCreate => "directoryCreate",
             Self::ProcessInvocationName => "processInvocationName",
             Self::ProcessCurrentDirectory => "processCurrentDirectory",
+            Self::Remove => "fileRemove",
+            Self::Rename => "fileRename",
+            Self::Create => "fileCreate",
         }
     }
 }
@@ -396,6 +408,9 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::Metadata) => (&[B(String), B(Int)], B(Long)),
             Self::File(FileOperation::HandleMetadata) => (&[FileHandle], B(Long)),
             Self::File(FileOperation::DirectoryCreate) => (&[B(String), B(Int)], B(Int)),
+            Self::File(FileOperation::Remove) => (&[B(String)], B(Int)),
+            Self::File(FileOperation::Rename) => (&[B(String), B(String), B(Int)], B(Int)),
+            Self::File(FileOperation::Create) => (&[B(String)], B(Long)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset | Self::StdoutWriteBytes | Self::StderrWriteBytes => {

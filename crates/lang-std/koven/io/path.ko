@@ -19,7 +19,8 @@ public enum class IoErrorReason {
     LinkLoop,
     NameTooLong,
     WouldBlock,
-    BadHandle
+    BadHandle,
+    AlreadyExists
 }
 
 public class IoError(

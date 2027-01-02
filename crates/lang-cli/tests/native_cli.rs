@@ -333,6 +333,9 @@ mod io_error_reasons;
 #[path = "native_cli/io_file.rs"]
 mod io_file;
 #[cfg(unix)]
+#[path = "native_cli/io_file_mutate.rs"]
+mod io_file_mutate;
+#[cfg(unix)]
 #[path = "native_cli/io_file_sink.rs"]
 mod io_file_sink;
 #[cfg(unix)]

@@ -46,6 +46,7 @@ fun reasonName(reason: IoErrorReason): String = when (reason) {
     IoErrorReason.NameTooLong -> "NameTooLong"
     IoErrorReason.WouldBlock -> "WouldBlock"
     IoErrorReason.BadHandle -> "BadHandle"
+    IoErrorReason.AlreadyExists -> "AlreadyExists"
 }
 
 fun describe(err: IoError): String = err.operation + " " + kindName(err.kind) + " " + reasonName(err.reason)

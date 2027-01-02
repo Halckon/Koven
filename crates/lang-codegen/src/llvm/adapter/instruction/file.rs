@@ -203,6 +203,34 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             // SPEC-1600：调用名 helper 只在入口记录 argc／argv 时定义；占位实参不传给宿主。
             FileCall::InvocationName { .. } => (files.invocation_name()?, Vec::new()),
             FileCall::CurrentDirectory { .. } => (files.current_directory, Vec::new()),
+            FileCall::Remove { path } => {
+                let view = self.string_view(EntityId::Loan(path))?;
+                (
+                    files.remove,
+                    vec![view.bytes().into(), view.length().into()],
+                )
+            }
+            FileCall::Rename { from, to, replace } => {
+                let from_view = self.string_view(EntityId::Loan(from))?;
+                let to_view = self.string_view(EntityId::Loan(to))?;
+                (
+                    files.rename,
+                    vec![
+                        from_view.bytes().into(),
+                        from_view.length().into(),
+                        to_view.bytes().into(),
+                        to_view.length().into(),
+                        self.int_value(replace)?.into(),
+                    ],
+                )
+            }
+            FileCall::Create { path } => {
+                let view = self.string_view(EntityId::Loan(path))?;
+                (
+                    files.create,
+                    vec![view.bytes().into(), view.length().into()],
+                )
+            }
             FileCall::Adopt { .. } => {
                 return Err(LlvmAdapterError::Build("file.adopt lowered twice".into()));
             }
@@ -228,6 +256,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 | FileCall::DirectoryCreate { .. }
                 | FileCall::InvocationName { .. }
                 | FileCall::CurrentDirectory { .. }
+                | FileCall::Remove { .. }
+                | FileCall::Rename { .. }
+                | FileCall::Create { .. }
         ) {
             self.abort_on_file_allocation_failure(value, &name)?;
         }

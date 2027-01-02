@@ -18,6 +18,7 @@ use super::*;
 
 mod directory;
 mod metadata;
+mod mutate;
 mod persistence;
 mod process_exit;
 mod process_info;
@@ -52,6 +53,8 @@ const NAME_TOO_LONG: i32 = -16;
 pub(in crate::llvm) const WOULD_BLOCK: i32 = -17;
 /// EBADF：句柄本身不可用于该操作（已关闭、或方向不符，如读只写端）。
 const BAD_HANDLE: i32 = -18;
+/// STD-B1：EEXIST：目标路径已存在（使用 -20 避免与 STD-B2 的 -19 NotSeekable 冲突）。
+const ALREADY_EXISTS: i32 = -20;
 /// 分配失败；调用点据此 Abort（见 `adapter/instruction/file.rs`）。
 pub(in crate::llvm) const ALLOCATION_FAILED: i32 = -6;
 /// 读取缓冲的初始容量；随后按需倍增，不按上限一次性分配。
@@ -98,6 +101,10 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) directory_create: FunctionValue<'ctx>,
     /// SPEC-1600：当前工作目录；调用名只在程序查询它时定义（见 [`process_info`]）。
     pub(in crate::llvm) current_directory: FunctionValue<'ctx>,
+    /// STD-B1：文件移除、原子重命名与独占创建（见 [`mutate`]）。
+    pub(in crate::llvm) remove: FunctionValue<'ctx>,
+    pub(in crate::llvm) rename: FunctionValue<'ctx>,
+    pub(in crate::llvm) create: FunctionValue<'ctx>,
     invocation_name: Option<FunctionValue<'ctx>>,
 }
 
@@ -196,6 +203,9 @@ impl<'ctx> FileRuntime<'ctx> {
             handle_metadata: natives.define_handle_metadata(llvm)?,
             directory_create: natives.define_directory_create(llvm)?,
             current_directory: natives.define_current_directory(llvm)?,
+            remove: natives.define_remove(llvm)?,
+            rename: natives.define_rename(llvm)?,
+            create: natives.define_create(llvm)?,
             invocation_name: process_arguments
                 .then(|| natives.define_invocation_name(llvm))
                 .transpose()?,
@@ -281,6 +291,11 @@ impl<'ctx> Natives<'ctx> {
             (denied, PERMISSION_DENIED, "denied_status"),
             (blocked, WOULD_BLOCK, "blocked_status"),
             (is(libc::EBADF, "ebadf")?, BAD_HANDLE, "bad_handle_status"),
+            (
+                is(libc::EEXIST, "eexist")?,
+                ALREADY_EXISTS,
+                "already_exists_status",
+            ),
             (is(libc::ELOOP, "eloop")?, LINK_LOOP, "loop_status"),
             (
                 is(libc::ENAMETOOLONG, "enametoolong")?,
