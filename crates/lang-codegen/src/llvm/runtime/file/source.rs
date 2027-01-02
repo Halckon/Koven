@@ -623,7 +623,7 @@ impl<'ctx> Natives<'ctx> {
         b.build_unconditional_branch(attempt)?;
 
         b.position_at_end(attempt);
-        let req = size.const_int(libc::TIOCGWINSZ as u64, false);
+        let req = size.const_int(libc::TIOCGWINSZ, false);
         let rc = self
             .call(
                 b,
