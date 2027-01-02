@@ -25,38 +25,54 @@
 
 ## 3. `origin/main` 现有模块盘点与高优先级缺口（与 `#1052` 正交）
 
-### P1 · `koven.time`（零宿主 ABI 改动，收益高）
+### P1 · `koven.time`（零宿主 ABI 改动，已完成 @ `8f3228e0f`）
 
-现状（`crates/lang-std/koven/time/time.ko`，126 行）：
+现状（`crates/lang-std/koven/time/time.ko`）：
 - 已有：`Duration`（`plus`/`minus`/`compareTo`/`isNegative`/`inWhole*`/`absoluteValue`、数值扩展属性）、`TimeMark`、`markNow`、`measureTime`、`Instant`（`epochSeconds`、`nanosecondsOfSecond`）、`systemNow`、`sleep`。
-- 缺口：
-  - `Duration` 缺少 `isZero()`、`isPositive()`、`negate()`（取反）及 `ZERO` 常量。
-  - `Instant` 缺少 `compareTo(other: Instant)`、`plus(duration: Duration)`、`minus(duration: Duration)`、`durationSince(earlier: Instant)`（注意纳秒进位/借位归一化与负时间戳边界）。
-  - 缺少独立的 `koven.time` 边界测试文件（目前仅 `time_and_math_props.rs` 覆盖少量属性测试）。
+- 已完成：
+  - 新增 `Duration.{isZero, isPositive, negate}`。
+  - 新增私有 `shiftInstant` 与 `Instant.{compareTo, plus, minus, durationSince}`。
+  - 新增独立原生测试 `crates/lang-cli/tests/native_cli/time_ops.rs`（`time_ops` 2/2 通过、`time_and_math_props` 5/5 通过）。
 
-### P2 · `koven.text`（零宿主 ABI 改动）
+### P2 · `koven.text`（零宿主 ABI 改动，已完成 @ `f02fde605`）
 
-现状（`crates/lang-std/koven/text/text.ko`，403 行）：
+现状（`crates/lang-std/koven/text/text.ko`）：
 - 已有：`TextError`、`decodeUtf8`、`ParseError`、`parseInt`、`parseLong`、`StringBuilder`、`buildString`。
-- 建议核查并按需补齐：
-  - `StringBuilder` 的常见便捷方法（如长度/清空/容量提示）与多字节 UTF-8 回归。
-  - 无宿主依赖的文本解析边界（如 `parseInt`/`parseLong` 的 `MIN`/`MAX`、前导符号、空白与溢出用例）。
+- 已完成：
+  - 新增 `StringBuilder.{append(Boolean), appendLine(), appendLine(text), isEmpty(), isNotEmpty()}`（未重复定义 `koven.builtin/members.ko` 中已有的 `String.isEmpty()`）。
+  - 新增独立原生测试 `crates/lang-cli/tests/native_cli/text_ops.rs`（`text_ops` 2/2 通过、`text_bytes::public_parse_long` 1/1 通过）。
 
-### P3 · `koven.net` 边界审计（无新功能，只补覆盖）
+### P3 · `koven.net` 边界审计（无新功能，已审计完成）
 
 现状（`crates/lang-std/koven/net/net.ko`，1132 行，NET0–NET3 已较为完整）：
 - 已有：TCP/UDP、已连接 UDP、半开区间读写、`SocketAddr.resolve`、`V6Scoped`、每次调用超时（含 `net_timeout` / `net_resolve_timeout_faults` / `*_leaks.rs`）。
-- 建议：
-  - 检查 `net.ko` 超过 1000 行的可读性（必要时仅做内部注释/文档检查，不轻动已稳定 ABI）。
-  - 核对超时、IPv6 scope、区间越界等错误路径的契约一致性。
+- 审计结论（未发现需要修改稳定 ABI 的缺陷）：
+  - **CI 行数门禁**：`scripts/check_rust_sizes.py` 仅检查 `.rs` 文件，`net.ko`（1132 行）不触发行数门禁，暂不拆分以免扰动已稳定模块。
+  - **校验顺序一致**：
+    - `netResolveAll` / `netTimedResolve`：`netHostRejection(host)` → `netTimedDeadline(timeoutNanos)` → 宿主调用。
+    - `TcpListener.bind` / `TcpStream.connect` / `netTimedConnect` / `UdpSocket.bind`：`netScopeRejection(addr.ip)` →（timed 含 `netTimedDeadline`）→ 宿主调用。
+    - `ConnectedUdpSocket.connect`：`peer.port == 0` → `netScopeRejection(peer.ip)` → 宿主调用。
+    - `netSendDatagramRange` / `netTimedSendDatagram`：`netRangeValid` → `netDatagramRejection`（port 0、scope、family）→（timed 含 `netTimedDeadline`）→ 宿主调用。
+    - `netTimedReadRangeInto` / `netTimedWriteRangeOnce` / `netTimedWriteRangeEvery`：`netRangeValid` → 空区间短路返回 `Ok(0)`/`Ok(())` → `netTimedDeadline` → 宿主调用。
+    - `netTimedSendConnected`：`netRangeValid` → `netTimedDeadline` → 宿主调用（空区间不短路，允许发送 0 字节数据报）。
+    - `netReceiveDatagram` / `netTimedReceiveDatagram`：`buffer.size == 0` →（timed 含 `netTimedDeadline`）→ 宿主调用。
+    - `netTimedConnectHost`：`netHostRejection` → `netTimedDeadline` → `netResolveAllTimed` → 每次尝试前检查 `now >= deadline`。
+  - **边界细节记录（无行为错误）**：
+    1. `TcpStream.connectHost` / `netTimedConnectHost`：在 `addrs.size >= 1` 时默认 `var fd = -6L`（Other）不可达；若 `resolve` 返回无 scope 的 link-local 地址，会在不调用宿主的情况下记录 `fd = -1L`（`InvalidInput`）。
+    2. `netTimedConnectHost`：`val attempt = now + share` 因 `now < deadline`、`share <= deadline - now` 且 `deadline` 饱和于 `i64::MAX`，不会溢出。
+    3. 非 timed 读写辅助（`netReadInto` / `netWriteOnce` / `netWriteEvery`）将空数组短路交给运行时处理，timed 版本则在 Koven 层提前返回 `Ok(0)`/`Ok(())`。
+    4. `netTimedDeadline(timeoutNanos)`：统一在 `timeoutNanos <= 0L` 时返回 `-11L`（`TimedOut`）。
+  - **基线验证**：`cargo test -p lang-cli --test native_cli net_values --offline` **3/3 通过**（`net_timeout` 因沙盒禁用 loopback 绑定/连接未在此环境重跑）。
 
 ### P4 · `koven.collections` 与 `koven.algorithms` 盘点
 
 - `collections.ko`（1611 行）已包含 `UnionFind`、`Deque`、`MinHeap`、`MaxHeap`、`BitSet`、`RingBuffer`、`Stack`、`Queue`、`HashSet`、`Counter`、`TreeSet`、`TreeMap`、`Trie`。
 - 注意：已有独立工作树 `feature/ds-audit-perf` 负责数据结构审计与性能，本分支不介入。
 
-## 4. 下一步执行顺序
+## 4. 批次状态与后续步骤
 
-1. 本次已完成缺口调研文档（`std-followup-gap-survey.md`）。
-2. 下一步优先落地 **P1 · `koven.time`**：补齐 `Duration` 与 `Instant` 的纯 Koven 运算方法（含进位/借位归一化）及独立原生测试 `time_ops.rs`（零宿主 ABI 改动，可独立提 PR）。
-3. 随后视 PR `#1052` 合入进度，决定继续 **P2 · `koven.text`** 或同步 rebase 后跟进 `io` 后续项。
+1. `c7e5c02b7`：完成缺口调研文档（`std-followup-gap-survey.md`）。
+2. `8f3228e0f`：完成 **P1 · `koven.time`**（`Duration`/`Instant` 运算与 `time_ops.rs`）。
+3. `f02fde605`：完成 **P2 · `koven.text`**（`StringBuilder` 便捷方法与 `text_ops.rs`）。
+4. 本次提交：完成 **P3 · `koven.net` 边界审计**记录（零代码/ABI 改动）。
+5. 后续待 PR `#1052` 合入 `main` 后，rebase `feature/std-followup` 到最新 `main`，再视需要推进剩余 `io` 后续项。
