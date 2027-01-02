@@ -515,6 +515,8 @@ mod thread_frontend;
 mod thread_native;
 #[path = "native_cli/time_and_math_props.rs"]
 mod time_and_math_props;
+#[path = "native_cli/time_ops.rs"]
+mod time_ops;
 
 use build_entry_count::assert_build_entry_count;
 use std::{

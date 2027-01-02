@@ -22,6 +22,12 @@ public value class Duration(public val inWholeNanoseconds: Long) {
         }
 
     public fun isNegative(): Boolean = this.inWholeNanoseconds < 0L
+
+    public fun isZero(): Boolean = this.inWholeNanoseconds == 0L
+
+    public fun isPositive(): Boolean = this.inWholeNanoseconds > 0L
+
+    public fun negate(): Duration = Duration(-this.inWholeNanoseconds)
 }
 
 public val Duration.inWholeMicroseconds: Long get() = this.inWholeNanoseconds / 1000L
@@ -102,10 +108,57 @@ public fun measureTime(block: () -> Unit): Duration {
     return start.elapsedNow()
 }
 
+private fun shiftInstant(epochSeconds: Long, nanosOfSecond: Int, dSec: Long, dNanos: Long): Instant {
+    val sumNanos = nanosOfSecond.toLong() + dNanos
+    if (sumNanos >= 1000000000L) {
+        return Instant(epochSeconds + dSec + 1L, (sumNanos - 1000000000L).toInt())
+    }
+    if (sumNanos < 0L) {
+        return Instant(epochSeconds + dSec - 1L, (sumNanos + 1000000000L).toInt())
+    }
+    return Instant(epochSeconds + dSec, sumNanos.toInt())
+}
+
 public value class Instant(
     public val epochSeconds: Long,
     public val nanosecondsOfSecond: Int
-)
+) {
+    public fun compareTo(other: Instant): Int {
+        if (this.epochSeconds < other.epochSeconds) {
+            return -1
+        }
+        if (this.epochSeconds > other.epochSeconds) {
+            return 1
+        }
+        if (this.nanosecondsOfSecond < other.nanosecondsOfSecond) {
+            return -1
+        }
+        if (this.nanosecondsOfSecond > other.nanosecondsOfSecond) {
+            return 1
+        }
+        return 0
+    }
+
+    public fun plus(duration: Duration): Instant {
+        val total = duration.inWholeNanoseconds
+        val dSec = total / 1000000000L
+        val dNanos = total % 1000000000L
+        return shiftInstant(this.epochSeconds, this.nanosecondsOfSecond, dSec, dNanos)
+    }
+
+    public fun minus(duration: Duration): Instant {
+        val total = duration.inWholeNanoseconds
+        val dSec = total / 1000000000L
+        val dNanos = total % 1000000000L
+        return shiftInstant(this.epochSeconds, this.nanosecondsOfSecond, -dSec, -dNanos)
+    }
+
+    public fun durationSince(earlier: Instant): Duration {
+        val secDiff = this.epochSeconds - earlier.epochSeconds
+        val nanoDiff = this.nanosecondsOfSecond.toLong() - earlier.nanosecondsOfSecond.toLong()
+        return Duration(secDiff * 1000000000L + nanoDiff)
+    }
+}
 
 public fun systemNow(): Instant {
     val totalNanos = timeWallNanos(0)
