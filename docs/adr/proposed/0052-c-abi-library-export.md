@@ -288,7 +288,9 @@ kovenc build --workspace <project.toml> --member <name> [--c-library] [--lib-kin
 
 1. **模块拆分（单文件 `<= 1000` 物理行）**：
    - 将 `c_abi_classify.rs` 的返回值分类与非 niche 可空辅助函数拆分为 `crates/lang-codegen/src/c_abi_classify_ret.rs`（163 行），主文件收敛至 **837 行**（由 986 行下降）。
-   - 将 `c_library_lowering.rs` 的导出返回值分发拆分为 `crates/lang-codegen/src/llvm/adapter/c_library_lowering_ret.rs`（184 行），主文件收敛至 **794 行**（由 925 行下降）。
+   - 将 `c_library_lowering.rs` 的导出返回值分发拆分为 `crates/lang-codegen/src/llvm/adapter/c_library_lowering_ret.rs`（344 行，含后续迁入的 `lower_string_buffer_return` 与 `lower_nullable_return`），主文件收敛至 **798 行**（由 925 行下降）。
+   - 将 `c_library_lowering_helpers.rs` 的 `inout String` 参数准备与回写逻辑拆分为 `crates/lang-codegen/src/llvm/adapter/c_library_lowering_inout_str.rs`（220 行），并将字符串缓冲/可空返回辅助函数迁入 `c_library_lowering_ret.rs`，`c_library_lowering_helpers.rs` 收敛至 **533 行**（由 900 行下降）。
+   - 将 `c_library_lowering_cb.rs` 的回调两阶段字符串返回 `lower_cb_string_return` 拆分为 `crates/lang-codegen/src/llvm/adapter/c_library_lowering_cb_str.rs`（229 行），`c_library_lowering_cb.rs` 收敛至 **642 行**（由 854 行下降）。
 2. **去重收敛与回调可空切片契约注释补齐**：
    - 在 `c_abi_classify.rs` 中抽离 `finalize_export_plan`，消除 `plan_c_library_exports_by_id_with_meta` 与 `plan_c_library_exports` 之间重复的 POD / 句柄符号碰撞校验逻辑。
    - 在 `c_abi_render.rs` 中抽离 `pod_slice_constraint_suffix`，复用 POD 切片约束后缀，并在回调参数 `CCallbackParamKind::NullableScalarSliceView` / `NullablePodStructSliceView` 的 `/* Contract: ... */` 注释中补齐 `Unicode`、`bool bytes must be 0/1` 与 POD 类型名。
