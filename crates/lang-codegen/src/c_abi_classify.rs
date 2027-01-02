@@ -717,6 +717,43 @@ fn classify_c_fn_abi_with_registries(
     })
 }
 
+fn finalize_export_plan(
+    target: CTarget,
+    seen_exports: &BTreeSet<&str>,
+    exports: Vec<CFnAbiPlan>,
+    pods: CPodStructRegistry<'_>,
+    handles: COpaqueHandleRegistry<'_>,
+    callbacks: Vec<CCallbackSignature>,
+) -> Result<CLibraryExportPlan, CAbiError> {
+    let pod_structs = pods.finish();
+    for pod in &pod_structs {
+        if seen_exports.contains(pod.name.as_str()) {
+            return Err(CAbiError::DuplicateExportSymbol(pod.name.clone()));
+        }
+    }
+    let opaque_handles = handles.finish();
+    let pod_names: BTreeSet<&str> = pod_structs.iter().map(|p| p.name.as_str()).collect();
+    for handle in &opaque_handles {
+        if seen_exports.contains(handle.c_typedef.as_str())
+            || pod_names.contains(handle.c_typedef.as_str())
+        {
+            return Err(CAbiError::DuplicateExportSymbol(handle.c_typedef.clone()));
+        }
+        if seen_exports.contains(handle.free_symbol.as_str())
+            || pod_names.contains(handle.free_symbol.as_str())
+        {
+            return Err(CAbiError::DuplicateExportSymbol(handle.free_symbol.clone()));
+        }
+    }
+    Ok(CLibraryExportPlan {
+        target,
+        pod_structs,
+        opaque_handles,
+        callbacks,
+        exports,
+    })
+}
+
 /// Validates an explicit `(FunctionId, export_name)` whitelist against an SSA module
 /// with optional frontend POD struct metadata.
 pub(crate) fn plan_c_library_exports_by_id_with_meta(
@@ -755,34 +792,7 @@ pub(crate) fn plan_c_library_exports_by_id_with_meta(
         exports.push(plan);
     }
 
-    let pod_structs = pods.finish();
-    for pod in &pod_structs {
-        if seen_exports.contains(pod.name.as_str()) {
-            return Err(CAbiError::DuplicateExportSymbol(pod.name.clone()));
-        }
-    }
-    let opaque_handles = handles.finish();
-    let pod_names: BTreeSet<&str> = pod_structs.iter().map(|p| p.name.as_str()).collect();
-    for handle in &opaque_handles {
-        if seen_exports.contains(handle.c_typedef.as_str())
-            || pod_names.contains(handle.c_typedef.as_str())
-        {
-            return Err(CAbiError::DuplicateExportSymbol(handle.c_typedef.clone()));
-        }
-        if seen_exports.contains(handle.free_symbol.as_str())
-            || pod_names.contains(handle.free_symbol.as_str())
-        {
-            return Err(CAbiError::DuplicateExportSymbol(handle.free_symbol.clone()));
-        }
-    }
-
-    Ok(CLibraryExportPlan {
-        target,
-        pod_structs,
-        opaque_handles,
-        callbacks,
-        exports,
-    })
+    finalize_export_plan(target, &seen_exports, exports, pods, handles, callbacks)
 }
 
 /// Validates an export whitelist against an SSA module and produces a `CLibraryExportPlan`.
@@ -823,32 +833,5 @@ pub(crate) fn plan_c_library_exports(
         exports.push(plan);
     }
 
-    let pod_structs = pods.finish();
-    for pod in &pod_structs {
-        if seen_exports.contains(pod.name.as_str()) {
-            return Err(CAbiError::DuplicateExportSymbol(pod.name.clone()));
-        }
-    }
-    let opaque_handles = handles.finish();
-    let pod_names: BTreeSet<&str> = pod_structs.iter().map(|p| p.name.as_str()).collect();
-    for handle in &opaque_handles {
-        if seen_exports.contains(handle.c_typedef.as_str())
-            || pod_names.contains(handle.c_typedef.as_str())
-        {
-            return Err(CAbiError::DuplicateExportSymbol(handle.c_typedef.clone()));
-        }
-        if seen_exports.contains(handle.free_symbol.as_str())
-            || pod_names.contains(handle.free_symbol.as_str())
-        {
-            return Err(CAbiError::DuplicateExportSymbol(handle.free_symbol.clone()));
-        }
-    }
-
-    Ok(CLibraryExportPlan {
-        target,
-        pod_structs,
-        opaque_handles,
-        callbacks,
-        exports,
-    })
+    finalize_export_plan(target, &seen_exports, exports, pods, handles, callbacks)
 }

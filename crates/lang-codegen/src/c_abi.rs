@@ -664,3 +664,7 @@ mod v07_tests;
 #[cfg(test)]
 #[path = "c_abi_v08_tests.rs"]
 mod v08_tests;
+
+#[cfg(test)]
+#[path = "c_abi_v09_tests.rs"]
+mod v09_tests;
