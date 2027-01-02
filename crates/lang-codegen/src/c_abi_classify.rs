@@ -11,45 +11,15 @@ use crate::ssa::model::{
 use super::CExportSpec;
 use super::{
     AbiFamily, CAbiError, CArgExtension, CFnAbiPlan, CLibraryExportPlan, CParamPassing, CParamPlan,
-    CPhysicalSlot, CResultPlan, CScalarType, CSlotKind, CTarget,
+    CPhysicalSlot, CScalarType, CSlotKind, CTarget,
     callback::{CCallbackSignature, classify_callback_signature},
+    classify_ret::{
+        classify_c_return, nullable_aggregate_inner_from_ssa_kind, nullable_scalar_from_ssa_kind,
+    },
     handle::{COpaqueHandleMeta, COpaqueHandleRegistry},
     pod::{CPodStructMeta, CPodStructRegistry},
     validate_c_export_symbol_name,
 };
-
-/// Returns the inner scalar type when `kind` is a non-niche `InlineNullable` wrapping a C scalar.
-fn nullable_scalar_from_ssa_kind(module: &Module, kind: &SsaTypeKind) -> Option<CScalarType> {
-    let SsaTypeKind::InlineNullable {
-        inner,
-        niche: false,
-    } = kind
-    else {
-        return None;
-    };
-    module
-        .type_kind(*inner)
-        .and_then(CScalarType::from_ssa_kind)
-}
-
-/// Returns the inner aggregate `SsaTypeId` when `kind` is a non-niche `InlineNullable` wrapping an `Aggregate`.
-fn nullable_aggregate_inner_from_ssa_kind(
-    module: &Module,
-    kind: &SsaTypeKind,
-) -> Option<SsaTypeId> {
-    let SsaTypeKind::InlineNullable {
-        inner,
-        niche: false,
-    } = kind
-    else {
-        return None;
-    };
-    matches!(
-        module.type_kind(*inner),
-        Some(SsaTypeKind::Aggregate { .. })
-    )
-    .then_some(*inner)
-}
 
 /// Classifies a single SSA function under the C ABI contract (standalone test entry).
 #[cfg(test)]
@@ -727,116 +697,14 @@ fn classify_c_fn_abi_with_registries(
         });
     }
 
-    let (result, result_ssa_type) = match function.return_types.as_slice() {
-        [] => (CResultPlan::Void, None),
-        [ty_id] => {
-            let Some(kind) = module.type_kind(*ty_id) else {
-                return Err(CAbiError::UnsupportedReturn {
-                    export_name: export_name.to_owned(),
-                    reason: "unknown SSA return type id",
-                });
-            };
-            match kind {
-                SsaTypeKind::Unit => (CResultPlan::Void, Some(*ty_id)),
-                SsaTypeKind::StringOwner => (CResultPlan::StringBuffer, Some(*ty_id)),
-                SsaTypeKind::InlineNullable { inner, niche: true }
-                    if matches!(module.type_kind(*inner), Some(SsaTypeKind::StringOwner)) =>
-                {
-                    (CResultPlan::NullableStringBuffer, Some(*ty_id))
-                }
-                SsaTypeKind::NullableHandle { inner }
-                | SsaTypeKind::InlineNullable { inner, niche: true }
-                    if matches!(
-                        module.type_kind(*inner),
-                        Some(SsaTypeKind::HeapOwner { boxed: false, .. })
-                    ) =>
-                {
-                    let handle_index = match handles.register(module, *inner) {
-                        Ok(idx) => idx,
-                        Err(Ok(err)) => return Err(err),
-                        Err(Err(reason)) => {
-                            return Err(CAbiError::UnsupportedReturn {
-                                export_name: export_name.to_owned(),
-                                reason,
-                            });
-                        }
-                    };
-                    (
-                        CResultPlan::NullableOpaqueHandleOut { handle_index },
-                        Some(*ty_id),
-                    )
-                }
-                SsaTypeKind::HeapOwner { boxed: false, .. } => {
-                    let handle_index = match handles.register(module, *ty_id) {
-                        Ok(idx) => idx,
-                        Err(Ok(err)) => return Err(err),
-                        Err(Err(reason)) => {
-                            return Err(CAbiError::UnsupportedReturn {
-                                export_name: export_name.to_owned(),
-                                reason,
-                            });
-                        }
-                    };
-                    (CResultPlan::OpaqueHandleOut { handle_index }, Some(*ty_id))
-                }
-                SsaTypeKind::Aggregate { .. } => {
-                    let struct_index = match pods.register(module, *ty_id) {
-                        Ok(idx) => idx,
-                        Err(Ok(err)) => return Err(err),
-                        Err(Err(reason)) => {
-                            return Err(CAbiError::UnsupportedReturn {
-                                export_name: export_name.to_owned(),
-                                reason,
-                            });
-                        }
-                    };
-                    (CResultPlan::PodStructOut { struct_index }, Some(*ty_id))
-                }
-                _ => {
-                    if let Some(scalar) = nullable_scalar_from_ssa_kind(module, kind) {
-                        (CResultPlan::NullableScalarOut { ty: scalar }, Some(*ty_id))
-                    } else if let Some(inner_agg_ty) =
-                        nullable_aggregate_inner_from_ssa_kind(module, kind)
-                    {
-                        let struct_index = match pods.register(module, inner_agg_ty) {
-                            Ok(idx) => idx,
-                            Err(Ok(err)) => return Err(err),
-                            Err(Err(reason)) => {
-                                return Err(CAbiError::UnsupportedReturn {
-                                    export_name: export_name.to_owned(),
-                                    reason,
-                                });
-                            }
-                        };
-                        (
-                            CResultPlan::NullablePodStructOut { struct_index },
-                            Some(*ty_id),
-                        )
-                    } else {
-                        let Some(scalar) = CScalarType::from_ssa_kind(kind) else {
-                            return Err(CAbiError::UnsupportedReturn {
-                                export_name: export_name.to_owned(),
-                                reason: "only Unit (void), fixed-width 8/16/32/64-bit integers, Boolean, Char, Float, Double, nullable scalars, POD value classes (numeric/Boolean/Char fields), nullable POD value classes, and String are supported",
-                            });
-                        };
-                        (
-                            CResultPlan::Direct {
-                                ty: scalar,
-                                extension: CArgExtension::for_scalar(target, scalar),
-                            },
-                            Some(*ty_id),
-                        )
-                    }
-                }
-            }
-        }
-        _ => {
-            return Err(CAbiError::UnsupportedReturn {
-                export_name: export_name.to_owned(),
-                reason: "multiple return values are excluded from C ABI",
-            });
-        }
-    };
+    let (result, result_ssa_type) = classify_c_return(
+        target,
+        module,
+        function.return_types.as_slice(),
+        export_name,
+        pods,
+        handles,
+    )?;
 
     Ok(CFnAbiPlan {
         family: AbiFamily::C,

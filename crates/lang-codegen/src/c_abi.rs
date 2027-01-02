@@ -606,6 +606,8 @@ impl CExportSpec {
 mod callback;
 #[path = "c_abi_classify.rs"]
 mod classify;
+#[path = "c_abi_classify_ret.rs"]
+mod classify_ret;
 #[path = "c_abi_error.rs"]
 mod error;
 #[path = "c_abi_handle.rs"]
